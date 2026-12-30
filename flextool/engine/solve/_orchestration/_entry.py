@@ -458,10 +458,10 @@ def _run_chain_from_db(
     if "://" not in db_url:
         db_url = sqlite_url_string(db_url)
 
-    # Behaviour-change notices fire only for an upgraded database's markers; each entity once per run.
     from flextool.engine import _behaviour_changes
-    _behaviour_changes.start_run(_behaviour_changes.read_markers_from_url(db_url))
-    # W-0490: a migration history that an old spinedb_api bug may have hit (TODO(v5.0.0): remove).
+    _behaviour_changes.start_run()
+    # W-0490: a migration history that an old spinedb_api bug may have hit.  It reads the commit table itself: it comes
+    # before the first log line of the run, and also when load_input refuses the database (TODO(v5.0.0): remove).
     try:
         from flextool.update_flextool.value_list_history import warn_at_run_start
         warn_at_run_start(db_url)
@@ -552,6 +552,8 @@ def _run_chain_from_db(
     # The scenario's input, read once: a database of another version, a value that cannot be read or a key that
     # stands twice in one map stops the run here, before the input checks.
     input_data = load_input(db_url, scenario_name, logger=logger)
+    # Behaviour-change notices fire only for an upgraded database's markers; each entity once per run.
+    _behaviour_changes.use_markers(_behaviour_changes.markers_of(input_data.whole.metadata))
     _memrec.checkpoint("input_data_loaded", logger, user_label="Input data read")
     _activate_axis_enums_from_env(cascade_input_provider, input_data, logger)
     # The run's axis vocabulary (None: Utf8, production) is the live one from here to the end of the run, also

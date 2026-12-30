@@ -39,13 +39,11 @@ _FIXED_INDEX_COLS: dict[str, dict[int, tuple[str, ...]]] = {
 }
 
 
-def first_branch(level: Any) -> Any:
+def first_branch(level: MapValue) -> Any:
     """The value of a non-empty map level that tells the depth and the labels of the levels below it: the first one,
     an empty map passed over where it can be (it holds no value, so it says nothing about them)."""
-    if isinstance(level, MapValue):
-        values = (level.at(position) for position in range(level.size))
-        return next((v for v in values if not (isinstance(v, MapValue) and v.size == 0)), level.at(0))
-    return next((v for v in level.values if not (hasattr(v, "indexes") and len(v.values) == 0)), level.values[0])
+    values = (level.at(position) for position in range(level.size))
+    return next((v for v in values if not (isinstance(v, MapValue) and v.size == 0)), level.at(0))
 
 
 #: A value of a parameter with its entity (the name, or the names of the elements).

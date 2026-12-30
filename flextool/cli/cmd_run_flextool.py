@@ -36,8 +36,7 @@ from flextool.run_options import RunOptions
 from flextool._solver_config_source import resolve_solver_config_source
 from flextool._thread_budget import header_text, peek_mismatch
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
-from spinedb_api.filters.tools import name_from_dict
-from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_handle import scenario_names, url_filters
 from flextool.sqlite_url import as_db_url, sqlite_file_path
 
 # Start the memory sampler as the first statement after imports.  The
@@ -1016,14 +1015,11 @@ def main():
     # removed; nothing special happens here — the normal run path below
     # handles every scheme.
 
-    # Resolve scenario_name when omitted: pull it from the DB's
-    # active filter.  ``run_chain_from_db`` requires a concrete
+    # Resolve scenario_name when omitted: the scenario filter of the
+    # URL names it (the database is not opened).  ``run_chain_from_db`` requires a concrete
     # scenario (it never picks one), so stop here when there is none.
     if not scenario_name:
-        with open_database_mapping(input_db_url) as db_map:
-            _filters = db_map.get_filter_configs()
-            if _filters:
-                scenario_name = name_from_dict(_filters[0])
+        scenario_name = next(iter(scenario_names(url_filters(input_db_url))), None)
     if not scenario_name:
         logging.error(
             "No scenario to run for %s: pass --scenario-name, or use a database URL "

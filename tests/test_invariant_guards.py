@@ -545,25 +545,13 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "the engine too.")
 
 
-#: The code of a run that takes its input from ``InputData``; ``flextool/input_data/spine.py`` is the one reader of the database.
+#: The code of a run that takes its input from ``InputData``, and in it the loader: the only files that may use the database.
 _RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/spinedb_backend",
              "flextool/cli/cmd_run_flextool.py")
-_INPUT_LOADER = "flextool/input_data/spine.py"
+_INPUT_LOADER = frozenset({"flextool/input_data/spine.py", "flextool/input_data/_time_series_maps.py"})
 _DB_PACKAGES = frozenset({"spinedb_api", "sqlalchemy", "sqlite3"})
 _DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only"})
 _DB_READ = re.compile(r"find_[a-z_]+|get_[a-z_]*items|fetch_all|query")
-
-#: The files that still read the database themselves or use its value types.  The list only shrinks: it is empty when
-#: every consumer reads the ``InputData``.
-STILL_ON_THE_DATABASE: frozenset[str] = frozenset({
-    "flextool/cli/cmd_run_flextool.py",
-    "flextool/engine/_behaviour_changes.py",
-    "flextool/engine/input/_db_reader.py",
-    "flextool/engine/input/_spinedb_reader/__init__.py",
-    "flextool/engine/input/_storage_view.py",
-    "flextool/spinedb_backend/_storage_view_mapping.py",
-    "flextool/spinedb_backend/_time_series_maps.py",
-})
 
 
 def _database_uses(text: str) -> list[str]:
@@ -586,14 +574,13 @@ def _database_uses(text: str) -> list[str]:
 def test_a_run_reads_the_input_database_only_in_the_loader():
     uses = {path.relative_to(ROOT).as_posix(): _database_uses(path.read_text(encoding="utf-8"))
             for path in _tracked_python(*_RUN_CODE)}
-    del uses[_INPUT_LOADER]
-    new = {file: found for file, found in uses.items() if found and file not in STILL_ON_THE_DATABASE}
-    assert not new, (
-        f"The input database, or a value type of spinedb-api, is used outside the loader: {new}.  A run reads its input once, "
-        f"in {_INPUT_LOADER}; take entities, values and definitions from the InputData of the run "
+    outside = {file: found for file, found in uses.items() if found and file not in _INPUT_LOADER}
+    assert not outside, (
+        f"The input database, or a value type of spinedb-api, is used outside the loader: {outside}.  A run reads its input once, "
+        "in flextool/input_data/spine.py; take entities, values and definitions from the InputData of the run "
         "(flextool/input_data/, docs/dev/architecture.md), and let the loader add what it does not have yet.")
-    done = sorted(file for file in STILL_ON_THE_DATABASE if not uses.get(file))
-    assert not done, f"These files no longer use the database: take them off STILL_ON_THE_DATABASE: {done}"
+    idle = sorted(file for file in _INPUT_LOADER if not uses.get(file))
+    assert not idle, f"These files do not use the database: take them off _INPUT_LOADER: {idle}"
 
 
 @pytest.mark.parametrize("text", [

@@ -293,9 +293,9 @@ def _input_startup_class(url: str, scenario: str, unit: str) -> str | None:
 @pytest.fixture
 def any_version(monkeypatch) -> None:
     """The engine's reader takes a database at the version before the step too: the tests ask what it reads there."""
-    from flextool.engine.input import _db_reader
+    from flextool.input_data import _database_checks
 
-    monkeypatch.setattr(_db_reader, "check_version", lambda db, logger: None)
+    monkeypatch.setattr(_database_checks, "check_version", lambda db, logger: None)
 
 
 @pytest.mark.nightly_heavy

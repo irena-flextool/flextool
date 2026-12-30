@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from spinedb_api import to_database
 
-from flextool.engine.input._db_reader import check_defaults
+from flextool.input_data._database_checks import check_defaults
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 

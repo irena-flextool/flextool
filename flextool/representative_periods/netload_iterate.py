@@ -75,7 +75,7 @@ from pathlib import Path
 import spinedb_api as api
 from spinedb_api import Array, import_data
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
+from flextool.input_data._time_series_maps import read_time_series_as_maps
 from spinedb_api.exception import NothingToCommit
 
 from flextool.calibrate._readers import (
@@ -84,7 +84,7 @@ from flextool.calibrate._readers import (
 )
 from flextool.calibrate._solve import run_solve
 from flextool.calibrate._solve_status import assess_solve
-from flextool.engine.input._db_reader import get_single_entities
+from flextool.update_flextool.db_values import get_single_entities
 from flextool.gui.solve_reader import read_scenario_solves
 from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,

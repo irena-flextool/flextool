@@ -20,14 +20,14 @@ from typing import Any, Literal, NamedTuple
 from spinedb_api import DateTime, Duration, SpineDBAPIError, SpineDBVersionError, from_database
 from spinedb_api.filters.alternative_filter import ALTERNATIVE_FILTER_TYPE
 from spinedb_api.filters.execution_filter import EXECUTION_FILTER_TYPE
-from spinedb_api.filters.scenario_filter import SCENARIO_FILTER_TYPE, scenario_name_from_dict
+from spinedb_api.filters.scenario_filter import SCENARIO_FILTER_TYPE
 
-from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.input_data import _database_checks
 from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder, scalar_type
 from flextool.input_data._data import TIME_SERIES, ArrayValue, ByName, InputData, MapValue, ParameterKey, UnreadValue
-from flextool.spinedb_backend._time_series_maps import _as_map_json
-from flextool.update_flextool.db_handle import open_read_only, url_filters
+from flextool.input_data._time_series_maps import _as_map_json
+from flextool.update_flextool.db_handle import open_read_only, scenario_names, url_filters
 from flextool.update_flextool.shipped_schema import shipped_schema
 
 _logger = logging.getLogger(__name__)
@@ -88,19 +88,19 @@ def load_input(
     wanted = _wanted(parameters)
     try:
         with open_read_only(source) as db:
-            _db_reader.check_version(db, logger or _logger)
+            _database_checks.check_version(db, logger or _logger)
             if alternatives == "scenario":  # (the input of a run)
-                _db_reader.check_defaults(db)
+                _database_checks.check_defaults(db)
             data = _Reader(db, scenario, wanted).read()
     except SpineDBVersionError as exc:
-        raise FlexToolConfigError(_db_reader.schema_version_message(os.fspath(source), exc)) from None
+        raise FlexToolConfigError(_database_checks.schema_version_message(os.fspath(source), exc)) from None
     if alternatives == "scenario" and not data.alternatives:
         raise FlexToolConfigError("No alternatives in the scenario, i.e. empty scenario.")
     return data
 
 
 def _scenario_of(filters: list[dict]) -> str:
-    names = [scenario_name_from_dict(config) for config in filters if config["type"] == SCENARIO_FILTER_TYPE]
+    names = scenario_names(filters)
     if len(names) != 1:
         raise FlexToolConfigError("No scenario to read: name one, or use a database URL with one scenario filter.")
     return names[0]
@@ -255,7 +255,7 @@ class _Reader:
         for row in self._definition_rows:
             key = self._definitions[row.id]
             try:
-                default, type_, _ = self._parsed(row.default_value, row.default_type)
+                default, type_, _ = stored_value(row.default_value, row.default_type, self._series_stamps)
             except _DECODE_ERRORS as exc:
                 raise FlexToolConfigError(
                     f"The default value of parameter '{key[1]}' of class '{key[0]}' could not be read: {exc}"
@@ -335,7 +335,7 @@ class _Reader:
         for head, stored, stored_type in self._stored(heads):
             byname, alternative = self._bynames[head.entity], self._alternatives[head.alternative]
             try:
-                value, type_, origin = self._parsed(stored, stored_type)
+                value, type_, origin = stored_value(stored, stored_type, self._series_stamps)
                 self._builder.add_value(*key, byname, alternative, value, type_, origin)
             except _DECODE_ERRORS as exc:
                 raise FlexToolConfigError(
@@ -352,7 +352,9 @@ class _Reader:
         for head, stored, stored_type in self._stored(heads):
             byname, alternative = self._bynames[head.entity], self._alternatives[head.alternative]
             try:
-                self._builder.add_whole_value(*key, byname, alternative, *self._parsed(stored, stored_type))
+                self._builder.add_whole_value(
+                    *key, byname, alternative, *stored_value(stored, stored_type, self._series_stamps)
+                )
             except _DECODE_ERRORS:  # it may belong to another scenario: only a value of this one stops the run
                 self._builder.add_whole_value(*key, byname, alternative, UnreadValue(stored), stored_type)
 
@@ -368,31 +370,34 @@ class _Reader:
             for id_, stored, stored_type in query.yield_per(_ROWS_AT_A_TIME):
                 yield by_id[id_], stored, stored_type
 
-    def _parsed(self, stored: bytes | None, type_: str | None) -> tuple[Any, str | None, str | None]:
-        """``(value, type, origin)`` of a stored value, as :meth:`InputBuilder.add_value` takes them. Raises one of
-        :data:`_DECODE_ERRORS`."""
-        parsed = None if stored is None else json.loads(stored)
-        if parsed is None:
-            return None, None, None
-        if not isinstance(parsed, dict):
-            if isinstance(parsed, list):
-                raise ValueError("a list is no parameter value")
-            if type_ in (None, "float", "str", "bool"):
-                return parsed, type_ or scalar_type(parsed), None
-        elif type_ is None:
-            raise ValueError("a value without a type is no number, text or boolean")
-        origin = None
-        if type_ == "time_series" or type_ == "map" and b'"time_series"' in stored:
-            as_map = _as_map_json(parsed, type_, self._series_stamps)
-            if as_map is not None:
-                parsed, type_, origin = as_map, "map", TIME_SERIES
-        value = map_value(parsed) if type_ == "map" else _array_value(parsed) if type_ == "array" else None
-        if value is None:  # (kept as stored, but for the time series in it that are maps)
-            value = UnreadValue(stored if origin is None else json.dumps(parsed).encode())
-        return value, type_, origin
-
 
 # -- the stored forms ----------------------------------------------------------------------------------------
+
+
+def stored_value(
+    stored: bytes | None, type_: str | None, stamps_seen: dict[str, list[str]]
+) -> tuple[Any, str | None, str | None]:
+    """``(value, type, origin)`` of a stored value, as :meth:`InputBuilder.add_value` takes them. Raises one of
+    :data:`_DECODE_ERRORS`."""
+    parsed = None if stored is None else json.loads(stored)
+    if parsed is None:
+        return None, None, None
+    if not isinstance(parsed, dict):
+        if isinstance(parsed, list):
+            raise ValueError("a list is no parameter value")
+        if type_ in (None, "float", "str", "bool"):
+            return parsed, type_ or scalar_type(parsed), None
+    elif type_ is None:
+        raise ValueError("a value without a type is no number, text or boolean")
+    origin = None
+    if type_ == "time_series" or type_ == "map" and b'"time_series"' in stored:
+        as_map = _as_map_json(parsed, type_, stamps_seen)
+        if as_map is not None:
+            parsed, type_, origin = as_map, "map", TIME_SERIES
+    value = map_value(parsed) if type_ == "map" else _array_value(parsed) if type_ == "array" else None
+    if value is None:  # (kept as stored, but for the time series in it that are maps)
+        value = UnreadValue(stored if origin is None else json.dumps(parsed).encode())
+    return value, type_, origin
 
 
 def map_value(node: dict) -> MapValue | None:

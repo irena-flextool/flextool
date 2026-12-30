@@ -24,7 +24,7 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
+from flextool.input_data._time_series_maps import read_time_series_as_maps
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests.engine._unit_db import PLANT_CHAIN, b64, build, make_db, run
 from tests.model.test_time_series_off_timeline import HOURLY
@@ -200,7 +200,7 @@ def test_the_excel_export_names_a_series_it_cannot_write(tmp_path_factory, capsy
 def test_many_series_are_read_through_several_chunks(tmp_path_factory, monkeypatch) -> None:
     """The converted texts are bound in chunks (SQLite's text limit); with a chunk of 1 character each value is its
     own chunk, and every one still reads as its map, also on a second open of the unchanged file."""
-    from flextool.spinedb_backend import _time_series_maps
+    from flextool.input_data import _time_series_maps
 
     monkeypatch.setattr(_time_series_maps, "_CHUNK_CHARS", 1)
     monkeypatch.setattr(_time_series_maps, "_LAST_FILE", [])

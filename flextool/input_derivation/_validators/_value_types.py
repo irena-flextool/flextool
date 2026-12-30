@@ -91,7 +91,7 @@ def _leaf_kinds(table: ValueTable, row: int, keys: KeyList) -> np.ndarray | None
 
 
 #: Why a Spine time series is still one when it is checked: the loader reads every other one as a time map
-#: (:mod:`flextool.spinedb_backend._time_series_maps`).
+#: (:mod:`flextool.input_data._time_series_maps`).
 _SERIES_KEPT = ("that repeats or ignores the year (FlexTool reads a time series as a map of its time stamps, and "
                 "such a series has no single time stamp per value)")
 

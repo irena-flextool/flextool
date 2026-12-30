@@ -26,7 +26,7 @@ if str(TEST_DIR) not in sys.path:
 
 from flextool.cli._timing import TimingRecorder  # noqa: E402
 from flextool.engine import run_chain_from_db  # noqa: E402  # imports after sys.path manipulation above
-from flextool.engine.input import _db_reader  # noqa: E402
+from flextool.input_data import _database_checks  # noqa: E402
 from flextool.engine.input._spinedb_reader import SpineDbReader  # noqa: E402
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider  # noqa: E402
 from flextool.input_data import spine  # noqa: E402
@@ -151,7 +151,7 @@ def test_read_input_covers_both_reads_of_the_database(
         return record(self, phase, seconds=seconds, t_start=t_start, **kwargs)
 
     monkeypatch.setattr(TimingRecorder, "record", recorded)
-    monkeypatch.setattr(_db_reader, "check_defaults", spanned("check", _db_reader.check_defaults))
+    monkeypatch.setattr(_database_checks, "check_defaults", spanned("check", _database_checks.check_defaults))
     monkeypatch.setattr(spine, "load_input", spanned("load", spine.load_input))
     monkeypatch.setattr(input_derivation, "run", spanned("derive", input_derivation.run))
     monkeypatch.setattr(SpineDbReader, "__init__", spanned("reader", SpineDbReader.__init__))

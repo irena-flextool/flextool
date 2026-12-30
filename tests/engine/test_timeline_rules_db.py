@@ -460,7 +460,7 @@ def test_price_ladder_without_periods_applies_without_period_timeset(tmp_path_fa
 
     coded_log()
     with pytest.MonkeyPatch.context() as mp:                 # the markers that the run reads from an upgraded database
-        mp.setattr(_behaviour_changes, "read_markers_from_url", lambda _url: {"price_ladder_periods_from_solve_periods": "77"})
+        mp.setattr(_behaviour_changes, "markers_of", lambda _metadata: {"price_ladder_periods_from_solve_periods": "77"})
         case = _build_and_run(tmp_path_factory, _ladder_case, "ladder_ann_depth2")
     out = coded_log()
     assert "price_ladder_annual given without periods" in out and "Affected commodities: coal." in out, out

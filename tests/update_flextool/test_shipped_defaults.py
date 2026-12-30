@@ -22,8 +22,8 @@ import pytest
 from spinedb_api import Array, Duration, Map, to_database
 
 from flextool._child_python import quoted_for
-from flextool.engine.input import _db_reader
-from flextool.engine.input._db_reader import check_defaults
+from flextool.input_data import _database_checks
+from flextool.input_data._database_checks import check_defaults
 from flextool.engine.input._inmemory_reader import InMemoryReader
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._spinedb_reader import SpineDbReader
@@ -465,8 +465,8 @@ def test_a_run_checks_once_not_per_solve(tmp_path, monkeypatch, scenario, solves
     from flextool.engine import run_chain_from_db
 
     calls = []
-    original = _db_reader.check_defaults
-    monkeypatch.setattr(_db_reader, "check_defaults", lambda db: (calls.append(1), original(db)))
+    original = _database_checks.check_defaults
+    monkeypatch.setattr(_database_checks, "check_defaults", lambda db: (calls.append(1), original(db)))
     steps = run_chain_from_db(new_db(tmp_path / "d.sqlite", FIXTURES / "tests.json"), scenario,
                               work_folder=tmp_path / "work")
     assert len(steps) == solves

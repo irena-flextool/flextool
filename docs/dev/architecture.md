@@ -188,8 +188,7 @@ flextool/                          The installed Python package
 │                                    initialize_database imported on first use
 ├── cli/                           Argparse wrappers (cmd_*.py) +
 │                                    cli/_timing.py (TimingRecorder)
-├── spinedb_backend/               Axis contract and names (axis-Enum mode); the storage
-│                                    view and time series of a database mapping.
+├── spinedb_backend/               Axis contract and names (axis-Enum mode).
 ├── input_data/                    One loader: Spine DB → `InputData`, read once
 │                                    per run.
 ├── input_derivation/              Once-per-run input checks and derivations.
@@ -270,14 +269,10 @@ README.md, CHANGELOG.md
 
 ## Module details
 
-### `flextool/spinedb_backend/` — axis names, and helpers for a database mapping
+### `flextool/spinedb_backend/` — axis names
 
 `_axis_enums.py` has the axis contract, the names of each axis in a run's input
-(axis-Enum mode) and the casts.  Two modules work on an open database:
-`_time_series_maps.py` (time series read as maps: the loader, the
-representative-period tools and the workbook export) and
-`_storage_view_mapping.py` (the storage view of a scenario: the
-representative-period tools).  A run reads the input object below.
+(axis-Enum mode) and the casts.
 
 ### `flextool/input_data/` — the input as FlexTool's own object
 
@@ -286,9 +281,12 @@ filter that a Spine Toolbox URL carries), checks the data version and the
 defaults, reads the scenario and closes it. The result, `InputData`, knows
 nothing of Spine. `run_chain_from_db` loads it at its start, before the input
 checks, and the axis names, the input derivation, the solve and timeline
-configuration and the engine's `SpineDbReader` take everything from it. The few
-modules that still use the database or its value types are listed in
-`tests/test_invariant_guards.py` (`STILL_ON_THE_DATABASE`).
+configuration, the engine's `SpineDbReader` and the behaviour-change notices take
+everything from it. One other read of the file is left: the W-0490 check of the
+migration history (`update_flextool/value_list_history.py`, until 5.0.0). The
+static guard is in `tests/test_invariant_guards.py`, the test of one open in
+`tests/input_data/test_run_input.py`. Tools that open a database themselves read
+it with `update_flextool/db_values.py`.
 
 - `_data.py`: the object. A `ValueTable` per `(class, parameter)` has a row per
   value, its numbers in one flat array, and its keys in a `KeyList` that all
@@ -304,7 +302,10 @@ modules that still use the database or its value types are listed in
   changed parameter is a `SharedRows`, rows of the tables under other entities. The
   engine's steps are made with it (`engine/input/_storage_step.py`: the storages as
   nodes); this package knows none of their rules.
-- `spine.py`: the Spine loader, the only module here that imports spinedb-api.
+- `spine.py`: the Spine loader. Its `_database_checks.py` refuses a database of
+  another version or with other defaults, and `_time_series_maps.py` gives a time
+  series as a map (the representative-period tools and the workbook export use it
+  too). Only `spine.py` and `_time_series_maps.py` import spinedb-api.
   It picks the scenario's values by rank and activity before it reads any, and
   parses them 16 at a time, since the stored texts take far more memory than the
   numbers.
@@ -700,7 +701,7 @@ Exports a Spine input DB to `.xlsx` in the self-describing (v2) format.
 ### `flextool/gui/` — Tkinter desktop application
 
 Runs scenarios, outputs and comparisons as CLI subprocesses; it imports only the engine's database readers
-(`solve_reader.py` → `engine.input._db_reader`) and its behaviour-change notices (`engine._behaviour_changes`).
+(`solve_reader.py` → `update_flextool.db_values`) and its behaviour-change notices (`engine._behaviour_changes`).
 
 ```
 __main__.py                      Entry point → MainWindow.
@@ -1053,7 +1054,7 @@ docstring says where each range lives and how to add one); retired codes stay in
 
 Pick the outcome by these rules (agreed with the owner, December 2026):
 
-- **A default that is not FlexTool's → error**, before every other check (`engine/input/_db_reader.check_defaults`): the
+- **A default that is not FlexTool's → error**, before every other check (`input_data/_database_checks.check_defaults`): the
   readers do not take a parameter's default in one way (engine.md, "The defaults").
 - **A value of a method the entity does not use → no warning.**  Values kept for another method (a curve on a
   constant-efficiency unit, flow parameters on a `startup_only` arc, the efficiency of a one-variable connection)

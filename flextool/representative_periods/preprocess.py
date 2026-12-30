@@ -13,9 +13,9 @@ import numpy as np
 import spinedb_api as api
 from spinedb_api import DatabaseMapping, import_data, Map
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
+from flextool.input_data._time_series_maps import read_time_series_as_maps
 
-from flextool.engine.input._db_reader import DictMode, params_to_dict
+from flextool.update_flextool.db_values import DictMode, params_to_dict
 from flextool.gui.solve_reader import read_scenario_solves
 from flextool.representative_periods import force_include
 from flextool.representative_periods.clustering import greedy_convex_hull_clustering

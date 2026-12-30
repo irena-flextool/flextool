@@ -1,7 +1,7 @@
 """The input of a run as FlexTool's own object, read once from its source.
 
-* :func:`load_input` reads a Spine database (:mod:`flextool.input_data.spine`, the only module here that uses
-  spinedb-api);
+* :func:`load_input` reads a Spine database (:mod:`flextool.input_data.spine`, with ``_time_series_maps`` the
+  only module here that uses spinedb-api);
 * :class:`InputData` and its parts are the object (:mod:`flextool.input_data._data`);
 * :class:`InputBuilder` makes one, for a loader of another format or a test (:mod:`flextool.input_data._builder`);
 * :class:`InputChange` makes a changed one that shares the values (:mod:`flextool.input_data._change`).

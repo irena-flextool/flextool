@@ -60,5 +60,6 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 5. An emit refactor leaves the LP byte-identical — `engine/preprocess/emit/CLAUDE.md`; `tools/lp_snapshot.py`, the scenario
    goldens (`tests/expected/`) and the hand-derived emit tests.
 6. A new FlexData field is written by the CSV dump or says why not — `tests/engine/test_flexdata_field_routes.py`.
-7. A run reads the input database once, in `flextool/input_data/spine.py`; everything after it takes the run's `InputData`.  Files not
-   moved yet are listed in `tests/test_invariant_guards.py` (`STILL_ON_THE_DATABASE`; the list only shrinks).
+7. A run reads the input database once, in `flextool/input_data/spine.py`; everything after it takes the run's `InputData`.  The
+   one other read is the W-0490 check of the migration history (`update_flextool/value_list_history.py`, until 5.0.0).
+   `tests/test_invariant_guards.py` (no database use outside the loader); `tests/input_data/test_run_input.py` (one open).

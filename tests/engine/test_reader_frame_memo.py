@@ -84,7 +84,7 @@ def test_time_series_and_array_rows(url) -> None:
     r = SpineDbReader(url, "s")
     ts = r.parameter("node", "ts")
     assert ts.columns == ["name", "t", "value"]
-    # A Spine time series is read as the time map of its stamps as text (spinedb_backend._time_series_maps): the
+    # A Spine time series is read as the time map of its stamps as text (input_data._time_series_maps): the
     # form date-time timelines name their steps in, so the rows join the timeline's steps.
     assert _rows(ts) == [("a", "2020-01-01T00:00:00", 0.5), ("a", "2020-01-01T01:00:00", 0.25)]
     arr = r.parameter_in_map_order("node", "arr")

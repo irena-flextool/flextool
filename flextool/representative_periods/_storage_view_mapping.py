@@ -16,6 +16,7 @@ from flextool.engine.input._storage_view import (
     build_storage_view,
     held_storages,
 )
+from flextool.input_data.spine import stored_value
 
 
 def storage_view_of(db: DatabaseMapping) -> StorageView:
@@ -36,17 +37,18 @@ def storage_view_of(db: DatabaseMapping) -> StorageView:
     for pv in (db.find_parameter_values() if storages else ()):
         by_parameter.setdefault((pv["entity_class_name"], pv["parameter_definition_name"]), []).append(pv)
 
-    def values(cls: str, name: str) -> list:
-        return by_parameter.get((cls, name), [])
+    def values(cls: str, name: str) -> list[tuple[tuple[str, ...], object]]:
+        """``(entity, value)`` of the parameter, each value in the form of a run's input."""
+        return [(tuple(pv["entity_byname"]), stored_value(pv["value"], pv["type"], {})[0])
+                for pv in by_parameter.get((cls, name), [])]
 
     node_items = {e["name"]: e for e in db.find_entities(entity_class_name="node")}
     node_types = {name: str(default("node", "node_type")) for name in node_items}
-    node_types.update({pv["entity_byname"][0]: str(pv["parsed_value"]) for pv in values("node", "node_type")})
+    node_types.update({byname[0]: str(value) for byname, value in values("node", "node_type")})
     method_default = default("storage", "storage_method")
     methods = {name: str(method_default) for name in storages if method_default is not None}
-    methods.update({pv["entity_byname"][0]: str(pv["parsed_value"])
-                    for pv in values("storage", "storage_method")})
-    explicit = {name: {pv["entity_byname"][0]: pv["parsed_value"] for pv in values("storage", name)}
+    methods.update({byname[0]: str(value) for byname, value in values("storage", "storage_method")})
+    explicit = {name: {byname[0]: value for byname, value in values("storage", name)}
                 for cls, name in defs if cls == "storage"}
     user_names = {e["name"] for cls in ("node", "unit", "connection") for e in db.find_entities(
         entity_class_name=cls)}
@@ -55,7 +57,7 @@ def storage_view_of(db: DatabaseMapping) -> StorageView:
                 if db.find_entity_classes(name=PROFILE_CLASS[0]) else [])
 
     def resolved(name: str) -> dict[tuple, str]:
-        given = {tuple(pv["entity_byname"]): pv["parsed_value"] for pv in values(PROFILE_CLASS[0], name)}
+        given = dict(values(PROFILE_CLASS[0], name))
         return {link: str(given.get(link) or default(PROFILE_CLASS[0], name)) for link in profiles}
 
     targets, profile_methods = resolved(PROFILE_TARGET), resolved("profile_method")
@@ -64,12 +66,11 @@ def storage_view_of(db: DatabaseMapping) -> StorageView:
         links=[tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name="storage__node")],
         methods=methods, node_types=node_types,
         unit_sizes=explicit.get("unit_size_energy", {}),
-        label_paths={name: {pv["entity_byname"][0]: tuple(SpineDbReader._index_name_path(pv["parsed_value"]))
-                            for pv in values("storage", name)}
-                     for cls, name in defs if cls == "storage"},
+        label_paths={name: {storage: tuple(SpineDbReader._index_name_path(value)) for storage, value in by.items()}
+                     for name, by in explicit.items()},
         values=explicit, defaults={name: default("storage", name) for cls, name in defs if cls == "storage"},
         entity_names=user_names,
-        node_units={pv["entity_byname"][0]: pv["parsed_value"] for pv in values("node", "unit_of_measure")},
+        node_units={byname[0]: value for byname, value in values("node", "unit_of_measure")},
         profile_links={link: (targets[link], profile_methods[link]) for link in profiles},
         reserve_links=[tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=STORAGE_RESERVE_CLASS)]
         if db.find_entity_classes(name=STORAGE_RESERVE_CLASS) else [],
@@ -79,6 +80,6 @@ def storage_view_of(db: DatabaseMapping) -> StorageView:
         held=held_storages(
             [tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name="group__storage")]
             if db.find_entity_classes(name="group__storage") else [],
-            {pv["entity_byname"][0] for name in HOLDING_PARAMETERS for pv in values("group", name)
-             if pv["parsed_value"] is not None}),
+            {byname[0] for name in HOLDING_PARAMETERS for byname, value in values("group", name)
+             if value is not None}),
         warn=True)

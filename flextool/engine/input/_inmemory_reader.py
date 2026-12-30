@@ -81,7 +81,7 @@ class InMemoryReader:
         return self.parameter(entity_class, parameter_name)
 
     def parameter_default(self, entity_class: str, parameter_name: str) -> Any:
-        """FlexTool's shipped default: the only one a database that runs can have (``_db_reader.check_defaults``)."""
+        """FlexTool's shipped default: the only one a database that runs can have (``_database_checks.check_defaults``)."""
         return shipped_definition_default(entity_class, parameter_name)
 
     def startup_arcs(self) -> pl.DataFrame:

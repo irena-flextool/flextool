@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 import spinedb_api as api
 from spinedb_api import DatabaseMapping
 
-from flextool.engine.input._db_reader import DictMode, params_to_dict
+from flextool.update_flextool.db_values import DictMode, params_to_dict
 from flextool.engine.preprocess.params._existing import _INVEST_NOT_ALLOWED
 from flextool.input_derivation._fixed_flow_share import PARAMETER, SIDES, shares_in_use
 from flextool.representative_periods._built_in_storages import built_in_storages

@@ -506,7 +506,7 @@ def _found(path: Path) -> list[DefaultDifference]:
     from spinedb_api.exception import SpineDBVersionError
     from sqlalchemy.exc import OperationalError
 
-    from flextool.engine.input._db_reader import check_version, schema_version_message
+    from flextool.input_data._database_checks import check_version, schema_version_message
 
     check_schema(path)
     try:

@@ -240,7 +240,7 @@ def validate_period_keys(data: InputData, facts: TimeFacts) -> None:
     ``validate_piecewise_linear_inputs``), rank 1 and 2 maps (rank 2: the outer level only; an unnamed one of a
     parameter that takes a period x time map is its period level, also when none of its keys is a period), the period level of a
     per-period ladder (period → tier → {price, quantity}); the other rank-3 maps (stochastic time) are not checked.
-    A Spine time series is read as a map named ``time`` (``spinedb_backend._time_series_maps``): on a parameter
+    A Spine time series is read as a map named ``time`` (``input_data._time_series_maps``): on a parameter
     that cannot vary over time it is the ``time`` error below, naming it as a time series.
 
     Period universe: the periods of the **whole** database (:attr:`TimeFacts.database_periods`), so a key

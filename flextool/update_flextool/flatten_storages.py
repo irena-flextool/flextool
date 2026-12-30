@@ -49,12 +49,9 @@ from flextool.engine.input._storage_view import (
     SEPARATOR,
     TIE_BY_UNIT_SIZE,
     TIE_METHOD,
-    _apply,
     _flow_invest_method,
-    _leaves,
     flow_connection_name,
     investment_tie,
-    map_depth,
     state_node_name,
 )
 from flextool.engine.preprocess.params._existing import REQUIRED_MAXIMA
@@ -62,8 +59,11 @@ from flextool.update_flextool._flatten_links import carry_flow_groups, carry_res
 from flextool.update_flextool._flatten_limits import (
     PART_LIMITS,
     TIED_LIMITS,
+    _apply,
+    _leaves,
     _limit_acts,
     carry_limits,
+    map_depth,
     check_limits,
 )
 from flextool.update_flextool.db_migration.common import (

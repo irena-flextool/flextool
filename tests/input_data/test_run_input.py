@@ -3,13 +3,21 @@ that object."""
 
 from __future__ import annotations
 
+import sqlite3
+import sys
+
 import pytest
+from spinedb_api import DatabaseMapping
+from spinedb_api.filters.execution_filter import execution_filter_config
+from spinedb_api.filters.scenario_filter import scenario_filter_config
+from spinedb_api.filters.tools import append_filter_config
 
 from flextool import input_derivation
 from flextool.engine import run_chain_from_db
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.input_data import MapView, load_input, spine
+from flextool.update_flextool.db_handle import scenario_names, url_filters
 from tests.db_utils import FIXTURES, b64, b64_map, new_db
 
 
@@ -63,6 +71,72 @@ def test_a_run_loads_its_input_once(tmp_path, monkeypatch):
     url = new_db(tmp_path / "input.sqlite", FIXTURES / "tests.json")
     assert len(run_chain_from_db(url, "multi_year", work_folder=tmp_path / "work")) == 4
     assert len(loaded) == len(given) == 1 and given[0] is loaded[0]
+
+
+def test_the_scenario_of_a_toolbox_url_is_read_from_the_url(tmp_path):
+    """No database is there to open; the scenario filter counts wherever it stands among the filters."""
+    url = f"sqlite:///{(tmp_path / 'missing.sqlite').as_posix()}"
+    assert scenario_names(url_filters(url)) == []
+    execution = execution_filter_config({"execution_item": "run", "scenarios": ["coal"], "timestamp": "2026-12-30T12:00:00"})
+    url = append_filter_config(url, execution)
+    assert scenario_names(url_filters(url)) == []
+    assert scenario_names(url_filters(append_filter_config(url, scenario_filter_config("coal")))) == ["coal"]
+
+
+def _is_open(connection: sqlite3.Connection) -> bool:
+    try:
+        connection.total_changes  # noqa: B018 - (a closed connection raises)
+    except sqlite3.ProgrammingError:
+        return False
+    return True
+
+
+def _opener() -> str:
+    """The value-list check of W-0490 when it is on the call stack, else the run."""
+    frame = sys._getframe(2)
+    while frame is not None:
+        if frame.f_globals.get("__name__") == "flextool.update_flextool.value_list_history":
+            return "value-list check"
+        frame = frame.f_back
+    return "run"
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("filtered", [False, True], ids=["plain_url", "toolbox_filter"])
+def test_a_run_opens_the_input_database_once(tmp_path, monkeypatch, filtered):
+    """The loader's open is the only one, and it is closed when the input derivation starts.  The one exception is the
+    check of the migration history (W-0490), which reads the commit table with sqlite3 before the run's first log line."""
+    url = new_db(tmp_path / "counted_input.sqlite", FIXTURES / "tests.json")
+    connections: list[tuple[str, sqlite3.Connection]] = []
+    mappings: list[str] = []
+    open_at_derivation: list[bool] = []
+    connect, made, derive = sqlite3.connect, DatabaseMapping.__init__, input_derivation.run
+
+    def counted(database, *args, **kwargs):
+        connection = connect(database, *args, **kwargs)
+        if "counted_input" in str(database):
+            connections.append((_opener(), connection))
+        return connection
+
+    def counted_mapping(self, db_url, *args, **kwargs):
+        if "counted_input" in str(db_url):
+            mappings.append(_opener())
+        made(self, db_url, *args, **kwargs)
+
+    def derived(*args, **kwargs):
+        open_at_derivation.extend(_is_open(connection) for _opened_by, connection in connections)
+        return derive(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", counted)
+    monkeypatch.setattr(sqlite3.dbapi2, "connect", counted)  # (the one that SQLAlchemy calls)
+    monkeypatch.setattr(DatabaseMapping, "__init__", counted_mapping)
+    monkeypatch.setattr(input_derivation, "run", derived)
+    if filtered:
+        url = append_filter_config(url, scenario_filter_config("coal"))
+    run_chain_from_db(url, "coal", work_folder=tmp_path / "work")
+    assert mappings == ["run"]
+    assert [opened_by for opened_by, _connection in connections] == ["value-list check", "run"]
+    assert open_at_derivation == [False, False]
 
 
 def test_arcs_whose_names_join_alike_keep_their_own_values(tmp_path):

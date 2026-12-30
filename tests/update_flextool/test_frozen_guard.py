@@ -16,7 +16,7 @@ from spinedb_api import DatabaseMapping
 
 from flextool.cli import cmd_freeze_database, cmd_migrate_database
 from flextool.update_flextool.migrate_before_run import migrate_before_run
-from flextool.engine.input._db_reader import check_version
+from flextool.input_data._database_checks import check_version
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.db_version_check import check_and_upgrade_database

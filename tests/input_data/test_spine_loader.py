@@ -15,10 +15,10 @@ from spinedb_api.filters.scenario_filter import apply_scenario_filter_to_subquer
 
 from flextool._child_python import quoted_for
 from flextool._resources import package_data_path
-from flextool.engine.input import _db_reader
+from flextool.input_data import _database_checks
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import TIME_SERIES, ArrayValue, MapValue, UnreadValue, load_input
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
+from flextool.input_data._time_series_maps import read_time_series_as_maps
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
 from tests.db_utils import FIXTURES, b64, b64_map, new_db
@@ -118,7 +118,7 @@ def test_an_inactive_entity_and_its_relationships_are_left_out(tmp_path):
 
 @pytest.mark.parametrize("default, expected", [(True, [("west",)]), (False, [])])
 def test_an_entity_no_alternative_speaks_of_has_the_activity_of_its_class(tmp_path, monkeypatch, default, expected):
-    monkeypatch.setattr(_db_reader, "check_defaults", lambda db: None)  # (one of the two is not FlexTool's)
+    monkeypatch.setattr(_database_checks, "check_defaults", lambda db: None)  # (one of the two is not FlexTool's)
     url = database(tmp_path, entities=[["node", "west"]])
     change(url, f"UPDATE entity_class SET active_by_default = {int(default)} WHERE name = 'node'")
     data = load_input(url, "s")

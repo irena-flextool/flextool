@@ -9,7 +9,7 @@ unchanged:
 * a run (:func:`~flextool.engine.input._storage_step.with_storages`: the input object that the input derivation
   (``flextool.input_derivation.run``), :class:`~flextool.engine.input._spinedb_reader.SpineDbReader` and the axis names
   read is one with the storages as nodes);
-* the representative-period tools (``spinedb_backend._storage_view_mapping.storage_view_of``: the view of the
+* the representative-period tools (``representative_periods._storage_view_mapping.storage_view_of``: the view of the
   scenario-filtered ``DatabaseMapping`` that they read).
 
 A storage with ``storage_method`` ``node_is_the_storage`` and node X (``storage__node``) becomes:
@@ -355,38 +355,29 @@ def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _is_map(value) -> bool:
-    """Whether *value* is a map: the input object's (the engine reader) or Spine's (the input derivation)."""
-    from spinedb_api import Map
-
-    return isinstance(value, (MapValue, Map))
-
-
-def _with_values(value, values: list):
-    """The map *value* with other *values*; its keys and index name are kept (a map of the input object keeps the key
-    list too, and its new numbers are in a table: :meth:`~flextool.input_data.MapView.with_values`)."""
+def _with_values(value: MapValue, values: list) -> MapValue:
+    """The map *value* with other *values*; its keys and index name are kept (a map of a table keeps the key list too,
+    and its new numbers are in a table: :meth:`~flextool.input_data.MapView.with_values`)."""
     if isinstance(value, MapView):
         return value.with_values(values)
-    if isinstance(value, MapValue):
-        return MapValue(value.index_name, value.key_type, value.indexes, values)
-    return type(value)(list(value.indexes), values, index_name=value.index_name)
+    return MapValue(value.index_name, value.key_type, value.indexes, values)
 
 
 def _leaves(value) -> list[float]:
     """The numbers of a constant or a (nested) map."""
-    if _is_map(value):
+    if isinstance(value, MapValue):
         return [x for v in value.values for x in _leaves(v)]
     return [float(value)] if _is_number(value) else []
 
 
 def map_depth(value) -> int:
     """The number of index levels of *value* (0 for a constant)."""
-    return 1 + max((map_depth(v) for v in value.values), default=0) if _is_map(value) else 0
+    return 1 + max((map_depth(v) for v in value.values), default=0) if isinstance(value, MapValue) else 0
 
 
 def _apply(value, fn):
     """*fn* of every number of *value* (a constant or a nested map; keys and index names kept)."""
-    if _is_map(value):
+    if isinstance(value, MapValue):
         return _with_values(value, [_apply(v, fn) for v in value.values])
     return fn(float(value))
 
@@ -418,7 +409,7 @@ def fee_to_state_unit(value, conversion: float):
         return value
 
     def convert(v, in_ladder: bool, key):
-        if _is_map(v):
+        if isinstance(v, MapValue):
             inner = in_ladder or v.index_name == "tier"
             return _with_values(v, [convert(x, inner, k) for k, x in zip(v.indexes, v.values)])
         x = float(v)

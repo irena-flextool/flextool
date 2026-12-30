@@ -457,23 +457,15 @@ class SpineDbReader(_ValueUnroll):
         the raw DB labels (``None`` / empty when unset) instead of the
         canonical defaults — that's the whole point of the shape
         resolver path.
-
-        *v* is a value of the input object or a Spine one: the storage view of the input derivation and the Excel
-        export ask with theirs.
         """
-        from spinedb_api.parameter_value import (
-            Map, TimeSeries, Array,
-        )
         out: list[str | None] = []
         cur = v
-        while isinstance(cur, (MapValue, Map)):
+        while isinstance(cur, MapValue):
             out.append(cur.index_name if cur.index_name else None)
-            if (cur.size if isinstance(cur, MapValue) else len(cur.values)) == 0:
+            if cur.size == 0:
                 return out
             cur = first_branch(cur)
-        if isinstance(cur, TimeSeries):
-            out.append("time")
-        elif isinstance(cur, (ArrayValue, Array)):
+        if isinstance(cur, ArrayValue):
             out.append("")
         return out
 

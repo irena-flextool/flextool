@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from urllib.parse import urlencode
 
 from spinedb_api import DatabaseMapping, SpineDBAPIError
+from spinedb_api.filters.scenario_filter import SCENARIO_FILTER_TYPE, scenario_name_from_dict
 from spinedb_api.filters.tools import FILTER_IDENTIFIER, apply_filter_stack, load_filters, pop_filter_configs
 from sqlalchemy.engine import URL, Engine
 
@@ -80,6 +81,11 @@ def url_filters(url: str | os.PathLike[str]) -> list[dict]:
     if isinstance(target, str) and "://" in target:     # a database server: spinedb-api reads such a URL itself
         configs, _ = pop_filter_configs(target)
     return load_filters(configs)
+
+
+def scenario_names(filters: list[dict]) -> list[str]:
+    """The scenario of each scenario filter among *filters* (:func:`url_filters`)."""
+    return [scenario_name_from_dict(config) for config in filters if config["type"] == SCENARIO_FILTER_TYPE]
 
 
 @contextmanager

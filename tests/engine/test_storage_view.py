@@ -161,7 +161,7 @@ def test_the_view_reads_the_values_once_and_not_without_storages(reader_with_gro
     the database again for each parameter); a scenario without a storage needs no value."""
     import spinedb_api as api
 
-    from flextool.spinedb_backend._storage_view_mapping import storage_view_of
+    from flextool.representative_periods._storage_view_mapping import storage_view_of
 
     with open_database_mapping(reader_with_groups.db_url) as db:
         api.filters.scenario_filter.scenario_filter_from_dict(

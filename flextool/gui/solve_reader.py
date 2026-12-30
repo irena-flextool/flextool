@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import spinedb_api as api
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from flextool.engine.input._db_reader import (
+from flextool.update_flextool.db_values import (
     DictMode,
     get_single_entities,
     params_to_dict,

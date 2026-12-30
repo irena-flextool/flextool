@@ -15,7 +15,7 @@ Only SQLite files are checked: a database on a server (not a ``sqlite:///`` URL)
 
 TODO(v5.0.0): remove this module, W-0490 (``run_warnings/_input_specs.py``), its call sites
 (``engine/solve/_orchestration/_entry.py``, ``gui/input_sources.py`` ``value_list_findings``,
-``engine/input/_db_reader.py`` and ``assistant/inputs/_db.py`` ``overwritten_defaults``, the
+``input_data/_database_checks.py`` and ``assistant/inputs/_db.py`` ``overwritten_defaults``, the
 ``value_list_check`` message in ``gui/messages.py`` and ``gui/message_sources.py``), the repair tool ``flextool-repair-value-list``
 (``update_flextool/value_list_repair.py``, ``value_list_suspects.py``, ``value_list_archive.py``,
 ``value_list_answers.py``, ``value_list_write.py``,
