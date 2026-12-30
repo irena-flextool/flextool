@@ -56,7 +56,8 @@ def _run_dc_pf(db) -> tuple[FlexDataProvider, dict[str, str]]:
     import spinedb_api as _api
     backend._api = _api  # type: ignore[attr-defined]
     provider = FlexDataProvider()
-    overrides = derive_dc_power_flow(backend, provider, logger, TimeFacts(InputBuilder([], {}).build()))  # no solve
+    data = InputBuilder([], {}).build()  # no solve and no line in whole units
+    overrides = derive_dc_power_flow(backend, provider, logger, data, TimeFacts(data))
     return provider, overrides
 
 

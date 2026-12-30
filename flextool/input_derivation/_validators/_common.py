@@ -2,13 +2,14 @@
 
 Of the run's :class:`~flextool.input_data.InputData`: the values of a parameter under the name the user gave it
 (:func:`own_values`), the entities with a value (:func:`with_value`), texts (:func:`texts`), a method or its default
-(:func:`chosen`), the first bad number of each value (:func:`first_bad`) and the numbers of a period map
-(:func:`keyed_numbers`).
+(:func:`with_default`; :func:`chosen` tells which of the two), the numbers of each value (:func:`numbers_of`), its first
+bad one (:func:`first_bad`), the numbers of a period map (:func:`keyed_numbers`) and the nodes of the units
+(:func:`nodes_by_unit`).
 
-Of a database mapping, for the checks that are not moved yet (``_processes``, ``_whole_units``, ``_network``): the names
-that begin with an underscore.
+Of a database mapping, for the checks that are not moved yet (``_network``): the names that begin with an underscore, and
+:func:`delayed_units` for the process method.
 
-The message helpers :func:`_where` and :func:`value_label` serve both.
+:func:`_process_methods` (of the Provider) and the message helpers :func:`_where` and :func:`value_label` serve both.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -71,6 +72,43 @@ def chosen(data: InputData, cls: str, parameter: str) -> dict[str, tuple[str, bo
     return out
 
 
+def with_default(data: InputData, cls: str, parameter: str) -> dict[ByName, str]:
+    """``{entity: value}`` of a method or switch: the value of each entity, else the default of the definition (without
+    one the entity is left out)."""
+    default = data.definition(cls, parameter).default
+    return ({} if default is None else dict.fromkeys(data.entities(cls), str(default))) | texts(data.values(cls, parameter))
+
+
+def nodes_by_unit(data: InputData, cls: str) -> dict[str, list[str]]:
+    """``{unit: its nodes}`` of ``unit__inputNode`` or ``unit__outputNode``."""
+    out: dict[str, list[str]] = {}
+    for unit, node in data.entities(cls):
+        out.setdefault(unit, []).append(node)
+    return out
+
+
+def _places(table: ValueTable | SharedRows) -> Iterable[tuple[ValueTable, int]]:
+    """The table and the row that hold each value of *table*."""
+    return table.places if isinstance(table, SharedRows) else ((table, row) for row in range(table.height))
+
+
+def numbers_of(table: ValueTable | SharedRows) -> dict[ByName, list[float]]:
+    """``{entity: every number of its value}`` (one of a constant, those of all branches of a map).  A value without a
+    number is left out."""
+    out: dict[ByName, list[float]] = {}
+    for entity, (source, at) in zip(table.entity.tolist(), _places(table)):
+        keys = source.keys_of(at)
+        if keys is None:
+            continue
+        leaves = slice(int(source.start[at]), int(source.start[at]) + keys.height)
+        found = source.numbers[leaves]
+        if source.kinds is not None:
+            found = found[source.kinds[leaves] == NUMBER]
+        if found.size:
+            out[table.entity_names[entity]] = found.tolist()
+    return out
+
+
 class BadNumber(NamedTuple):
     """The first bad number of a value.  *key*: the keys that lead to it (``p2020, t01``; the position in an array);
     ``None`` for a constant."""
@@ -84,9 +122,8 @@ class BadNumber(NamedTuple):
 def first_bad(table: ValueTable | SharedRows, bad: Callable[[np.ndarray], np.ndarray]) -> Iterator[BadNumber]:
     """The first number of each value for which *bad* holds, in the order of the values.  *bad* takes an array: it looks at
     the number column of the table once.  A text, a boolean, a null and an empty map are no number."""
-    places = table.places if isinstance(table, SharedRows) else [(table, row) for row in range(table.height)]
     hits: dict[int, tuple[np.ndarray, list[int]]] = {}
-    for row, (source, at) in enumerate(places):
+    for row, (source, at) in enumerate(_places(table)):
         if id(source) not in hits:
             is_bad = bad(source.numbers)
             if source.kinds is not None:
@@ -111,7 +148,7 @@ def first_bad(table: ValueTable | SharedRows, bad: Callable[[np.ndarray], np.nda
 
 def keyed_numbers(value: Any) -> dict[str, float] | None:
     """``{key: number}`` of a map with one level (a period map), ``{"": number}`` of a constant; ``None`` for any other
-    value.  (A parsed value of a database mapping too.)"""
+    value."""
     def is_number(v: Any) -> bool:
         return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -343,12 +380,6 @@ def _has_hit(pv, bad, numbers=_UNREAD) -> bool:
     if numbers is not None:
         return any(arr.size and np.any(bad(arr)) for arr in numbers)
     return _first_bad(_parsed_then_evict(pv), bad) is not None
-
-
-def _with_number(src, entity_class: str, parameter: str) -> set[str]:
-    """The entities of a one-dimensional class whose value has a number in it."""
-    return {pv["entity_byname"][0] for pv in _pv_rows(src, entity_class, parameter)
-            if pv["type"] is not None and _has_hit(pv, lambda v: v == v)}
 
 
 # ---- the messages -------------------------------------------------------------------------------------------------

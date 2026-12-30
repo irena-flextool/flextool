@@ -122,7 +122,7 @@ def _check_scenarios(url: str) -> dict[str, str]:
                 with capture_coded() as got:
                     v.validate_profile_links(data, modelled, storages)
                     v.validate_basic_sanity(data, modelled, facts.solves)
-                    v.validate_zero_conversion_coeff(view)
+                    v.validate_zero_conversion_coeff(data)
                     v.validate_timeline_timestep_duration(data, facts)
                     v.validate_period_keys(data, facts)
                     v.warn_node_connections(view)

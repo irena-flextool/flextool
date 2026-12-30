@@ -75,6 +75,7 @@ from flextool.input_derivation._validators._network import (
     warn_node_connections,
 )
 from flextool.input_derivation._validators._processes import (
+    startup_only_arcs as startup_only_arcs,
     validate_min_load_efficiency_inputs,
     validate_min_share_of_min_load,
     validate_piecewise_linear_inputs,

@@ -182,7 +182,8 @@ def run(
     input_data
         The run's input as :func:`flextool.input_data.load_input` made it
         (the scenario of *scenario_name*); loaded here when ``None``.
-        The checks that do not read it yet take the DB mapping.
+        The checks and derivations that do not read it yet take the DB
+        mapping.
     """
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.input_derivation._specs import (
@@ -224,12 +225,14 @@ def run(
         validate_zero_conversion_coeff,
         validate_basic_sanity,
         validate_whole_units,
+        startup_only_arcs,
         whole_unit_entities,
         WHOLE_UNIT_CLASSES,
         warn_profiles_as_percent,
     )
     from flextool.engine.preprocess._provider_keys import INPUT_PROCESS_WHOLE_UNITS
     from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
+    from flextool.input_derivation._piecewise import parse_piecewise_curves
     from flextool.input_derivation._process_method import derive_process_method, write_startup_classes
     from flextool.input_derivation._commodity_ladder import (
         derive_commodity_ladder_cumulative,
@@ -306,8 +309,8 @@ def run(
             lambda: validate_period_keys(input_data, facts),
             lambda: validate_profile_links(input_data, modelled, view),
             lambda: validate_basic_sanity(input_data, modelled, facts.solves),
-            lambda: validate_whole_units(backend, facts),
-            lambda: validate_zero_conversion_coeff(db),
+            lambda: validate_whole_units(input_data, facts),
+            lambda: validate_zero_conversion_coeff(input_data),
             lambda: warn_inactive_storages(input_data),
         ))
 
@@ -327,7 +330,7 @@ def run(
                     timesteps=timesteps)
             provider.put(_provider_key(spec["filename"]), frame)
         provider.put(INPUT_PROCESS_WHOLE_UNITS, pl.DataFrame(
-            {"process": [e for cls in WHOLE_UNIT_CLASSES for e in whole_unit_entities(backend, cls)]},
+            {"process": [e for cls in WHOLE_UNIT_CLASSES for e in whole_unit_entities(input_data, cls)]},
             schema={"process": pl.Utf8}))
         # The startup classes (no_startup / linear / binary) in place of the startup_method members.
         write_startup_classes(provider)
@@ -335,7 +338,7 @@ def run(
         _mem("spine_db_read_end", "Spine DB loaded")
 
         # Step 2 — DB-driven derivations.
-        ct_method_overrides = derive_dc_power_flow(backend, provider, logger, facts)
+        ct_method_overrides = derive_dc_power_flow(backend, provider, logger, input_data, facts)
         derive_process_method(
             backend, provider, logger,
             ct_method_overrides=ct_method_overrides,
@@ -344,15 +347,16 @@ def run(
         # database only), together: one FlexToolConfigError with the errors of all of them, before the ladder
         # derivations (which need validate_ladder_methods to have passed).
         _raise_together((
-            lambda: validate_unit_input_shares(db, provider, logger),
-            lambda: validate_startup_inputs(db, provider, logger),
-            lambda: validate_min_load_efficiency_inputs(db, logger),
-            lambda: validate_piecewise_linear_inputs(db, facts, logger),
-            lambda: validate_min_share_of_min_load(db, provider, logger),
+            lambda: validate_unit_input_shares(input_data),
+            lambda: validate_startup_inputs(input_data, modelled, provider),
+            lambda: validate_min_load_efficiency_inputs(input_data),
+            lambda: validate_piecewise_linear_inputs(
+                input_data, facts, parse_piecewise_curves(db, facts.period_names)),
+            lambda: validate_min_share_of_min_load(input_data, provider),
             lambda: validate_ladder_methods(db, logger),
             lambda: validate_connection_delay(db, logger),
             lambda: validate_connection_startup(db, provider),
-            lambda: validate_large_failure_methods(backend, provider),
+            lambda: validate_large_failure_methods(backend, provider, startup_only_arcs(input_data)),
             lambda: validate_group_increase_reserve_ratio(db, logger),
             lambda: validate_capacity_margin_groups(db, logger),
             lambda: validate_group_limit_flags(db, logger),
@@ -383,7 +387,7 @@ def run(
         _mid.emit_node_storage_binding_method(input_dir, solve_data_dir, provider=provider)
         _mid.emit_node_penalty_method(input_dir, solve_data_dir, provider=provider)
         _calc.emit_entity_total_caps(input_dir, solve_data_dir, provider=provider)
-        warn_existing_not_whole_units(db, provider)
+        warn_existing_not_whole_units(input_data, provider)
         _leaf.emit_node_state_subsets(solve_data_dir, provider=provider)
 
         _mem("preprocessing_writers_end", "Preprocessing writers done")

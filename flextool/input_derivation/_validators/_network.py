@@ -33,7 +33,6 @@ from flextool.input_derivation._validators._common import (
     _where,
 )
 from flextool.input_derivation._validators._limits import GROUP_LIMITS
-from flextool.input_derivation._validators._processes import startup_only_arcs
 
 
 def _get_commodity_price_methods(db) -> dict[str, str]:
@@ -731,7 +730,7 @@ def validate_connection_startup(db, provider) -> None:
         raise FlexToolConfigError(DC_ONLINE_MESSAGE.format(names=", ".join(hit)))
 
 
-def validate_large_failure_methods(src, provider) -> None:
+def validate_large_failure_methods(src, provider, startup_only: set[tuple[str, str]]) -> None:
     """Stop the run, with all errors in one :class:`FlexToolConfigError`, on a ``large_failure_ratio`` above 0 of
 
     * a unit or connection with a ``large_failure_method`` that needs the size of one subunit but no ``virtual_unitsize`` above 0.  (A built-in
@@ -740,7 +739,7 @@ def validate_large_failure_methods(src, provider) -> None:
     * a unit's flow that the size of the unit does not limit (:func:`_flows_without_limit`), with a method of a full subunit: there is no
       full subunit of such a flow.  Upward the outputs count, downward the inputs; a ratio on the others has no effect.
 
-    Reads ``input/process_method``."""
+    Reads ``input/process_method``.  *startup_only*: the input arcs without a flow (``_processes.startup_only_arcs``)."""
     db = getattr(src, "_db", src)
     errors: list[str] = []
     for cls, subunit in (("unit", "subunit"), ("connection", "circuit")):
@@ -757,7 +756,7 @@ def validate_large_failure_methods(src, provider) -> None:
                               f"above 0 (existing is then a number of {subunit}s), or use {WHOLE_FLOW}.")
         if cls == "connection":
             continue
-        free = _flows_without_limit(db, provider)
+        free = _flows_without_limit(db, provider, startup_only)
         for direction, unit, node in flows:
             zero = free.get(("unit__outputNode" if direction == "up" else "unit__inputNode", unit, node))
             if zero is not None and methods.get(unit, WHOLE_FLOW) not in (WHOLE_FLOW, *EQUAL_SHARE_METHODS):
@@ -768,11 +767,10 @@ def validate_large_failure_methods(src, provider) -> None:
         raise FlexToolConfigError("Reserve for a large failure:\n  " + "\n  ".join(errors))
 
 
-def _flows_without_limit(db, provider) -> dict[tuple[str, str, str], str]:
+def _flows_without_limit(db, provider, only: set[tuple[str, str]]) -> dict[tuple[str, str, str], str]:
     """``{(class of the flow, unit, node): the node with the coefficient}``: the unit flows without a capacity limit, because their ``conversion_flow_coeff`` is
     0.  In a direct unit an input and an output are one flow variable, so a 0 at either end takes the limit from both."""
     ends = ("unit__inputNode", "unit__outputNode")
-    only = startup_only_arcs(db)
     zero = {cls: {arc for arc, values in _arc_values(db, cls, "conversion_flow_coeff").items() if all(v == 0.0 for v in values)} for cls in ends}
     zero["unit__inputNode"] -= only
     out = {(cls, *arc): arc[1] for cls in ends for arc in zero[cls]}

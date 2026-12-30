@@ -18,6 +18,7 @@ from spinedb_api import Array, Map, TimeSeriesVariableResolution, to_database
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import load_input
+from flextool.input_derivation._piecewise import parse_piecewise_curves
 from flextool.input_derivation._process_method import derive_process_method
 from flextool.input_derivation._validators import TimeFacts, validate_piecewise_linear_inputs, validate_startup_inputs
 from tests._support.coded_warnings import capture_coded
@@ -65,8 +66,14 @@ def _db(tmp_path: Path, schema_db_url: str, entities: list, values: list) -> str
     return url
 
 
-def _facts(url: str) -> TimeFacts:
-    return TimeFacts(load_input(url, alternatives="all"))
+def _validate(url: str) -> None:
+    """``validate_piecewise_linear_inputs`` as a run calls it."""
+    data = load_input(url, alternatives="all")
+    facts = TimeFacts(data)
+    with open_database_mapping(url) as db:
+        read_time_series_as_maps(db)   # as every run reads the database
+        curves = parse_piecewise_curves(db, facts.period_names)
+    validate_piecewise_linear_inputs(data, facts, curves)
 
 
 def _check(tmp_path, schema_db_url, caplog, units: list[tuple[list, list]], extra_values=(), extra_entities=()):
@@ -75,12 +82,10 @@ def _check(tmp_path, schema_db_url, caplog, units: list[tuple[list, list]], extr
     ents = [e for u in units for e in u[0]] + list(extra_entities)
     vals = [v for u in units for v in u[1]] + list(extra_values)
     url = _db(tmp_path, schema_db_url, ents, vals)
-    logger = logging.getLogger("test_piecewise_validation")
     error = None
-    with capture_coded() as got, open_database_mapping(url) as db:
-        read_time_series_as_maps(db)   # as every run reads the database
+    with capture_coded() as got:
         try:
-            validate_piecewise_linear_inputs(db, _facts(url), logger)
+            _validate(url)
         except FlexToolConfigError as err:
             error = str(err)
     return error, _cases(got)
@@ -356,11 +361,11 @@ def test_W4_only_startup_only_inputs(tmp_path, schema_db_url, caplog) -> None:
              ("unit__inputNode", ("U", "fuel"), "startup_energy", 1.0)]
     url = _db(tmp_path, schema_db_url, ents, vals)
     _methods, _infos, provider = _classify(url, caplog)
-    logger = logging.getLogger("test_piecewise_w4")
-    with capture_coded() as got, open_database_mapping(url) as db:
-        validate_startup_inputs(db, provider, logger)
+    data = load_input(url, alternatives="all")
+    with capture_coded() as got:
+        validate_startup_inputs(data, data, provider)
         with pytest.raises(FlexToolConfigError, match="unit 'U': a piecewise_linear unit needs at least one input"):
-            validate_piecewise_linear_inputs(db, _facts(url), logger)
+            _validate(url)
     assert "W-0210 U: piecewise_linear" in _cases(got)
 
 
@@ -427,9 +432,9 @@ def test_a_clean_model_prints_nothing(tmp_path, schema_db_url):
     url = _db(tmp_path, schema_db_url, *_unit("plain", ct="constant_efficiency", curve=None))
     run_warnings.start_run()
     try:
-        with capture_coded() as got, open_database_mapping(url) as db:
-            validate_min_load_efficiency_inputs(db, logging.getLogger("test"))
-            validate_piecewise_linear_inputs(db, _facts(url), logging.getLogger("test"))
+        with capture_coded() as got:
+            validate_min_load_efficiency_inputs(load_input(url, alternatives="all"))
+            _validate(url)
         assert got.lines() == [] and got.codes() == []
         assert run_warnings.tally() == {} and run_warnings.tally_lines() == []
     finally:

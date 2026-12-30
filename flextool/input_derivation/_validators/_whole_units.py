@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from flextool import run_warnings
 from flextool.engine.input._lifetime_roles import (
@@ -25,16 +26,13 @@ from flextool.engine.input._lifetime_roles import (
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._reduce_detail import unit_parts
 from flextool.engine.preprocess.params._existing import DIVEST_NOT_ALLOWED, INVEST_NOT_ALLOWED, LIMIT_METHODS
-from flextool.input_derivation._validators._common import (
-    _effective_values,
-    _explicit_values,
-    _parsed_then_evict,
-    _pv_rows,
-    _with_number,
-    keyed_numbers,
-)
+from flextool.input_derivation._validators._common import chosen, keyed_numbers, numbers_of
+from flextool.input_derivation._validators._limits import given_limit
 from flextool.input_derivation._validators._sanity import _INVEST_PAIRS
-from flextool.input_derivation._validators._time_facts import TimeFacts
+from flextool.input_derivation._validators._time_facts import TimeFacts, rows
+
+if TYPE_CHECKING:
+    from flextool.input_data import InputData
 
 #: The classes with the parameter ``capacity_integrality_method``.
 WHOLE_UNIT_CLASSES: tuple[str, ...] = ("connection",)
@@ -44,17 +42,20 @@ _STOPS = {"invest": "no unit can be built", "retire": "no unit can be retired", 
 _EPS = 1e-9
 
 
-def whole_unit_entities(src, cls: str) -> list[str]:
+def whole_unit_entities(data: InputData, cls: str) -> list[str]:
     """The entities of *cls* whose capacity decisions are whole units."""
-    return sorted(e for e, (method, _default) in _effective_values(src, cls, "capacity_integrality_method").items()
+    return sorted(e for e, (method, _default) in chosen(data, cls, "capacity_integrality_method").items()
                   if method == "integer")
 
 
-def _values(src, cls: str, name: str) -> dict[str, dict[str, float]]:
+def _values(data: InputData, cls: str, name: str) -> dict[str, dict[str, float]]:
     """``{entity: {period or "" for a constant: value}}``."""
-    out = {pv["entity_byname"][0]: keyed_numbers(_parsed_then_evict(pv)) for pv in _pv_rows(src, cls, name)
-           if pv["type"] is not None}
+    out = {entity: keyed_numbers(value) for (entity,), _, value in rows(data.values(cls, name))}
     return {entity: values for entity, values in out.items() if values}
+
+
+def _unit_sizes(data: InputData, cls: str) -> dict[str, float]:
+    return {entity: sizes[0] for (entity,), sizes in numbers_of(data.values(cls, "virtual_unitsize")).items()}
 
 
 def _at(values: dict[str, float], period: str, other: float) -> float:
@@ -150,22 +151,22 @@ def _limit_errors(c: _Connection, invest_periods: list[str], some_relaxed: bool)
     return errors
 
 
-def _run_years(src, facts: TimeFacts) -> float:
+def _run_years(data: InputData, facts: TimeFacts) -> float:
     """The years that the periods of the scenario represent together, at most."""
     years: dict[str, float] = dict.fromkeys(facts.used_solve_periods, 1.0)
-    for values in _values(src, "solve", "years_represented").values():
+    for values in _values(data, "solve", "years_represented").values():
         for period, value in values.items():
             years[period] = max(years.get(period, 0.0), value)
     return sum(years.values())
 
 
-def _existing_stays(src, facts: TimeFacts, cls: str, existing: dict[str, dict[str, float]]) -> set[str]:
+def _existing_stays(data: InputData, facts: TimeFacts, cls: str, existing: dict[str, dict[str, float]]) -> set[str]:
     """The entities whose ``existing`` is in service in the whole run: given per period, renewed at its end of life
     (*reinvest_automatic*), or with a lifetime past the end of the run."""
-    methods = _effective_values(src, cls, "lifetime_method")
-    lifetimes, ages, built = (_values(src, cls, name) for name in (LIFETIME_TECHNICAL, AGE_AT_MODEL_START, BUILD_YEAR))
-    start = next((values[""] for values in _values(src, "model", START_YEAR).values() if "" in values), None)
-    run_years = _run_years(src, facts)
+    methods = chosen(data, cls, "lifetime_method")
+    lifetimes, ages, built = (_values(data, cls, name) for name in (LIFETIME_TECHNICAL, AGE_AT_MODEL_START, BUILD_YEAR))
+    start = next((values[""] for values in _values(data, "model", START_YEAR).values() if "" in values), None)
+    run_years = _run_years(data, facts)
 
     def stays(entity: str) -> bool:
         if "" not in existing[entity]:
@@ -179,23 +180,23 @@ def _existing_stays(src, facts: TimeFacts, cls: str, existing: dict[str, dict[st
     return {entity for entity in existing if stays(entity)}
 
 
-def validate_whole_units(src, facts: TimeFacts) -> None:
+def validate_whole_units(data: InputData, facts: TimeFacts) -> None:
     """The errors of :func:`_limit_errors` and of a missing ``virtual_unitsize`` for the entities whose capacity can be decided
     (``invest_method``, life extension), in one :class:`FlexToolConfigError`; W-0232 for a maximum below one unit."""
     errors: list[str] = []
     for cls in WHOLE_UNIT_CLASSES:
-        names = whole_unit_entities(src, cls)
+        names = whole_unit_entities(data, cls)
         if not names:
             continue
-        methods = {e: m for e, (m, _default) in _effective_values(src, cls, "invest_method").items()}
-        extended = _with_number(src, cls, LIFE_EXTENSION_YEARS)
-        sizes = {e: v[0] for e, v in _explicit_values(getattr(src, "_db", src), cls, "virtual_unitsize").items() if v}
-        existing = _values(src, cls, "existing")
-        stays = _existing_stays(src, facts, cls, existing)
-        lead_times = _with_number(src, cls, "construction_lead_time")
-        limits = {name: _values(src, cls, name) for pair in _INVEST_PAIRS for name in pair[:2]}
+        methods = {e: m for e, (m, _default) in chosen(data, cls, "invest_method").items()}
+        extended = given_limit(data, cls, LIFE_EXTENSION_YEARS).own
+        sizes = _unit_sizes(data, cls)
+        existing = _values(data, cls, "existing")
+        stays = _existing_stays(data, facts, cls, existing)
+        lead_times = given_limit(data, cls, "construction_lead_time").own
+        limits = {name: _values(data, cls, name) for pair in _INVEST_PAIRS for name in pair[:2]}
         investing = facts.solves.invest_periods
-        relaxed = {solve for solve, (value, _default) in _effective_values(src, "solve", "reduce_unit_detail_method").items()
+        relaxed = {solve for solve, (value, _default) in chosen(data, "solve", "reduce_unit_detail_method").items()
                    if solve in investing and "integers" in unit_parts(value)}
         invest_periods = sorted(set().union(*(periods for solve, periods in investing.items() if solve not in relaxed)))
         for entity in names:
@@ -224,20 +225,20 @@ def validate_whole_units(src, facts: TimeFacts) -> None:
         raise FlexToolConfigError("Capacity in whole units:\n  " + "\n  ".join(errors))
 
 
-def _can_be_built_again(src, facts: TimeFacts, cls: str, names: set[str], methods: dict[str, str]) -> set[str]:
+def _can_be_built_again(data: InputData, facts: TimeFacts, cls: str, names: set[str], methods: dict[str, str]) -> set[str]:
     """Those of *names* whose unit can go, by retirement or at the end of its life in the run, so that a later solve period builds another."""
-    lifetimes = _values(src, cls, LIFETIME_TECHNICAL)
-    chosen = _effective_values(src, cls, "lifetime_method")
-    run_years = _run_years(src, facts)
+    lifetimes = _values(data, cls, LIFETIME_TECHNICAL)
+    lifetime_methods = chosen(data, cls, "lifetime_method")
+    run_years = _run_years(data, facts)
 
     def ends(entity: str) -> bool:
-        return (resolve_lifetime_method(chosen.get(entity, (None,))[0], entity in lifetimes) != "reinvest_automatic"
+        return (resolve_lifetime_method(lifetime_methods.get(entity, (None,))[0], entity in lifetimes) != "reinvest_automatic"
                 and min(lifetimes.get(entity, {"": 0.0}).values()) < run_years)
 
     return {entity for entity in names if methods.get(entity) not in DIVEST_NOT_ALLOWED or ends(entity)}
 
 
-def validate_one_new_unit(src, facts: TimeFacts, cls: str, names: set[str]) -> None:
+def validate_one_new_unit(data: InputData, facts: TimeFacts, cls: str, names: set[str]) -> None:
     """The new AC lines *names* can have one unit in service at most, because their ``reactance`` is that of one unit: raise
     :class:`FlexToolConfigError` for a minimum above one unit in a period in which a solve invests, and for a minimum of the total investment that
     building the line once in each of these periods, or once where nothing takes it away, does not reach.  Note W-0415 where the limits allow more
@@ -245,11 +246,11 @@ def validate_one_new_unit(src, facts: TimeFacts, cls: str, names: set[str]) -> N
     periods = sorted(set().union(*facts.solves.invest_periods.values()))
     if not names or not periods:
         return
-    methods = {e: m for e, (m, _default) in _effective_values(src, cls, "invest_method").items()}
-    sizes = {e: v[0] for e, v in _explicit_values(getattr(src, "_db", src), cls, "virtual_unitsize").items() if v}
-    lead_times = _with_number(src, cls, "construction_lead_time")
-    again = _can_be_built_again(src, facts, cls, names, methods)
-    own = {name: {e: values for e, values in _values(src, cls, name).items() if e in names and methods.get(e) in LIMIT_METHODS[name]}
+    methods = {e: m for e, (m, _default) in chosen(data, cls, "invest_method").items()}
+    sizes = _unit_sizes(data, cls)
+    lead_times = given_limit(data, cls, "construction_lead_time").own
+    again = _can_be_built_again(data, facts, cls, names, methods)
+    own = {name: {e: values for e, values in _values(data, cls, name).items() if e in names and methods.get(e) in LIMIT_METHODS[name]}
            for name in ("invest_min_period", "cumulative_min_capacity", "invest_min_total",
                         "invest_max_period", "cumulative_max_capacity", "invest_max_total")}
 

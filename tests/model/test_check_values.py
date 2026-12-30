@@ -8,9 +8,12 @@ from flextool.input_derivation._validators._common import (
     chosen,
     first_bad,
     keyed_numbers,
+    nodes_by_unit,
+    numbers_of,
     own_name,
     own_values,
     texts,
+    with_default,
     with_value,
 )
 
@@ -111,3 +114,41 @@ def test_a_storage_has_its_own_parameter_names() -> None:
 ])
 def test_the_numbers_of_a_period_map(value, numbers) -> None:
     assert keyed_numbers(value) == numbers
+
+
+def test_the_numbers_of_each_value() -> None:
+    """Every number in the order of the keys; a text, a yes, a null and an empty map are none, and a value with none is left out."""
+    data = _input("unit", "existing", {case: value for case, (value, _) in NUMBERS.items()})
+    assert {entity: numbers for (entity,), numbers in numbers_of(data.values("unit", "existing")).items()} == {
+        "constant": [-1.0], "fine": [2.0], "period_map": [1.0, -2.0, -3.0], "nested": [0.0, 1.0, 5.0, -4.0],
+        "one_deep_branch": [1.0, -6.0], "a_null_and_an_empty_map_before": [-7.0], "a_text_before": [-8.0],
+        "number_keys": [1.0, -9.0], "array": [0.0, 1.0, -5.0], "last": [-0.5]}
+    assert numbers_of(data.values("unit", "virtual_unitsize")) == {}
+
+
+def test_the_numbers_of_a_value_that_two_inputs_share() -> None:
+    data = _input("unit", "existing", {"a": 1.0, "b": _map({"p1": 2.0, "p2": 3.0})})
+    change = InputChange(data)
+    change.share_value("unit", "virtual_unitsize", ("a",), data.values("unit", "existing"), 1)
+    assert numbers_of(change.build().values("unit", "virtual_unitsize")) == {("a",): [2.0, 3.0]}
+
+
+def test_a_method_or_its_default() -> None:
+    data = _input("unit", "startup_method", {"a": "linear", "b": None}, more=("c",))
+    assert with_default(data, "unit", "startup_method") == {("a",): "linear", ("b",): "no_startup", ("c",): "no_startup"}
+    # minimum_time_method has no default
+    assert with_default(data, "unit", "minimum_time_method") == {}
+
+
+def test_the_nodes_of_each_unit_keep_their_order() -> None:
+    builder = InputBuilder(["base"], {"s": ["base"]}, "s")
+    for cls, names in (("unit", "vu"), ("node", "nab")):
+        builder.add_class(cls, ())
+        for name in names:
+            builder.add_entity(cls, (name,))
+    builder.add_class("unit__outputNode", ("unit", "node"))
+    for arc in (("v", "n"), ("u", "b"), ("v", "a"), ("u", "a")):
+        builder.add_entity("unit__outputNode", arc)
+    data = builder.build()
+    assert nodes_by_unit(data, "unit__outputNode") == {"v": ["n", "a"], "u": ["b", "a"]}
+    assert nodes_by_unit(data, "unit__inputNode") == {}

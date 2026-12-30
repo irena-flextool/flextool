@@ -29,7 +29,6 @@ annualized), ``process_co2_d_eee`` is t/a (annualized ÷ 4/8760); the objective 
 """
 from __future__ import annotations
 
-import logging
 import os
 from pathlib import Path
 
@@ -543,16 +542,13 @@ class _Provider:
 
 
 def _check(tmp_path_factory, alt: str, values: list, entities: list, methods: dict[str, str], check):
-    """``check(db, provider)`` on the scenario-filtered database of the model."""
-    import spinedb_api as api
+    """``check(data, modelled, provider)`` on the input of the model's scenario, *modelled* with its storages."""
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=["init"], entities=entities)
-    with open_database_mapping(url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scen))
-        return check(db, _Provider(methods))
+    data = load_input(url, scen)
+    return check(data, with_storages(data)[0], _Provider(methods))
 
 
 ONLINE = {"cp": "method_1way_1var_LP"}
@@ -574,11 +570,10 @@ def test_input_errors(tmp_path_factory, case, values, ents, methods, message) ->
     from flextool.engine.input._solve_state import FlexToolConfigError
     from flextool.input_derivation._validators import validate_startup_inputs
 
-    logger = logging.getLogger("su_check")
     vals = [v for v in _values() if not (case == "E4" and v[2] == "startup_energy")] + values
     with pytest.raises(FlexToolConfigError, match=message):
         _check(tmp_path_factory, f"su_err_{case}", vals, _entities(ents), methods,
-               lambda db, prov: validate_startup_inputs(db, prov, logger))
+               validate_startup_inputs)
 
 
 def test_input_error_stops_the_run(tmp_path_factory) -> None:
@@ -616,10 +611,9 @@ def test_input_warnings(tmp_path_factory, case, values, ents, methods, message) 
                    method="startup_and_input" if case == "W5" else "startup_only")
     # W3: oil_n is a commodity node of no commodity, so the start-up energy goes nowhere.
     ents_all = [e for e in _entities(ents) if case != "W3" or e[:2] != ["commodity__node", ["oil", "oil_n"]]]
-    logger = logging.getLogger("su_check")
     with capture_coded() as got:
         _check(tmp_path_factory, f"su_warn_{case}", vals + values, ents_all, methods,
-               lambda db, prov: validate_startup_inputs(db, prov, logger))
+               validate_startup_inputs)
     code, name, detail = message
     assert [n for call in got.calls if call.code == code for n in call.names] == [name], got.calls
     assert got.detail(code, name) == detail
@@ -632,10 +626,9 @@ def test_flow_parameters_on_a_startup_only_arc_are_not_reported(tmp_path_factory
     values = _values(energy=2.0, method="startup_only", extra=[
         ["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", b64(0.0)],
         ["unit__inputNode", ["cp", "oil_n"], "input_share_max", b64(0.5)]])
-    logger = logging.getLogger("su_check")
     with capture_coded() as got:
         _check(tmp_path_factory, "su_flow_params", values, _entities([]), ONLINE,
-               lambda db, prov: validate_startup_inputs(db, prov, logger))
+               validate_startup_inputs)
     assert got.codes() == [], got.calls
 
 
@@ -646,11 +639,10 @@ def test_arc_checks_skip_the_startup_only_arc(tmp_path_factory) -> None:
 
     values = _values(extra=[["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", b64(0.0)],
                             ["unit__inputNode", ["cp", "oil_n"], "input_share_min", b64(0.3)]])
-    logger = logging.getLogger("su_check")
 
-    def checks(db, prov) -> None:
-        validate_zero_conversion_coeff(db)
-        validate_unit_input_shares(db, prov, logger)
+    def checks(data, _modelled, _provider) -> None:
+        validate_zero_conversion_coeff(data)
+        validate_unit_input_shares(data)
 
     with capture_coded() as got:
         _check(tmp_path_factory, "su_skip", values, _entities(), ONLINE, checks)
