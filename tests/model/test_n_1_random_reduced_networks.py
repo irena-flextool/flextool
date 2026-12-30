@@ -55,7 +55,7 @@ def _network(seed: int) -> dict:
     beside = -matrix[np.ix_(k, r)] @ moved                              # what they add between the others, MW per radian
     equal = {f"e{i}{j}": (kept[i], kept[j], beside[i, j]) for i in range(len(k)) for j in range(i) if beside[i, j] > 1e-6}
     consumer, plant = rng.sample(removed, 2)
-    return {"name": f"s{seed}", "nodes": nodes, "limits": limits,
+    net = {"name": f"s{seed}", "nodes": nodes, "limits": limits,
             "lines": {"full": lines, "reduced": {name: lines[name] for name in stay} | equal},
             "at": {n: {kept[j]: float(share) for j, share in enumerate(row) if share > 1e-9} for n, row in zip(removed, moved)},
             "demand": {n: [round(rng.uniform(0.0, 60.0), 1) for _t in STEPS] for n in nodes},
@@ -65,6 +65,14 @@ def _network(seed: int) -> dict:
             "fails": {plant: 1.0, rng.choice(kept[:-1]): 1.1}, "halves": plant if kind_of(seed) % 2 else None,
             "consumer": {"node": consumer, "mw": round(rng.uniform(60.0, 150.0), 1), "cost": -round(rng.uniform(80.0, 200.0), 2)},
             "town": {"mw": round(rng.uniform(20.0, 80.0), 1), "cost": round(rng.uniform(1.0, 20.0), 2)}}
+    # Two plants at one price could share the output in any way: the later one costs a little more.
+    taken = {net["town"]["cost"]}
+    for prices in (net["cost"], net["last"]):
+        for n in nodes:
+            while prices[n] in taken:
+                prices[n] = round(prices[n] + 0.01, 2)
+            taken.add(prices[n])
+    return net
 
 
 def _add(model: Model, net: dict, version: str) -> None:
