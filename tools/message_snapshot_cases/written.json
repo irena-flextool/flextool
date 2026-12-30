@@ -459,6 +459,21 @@
    ["commodity", "coal", "price", {"type": "time_pattern", "value": {"data": {"M1-12": 5.0}}}],
    ["unit", "coal_plant", "existing", true],
    ["unit", "coal_plant", "efficiency", "high"]]},
+ {"name": "array_in_a_map", "from": "written for the message gate: a type that no table takes, inside a map",
+  "base": "tests.json", "chain": ["init", "west", "coal", "array_in_a_map"], "rows": [
+   ["unit", "coal_plant", "availability", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", {"type": "array", "value_type": "float", "data": [1.0]}]]}}]]},
+ {"name": "array_in_a_map_of_a_solve", "from": "written for the message gate: a type that the solve does not take, inside a map",
+  "base": "tests.json", "chain": ["init", "west", "coal", "array_in_a_map_of_a_solve"], "rows": [
+   ["solve", "y2020_2day_dispatch", "invest_periods", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", {"type": "array", "value_type": "str", "data": ["p2020"]}]]}}]]},
+ {"name": "flow_shares_do_not_add_up", "from": "written for the message gate: fixed_flow_share of two outputs", "fast": true,
+  "base": "tests.json", "chain": ["init", "west", "coal", "flow_shares_do_not_add_up"], "entities": [
+   ["node", "south"],
+   ["unit__outputNode", ["coal_plant", "south"]]],
+  "entity_alternatives": [
+   ["node", ["south"], "flow_shares_do_not_add_up", true],
+   ["unit__outputNode", ["coal_plant", "south"], "flow_shares_do_not_add_up", true]], "rows": [
+   ["unit__outputNode", ["coal_plant", "west"], "fixed_flow_share", 0.5],
+   ["unit__outputNode", ["coal_plant", "south"], "fixed_flow_share", 0.6]]},
  {"name": "dc_no_reactance", "from": "written for the message gate: lines without a reactance above 0",
   "base": "tests.json", "chain": ["init", "west", "coal", "dc_no_reactance"], "entities": [
    ["node", "n2"],
