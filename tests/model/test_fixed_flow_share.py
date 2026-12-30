@@ -122,6 +122,8 @@ def test_a_small_share_or_a_low_profile_stops_no_unit(tmp_path_factory) -> None:
     step = model.solve(_RUNS, tmp_path_factory, "small")
     for name, mw in expected.items():
         assert [sum(v) for v in zip(*flows(step, name).values())] == pytest.approx(mw, abs=2e-4), name
+        at = flows(step, name)          # B has its share of a flow, however small it is
+        assert at["B"] == pytest.approx([v * float(name.split()[-1]) for v in map(sum, zip(*at.values()))], abs=1e-6), name
         if name.startswith("reserve"):
             assert sum(v[0] for v in flows(step, name, "v_reserve").values()) == pytest.approx(5.0, abs=2e-4), name
 

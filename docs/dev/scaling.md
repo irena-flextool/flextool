@@ -299,6 +299,10 @@ the results' `capacity_floor`).  It changes `Solution.col_value`, so the results
 solve or roll (units online, start-ups and shut-downs, the ramp's last flow, the realization pins) and the engine
 reports agree.
 
+**Fixed shares** (`_solution_noise.restore_fixed_shares`, last): the flow and the reserve of a unit at a node with a
+`fixed_flow_share` are that share of what it gives at the node with the largest one.  With a share of 0.000001 they are
+within the noise and were 0; a sum over many such nodes (the reserve requirement) would miss them.
+
 **Derived results** (`process_outputs/_solver_noise.py`): `r = Σ c_i · x_i` (a difference of real values) is 0
 where `|r| ≤ Σ |c_i| · floor_i`; a parameter operand has floor 0.  Each solve writes its per-family thresholds
 (`k · floor`) as `v_noise_floor` (per realized step) and `v_noise_floor_d` (per realized investment period); after

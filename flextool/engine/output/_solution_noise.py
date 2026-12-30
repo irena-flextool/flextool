@@ -374,6 +374,28 @@ def zero_capacity_operation(sol: Any, flex_data: Any, *, solve_name: str = "",
     return changed
 
 
+def restore_fixed_shares(sol: Any, flex_data: Any) -> None:
+    """In place on ``sol.col_value`` (snapped by :func:`snap_solution`): the flows and reserves of a unit at the nodes of a ``fixed_flow_share`` are their share of what it gives at
+    the node with the largest one, as the rows ``fixed_flow_share`` and ``fixed_reserve_share`` say.  At a node with a small share they can be within the noise and 0; many such
+    nodes together would then miss in a sum over the nodes, such as the reserve requirement."""
+    import polars as pl
+
+    from flextool.engine.model._fixed_shares import link_shares, node_shares
+
+    if sol is None or flex_data is None or getattr(sol, "col_value", None) is None or (arcs := node_shares(flex_data)) is None:
+        return
+    x = np.array(sol.col_value, dtype=np.float64)
+    for name, keys, shares, group in (("v_flow", ["p", "source", "sink"], arcs.drop("n"), ["p", "out"]), ("v_reserve", ["p", "n"], link_shares(flex_data), ["p", "out", "r", "ud"])):
+        var = getattr(sol, "_vars", {}).get(name)
+        if var is None or var.frame.height == 0:
+            continue
+        labels = [c for c in var.frame.columns if c != "col_id"]
+        rows = var.frame.select(*(pl.col(c).cast(pl.Utf8) for c in labels), "col_id").join(shares, on=keys, how="inner").sort("share", "col_id", descending=[True, False])
+        rows = rows.with_columns(pl.col("share", "col_id").first().over(*group, "d", "t").name.suffix("_most")).filter(pl.col("share_most") > 0.0)
+        x[rows["col_id"].to_numpy()] = x[rows["col_id_most"].to_numpy()] * (rows["share"] / rows["share_most"]).to_numpy()
+    sol.col_value = x
+
+
 def snap_frames(frames: "dict[str, Any]", floors: NoiseFloors, *, values: "np.ndarray | None" = None,
                 variables: "dict[str, Any] | None" = None) -> "dict[str, Any]":
     """*frames* (``{variable family: polars frame (*dims, value)}``, ``Solution.value`` form) with the solution's
