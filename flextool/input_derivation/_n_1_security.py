@@ -11,6 +11,9 @@ a line or link with ``virtual_unitsize`` fails says its ``large_failure_method``
   the network at a node or stop taking it: units, storages and ``is_DC`` connections that leave the network; and (*splits*) the lines and
   links of ``input/n_1_outage`` with a ``large_failure_ratio`` at the node, for the time steps in which their outage splits the network.
   One per large-failure reserve requirement that has to replace the power; ``outage`` is its name (:func:`_outage_names`)
+* ``input/n_1_split_node``   ``process, side, split_node, node, share``    the units whose ``fixed_flow_share`` splits a flow over several nodes of one network.
+  What they lose or replace, they lose or replace in these shares, so they count as units at one node, the *split node* (:func:`_split_nodes`), which is the ``node``
+  of their outage in ``input/n_1_injection``.  The shares of a split node add up to 1
 * ``input/n_1_unlisted``   ``group, process, by_circuit``    the lines with a ``large_failure_ratio`` that the group's explicit outage list
   leaves out: N-1 security does not check them (*by_circuit*: one circuit fails, else the whole line)
 
@@ -30,7 +33,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._storage_view import _leaves, flow_connection_name
 from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess._reserve_methods import EQUAL_SHARE_METHODS, RESERVE_N_1_METHODS
-from flextool.input_derivation._fixed_flow_share import SIDES, given_shares, shares_in_use
+from flextool.input_derivation._fixed_flow_share import PARAMETER, SIDES, given_shares, shares_in_use
 from flextool.safe_names import names_among_processes
 from flextool.update_flextool.extensions import shipped_definition_default
 
@@ -97,14 +100,20 @@ class _Failure(NamedTuple):
     name: str
 
 
-def _large_failures(backend, cls: str, group_nodes: dict[str, set[str]], names: dict[str, str]) -> list[_Failure]:
-    """The failures of the ``reserve__upDown__<cls>__node`` relationships ``(reserve, upDown, entity, node)``: a ``large_failure_ratio``
-    above 0 and a reserve group with the node and a large-failure ``reserve_method``.  *names*: ``{internal connection: storage}``, as the results call it."""
+def _large_failure_groups(backend) -> dict[tuple[str, str], list[str]]:
+    """``{(reserve, upDown): the reserve groups with a large-failure reserve_method}``."""
     covering: dict[tuple[str, str], list[str]] = {}
     for pv in backend.find_parameter_values(entity_class_name="reserve__upDown__group", parameter_definition_name="reserve_method"):
         reserve, updown, group = pv["entity_byname"]
         if str(pv["parsed_value"]) in RESERVE_N_1_METHODS:
             covering.setdefault((reserve, updown), []).append(group)
+    return covering
+
+
+def _large_failures(backend, cls: str, group_nodes: dict[str, set[str]], names: dict[str, str]) -> list[_Failure]:
+    """The failures of the ``reserve__upDown__<cls>__node`` relationships ``(reserve, upDown, entity, node)``: a ``large_failure_ratio``
+    above 0 and a reserve group with the node and a large-failure ``reserve_method``.  *names*: ``{internal connection: storage}``, as the results call it."""
+    covering = _large_failure_groups(backend)
     out = []
     for pv in backend.find_parameter_values(entity_class_name=f"reserve__upDown__{cls}__node", parameter_definition_name="large_failure_ratio"):
         if pv["type"] is None or not any(v > 0.0 for v in _leaves(pv["parsed_value"])):
@@ -217,44 +226,110 @@ def _not_covered(group: str, kind: str, missing: dict[str, str], nodes: set[str]
     return errors
 
 
-def _several_nodes(group: str, units: set[str], unit_nodes: dict[str, set[str]], network: dict[str, str]) -> list[str]:
-    """The error of the outages *units* that have flows at several nodes of one connected network."""
+class _Split(NamedTuple):
+    """The nodes ``{node: share}`` of one connected network over which a ``fixed_flow_share`` splits the outputs or the inputs (*side*) of *unit*; *name*: the split node."""
+
+    unit: str
+    side: str
+    name: str
+    shares: dict[str, float]
+
+
+def _split_nodes(backend, network: dict[str, str]) -> tuple[list[_Split], set[tuple[str, str, str]]]:
+    """The splits of the units over the nodes *network* ``{node: its network}``, and the flows ``(unit, side, node)`` of all units: none at a node with the share 0.
+
+    Units with the same nodes and shares have one split node.  Its name is no node of a network.  Where the outputs and the inputs of a unit share a node, only the outputs are
+    split: such a unit has flows at several places of the network anyway."""
+    names: dict[tuple, str] = {}
+    found: list[_Split] = []
+    flows: set[tuple[str, str, str]] = set()
+    for side, cls in SIDES.items():
+        used = shares_in_use(given_shares(backend, side))
+        flows |= {(unit, side, node) for unit, node in (e["entity_byname"] for e in backend.find_entities(entity_class_name=cls)) if used.get(unit, {}).get(node, 1.0) > 0.0}
+        for unit, shares in sorted(used.items()):
+            for name in sorted({network[n] for n in shares if n in network}):
+                here = {n: share for n, share in shares.items() if network.get(n) == name and share > 0.0}
+                if len(here) < 2 or any(x.unit == unit and x.shares.keys() & here.keys() for x in found):
+                    continue
+                total = sum(here.values())
+                here = {n: share / total for n, share in here.items()}
+                key = tuple((n, round(share, 12)) for n, share in here.items())
+                if key not in names:
+                    text = f"{next(iter(here))} and {len(here) - 1} more"
+                    number = 2
+                    label = text
+                    while label in network or label in names.values():
+                        label, number = f"{text} ({number})", number + 1
+                    names[key] = label
+                found.append(_Split(unit, side, names[key], here))
+    return found, flows
+
+
+def _several_nodes(group: str, units: set[str], flows: set[tuple[str, str, str]], network: dict[str, str], splits: list[_Split]) -> list[str]:
+    """The error of the outages *units* that have flows at several nodes of one connected network which no ``fixed_flow_share`` ties together."""
     found = {}
     for unit in sorted(units):
-        by_network: dict[str, list[str]] = {}
-        for n in sorted(unit_nodes.get(unit, set()) & set(network)):
-            by_network.setdefault(network[n], []).append(n)
-        if several := [ns for ns in by_network.values() if len(ns) > 1]:
-            found[unit] = ", ".join(several[0])
+        by_network: dict[str, set[tuple[str, str]]] = {}
+        for _unit, side, n in (x for x in flows if x[0] == unit and x[2] in network):
+            by_network.setdefault(network[n], set()).add((side, n))
+        tied = [{(x.side, n) for n in x.shares} for x in splits if x.unit == unit]
+        for _name, at in sorted(by_network.items()):
+            if len({n for _side, n in at}) > 1 and at not in tied:
+                found[unit] = ", ".join(sorted({n for _side, n in at})) + (f", not only those of its {PARAMETER}" if any(one <= at for one in tied) else "")
+                break
     if not found:
         return []
     return [f"Outages of the dc_power_flow_n_1 group '{group}': " + "; ".join(f"unit '{u}' has flows at the nodes {ns}" for u, ns in found.items())
-            + ".  The flows after the outage of a unit can be checked only when it is at one node of a network.  Model a converter as an is_DC "
+            + ".  The flows after the outage of a unit can be checked only when it is at one node of a network, or at several in fixed shares.  Give all of its "
+            f"outputs in the network (or all of its inputs) a {PARAMETER} if they always keep the same shares, model a converter as an is_DC "
             "connection, split a plant into one unit per node, give the group the outages to check as members (group__unit, "
             "group__storage, group__connection) without this unit, or have no plants among the outages (n_1_outage_method lines); its reserve requirement in MW stays."]
 
 
-def _split_units(backend, network: dict[str, str]) -> dict[str, list[str]]:
-    """``{unit: nodes}``: the units whose ``fixed_flow_share`` splits a flow over several *nodes* of one connected network."""
-    out: dict[str, list[str]] = {}
-    for side in SIDES:
-        for unit, shares in shares_in_use(given_shares(backend, side)).items():
-            for name in sorted({network[n] for n in shares if n in network}):
-                nodes = [n for n in shares if network.get(n) == name]
-                if len(nodes) > 1:
-                    out.setdefault(unit, nodes)
-    return out
-
-
-def _split_flows(group: str, split: dict[str, list[str]], outages: set[str], holders: set[tuple[str, str]]) -> list[str]:
-    """The error of the *split* units (:func:`_split_units`) that are *outages* or hold reserve ``(unit, node)`` in the network."""
-    found = [f"unit '{unit}' at {', '.join(nodes)} ({'an outage' if unit in outages else 'holds reserve'})" for unit, nodes in sorted(split.items())
-             if unit in outages or any((unit, n) in holders for n in nodes)]
+def _unlike_nodes(backend, group: str, splits: list[_Split], failing: set[tuple[str, str, str, str]], asked: set[tuple[str, str]], group_nodes: dict[str, set[str]]) -> list[str]:
+    """The error of the *splits* whose reserve data differ between their nodes: of the units that fail, *failing* ``(unit, split node, reserve, upDown)``, or hold a reserve of
+    *asked* ``(reserve, upDown)``, which replaces what an outage takes away.  Only with the same data does the unit lose and bring power in its shares."""
+    cls = "reserve__upDown__unit__node"
+    if not splits or not asked:
+        return []
+    links = {tuple(e["entity_byname"]) for e in backend.find_entities(entity_class_name=cls)}
+    given = {name: {tuple(pv["entity_byname"]): _comparable(pv["parsed_value"]) for pv in backend.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)
+                    if pv["type"] is not None} for name in ("large_failure_ratio", "reliability", "max_share")}
+    default = {name: _comparable(shipped_definition_default(cls, name)) for name in ("reliability", "max_share")}
+    covering = _large_failure_groups(backend)
+    found = []
+    for unit, _side, name, shares in splits:
+        for r, ud in sorted(asked):
+            fails = (unit, name, r, ud) in failing
+            there = [n for n in shares if (r, ud, unit, n) in links]
+            holds = any(given["max_share"].get((r, ud, unit, n), default["max_share"]) != 0.0 for n in there)
+            if not (fails or holds):
+                continue
+            differ = []
+            if fails:
+                differ.append(("large_failure_ratio", {n: given["large_failure_ratio"].get((r, ud, unit, n), 0.0) for n in shares}))
+            if holds and len(there) == len(shares):
+                differ.append(("reliability", {n: given["reliability"].get((r, ud, unit, n), default["reliability"]) for n in shares}))
+            differ.append(("reserve groups", {n: tuple(sorted(g for g in covering.get((r, ud), ()) if n in group_nodes.get(g, ()))) for n in shares}))
+            texts = [f"{what} " + ", ".join(f"{n} {_shown(v)}" for n, v in values.items()) for what, values in differ if len(set(values.values())) > 1]
+            if holds and len(there) < len(shares):
+                texts.append(f"no {cls} at {', '.join(n for n in shares if n not in there)}")
+            if texts:
+                found.append(f"unit '{unit}' ({r} {ud}): {'; '.join(texts)}")
     if not found:
         return []
-    return [f"The dc_power_flow_n_1 group '{group}' has units with a fixed_flow_share at several nodes of one network: {'; '.join(found)}.  N-1 "
-            "security does not support such a unit yet as an outage, or as a holder of the reserve that replaces one.  Use dc_power_flow_n_0, split "
-            "the plant into one unit per node, or have no outages that need reserve (n_1_outage_method lines, no large_failure_ratio on the lines)."]
+    return [f"The dc_power_flow_n_1 group '{group}' has units with a {PARAMETER} whose reserve data differ between the nodes of the split: {'.  '.join(found)}.  Such a unit fails, "
+            "and replaces what others lose, in its shares.  Give all nodes of the split the same large_failure_ratio and reliability "
+            f"({cls}), and put them in the same reserve groups."]
+
+
+def _shown(value) -> str:
+    """A value of :func:`_unlike_nodes` in its message."""
+    if isinstance(value, float):
+        return "none" if value == 0.0 else f"{value:g}"
+    if not value:
+        return "none"
+    return " + ".join(value) if all(isinstance(x, str) for x in value) else "another map"
 
 
 def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
@@ -290,19 +365,19 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     member_use = _member_use(backend, net.n_1_groups)
     dc_nodes = {n for c in net.lines for ends in net.endpoints[c] for n in ends} | set().union(*(net.group_nodes.get(g, set()) for g in net.n_1_groups))
     network = network_of(dc_nodes, [ends for c in net.lines & net.with_capacity for ends in net.endpoints[c]])
+    splits, flows = _split_nodes(backend, network)
     unit_nodes: dict[str, set[str]] = {}
-    for cls in ("unit__inputNode", "unit__outputNode"):
-        for entity in backend.find_entities(entity_class_name=cls):
-            unit_nodes.setdefault(entity["entity_byname"][0], set()).add(entity["entity_byname"][1])
+    for unit, _side, n in flows:
+        unit_nodes.setdefault(unit, set()).add(n)
     storages = {flow_connection_name(e["entity_byname"][0]): e["entity_byname"] for e in backend.find_entities(entity_class_name="storage__node")}
     processes = {e["entity_byname"][0] for cls in ("unit", "connection") for e in backend.find_entities(entity_class_name=cls)}
     storage_names = names_among_processes((storage for storage, _node in storages.values()), processes)
     names = {process: storage_names[storage] for process, (storage, _node) in storages.items()}
-    of_units = _large_failures(backend, "unit", net.group_nodes, names)
+    at_split = {(x.unit, n): x.name for x in splits for n in x.shares}
+    of_units = sorted({f._replace(node=at_split.get((f.process, f.node), f.node)) for f in _large_failures(backend, "unit", net.group_nodes, names)
+                       if f.node in unit_nodes.get(f.process, ())})
     of_connections = _large_failures(backend, "connection", net.group_nodes, names)
     of_storages = [f for f in of_connections if f.process in storages and f.updown == "up"]     # the discharge, never the charging
-    split = _split_units(backend, network)
-    reserve_links = {tuple(e["entity_byname"][2:]) for e in backend.find_entities(entity_class_name="reserve__upDown__unit__node")}
     outages: list[tuple[str, str, str]] = []
     injections: list[tuple[str, str, _Failure, bool]] = []
     unlisted: list[tuple[str, str, bool]] = []
@@ -317,7 +392,8 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         between = {c for c in at_group - inside if any(a in nodes and b in nodes for a, b in net.endpoints[c])}
         listed = connections.get(g, set())
         units, held = (_members(backend, f"group__{cls}").get(g, set()) for cls in ("unit", "storage"))
-        failures = {UNIT: [f for f in of_units if f.node in nodes], STORAGE: [f for f in of_storages if f.node in nodes],
+        splits_here = [x for x in splits if x.shares.keys() & nodes]
+        failures = {UNIT: [f for f in of_units if f.node in nodes or any((f.process, f.node) == (x.unit, x.name) for x in splits_here)], STORAGE: [f for f in of_storages if f.node in nodes],
                     LINK: [f for f in of_connections if f.process in at_group - inside and f.node in nodes]}
         if listed or units or held:
             if g in outage_method:
@@ -344,11 +420,11 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         unlisted += [(g, c, kind_of(c) == CIRCUIT)
                      for c in sorted({f.process for f in of_connections if f.node in nodes} & lines_of[g] - failing)]
         failing_units = {f.process for f in failures[UNIT]}
-        errors += _several_nodes(g, failing_units - split.keys(), unit_nodes, network)
+        errors += _several_nodes(g, failing_units, flows, network, splits)
         injections += [(g, kind_of(f.process) if kind == LINK else kind, f, False) for kind, found in failures.items() for f in found]
         injections += [(g, kind_of(f.process), f, True) for f in of_connections if f.process in failing and f.node in nodes]
-        if any(group == g for group, *_of in injections):
-            errors += _split_flows(g, split, failing_units, reserve_links)
+        errors += _unlike_nodes(backend, g, splits_here, {(f.process, f.node, f.reserve, f.updown) for f in failures[UNIT]},
+                                {(f.reserve, f.updown) for group, _kind, f, _splits in injections if group == g}, net.group_nodes)
         if without_size := sorted((failing & by_circuit) - with_units):
             errors.append(f"Outages of the dc_power_flow_n_1 group '{g}': {', '.join(without_size)} {'has' if len(without_size) == 1 else 'have'} "
                           "large_failure_method equal_circuit_share, which needs the size of one circuit.  Give a virtual_unitsize above 0 (existing is then a "
@@ -377,6 +453,10 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         [(g, f.process, outage_names[f], kind, f.node, f.reserve, f.updown, f.group, splits) for g, kind, f, splits in injections],
         schema={**dict.fromkeys(("group", "process", "outage", "kind", "node", "reserve", "updown", "reserve_group"), pl.Utf8), "splits": pl.Boolean},
         orient="row"))
+    if splits:
+        provider.put("input/n_1_split_node", pl.DataFrame(
+            [(x.unit, x.side, x.name, n, share) for x in splits for n, share in x.shares.items()],
+            schema={**dict.fromkeys(("process", "side", "split_node", "node"), pl.Utf8), "share": pl.Float64}, orient="row"))
 
 
 __all__ = ["ALL_CIRCUITS", "CIRCUIT", "DcNetworkInput", "KINDS", "LINE", "LINK", "LINK_ALL_UNITS", "LINK_UNIT", "STORAGE", "UNIT",
