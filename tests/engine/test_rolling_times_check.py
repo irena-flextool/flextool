@@ -1,7 +1,7 @@
 """A ``rolling_window`` solve needs a positive ``rolling_solve_horizon`` and ``rolling_solve_jump``, horizon ≥ jump,
 and a ``rolling_duration`` above 0 where it gives one.
 
-``SolveConfig.load_from_db`` stops with an error naming the solve and the parameter before anything is solved.
+``SolveConfig.load`` stops with an error naming the solve and the parameter before anything is solved.
 Before the check a missing value read as 0: a missing jump gave one-step rolls, both missing crashed in the roll
 builder with an IndexError.  Databases are built from the schema JSON (``tests/engine/_tiny_model_db.py``);
 nothing is solved.

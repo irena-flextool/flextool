@@ -11,39 +11,30 @@ JSON shape) implements:
 These tests pin every behaviour above against the canonical contract
 and a small DB fixture (``test_a_lot``).
 
-The Backend's per-scenario filter is not exercised here — it has a
-pre-existing session-binding bug that's unrelated to the axis enums (see
-``test_spinedb_backend_smoke.py`` which also skips scenarios).  The
-unscoped vocabulary (no scenario filter) is the right vocabulary for
-the Enum bootstrap anyway: an Enum dtype must cover EVERY token any
-scenario emits, and the unscoped EAV view is the union.
-
-Fixture work folders are built dynamically per session via the
-``scenario_workdir`` factory (``tests/conftest.py``).  The pre-v4.0.0
-committed ``tests/engine/data/work_*`` snapshots that this
-module used to read from disk are gone; the backend now opens the
-``tests.sqlite`` materialised on demand from the JSON-backed SpineDB
-fixtures.
+Most vocabularies here are those of the whole database (an input with
+every alternative and entity); ``base_scenario_enums`` is what a run
+builds.  The databases are made from the JSON fixtures by the
+``scenario_workdir`` factory (``tests/conftest.py``).
 """
 from __future__ import annotations
 
 import polars as pl
 import pytest
 
-from flextool.spinedb_backend import SpineDBBackend
+from flextool.input_data import InputData, MapValue, load_input
 from flextool.spinedb_backend._axis_enums import (
     AxisContract,
     AxisSpec,
     FlexDataIntegrityError,
     build_axis_enums,
+    build_scenario_axis_enums,
     cast_against_contract,
     load_axis_contract,
 )
-from flextool.update_flextool.db_handle import open_database_mapping
 
 
 # ---------------------------------------------------------------------------
-# Module-scoped fixtures — open the Backend once, reuse across tests.
+# Module-scoped fixtures — one load, reused across tests.
 # ---------------------------------------------------------------------------
 
 
@@ -53,22 +44,20 @@ def contract() -> AxisContract:
 
 
 @pytest.fixture(scope="module")
-def backend(scenario_workdir) -> SpineDBBackend:
-    """A long-lived SpineDBBackend on test_a_lot.
+def whole(scenario_workdir) -> InputData:
+    """The input with every alternative and entity of test_a_lot's database."""
+    return load_input(scenario_workdir("test_a_lot") / "tests.sqlite", alternatives="all")
 
-    No scenario filter — see the module docstring for the rationale.
-    """
-    fixture = scenario_workdir("test_a_lot")
-    b = SpineDBBackend(str(fixture / "tests.sqlite"))
-    yield b
-    b.close()
+
+def _names(data: InputData, entity_class: str) -> list[str]:
+    return [byname[0] for byname in data.entities(entity_class)]
 
 
 @pytest.fixture(scope="module")
 def axis_enums(
-    backend: SpineDBBackend, contract: AxisContract,
+    whole: InputData, contract: AxisContract,
 ) -> dict[str, pl.Enum]:
-    return build_axis_enums(backend, contract)
+    return build_axis_enums(whole, contract)
 
 
 # ---------------------------------------------------------------------------
@@ -129,11 +118,11 @@ def test_column_to_axis_lookup(contract: AxisContract) -> None:
 
 
 def test_build_axis_enums_entity_class(
-    backend: SpineDBBackend, axis_enums: dict[str, pl.Enum],
+    whole: InputData, axis_enums: dict[str, pl.Enum],
 ) -> None:
     """For ``n`` (node entity_class), the enum vocab matches
-    ``backend.find_entities(entity_class_name="node")``."""
-    expected = {e["name"] for e in backend.find_entities(entity_class_name="node")}
+    entities of the class."""
+    expected = set(_names(whole, "node"))
     actual = set(axis_enums["n"].categories.to_list())
     assert expected.issubset(actual), (
         f"node enum missing entities: {expected - actual}"
@@ -141,12 +130,12 @@ def test_build_axis_enums_entity_class(
 
 
 def test_build_axis_enums_entity_class_union(
-    backend: SpineDBBackend, axis_enums: dict[str, pl.Enum],
+    whole: InputData, axis_enums: dict[str, pl.Enum],
 ) -> None:
     """For ``p`` (entity_class_union), the enum vocab is the union of
     the ``unit`` and ``connection`` entity classes."""
-    units = {e["name"] for e in backend.find_entities(entity_class_name="unit")}
-    conns = {e["name"] for e in backend.find_entities(entity_class_name="connection")}
+    units = set(_names(whole, "unit"))
+    conns = set(_names(whole, "connection"))
     expected = units | conns
     actual = set(axis_enums["p"].categories.to_list())
     assert actual == expected, (
@@ -156,7 +145,7 @@ def test_build_axis_enums_entity_class_union(
 
 
 def test_build_axis_enums_parameter_keys_t(
-    backend: SpineDBBackend, axis_enums: dict[str, pl.Enum],
+    whole: InputData, axis_enums: dict[str, pl.Enum],
 ) -> None:
     """``t`` enum sources from the keys of
     ``timeline.timestep_duration`` map."""
@@ -166,21 +155,13 @@ def test_build_axis_enums_parameter_keys_t(
     assert "t0001" in tokens
     assert "t0002" in tokens
     # Cardinality matches the largest timestep set in the DB.
-    rows = backend.find_parameter_values(
-        entity_class_name="timeline",
-        parameter_definition_name="timestep_duration",
-    )
-    expected_keys: set[str] = set()
-    for r in rows:
-        pv = r.get("parsed_value")
-        if pv is not None and hasattr(pv, "indexes"):
-            for idx in pv.indexes:
-                expected_keys.add(str(idx))
+    expected_keys = {str(step) for stored in whole.values("timeline", "timestep_duration")
+                     if isinstance(stored.value, MapValue) for step in stored.value.indexes}
     assert tokens == expected_keys
 
 
 def test_build_axis_enums_parameter_keys_d(
-    backend: SpineDBBackend, axis_enums: dict[str, pl.Enum],
+    whole: InputData, axis_enums: dict[str, pl.Enum],
 ) -> None:
     """``d`` enum unions period keys from the four solve parameters
     (years_represented, realized_periods, invest_periods,
@@ -202,16 +183,12 @@ def test_build_axis_enums_parameter_keys_i_runtime_depth(
     known 3-tier ladder so this gates the discovery logic instead of
     measuring "≥1"."""
     fixture = scenario_workdir("coal_ladder_annual")
-    backend_ladder = SpineDBBackend(str(fixture / "tests.sqlite"))
-    try:
-        enums = build_axis_enums(backend_ladder, contract)
-        i_vocab = enums["i"].categories.to_list()
-        # coal_ladder_annual has a 3-tier ladder (keys "1", "2", "3").
-        assert i_vocab == ["1", "2", "3"], (
-            f"i axis vocab should be ['1','2','3']; got {i_vocab}"
-        )
-    finally:
-        backend_ladder.close()
+    enums = build_axis_enums(load_input(fixture / "tests.sqlite", alternatives="all"), contract)
+    i_vocab = enums["i"].categories.to_list()
+    # coal_ladder_annual has a 3-tier ladder (keys "1", "2", "3").
+    assert i_vocab == ["1", "2", "3"], (
+        f"i axis vocab should be ['1','2','3']; got {i_vocab}"
+    )
 
 
 def test_build_axis_enums_synthetic(axis_enums: dict[str, pl.Enum]) -> None:
@@ -232,17 +209,13 @@ def test_every_vocabulary_is_lexically_sorted(axis_enums: dict[str, pl.Enum]) ->
 @pytest.fixture(scope="module")
 def base_scenario_enums(test_db_url: str) -> dict[str, pl.Enum]:
     """The scenario-filtered vocabulary of the deterministic ``base`` scenario (what a run builds)."""
-    from flextool.spinedb_backend._axis_enums import build_scenario_axis_enums
-
-    return build_scenario_axis_enums(test_db_url, "base")[0]
+    return build_scenario_axis_enums(load_input(test_db_url, "base"))[0]
 
 
 def test_group_axis_covers_flowgroup(test_db_url: str, base_scenario_enums: dict[str, pl.Enum]) -> None:
     """``g`` keys the flow-group families too, so it holds the flowGroup class names (v58 carve-out)."""
-
-    with open_database_mapping(test_db_url) as db:
-        flow_groups = {e["name"] for e in db.find_entities(entity_class_name="flowGroup")}
-        groups = {e["name"] for e in db.find_entities(entity_class_name="group")}
+    of_scenario = load_input(test_db_url, "base")
+    flow_groups, groups = set(_names(of_scenario, "flowGroup")), set(_names(of_scenario, "group"))
     assert flow_groups
     g = set(base_scenario_enums["g"].categories.to_list())
     assert flow_groups <= g
@@ -301,12 +274,12 @@ def test_build_axis_enums_parameter_value_list_branch(
 
 def test_cast_against_contract_happy_path(
     contract: AxisContract, axis_enums: dict[str, pl.Enum],
-    backend: SpineDBBackend,
+    whole: InputData,
 ) -> None:
     """A frame with ``n, p, d, t`` columns whose values are in the DB
     casts cleanly to Enum dtypes."""
-    nodes = [e["name"] for e in backend.find_entities(entity_class_name="node")][:2]
-    units = [e["name"] for e in backend.find_entities(entity_class_name="unit")][:2]
+    nodes = _names(whole, "node")[:2]
+    units = _names(whole, "unit")[:2]
     frame = pl.DataFrame({
         "n": nodes,
         "p": units,
@@ -344,14 +317,14 @@ def test_cast_against_contract_skips_non_dim_columns(
 
 def test_cast_against_contract_mixed_vocab(
     contract: AxisContract, axis_enums: dict[str, pl.Enum],
-    backend: SpineDBBackend,
+    whole: InputData,
 ) -> None:
     """``source`` and ``sink`` columns hold entity names (mixed
     node + process vocab) — cast against the ``e`` (entity union)
     enum, not against ``n`` or ``p``."""
     # source is a unit, sink is a node — both must be in the 'e' union.
-    src = [e["name"] for e in backend.find_entities(entity_class_name="unit")][0]
-    snk = [e["name"] for e in backend.find_entities(entity_class_name="node")][0]
+    src = _names(whole, "unit")[0]
+    snk = _names(whole, "node")[0]
     frame = pl.DataFrame({"source": [src], "sink": [snk], "v": [1.0]})
     out = cast_against_contract(
         frame, contract=contract, axis_enums=axis_enums,

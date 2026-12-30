@@ -1,0 +1,10 @@
+# Accepted differences of tools/message_snapshot.py compare: messages that a change alters on purpose.
+#
+# [[accepted]]
+# reason = "the data version is checked before the values"
+# cases = ["err.old_data_version_and_bad_input/*"]     # <case>/plain or <case>/toolbox
+# removed = ["[error *] Input values out of range:", "    |   unit 'coal_plant' efficiency = -1 *"]
+# added = ["[error *] The input database is at FlexTool data version 90; *", "    | *"]
+#
+# "*" stands for any text; everything else is compared as it stands.  An entry whose lines no longer differ fails the
+# comparison: delete it when the change is in both snapshots.

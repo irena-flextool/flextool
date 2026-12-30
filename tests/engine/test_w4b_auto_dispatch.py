@@ -273,8 +273,7 @@ def test_reserve_present_in_sibling_lp(reserve_chain) -> None:
 
 
 def test_register_derived_solve_makes_sibling_a_real_spine_solve(tmp_path):
-    """``register_derived_solve`` lists the sibling in ``entities('solve')``
-    with a FRESH entity id, so ``_solve_in_spine`` is True and
+    """``register_derived_solve`` lists the sibling in ``entities('solve')``, so ``_solve_in_spine`` is True and
     ``_solve_periods`` reads the cloned realized window — while NOT cloning
     the dropped ``invest_periods`` (the sibling must not invest)."""
     from flextool.engine.input._spinedb_reader import SpineDbReader
@@ -285,18 +284,12 @@ def test_register_derived_solve_makes_sibling_a_real_spine_solve(tmp_path):
     reader = SpineDbReader(url, scenario=SCENARIO)
 
     assert not _solve_in_spine(reader, SIBLING)
-    solve_cls = reader._class_name_to_id["solve"]
-    before_ids = set(reader._entity_by_id)
+    before = reader.entities("solve")["name"].to_list()
 
     reader.register_derived_solve(PARENT, SIBLING, drop=SpineDbReader.REALIZATION_SOLVE_DROPPED_PARAMS)
 
-    # Fresh id, listed in entities('solve'), _solve_in_spine True.
-    new_ids = set(reader._entity_by_id) - before_ids
-    assert len(new_ids) == 1
-    new_eid = new_ids.pop()
-    assert new_eid == max(before_ids) + 1
-    assert reader._entity_by_id[new_eid] == (solve_cls, SIBLING)
-    assert SIBLING in set(reader.entities("solve")["name"].to_list())
+    # Listed in entities('solve'), _solve_in_spine True.
+    assert reader.entities("solve")["name"].to_list() == sorted([*before, SIBLING])
     assert _solve_in_spine(reader, SIBLING)
 
     # realized window cloned; invest_periods NOT cloned.
@@ -304,9 +297,9 @@ def test_register_derived_solve_makes_sibling_a_real_spine_solve(tmp_path):
     assert _solve_periods(reader, PARENT, "invest_periods") == ["p2035"]
     assert _solve_periods(reader, SIBLING, "invest_periods") is None
 
-    # Idempotent — a second call is a no-op (no duplicate id).
+    # Idempotent — a second call is a no-op (no duplicate).
     reader.register_derived_solve(PARENT, SIBLING, drop=SpineDbReader.REALIZATION_SOLVE_DROPPED_PARAMS)
-    assert set(reader._entity_by_id) - before_ids == {new_eid}
+    assert reader.entities("solve")["name"].to_list() == sorted([*before, SIBLING])
 
 
 def test_register_derived_solve_missing_parent_raises(tmp_path):
@@ -395,10 +388,7 @@ def test_spawn_helper_collision_raises(tmp_path):
     url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     reader = SpineDbReader(url, scenario=SCENARIO)
     # Inject a colliding 'solve' entity into the reader.
-    solve_cls = reader._class_name_to_id["solve"]
-    collide_eid = max(reader._entity_by_id) + 1
-    reader._entities_by_class[solve_cls].append((collide_eid, SIBLING, None))
-    reader._entity_by_id[collide_eid] = (solve_cls, SIBLING)
+    reader.register_derived_solve(PARENT, SIBLING)
 
     sc = SolveConfig.load_from_db_url(url, SCENARIO)
     with pytest.raises(FlexToolConfigError) as exc:

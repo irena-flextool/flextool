@@ -229,7 +229,7 @@ RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-
                                   # empty method defaults, which the upgrade to data version 90 puts back
                                   "W-0491",
                                   # input that cannot be read as written, or is missing: the run stops with an error
-                                  "W-0309", "W-0400", "W-0402", "W-0102"})
+                                  "W-0309", "W-0311", "W-0312", "W-0400", "W-0402", "W-0102"})
 
 
 def docs_url(code: str) -> str:

@@ -13,10 +13,9 @@ import numpy as np
 import spinedb_api as api
 from spinedb_api import DatabaseMapping, import_data, Map
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
+from flextool.input_data._time_series_maps import read_time_series_as_maps
 
-from flextool.engine.input._db_reader import DictMode, params_to_dict
-from flextool.input_derivation._fixed_flow_share import given_shares, shares_in_use
+from flextool.update_flextool.db_values import DictMode, params_to_dict
 from flextool.gui.solve_reader import read_scenario_solves
 from flextool.representative_periods import force_include
 from flextool.representative_periods.clustering import greedy_convex_hull_clustering
@@ -26,7 +25,7 @@ from flextool.representative_periods.netload import (
     demand_match_default_caps,
 )
 from flextool.representative_periods._built_in_storages import built_in_storages
-from flextool.representative_periods.netload_inputs import read_netload_inputs, split_series
+from flextool.representative_periods.netload_inputs import output_shares, read_netload_inputs, split_series
 from flextool.representative_periods.weights import compute_weight_matrix
 
 
@@ -126,7 +125,7 @@ def _read_region_maps(
             region_node_sets[group_name].update(state_nodes_of.get(node_name, ()))
 
     # node -> {profile: weight}: 1, and of a unit whose fixed_flow_share splits its output over nodes, the share of each of them, whichever has the profile.
-    split = shares_in_use(given_shares(db, "output"))
+    split = output_shares(db)
     node_profiles: dict[str, list[tuple[str, str, float]]] = {}
     for item in db.get_entity_items(entity_class_name="unit__node__profile"):
         unit, node_name, profile_name = item["element_name_list"]

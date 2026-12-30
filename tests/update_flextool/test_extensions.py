@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from flextool._resources import package_data_path
-from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.extensions import (
     METADATA_PREFIX,
@@ -324,20 +323,3 @@ def test_installed_list_round_trip(tmp_path: Path) -> None:
         assert names == [METADATA_PREFIX + UC]
         with pytest.raises(ExtensionTagError, match="unknown"):
             write_installed(db, ["no_such_extension"])
-
-
-def test_definition_default_falls_back_to_the_shipped_schema(schema_db_url: str, tmp_path: Path) -> None:
-    """``constraint.sense`` defaults to ``equal`` and ``constraint.constant`` to 0.0 in the shipped schema
-    (``spinedb_schema.json``); a database without the ``constraint`` class gives the same defaults, and a definition
-    the schema does not know stays None."""
-    url = _copy(schema_db_url, tmp_path / "db.sqlite")
-    with open_database_mapping(url) as db:
-        assert parameter_definition_default(db, "constraint", "sense") == "equal"
-        db.remove_items("entity_class", *[c["id"] for c in db.get_items("entity_class") if c["name"] == "constraint"])
-        db.commit_session("no constraint class")
-    with open_database_mapping(url) as db:
-        assert not db.find_parameter_definitions(entity_class_name="constraint", name="sense")
-        assert parameter_definition_default(db, "constraint", "sense") == "equal"
-        assert parameter_definition_default(db, "constraint", "constant") == 0.0
-        assert parameter_definition_default(db, "constraint", "fee_above") is None
-        assert parameter_definition_default(db, "unit", "no_such_parameter") is None

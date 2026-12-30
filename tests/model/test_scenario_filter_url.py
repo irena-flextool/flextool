@@ -10,6 +10,7 @@ from __future__ import annotations
 from urllib.parse import quote
 
 import pytest
+from spinedb_api.spine_db_server import closing_spine_db_server
 
 from flextool._resources import package_data_path
 from flextool.engine.input._solve_state import FlexToolConfigError
@@ -46,6 +47,12 @@ def examples_url(tmp_path_factory) -> str:
     path = tmp_path_factory.mktemp("shipped") / "db.sqlite"
     initialize_database(str(package_data_path("schemas/canonical_databases/templates_examples.json")), str(path))
     return f"sqlite:///{path}"
+
+
+def test_a_shipped_example_passes_behind_a_spine_db_server(examples_url, tmp_path) -> None:
+    """The address that Spine Toolbox gives: the scenario filter stands in the URL behind it."""
+    with closing_spine_db_server(_filtered(examples_url, "coal_chp_extraction")) as server:
+        assert _checks(server, "coal_chp_extraction", tmp_path)[0]
 
 
 @pytest.mark.parametrize("scenario", EXAMPLES)

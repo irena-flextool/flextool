@@ -210,14 +210,13 @@ def test_one_tier_ladder_curtailment_is_reported_under_its_tier(tmp_path_factory
 def test_round_trip_fee_in_the_storage_unit() -> None:
     """A round_trip storage in kg with unit_conversion c = 0.0333 MWh/kg: a fee per kg is 1/c per MWh of the state
     node; a ladder tier of 1000 kg holds 33.3 MWh, its price per kg is 1/c per MWh."""
-    from spinedb_api import Map
-
     from flextool.engine.input._storage_view import fee_to_state_unit
+    from flextool.input_data import MapValue
 
     c = 0.0333
     assert fee_to_state_unit(2.0, c) == pytest.approx(2.0 / c)
-    tier = Map(["price", "quantity"], [2.0, 1000.0])
-    ladder_value = Map(["p2020"], [Map(["t1"], [tier], index_name="tier")], index_name="period")
+    tier = MapValue("x", "str", ["price", "quantity"], [2.0, 1000.0])
+    ladder_value = MapValue("period", "str", ["p2020"], [MapValue("tier", "str", ["t1"], [tier])])
     out = fee_to_state_unit(ladder_value, c)
     leaf = out.values[0].values[0]
     assert dict(zip(leaf.indexes, leaf.values)) == pytest.approx({"price": 2.0 / c, "quantity": 1000.0 * c})

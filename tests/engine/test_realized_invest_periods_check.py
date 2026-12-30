@@ -1,6 +1,6 @@
 """A realized investment period must be an investment period of the same solve (#319).
 
-``SolveConfig.load_from_db`` stops with an error naming the solve and the periods; the fallback (no
+``SolveConfig.load`` stops with an error naming the solve and the periods; the fallback (no
 ``realized_invest_periods``) realizes the ``realized_periods`` that are also ``invest_periods``.  Databases are
 built from the schema JSON (``tests/engine/_tiny_model_db.py``); nothing is solved.
 """

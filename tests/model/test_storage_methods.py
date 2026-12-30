@@ -103,13 +103,12 @@ def test_availability_scales_the_flow_capacity_and_the_state_profile(tmp_path_fa
 
 def test_a_stochastic_availability_is_an_error_on_a_built_in_storage() -> None:
     """The connection takes the storage's availability, and a connection's takes no stochastic time."""
-    from spinedb_api import Map
-
     from flextool.engine.input._solve_state import FlexToolConfigError
     from flextool.engine.input._storage_view import build_storage_view
+    from flextool.input_data import MapValue
 
-    stochastic = Map(["b1"], [Map(["t0001"], [Map(["t0001"], [0.5], index_name="time")], index_name="analysis_time")],
-                     index_name="branch")
+    by_time = MapValue("time", "str", ["t0001"], [0.5])
+    stochastic = MapValue("branch", "str", ["b1"], [MapValue("analysis_time", "str", ["t0001"], [by_time])])
     with pytest.raises(FlexToolConfigError, match="storage S: a built-in storage's availability takes"):
         build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": "round_trip_combined_limit"},
                            node_types={"elec": "balance"}, unit_sizes={"S": 100.0},

@@ -20,11 +20,8 @@ by hand.
 from __future__ import annotations
 
 import pytest
-import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
-from flextool.update_flextool.db_handle import open_database_mapping
 from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
 
 TYPE_HEADER = "Values of a type the parameter does not take:\n  "
@@ -48,34 +45,19 @@ def _nested(data: list) -> dict:
 
 
 def _type_check(url: str, scenario: str) -> None:
+    from flextool.input_data import load_input
     from flextool.input_derivation._validators import validate_value_types
 
-    with open_database_mapping(url) as db:
-        read_time_series_as_maps(db)   # as every run reads the database
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scenario))
-        validate_value_types(db)
+    validate_value_types(load_input(url, scenario))
 
 
 def _period_check(url: str, scenario: str) -> None:
-    """``validate_period_keys`` as ``input_derivation.run`` calls it (whole-database facts, then the filter)."""
+    """``validate_period_keys`` as ``input_derivation.run`` calls it."""
+    from flextool.input_data import load_input
     from flextool.input_derivation import _validators as v
-    from flextool.spinedb_backend import SpineDBBackend
 
-    with open_database_mapping(url) as db:
-        read_time_series_as_maps(db)   # as every run reads the database
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        whole = v.database_time_facts(db)
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scenario))
-        backend = SpineDBBackend.__new__(SpineDBBackend)
-        backend._db = db
-        backend._api = api
-        backend._scenario_name = scenario
-        v.validate_period_keys(backend, whole)
+    data = load_input(url, scenario)
+    v.validate_period_keys(data, v.TimeFacts(data))
 
 
 # ---- value types -----------------------------------------------------------------------------------------------
@@ -138,6 +120,37 @@ def test_time_series_read_as_a_map_and_an_empty_map_off_the_list(tmp_path_factor
         "per value); existing takes a constant, or a map with 1 index level.",
         "unit 'coal_plant', parameter 'virtual_unitsize' (alternative 'vt_ts'): an empty map; virtual_unitsize "
         "takes a constant.",
+    ])
+
+
+def test_values_inside_a_map_count_as_levels(tmp_path_factory) -> None:
+    """An empty map inside a map ends one level below it, an array and a time series inside a map are one level of
+    their own.  Only a time series that repeats has no single stamp per value and is named as a time series."""
+    index = {"start": "2020-01-01T00:00:00", "resolution": "1h"}
+    array = {"type": "array", "value_type": "float", "data": [1.0, 2.0]}
+    series = {"type": "time_series", "index": index, "data": [1.0, 2.0]}
+    repeating = {"type": "time_series", "index": {**index, "repeat": True}, "data": [1.0, 2.0]}
+    values = [
+        ["unit", "coal_plant", "existing", b64(_map([["p2020", _nested([])], ["p2025", 5.0]]), "map")],
+        ["node", "west", "penalty_up", b64(_map([["p2020", array]]), "map")],
+        ["connection", "dc_line", "reactance", b64(_map([["p2020", array]]), "map")],
+        ["unit", "coal_plant", "virtual_unitsize", b64(_map([["a", series], ["b", array]]), "map")],
+        ["node", "west", "inflow", b64(_map([["a", repeating]]), "map")],
+    ]
+    url, scen = make_db(tmp_path_factory, alt="vt_in", values=values, base_chain=PLANT_CHAIN, entities=DC_LINE)
+    with pytest.raises(FlexToolConfigError) as err:
+        _type_check(url, scen)
+    assert sorted(str(err.value).removeprefix(TYPE_HEADER).split("\n  ")) == sorted([
+        "unit 'coal_plant', parameter 'existing' (alternative 'vt_in'): a map whose branches have 1 and 2 index "
+        "levels; every branch of a map needs the same number of levels; existing takes a constant, or a map with 1 "
+        "index level.",
+        "connection 'dc_line', parameter 'reactance' (alternative 'vt_in'): a map with 2 index levels; reactance "
+        "takes a constant.",
+        "unit 'coal_plant', parameter 'virtual_unitsize' (alternative 'vt_in'): a map with 2 index levels; "
+        "virtual_unitsize takes a constant.",
+        "node 'west', parameter 'inflow' (alternative 'vt_in'): a map holding a time series that repeats or ignores "
+        "the year (FlexTool reads a time series as a map of its time stamps, and such a series has no single time "
+        "stamp per value); inflow takes a constant, or a map with 1 or 3 index levels.",
     ])
 
 
@@ -214,14 +227,16 @@ def test_ladder_of_a_commodity_priced_otherwise_is_not_required_to_cover(tmp_pat
 def test_two_level_fee_ladder_with_float_tiers_has_no_period_level() -> None:
     """``constraint.fee_above`` takes a period + time map or a ladder; a two-level value whose outer level is named
     ``tier`` is a ladder (``is_ladder_path``), so its float tier keys are not period keys."""
-    import json
+    import polars as pl
 
+    from flextool.input_data import KeyLevel, KeyList
     from flextool.input_derivation._validators._period_keys import _period_key_finding
 
-    raw = json.dumps({"index_type": "float", "index_name": "tier", "data": [
-        [1.0, _nested([["price", 10.0], ["quantity", 5.0]])],
-        [2.0, _nested([["price", 20.0]])]]}).encode()
-    assert _period_key_finding(raw, True, {"p2020"}, {"t0001"}, frozenset({b"t0001"}), ladder=True) is None
+    def finding(outer: str, keys: dict) -> tuple | None:
+        frame = pl.DataFrame(keys)
+        of_map = KeyList("map", (KeyLevel(outer, "float"), KeyLevel("x", "str")), frame, frame.height)
+        return _period_key_finding(of_map, True, {"p2020"}, {"t0001"}, ladder=True)
+
+    assert finding("tier", {"k0": [1.0, 1.0, 2.0], "k1": ["price", "quantity", "price"]}) is None
     # the same keys on an unnamed two-level value (read as period + time) are still numbers
-    raw = json.dumps({"index_type": "float", "data": [[1.0, _nested([["t0002", 10.0]])]]}).encode()
-    assert _period_key_finding(raw, True, {"p2020"}, {"t0001"}, frozenset({b"t0001"}), ladder=True)[0] == "number"
+    assert finding("x", {"k0": [1.0], "k1": ["t0002"]}) == ("number", ["1.0"], ["1.0"])

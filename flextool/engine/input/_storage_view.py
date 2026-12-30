@@ -2,13 +2,15 @@
 
 The engine models a storage through the classes it has always had: a node in ``nodeState`` holds the state, and
 the node's parameters carry the capacity, the investment and the state options.  This module is the one place that
-turns the scenario-resolved ``storage`` data into that vocabulary; both input routes apply it at load time, so
+turns the scenario-resolved ``storage`` data into that vocabulary; every reader of the input applies it first, so
 everything below (sets, ``_param_shapes``, cohorts, handoff, rolling, representative periods, stochastics) is
 unchanged:
 
-* the DB reader of the cascade (:class:`~flextool.engine.input._spinedb_reader.SpineDbReader`, its caches);
-* the input derivation (``flextool.input_derivation.run``, through :class:`StorageViewMapping`, a proxy of the
-  scenario-filtered ``DatabaseMapping`` that the backend and the validators read).
+* a run (:func:`~flextool.engine.input._storage_step.with_storages`: the input object that the input derivation
+  (``flextool.input_derivation.run``), :class:`~flextool.engine.input._spinedb_reader.SpineDbReader` and the axis names
+  read is one with the storages as nodes);
+* the representative-period tools (``representative_periods._storage_view_mapping.storage_view_of``: the view of the
+  scenario-filtered ``DatabaseMapping`` that they read).
 
 A storage with ``storage_method`` ``node_is_the_storage`` and node X (``storage__node``) becomes:
 
@@ -84,6 +86,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from flextool.engine.preprocess._reserve_methods import WHOLE_FLOW
+from flextool.input_data import MapValue, MapView
 
 #: The storage method whose node is the storage.
 NODE_IS_THE_STORAGE = "node_is_the_storage"
@@ -345,35 +348,37 @@ class StorageView:
         return dict(sorted({**self.node_of, **{s: b.state for s, b in self.built_in.items()}}.items()))
 
 
-# -- values: constants and Spine maps ------------------------------------------------------------------------------
+# -- values: constants and maps ------------------------------------------------------------------------------------
 
 
 def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _leaves(value) -> list[float]:
-    """The numbers of a constant or a (nested) Spine ``Map``."""
-    from spinedb_api import Map
+def _with_values(value: MapValue, values: list) -> MapValue:
+    """The map *value* with other *values*; its keys and index name are kept (a map of a table keeps the key list too,
+    and its new numbers are in a table: :meth:`~flextool.input_data.MapView.with_values`)."""
+    if isinstance(value, MapView):
+        return value.with_values(values)
+    return MapValue(value.index_name, value.key_type, value.indexes, values)
 
-    if isinstance(value, Map):
+
+def _leaves(value) -> list[float]:
+    """The numbers of a constant or a (nested) map."""
+    if isinstance(value, MapValue):
         return [x for v in value.values for x in _leaves(v)]
     return [float(value)] if _is_number(value) else []
 
 
 def map_depth(value) -> int:
     """The number of index levels of *value* (0 for a constant)."""
-    from spinedb_api import Map
-
-    return 1 + max((map_depth(v) for v in value.values), default=0) if isinstance(value, Map) else 0
+    return 1 + max((map_depth(v) for v in value.values), default=0) if isinstance(value, MapValue) else 0
 
 
 def _apply(value, fn):
-    """*fn* of every number of *value* (a constant or a nested ``Map``; keys and index names kept)."""
-    from spinedb_api import Map
-
-    if isinstance(value, Map):
-        return Map(list(value.indexes), [_apply(v, fn) for v in value.values], index_name=value.index_name)
+    """*fn* of every number of *value* (a constant or a nested map; keys and index names kept)."""
+    if isinstance(value, MapValue):
+        return _with_values(value, [_apply(v, fn) for v in value.values])
     return fn(float(value))
 
 
@@ -400,16 +405,13 @@ def fee_to_state_unit(value, conversion: float):
     """A ``storage__profile`` compliance fee (:data:`PROFILE_FEES`) of a built-in storage's state or charge, from
     the storage's unit to its state node's (the node's) unit: a price ÷ *conversion*; in a fee ladder (a map level
     named ``tier``) the tiers' ``quantity`` × *conversion* and their ``price`` ÷ *conversion*."""
-    from spinedb_api import Map
-
     if conversion == 1.0 or value is None or isinstance(value, str):
         return value
 
     def convert(v, in_ladder: bool, key):
-        if isinstance(v, Map):
+        if isinstance(v, MapValue):
             inner = in_ladder or v.index_name == "tier"
-            return Map(list(v.indexes), [convert(x, inner, k) for k, x in zip(v.indexes, v.values)],
-                       index_name=v.index_name)
+            return _with_values(v, [convert(x, inner, k) for k, x in zip(v.indexes, v.values)])
         x = float(v)
         return x * conversion if in_ladder and key == "quantity" else x / conversion
 

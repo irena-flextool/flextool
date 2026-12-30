@@ -220,7 +220,7 @@ def test_an_unreadable_stamp_is_refused_by_every_reader(tmp_path: Path, current_
     exporter and the migration (file unchanged); the probe gives ``None``."""
     import logging
 
-    from flextool.engine.input._db_reader import check_version
+    from flextool.input_data._database_checks import check_version
     from flextool.engine.input._solve_state import FlexToolConfigError
     from flextool.export_to_tabular.db_reader import read_database
     from flextool.sqlite_url import sqlite_url_string

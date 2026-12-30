@@ -1,6 +1,6 @@
 """Market designs are read and checked when the input is read (``specs/market_simulation/design.md`` §2–3).
 
-``SolveConfig.load_from_db`` reads the market-stage parameters and stops with an error naming the solve and the
+``SolveConfig.load`` reads the market-stage parameters and stops with an error naming the solve and the
 parameter for each rule of §3.  Databases are built from the schema JSON (``tests/engine/_tiny_model_db.py``);
 nothing is solved.  Spec: ``specs/market_simulation/m1a/spec.md``.
 

@@ -36,7 +36,7 @@ def _listed(monkeypatch, solve: str = "st") -> None:
 
     marker = '{"since": 83, "solves": ["%s"]}' % solve
     markers = {"rolling_within_solve_one_solve": marker}
-    monkeypatch.setattr(_behaviour_changes, "read_markers_from_url", lambda url: dict(markers))
+    monkeypatch.setattr(_behaviour_changes, "markers_of", lambda metadata: dict(markers))
 
 
 @pytest.fixture(scope="module")
@@ -52,7 +52,7 @@ def jump_one(tmp_path_factory):
         if w_b not in runs:
             with pytest.MonkeyPatch.context() as patch, capture_coded() as got:
                 if w_b is None:
-                    patch.setattr(_behaviour_changes, "read_markers_from_url", lambda url: {})
+                    patch.setattr(_behaviour_changes, "markers_of", lambda metadata: {})
                 else:
                     _listed(patch, "st" if w_b == 0.5 else "other")
                 runs[w_b] = (*scm.run_spec(srl._tw1(w_b or 0.5), tmp_path_factory.mktemp("tw1")), got)

@@ -4,17 +4,17 @@ Proves the full DB → ingestion → emit path for a period-time (2d) and a
 period (1d) Map ``energy_margin_adder``, WITHOUT a HiGHS solve.  This is
 the fast, airtight proof of the fix: before it, a Map written to the DB
 was silently mangled at ingestion (the scalar spec's 2-col header
-truncated the flattened map row in ``_rows_to_frame``, dropping the time
+cut the row of the map, dropping the time
 axis and value) so the adder did nothing.
 
 The fix has two halves, both exercised here against a REAL
-``SpineDBBackend`` reading a REAL SQLite built from the JSON fixture:
+``InputFrames`` of the input of a REAL SQLite built from the JSON fixture:
 
 1. **Ingestion (``_specs.py``).**  The scalar spec now carries
    ``filter_in_type=["float"]`` so it stops eating maps; two new specs
    (``filter_in_type=["1d_map"]`` / ``["2d_map"]``) route the Map shapes
    into their own ``pd_``/``pdt_`` frames with the value + index axes
-   intact.  We call ``SpineDBBackend.parameter_values`` for all three
+   intact.  We call ``InputFrames.values`` for all three
    specs and assert the map lands in the ``pdt_``/``pd_`` frame as
    ``[node, period, time, value]`` / ``[node, period, value]`` and is
    ABSENT from the scalar frame (no longer mangled).
@@ -48,7 +48,8 @@ from flextool.engine.preprocess.emit._energy_margin_adder import (  # noqa: E402
 from flextool.engine.preprocess._flex_data_provider import (  # noqa: E402
     FlexDataProvider,
 )
-from flextool.spinedb_backend import SpineDBBackend  # noqa: E402
+from flextool.input_data import load_input  # noqa: E402
+from flextool.input_derivation._input_frames import InputFrames  # noqa: E402
 
 FIXTURE_JSON = _TESTS_DIR / "fixtures" / "tests.json"
 NODE = "west"  # a real node present in the fixture
@@ -105,27 +106,13 @@ def _build_db_with_map(tmp_path: Path, *, dim: int) -> str:
 
 def _ingest(url: str) -> dict[str, pl.DataFrame]:
     """Run the REAL three energy_margin_adder specs through
-    ``SpineDBBackend.parameter_values`` (the DB→frame ingestion path that
+    ``InputFrames.values`` (the DB→frame ingestion path that
     ``input_derivation`` drives) and return the three frames by shape."""
-    backend = SpineDBBackend(url)
-    try:
-        scalar = backend.parameter_values(
-            cl_pars=[("node", "energy_margin_adder")],
-            header="node,energy_margin_adder",
-            filter_in_type=["float"],
-        )
-        pd_map = backend.parameter_values(
-            cl_pars=[("node", "energy_margin_adder")],
-            header="node,period,energy_margin_adder",
-            filter_in_type=["1d_map"],
-        )
-        pdt_map = backend.parameter_values(
-            cl_pars=[("node", "energy_margin_adder")],
-            header="node,period,time,energy_margin_adder",
-            filter_in_type=["2d_map"],
-        )
-    finally:
-        backend.close()
+    frames = InputFrames(load_input(url, alternatives="all"))
+    adder = [("node", "energy_margin_adder")]
+    scalar = frames.values(cl_pars=adder, header="node,energy_margin_adder", filter_in_type=["float"])
+    pd_map = frames.values(cl_pars=adder, header="node,period,energy_margin_adder", filter_in_type=["1d_map"])
+    pdt_map = frames.values(cl_pars=adder, header="node,period,time,energy_margin_adder", filter_in_type=["2d_map"])
     return {"scalar": scalar, "pd": pd_map, "pdt": pdt_map}
 
 

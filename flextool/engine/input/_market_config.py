@@ -19,15 +19,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
-import spinedb_api as api
-
-from flextool.engine.input._db_reader import without_nulls
+from flextool.engine.input._input_steps import given_values
 from flextool.engine.input._solve_state import FlexToolConfigError
-
-if TYPE_CHECKING:
-    from spinedb_api import DatabaseMapping
+from flextool.input_data import ArrayValue, InputData, MapValue
 
 #: The ``solve_mode`` of a market design.
 MARKET_DESIGN = "market_design"
@@ -72,29 +67,25 @@ class MarketDesign:
         return self.stages[-1]
 
 
-def read_market_parameters(db: "DatabaseMapping") -> dict[str, dict]:
+def read_market_parameters(data: InputData) -> dict[str, dict]:
     """``{field: {solve: value}}`` of the authored market-stage parameters (:data:`MARKET_FIELDS`):
     ``market_stages`` a list of solve names, the timing floats as floats, ``fixes`` a dict decision type -> name
-    (an empty map gives ``{}``, a stage that fixes nothing).  A null entry of ``fixes`` is no entry.  A value of the wrong shape
-    stops the run."""
+    (an empty map gives ``{}``: the stage fixes nothing, unlike no value).  A value of the wrong shape stops the
+    run."""
     out: dict[str, dict] = {name: {} for name in MARKET_FIELDS}
     problems: list[str] = []
     for name in MARKET_FIELDS:
-        for row in db.find_parameter_values(entity_class_name="solve", parameter_definition_name=name):
-            solve = row["entity_name"]
-            value = api.from_database(row["value"], row["type"])
-            if value is None:
-                continue
+        for solve, value in given_values(data, "solve", name, keep_empty=name == "fixes").items():
             if name == "market_stages":
                 if isinstance(value, str):
                     value = [value]
-                elif isinstance(value, api.Array):
+                elif isinstance(value, ArrayValue):
                     value = [str(v) for v in value.values]
                 else:
                     problems.append(f"solve '{solve}': market_stages is not an array of solve names")
                     continue
             elif name == "fixes":
-                if not isinstance(value, api.Map) or any(isinstance(v, api.Map) for v in value.values):
+                if not isinstance(value, MapValue) or any(isinstance(v, MapValue) for v in value.values):
                     problems.append(f"solve '{solve}': fixes is not a 1-D map (decision type -> group name or "
                                     f"'{ALL}')")
                     continue
@@ -193,21 +184,11 @@ def is_planning_stage(cfg, solve: str) -> bool:
     return any(solve in cfg.market_stages.get(d, [])[:-1] for d in designs_in_run(cfg))
 
 
-def _authored(db: "DatabaseMapping", parameter: str, entity_class: str = "solve") -> set[str]:
-    """The entities of *entity_class* with a value of *parameter* (a null or empty one is no value)."""
-    return {row["entity_name"] for row in db.find_parameter_values(
-        entity_class_name=entity_class, parameter_definition_name=parameter)
-        if without_nulls(api.from_database(row["value"], row["type"])) is not None}
-
-
-def _stage_timesets(db: "DatabaseMapping") -> dict[str, set[str]]:
+def _stage_timesets(data: InputData) -> dict[str, set[str]]:
     """``{solve: timesets of its period_timeset}``."""
-    out: dict[str, set[str]] = {}
-    for row in db.find_parameter_values(entity_class_name="solve", parameter_definition_name="period_timeset"):
-        value = api.from_database(row["value"], row["type"])
-        if isinstance(value, api.Map):
-            out[row["entity_name"]] = {str(v) for v in value.values if isinstance(v, str)}
-    return out
+    out = {solve: {v for v in value.values if isinstance(v, str)}
+           for solve, value in given_values(data, "solve", "period_timeset").items() if isinstance(value, MapValue)}
+    return {solve: timesets for solve, timesets in out.items() if timesets}
 
 
 def _whole_multiple(big: float, small: float) -> bool:
@@ -280,7 +261,7 @@ def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[
     return problems
 
 
-def _containers(cfg, solve: str) -> list[str]:
+def containers(cfg, solve: str) -> list[str]:
     """The solves that contain *solve* through ``contains_solves``, nearest first (any depth)."""
     parents: dict[str, list[str]] = {}
     for parent, children in cfg.contains_solves.items():
@@ -296,7 +277,7 @@ def _containers(cfg, solve: str) -> list[str]:
     return out
 
 
-def check_market_designs(cfg, db: "DatabaseMapping") -> None:
+def check_market_designs(cfg, data: InputData) -> None:
     """Raise :class:`FlexToolConfigError` with every problem of the market designs the model runs
     (``model.solves`` and the solves they contain): the rules of ``specs/market_simulation/design.md`` §3 and the
     integrity of ``market_stages``, ``fixes`` and the stage timing.  ``market_stages`` on a solve that is no market
@@ -311,13 +292,14 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
     if not designs:
         return
     solves = set(cfg.database_solves)
-    groups = {e["entity_byname"][0] for e in db.find_entities(entity_class_name="group")}
-    has_reserves = any(c["name"] == "reserve" for c in db.find_entity_classes())
+    groups = {name for (name,) in data.entities("group")}
+    has_reserves = "reserve" in data.classes and data.classes["reserve"].installed
     types = DECISION_TYPES if has_reserves else tuple(t for t in DECISION_TYPES if t != "reserve")
-    invest = _authored(db, "invest_periods") | _authored(db, "realized_invest_periods")
-    rp_timesets = _authored(db, "representative_period_weights", "timeset")
-    timesets = _stage_timesets(db)
-    realized = _authored(db, "realized_periods")
+    invest = {solve for name in ("invest_periods", "realized_invest_periods")
+              for solve in given_values(data, "solve", name)}
+    rp_timesets = set(given_values(data, "timeset", "representative_period_weights"))
+    timesets = _stage_timesets(data)
+    realized = set(given_values(data, "solve", "realized_periods"))
     contained = {c for children in cfg.contains_solves.values()
                  for c in ([children] if isinstance(children, str) else children or [])}
     problems: list[str] = []
@@ -333,7 +315,7 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
             problems.append(f"solve '{design}' is a market design with contains_solves: a market design contains "
                             "no solves, its stages are in market_stages")
         # An investment solve does not roll (a rolling solve builds no investment in its rolls).
-        investing = [s for s in _containers(cfg, design)
+        investing = [s for s in containers(cfg, design)
                      if s in invest and cfg.solve_modes.get(s) != "rolling_window"]
         if investing:
             problems.append(f"solve '{design}' is a market design inside the investment solve '{investing[0]}' "

@@ -21,8 +21,8 @@ from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario
 from flextool._child_python import quoted_for
 from flextool.cli.cmd_reset_defaults import main
 from flextool.engine import run_chain_from_db
-from flextool.engine.input import _db_reader
-from flextool.engine.input._db_reader import check_defaults
+from flextool.input_data import _database_checks
+from flextool.input_data._database_checks import check_defaults
 from flextool.engine.input._storage_view import BUILT_IN_PARAMETERS
 from flextool.update_flextool import FLEXTOOL_DB_VERSION, database_copy, reset_defaults
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -348,7 +348,7 @@ def test_the_lp_before_and_after(tmp_path, monkeypatch, key, default, honoured) 
                 _put(db, key[0], byname, key[1], chain[0][1], default)
         db.commit_session("by hand")
     with monkeypatch.context() as off:
-        off.setattr(_db_reader, "check_defaults", lambda db: None)
+        off.setattr(_database_checks, "check_defaults", lambda db: None)
         before = lps(url, "before")
     outcome = reset_database(path)
     assert outcome.staged.can_change
@@ -505,7 +505,7 @@ def test_the_lp_of_a_map_with_gaps_and_the_report(tmp_path, monkeypatch, key, de
         return list(run_chain_from_db(url, "multi_year", work_folder=tmp_path / work, keep_solutions=True).values())
 
     with monkeypatch.context() as off:
-        off.setattr(_db_reader, "check_defaults", lambda db: None)
+        off.setattr(_database_checks, "check_defaults", lambda db: None)
         before = lps("before")
     (reset,) = reset_database(path).staged.resets
     assert reset.can_change and reset.written == ()

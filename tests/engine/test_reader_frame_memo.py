@@ -1,14 +1,15 @@
 """The DB reader's parameter frames: memoised for the reader's lifetime, unrolled one level of leaves at a time.
 
-Memo (``SpineDbReader._frame_memo``): a frame is a pure function of the reader's caches, which change after
+Memo (``SpineDbReader._frame_memo``): a frame is a pure function of the reader's input object, which changes after
 construction only for the ``solve`` class (``register_derived_solve``, ``remove_solve_values``).  Those two drop
 the ``solve`` frames, so a read after them sees the change; every other frame is the same object on every read.
 
-Unroll: a Map of scalars, a TimeSeries (read as the map of its stamps) and an Array are written one level at a
-time.  The expected frames below
+Unroll: a map of scalars (a Spine time series is read as the map of its stamps) and an array are written one level at
+a time.  The expected frames below
 are written out by hand from the values the fixture stores.
 
-The database is built in the pytest tmp dir with ``spinedb_api`` (never a checked-in ``.sqlite``).
+The database is the shipped schema with a class and parameters of its own, built in the pytest tmp dir (never a
+checked-in ``.sqlite``).
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import spinedb_api as api
 from spinedb_api import DatabaseMapping
 
 from flextool.engine import SpineDbReader
+from tests.db_utils import new_db
 
 
 def _add(db, cls: str, byname: tuple, par: str, value) -> None:
@@ -30,20 +32,17 @@ def _add(db, cls: str, byname: tuple, par: str, value) -> None:
 
 @pytest.fixture
 def url(tmp_path) -> str:
-    url = f"sqlite:///{tmp_path / 'reader.sqlite'}"
-    db = DatabaseMapping(url, create=True)
-    for cls in ("node", "solve"):
-        db.add_entity_class(name=cls)
+    url = new_db(tmp_path / "reader.sqlite", alternatives=["Base"])
+    db = DatabaseMapping(url)
     db.add_entity_class(name="unit__node", dimension_name_list=("node", "node"))
     for par in ("flat", "ts", "arr", "jagged", "dup", "scalar"):
         db.add_parameter_definition(entity_class_name="node", name=par)
     db.add_parameter_definition(entity_class_name="unit__node", name="cost")
-    db.add_parameter_definition(entity_class_name="solve", name="solve_mode")
-    db.add_parameter_definition(entity_class_name="solve", name="years_represented")
     db.add_scenario(name="s")
     db.add_scenario_alternative(scenario_name="s", alternative_name="Base", rank=1)
     for n in ("a", "b"):
         db.add_entity(entity_class_name="node", name=n)
+        db.add_entity_alternative(entity_class_name="node", entity_byname=(n,), alternative_name="Base", active=True)
     db.add_entity(entity_class_name="unit__node", element_name_list=("a", "b"))
     db.add_entity(entity_class_name="solve", name="y1")
     _add(db, "node", ("a",), "flat", api.Map(["k1", "k2", "k3"], [1.0, 2.0, 3.0]))
@@ -85,7 +84,7 @@ def test_time_series_and_array_rows(url) -> None:
     r = SpineDbReader(url, "s")
     ts = r.parameter("node", "ts")
     assert ts.columns == ["name", "t", "value"]
-    # A Spine time series is read as the time map of its stamps as text (spinedb_backend._time_series_maps): the
+    # A Spine time series is read as the time map of its stamps as text (input_data._time_series_maps): the
     # form date-time timelines name their steps in, so the rows join the timeline's steps.
     assert _rows(ts) == [("a", "2020-01-01T00:00:00", 0.5), ("a", "2020-01-01T01:00:00", 0.25)]
     arr = r.parameter_in_map_order("node", "arr")
@@ -129,7 +128,7 @@ def test_register_derived_solve_drops_solve_frames(url) -> None:
 def test_remove_solve_values_drops_solve_frames(url) -> None:
     r = SpineDbReader(url, "s")
     assert r.parameter("solve", "years_represented").height == 2
-    r.remove_solve_values("y1", ["years_represented"])
+    r.remove_solve_values({"y1": ["years_represented"]})
     assert r.parameter("solve", "years_represented").height == 0
     assert r.parameter_explicit("solve", "years_represented").height == 0
 
@@ -143,10 +142,14 @@ def test_without_entities_view_has_its_own_frames(url) -> None:
 
 
 def test_view_sees_a_solve_registered_after_it(url) -> None:
-    """A view shares the reader's row and entity caches: a solve registered on the reader after the view read the
-    ``solve`` frame shows in the view's next read too (its frames of that class are dropped with the reader's)."""
+    """A view follows the reader's input: a solve registered on the reader after the view read the ``solve`` frame shows
+    in the view's next read too (its frames of that class are dropped with the reader's), and a value removed from the
+    reader is gone from the view.  The view keeps what it leaves out."""
     r = SpineDbReader(url, "s")
     view = r.without_entities("node", "flat", [("a",)])
     assert _rows(view.parameter("solve", "solve_mode")) == [("y1", "single_solve")]
     r.register_derived_solve("y1", "y1__copy")
     assert _rows(view.parameter("solve", "solve_mode")) == [("y1", "single_solve"), ("y1__copy", "single_solve")]
+    r.remove_solve_values({"y1": ["years_represented"]})
+    assert _rows(view.parameter("solve", "years_represented")) == [("y1__copy", "p1", 1.0), ("y1__copy", "p2", 5.0)]
+    assert _rows(view.parameter("node", "flat")) == [("b", "k1", 5.0)]

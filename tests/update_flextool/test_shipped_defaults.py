@@ -22,8 +22,8 @@ import pytest
 from spinedb_api import Array, Duration, Map, to_database
 
 from flextool._child_python import quoted_for
-from flextool.engine.input import _db_reader
-from flextool.engine.input._db_reader import check_defaults
+from flextool.input_data import _database_checks
+from flextool.input_data._database_checks import check_defaults
 from flextool.engine.input._inmemory_reader import InMemoryReader
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._spinedb_reader import SpineDbReader
@@ -460,17 +460,17 @@ def test_the_in_memory_reader_has_the_shipped_defaults() -> None:
 
 @pytest.mark.solver
 @pytest.mark.parametrize(("scenario", "solves"), [("coal", 1), ("multi_year", 4)])
-def test_a_run_checks_once_per_read_not_per_solve(tmp_path, monkeypatch, scenario, solves) -> None:
-    """Two reads of the database, the input derivation's and the reader's, however many LPs the run solves."""
+def test_a_run_checks_once_not_per_solve(tmp_path, monkeypatch, scenario, solves) -> None:
+    """The load of the input object checks, however many LPs the run solves."""
     from flextool.engine import run_chain_from_db
 
     calls = []
-    original = _db_reader.check_defaults
-    monkeypatch.setattr(_db_reader, "check_defaults", lambda db: (calls.append(1), original(db)))
+    original = _database_checks.check_defaults
+    monkeypatch.setattr(_database_checks, "check_defaults", lambda db: (calls.append(1), original(db)))
     steps = run_chain_from_db(new_db(tmp_path / "d.sqlite", FIXTURES / "tests.json"), scenario,
                               work_folder=tmp_path / "work")
     assert len(steps) == solves
-    assert len(calls) == 2
+    assert len(calls) == 1
 
 
 def test_the_check_takes_a_fraction_of_a_second(schema_db_url) -> None:

@@ -9,8 +9,8 @@ Map-inner-key dim columns (axis ``source_type == "parameter_keys"``)
 are silently filtered to the scenario-active vocabulary so Map data
 authored beyond the active scenario does not break the strict cast.
 Entity-class dim columns remain strict — vocabulary misses there
-raise :class:`FlexDataIntegrityError` (covered by the backend-level
-breadcrumb suite in ``tests/spinedb_backend/test_backend_cast.py``).
+raise :class:`FlexDataIntegrityError`
+(``tests/spinedb_backend/test_axis_enums.py``).
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import polars as pl
 import pytest
 
 from flextool.engine import SpineDbReader
-from flextool.spinedb_backend import SpineDBBackend
+from flextool.input_data import load_input
 from flextool.spinedb_backend._axis_enums import (
     AxisContract,
     build_axis_enums,
@@ -45,18 +45,8 @@ def contract() -> AxisContract:
 
 @pytest.fixture(scope="module")
 def axis_enums(TEST_A_LOT_DB: Path, contract: AxisContract) -> dict[str, pl.Enum]:
-    """Build axis enums against an unscoped Backend.
-
-    The scenario-filter session-binding limitation means we open
-    the Backend without a scenario for vocabulary discovery.  Enum
-    vocabulary is the union across scenarios anyway — see the
-    test_axis_enums module docstring.
-    """
-    b = SpineDBBackend(str(TEST_A_LOT_DB))
-    try:
-        return build_axis_enums(b, contract)
-    finally:
-        b.close()
+    """The axis enums of the whole database (every alternative and entity)."""
+    return build_axis_enums(load_input(TEST_A_LOT_DB, alternatives="all"), contract)
 
 
 # ---------------------------------------------------------------------------
@@ -163,8 +153,8 @@ def test_spinedb_reader_filters_scenario_trimmed_parameter_keys(
     not enable, and the strict cast against the scenario-narrow enum
     would otherwise reject perfectly valid data.
 
-    Entity-class dim columns remain strict — see the backend-level
-    breadcrumb suite in ``tests/spinedb_backend/test_backend_cast.py``.
+    Entity-class dim columns remain strict
+    (``tests/spinedb_backend/test_axis_enums.py``).
     """
     # Probe the real DB to find a period token to sacrifice.
     probe = SpineDbReader(str(TEST_A_LOT_DB), "test_a_lot")

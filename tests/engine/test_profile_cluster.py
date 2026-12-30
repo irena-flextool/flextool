@@ -179,12 +179,8 @@ def test_tier_priority_time_overlay_scalar() -> None:
     tier; cross-contamination must not occur.
     """
     profiles_df = pl.DataFrame({"name": ["s", "t"]})
-    # Mixed-shape parameter frames are tricky; the InMemoryReader
-    # column-shape fallback only supports a single uniform shape per
-    # parameter, so this test uses a uniform 1d_map(t) shape with the
-    # scalar profile's value duplicated across t.  For *real* mixed-
-    # tier dispatch (per-row Map vs scalar), the SpineDB path takes
-    # over via ``_classify_profile_rows``'s typed branch.
+    # Both profiles are time series here, the constant one with its value in every step; a constant next to a
+    # time series is in ``test_profile_cascade_once_per_run``.
     pv = pl.DataFrame({
         "name": ["t", "t", "s", "s"],
         "t": ["t01", "t02", "t01", "t02"],
@@ -242,8 +238,8 @@ def test_apply_profile_cascade_param_shape() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Item 73: the column fallback (``InMemoryReader``) reads a map without an index name (one ``x`` column) by its
-# keys, the same rule as a raw Spine value (``_silent_map_tier``) -- never as a stochastic map.
+# Item 73: a map without an index name (one ``x`` column) is read by its keys (``_silent_map_tier``), never as a
+# stochastic map.
 # ---------------------------------------------------------------------------
 
 
@@ -255,7 +251,7 @@ def _silent_x_source(keys: list[str], values: list[float]) -> InMemoryReader:
     )
 
 
-def test_column_fallback_silent_x_period_keys_read_as_period() -> None:
+def test_silent_x_period_keys_read_as_period() -> None:
     """{d1: 0.3, d2: 0.4} under ``x`` -> tier ``period``; cell (d, t) = map[d] on every t."""
     src = _silent_x_source(["d1", "d2"], [0.3, 0.4])
     dt = _make_dt(["d1", "d2"], ["t01", "t02"])
@@ -267,7 +263,7 @@ def test_column_fallback_silent_x_period_keys_read_as_period() -> None:
     assert eq, diff
 
 
-def test_column_fallback_silent_x_time_keys_read_as_time() -> None:
+def test_silent_x_time_keys_read_as_time() -> None:
     """{t01: 0.5, t02: 0.7} under ``x`` -> tier ``time``; cell (d, t) = map[t] in every period."""
     src = _silent_x_source(["t01", "t02"], [0.5, 0.7])
     dt = _make_dt(["d1", "d2"], ["t01", "t02"])
@@ -279,7 +275,7 @@ def test_column_fallback_silent_x_time_keys_read_as_time() -> None:
     assert eq, diff
 
 
-def test_column_fallback_silent_x_other_solve_periods_read_as_zero() -> None:
+def test_silent_x_other_solve_periods_read_as_zero() -> None:
     """{d3: 0.3} under ``x`` in a solve of d1 only: no period of this solve -> the profile is 0 here."""
     src = _silent_x_source(["d3"], [0.3])
     dt = _make_dt(["d1"], ["t01"])
@@ -305,7 +301,7 @@ def _silent_2d_source(inner: str) -> InMemoryReader:
 
 
 @pytest.mark.parametrize("inner", ["x_2", "t"])
-def test_column_fallback_silent_2d_period_keys_read_as_period_time(inner: str) -> None:
+def test_silent_2d_period_keys_read_as_period_time(inner: str) -> None:
     src = _silent_2d_source(inner)
     dt = _make_dt(["d1", "d2"], ["t01", "t02"])
     assert _classify_profile_rows(src, dt) == {"wind": "period_time"}
@@ -316,7 +312,7 @@ def test_column_fallback_silent_2d_period_keys_read_as_period_time(inner: str) -
     assert eq, diff
 
 
-def test_column_fallback_silent_2d_time_outer_keys_stay_stochastic() -> None:
+def test_silent_2d_time_outer_keys_stay_stochastic() -> None:
     """Outer keys that are time steps are no period x time map (the input check stops such a run)."""
     src = InMemoryReader(
         entities={"profile": pl.DataFrame({"name": ["wind"]})},
@@ -327,11 +323,13 @@ def test_column_fallback_silent_2d_time_outer_keys_stay_stochastic() -> None:
 
 
 def test_raw_silent_2d_map_tiers() -> None:
-    """The raw-value classification (SpineDbReader path): unnamed outer level keyed by periods -> period_time;
+    """The classification of a value: unnamed outer level keyed by periods -> period_time;
     by time steps -> stochastic; a 3-level map stays stochastic."""
-    from spinedb_api import Map
-
     from flextool.engine.preprocess.params._profiles import _tier_for_value
+    from flextool.input_data import MapValue
+
+    def Map(keys, values):
+        return MapValue("x", "str", keys, values)
 
     periods, steps = {"p2020"}, {"t0001", "t0002"}
     pt = Map(["p2020"], [Map(["t0001", "t0002"], [0.2, 0.4])])
@@ -343,7 +341,7 @@ def test_raw_silent_2d_map_tiers() -> None:
     assert _tier_for_value(deep, periods, steps) == "stochastic"
 
 
-def test_column_fallback_period_outer_unnamed_inner_reads_as_period_time() -> None:
+def test_period_outer_unnamed_inner_reads_as_period_time() -> None:
     """Outer level labelled ``period``, inner level without an index name: the reader names the inner level ``x``
     (the first unnamed level), so ``x`` is the time step on the rows whose ``period`` is set."""
     src = InMemoryReader(

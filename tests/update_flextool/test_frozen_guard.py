@@ -13,10 +13,11 @@ from pathlib import Path
 
 import pytest
 from spinedb_api import DatabaseMapping
+from spinedb_api.spine_db_server import closing_spine_db_server
 
 from flextool.cli import cmd_freeze_database, cmd_migrate_database
 from flextool.update_flextool.migrate_before_run import migrate_before_run
-from flextool.engine.input._db_reader import check_version
+from flextool.input_data._database_checks import check_version
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.db_version_check import check_and_upgrade_database
@@ -134,6 +135,10 @@ def test_cli_refuses_a_frozen_older_database(tmp_path: Path, old_db_template: Pa
     assert cmd_migrate_database.main([str(db)]) == cmd_migrate_database.EXIT_FROZEN == 2
     err = capsys.readouterr().err
     assert "is frozen" in err and LABEL in err and "--copy-to" in err and "--allow-migrate-frozen" in err
+    # Spine Toolbox gives the address of a Spine DB server.
+    with closing_spine_db_server(f"sqlite:///{db.as_posix()}") as server:
+        assert cmd_migrate_database.main([server]) == cmd_migrate_database.EXIT_FROZEN
+    assert "is frozen" in capsys.readouterr().err
     assert fz.sha256_of(db) == digest
 
 
@@ -411,7 +416,7 @@ def test_an_older_spinedb_schema_is_migrated_and_the_engine_explains_it(tmp_path
 
     db = _copy(old_schema_db_template, tmp_path / "engine")
     with pytest.raises(FlexToolConfigError, match="SpineDB schema of the input database is older") as excinfo:
-        FlexToolRunner(input_db_url=f"sqlite:///{db}", work_folder=tmp_path / "engine")
+        FlexToolRunner(input_db_url=f"sqlite:///{db}", scenario_name="base", work_folder=tmp_path / "engine")
     assert f"flextool-migrate-database {db}" in str(excinfo.value)
 
     upgraded, failed, _messages = check_and_upgrade_database(db)

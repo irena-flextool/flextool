@@ -36,6 +36,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.spinedb_backend._axis_enums import FlexDataIntegrityError
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.extensions import shipped_definition_default
+from tests.db_utils import add_class
 
 PERIODS = ["p2025", "p2030"]
 TIMESTEPS = ["t01", "t02"]
@@ -89,10 +90,11 @@ def _build_db_of(path: Path, keys: list[tuple[str, str]], rows: list[tuple[str, 
         db.add_scenario_alternative(
             scenario_name="s", alternative_name="Base", rank=1,
         )
+        add_class(db, "model")
         for class_name in dict.fromkeys(c for c, _p in keys):
-            db.add_entity_class(name=class_name)
+            add_class(db, class_name)
             for ent, _v in rows:
-                db.add_entity(entity_class_name=class_name, name=ent)
+                _add_active(db, class_name, ent)
         for class_name, param in keys:
             default, default_type = to_database(shipped_definition_default(class_name, param))
             db.add_parameter_definition(entity_class_name=class_name, name=param,
@@ -108,17 +110,23 @@ def _build_db_of(path: Path, keys: list[tuple[str, str]], rows: list[tuple[str, 
     return url
 
 
+def _add_active(db, class_name: str, entity: str) -> None:
+    db.add_or_update_entity(entity_class_name=class_name, name=entity)
+    db.add_or_update_entity_alternative(entity_class_name=class_name, entity_byname=(entity,), alternative_name="Base",
+                                        active=True)
+
+
 def _add_values(url: str, entity_class: str, parameter: str, values: dict) -> None:
     """Add the parameter with *values* ``{entity: value}`` to a database of :func:`_build_db_of`; the class and the entities
     are added when missing."""
     from spinedb_api.parameter_value import to_database
 
     with open_database_mapping(url) as db:
-        db.add_or_update_entity_class(name=entity_class)
+        add_class(db, entity_class)
         db.add_parameter_definition(entity_class_name=entity_class, name=parameter)
         for entity, value in values.items():
             packed, kind = to_database(value)
-            db.add_or_update_entity(entity_class_name=entity_class, name=entity)
+            _add_active(db, entity_class, entity)
             db.add_parameter_value(entity_class_name=entity_class, entity_byname=(entity,), value=packed, type=kind,
                                    parameter_definition_name=parameter, alternative_name="Base")
         db.commit_session(parameter)

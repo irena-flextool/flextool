@@ -144,8 +144,8 @@ def _resolve_axis(name: str) -> str:
 # ---------------------------------------------------------------------------
 # Cascade-wide axis enum vocabulary.
 #
-# Populated by ``load_flextool`` after ``build_axis_enums`` runs against
-# the SpineDBBackend.  Read by the substrate (``schema_dtype`` /
+# Set by a run from its provider's vocabulary (``build_axis_enums`` on the
+# run's input) and by ``load_flextool``.  Read by the substrate (``schema_dtype`` /
 # ``cast_dim`` / ``rename_to_axis`` / ``lit_axis``) at every scratch-
 # frame / rename / literal site across the cascade.
 #

@@ -15,10 +15,11 @@ entry point.
 ## Pipeline
 
 1. `solve/_orchestration.run_chain_from_db` is the entry point.
-2. `preprocess/_input_writer` reads the database (via `flextool.input_derivation`) and fills the in-memory Provider.
-3. `input/_solve_config` and `input/_timeline` load solve settings and timeline into a `RunnerState`.
-4. `solve/_run_model.native_run_model` expands solves into sub-solves (`solve/_recursive_solve`, `solve/_stochastic`).
-5. Per sub-solve:
+2. `flextool.input_data.load_input` reads the scenario's input once; the steps below take that object.
+3. `preprocess/_input_writer` checks it and fills the in-memory Provider (`flextool.input_derivation`).
+4. `input/_solve_config` and `input/_timeline` make the solve settings and the timeline of a `RunnerState`.
+5. `solve/_run_model.native_run_model` expands solves into sub-solves (`solve/_recursive_solve`, `solve/_stochastic`).
+6. Per sub-solve:
    - `preprocess/emit/` writes the sub-solve's sets and parameters into the Provider.
    - `preprocess/flex_data.load_flextool` assembles `FlexData` and runs the parameter cascade (`preprocess/params/`).
    - `model/core.build_flextool` builds the LP (or, when `solve/_warm` finds the sub-solve identical to the previous one, the previous LP is re-solved).
@@ -30,7 +31,7 @@ entry point.
 
 | Folder | What |
 |---|---|
-| `input/` | Database and in-memory readers, solve settings, timeline, `RunnerState`, parameter shapes, constants |
+| `input/` | The steps of the input object (storages, start-up arcs, own solves), its reader, the in-memory reader of tests, solve settings, timeline, `RunnerState`, parameter shapes, constants |
 | `preprocess/` | `FlexData` (the `flex_data/` package), the Provider and its keys, input writer, per-solve context |
 | `preprocess/params/` | Parameter cascade: direct, projected and derived parameters |
 | `preprocess/emit/` | Per-solve sets and parameters written into the Provider |

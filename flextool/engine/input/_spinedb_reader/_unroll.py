@@ -1,18 +1,19 @@
-"""Unrolling the parsed values of the DB reader into rectangular rows: the :class:`_ValueUnroll` mixin of
-:class:`~flextool.engine.input._spinedb_reader.SpineDbReader` walks each row's parsed value (scalar, Map,
-TimeSeries, Array) into per-column lists, places the period / time levels of the ``PERIOD_TIME_PARAMS``
-parameters row by row, casts the frame against the axis contract and materialises it."""
+"""Unrolling the values of the DB reader into rectangular rows: the :class:`_ValueUnroll` mixin of
+:class:`~flextool.engine.input._spinedb_reader.SpineDbReader` places the levels of each row's value in index columns (the
+period / time levels of the ``PERIOD_TIME_PARAMS`` parameters row by row), makes the frame from the columns of the input
+object where they hold all of it and value by value (a scalar, ``MapValue`` or ``ArrayValue``) where they do not, casts it
+against the axis contract and materialises it."""
 from __future__ import annotations
 
-import copy
-import hashlib
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 import numpy as np
 import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.input_data import ArrayValue, MapValue, MapView, UnreadValue
 from flextool.spinedb_backend._axis_enums import (
     FlexDataIntegrityError,
     cast_against_contract,
@@ -23,79 +24,6 @@ _LOGGER = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Helpers
-
-
-def _coerce_index(idx: Any) -> Any:
-    """Coerce a single index into a Python type polars likes.
-
-    ``Map.indexes`` returns ``numpy.str_`` (and equivalent numpy
-    scalar types); polars happily accepts these but constructing a
-    :class:`pl.DataFrame` mixed-source from them is more reliable when
-    they're plain Python.  Datetimes (``numpy.datetime64`` from
-    :class:`TimeSeries`) get returned to polars as-is — polars converts
-    them on construction.
-    """
-    if isinstance(idx, np.str_):
-        return str(idx)
-    if isinstance(idx, np.generic):
-        # numpy.float64 / int64 / bool_ → Python scalar.
-        return idx.item()
-    return idx
-
-
-def _coerce_value(v: Any) -> Any:
-    """Coerce a leaf value into a Python type with reasonable polars
-    dtype inference.  Strings stay strings; numeric numpy scalars become
-    Python floats / ints; booleans stay booleans; everything else
-    passes through (polars will reject blob-like values via the schema
-    check downstream).
-    """
-    if isinstance(v, np.str_):
-        return str(v)
-    if isinstance(v, np.generic):
-        return v.item()
-    return v
-
-
-#: Python leaf types that :func:`_coerce_value` returns unchanged.
-_PLAIN_LEAF_TYPES = frozenset({float, int, str, bool, type(None)})
-
-
-def _scalar_leaves(values: Any) -> "list | None":
-    """``[_coerce_value(x) for x in values]`` when no element of a Map's ``values`` is itself an indexed value
-    (Map / TimeSeries / Array), else ``None``.  The element types are checked once per level (one ``set(map(type,
-    ...))``), not per leaf: a numpy array of a non-object dtype converts in one ``tolist()`` (the same Python scalars
-    as ``.item()``), a list of plain Python scalars is returned as is."""
-    from spinedb_api.parameter_value import Array, Map, TimeSeries
-
-    if isinstance(values, np.ndarray) and values.dtype != object:
-        return values.tolist()
-    types = set(map(type, values))
-    if types <= _PLAIN_LEAF_TYPES:
-        return values if isinstance(values, list) else list(values)
-    if any(issubclass(t, (Map, TimeSeries, Array)) for t in types):
-        return None
-    return [_coerce_value(x) for x in values]
-
-
-def _level_lists(v: Any, values: list) -> tuple[list, list]:
-    """The coerced keys of one level of scalar leaves (a Map of scalars, a TimeSeries, an Array) and its coerced
-    *values*, paired as ``zip`` pairs them (cut to the shorter)."""
-    from spinedb_api.parameter_value import Array
-
-    if isinstance(v, Array):
-        return list(range(len(values))), values
-    idx = v.indexes
-    if isinstance(idx, np.ndarray) and idx.dtype != object:
-        keys = idx.tolist()
-    else:
-        keys = [_coerce_index(x) for x in idx]
-    n = min(len(keys), len(values))
-    if len(keys) != n:
-        keys = keys[:n]
-    if len(values) != n:
-        values = values[:n]
-    return keys, values
 
 
 # Default canonical column names per spec §4.2.  Used when a `Map.index_name`
@@ -111,62 +39,55 @@ _FIXED_INDEX_COLS: dict[str, dict[int, tuple[str, ...]]] = {
 }
 
 
-def first_branch(level: Any) -> Any:
+def first_branch(level: MapValue) -> Any:
     """The value of a non-empty map level that tells the depth and the labels of the levels below it: the first one,
     an empty map passed over where it can be (it holds no value, so it says nothing about them)."""
-    return next((v for v in level.values if not (hasattr(v, "indexes") and len(v.values) == 0)), level.values[0])
+    values = (level.at(position) for position in range(level.size))
+    return next((v for v in values if not (isinstance(v, MapValue) and v.size == 0)), level.at(0))
 
 
-def holds_nothing(value: Any) -> bool:
-    """Whether *value* is a map without a value in it: empty, or with empty maps only."""
-    from spinedb_api.parameter_value import Map
-    return isinstance(value, Map) and all(isinstance(v, Map) and holds_nothing(v) for v in value.values)
+#: A value of a parameter with its entity (the name, or the names of the elements).
+Row = tuple[tuple[str, ...], Any]
 
 
-def _text_keys(value: Any) -> "np.ndarray | None":
-    """The bytes of the first level's keys when they are an array of texts, else None."""
-    keys = value.indexes
-    if isinstance(keys, np.ndarray) and keys.dtype.kind == "U":
-        return np.ascontiguousarray(keys).view(np.ndarray).view(np.uint8)
-    return None
-
-
-def same_keys(a: Any, b: Any) -> bool:
-    """Whether two maps certainly have the same keys on the first level (a comparison of the arrays' bytes)."""
-    x, y = _text_keys(a), _text_keys(b)
-    return x is not None and y is not None and a.indexes.dtype == b.indexes.dtype and np.array_equal(x, y)
-
-
-def keys_digest(value: Any) -> Any:
-    """Equal for maps with the same keys on the first level (as a rule all series of a model), at a tenth of the cost of
-    their texts; the map's own identity when its keys are not an array of texts."""
-    keys = _text_keys(value)
-    if keys is None:
-        return id(value)
-    return value.indexes.dtype.str, hashlib.blake2b(keys, digest_size=16).digest()
+def keys_id(value: Any) -> int:
+    """The same only for maps with the same keys (as a rule all series of a model share theirs)."""
+    return value.keys_id if isinstance(value, MapView) else id(value)
 
 
 def level_keys(value: Any) -> "list[str]":
     """The keys of the first level of an indexed *value*, as the texts that the unrolled frame has."""
-    keys = value.indexes.tolist() if isinstance(value.indexes, np.ndarray) and value.indexes.dtype.kind == "U" else list(
-        value.indexes)
-    return keys if set(map(type, keys)) <= {str} else [str(_coerce_index(k)) for k in keys]
+    return [str(key) for key in value.indexes]
 
 
 def renamed_levels(value: Any, names: "tuple[str, ...]") -> Any:
-    """A copy of the map *value* whose levels have the index *names*; its keys and numbers are shared."""
-    from spinedb_api.parameter_value import Map
-    if not names or not isinstance(value, Map):
+    """The map *value* with the index *names*, one per level."""
+    if not names or not isinstance(value, MapValue):
         return value
-    out = copy.copy(value)
-    out.index_name = names[0]
-    if len(names) > 1:
-        out.values = [renamed_levels(v, names[1:]) for v in value.values]
-    return out
+    if isinstance(value, MapView):
+        return value.renamed(names)
+    values = [renamed_levels(v, names[1:]) for v in value.values] if len(names) > 1 else value.values
+    return MapValue(names[0], value.key_type, value.indexes, values)
+
+
+def _has_branches(values: list) -> bool:
+    """Whether a map's *values* hold a map (their types are looked at once per level, not per leaf)."""
+    return any(issubclass(t, MapValue) for t in set(map(type, values)))
+
+
+def _read(value: Any, entity_class: str, entity: "tuple[str, ...]", parameter_name: str) -> Any:
+    """*value*, unless it is one that the input object did not read: the input checks refuse those before a run gets
+    here."""
+    if isinstance(value, UnreadValue):
+        raise FlexToolConfigError(
+            f"{entity_class} {', '.join(entity)!r}, parameter {parameter_name!r}: FlexTool does not read a value of this type "
+            "(a time pattern, a date-time or duration, a time series that repeats or ignores the year, or an array "
+            "inside a map).")
+    return value
 
 
 class _ValueUnroll:
-    """:class:`~flextool.engine.input._spinedb_reader.SpineDbReader` methods that turn parsed values into frames."""
+    """:class:`~flextool.engine.input._spinedb_reader.SpineDbReader` methods that turn values into frames."""
 
     def _maybe_cast_frame(
         self,
@@ -258,14 +179,10 @@ class _ValueUnroll:
                     continue
                 if frame.schema[col].is_numeric():
                     continue
-                vocab = set(dtype.categories.to_list())
-                bad_rows = [
-                    (v is not None and v != "" and v not in vocab)
-                    for v in frame[col].to_list()
-                ]
-                if not any(bad_rows):
+                keys = frame[col].cast(pl.Utf8)
+                col_mask = (keys.is_not_null() & (keys != "") & ~keys.is_in(dtype.categories.implode())).fill_null(False)
+                if not col_mask.any():
                     continue
-                col_mask = pl.Series(bad_rows, dtype=pl.Boolean)
                 drop_mask = (
                     col_mask if drop_mask is None else (drop_mask | col_mask)
                 )
@@ -316,43 +233,25 @@ class _ValueUnroll:
 
     def _unroll_rows(
         self,
-        rows: list[tuple[int, Any]],
+        rows: list[Row],
         ent_cols: list[str],
         parameter_name: str,
         *,
         entity_class: str,
-    ) -> tuple[dict[str, list], list[str], pl.DataType | None]:
-        """Walk each (entity_id, parsed_value) pair and emit a columnar
-        dict of per-column lists ready for ``pl.DataFrame``.
+    ) -> tuple[pl.DataFrame, list[str]]:
+        """The frame of the (entity, value) pairs *rows*, a row per scalar leaf in the order of the pairs and
+        their maps, and its index columns (uniform across the parameter's rows).
 
-        Columnar layout: ``columns[col_name]`` is a list, one entry per
-        scalar leaf.  Every list has the same length.  Building columns
-        directly is ~9x faster than the previous row-of-dicts pattern
-        when handed to ``pl.DataFrame`` (per the
-        ``arrow_value_direct_read_study.md`` benchmark).  The recursion
-        uses a positional ``idx_path`` mutated in place via append /
-        pop, avoiding ``dict(base)`` copies at every Map node.
-
-        Returns the columns dict, the index column names (uniform
-        across rows for the parameter), and the inferred leaf dtype.
-        Empty input returns ``({}, [], None)``.
-
-        Dim columns leave as Utf8 lists; the caller's
-        ``_maybe_cast_frame`` (i.e.
+        Dim columns leave as Utf8; the caller's ``_maybe_cast_frame`` (i.e.
         :func:`flextool.spinedb_backend._axis_enums.cast_against_contract`)
         applies the contract-axis Enum cast with its
         (parameter, entity, scenario) error breadcrumbs.  Don't wire
         enum dtypes here — keep the construction step orthogonal to
-        the enum cast for forward-compatibility with the future
-        Arrow-native read.
+        the enum cast.
         """
-        if not rows:
-            return {}, [], None
-
         # Drop explicitly-null parameter values before shape discovery.
         #
-        # A Spine ``null`` value (parsed to Python ``None`` by
-        # ``from_database``) carries no data — it is how a
+        # A Spine ``null`` value (``None``) carries no data — it is how a
         # higher-priority alternative *clears* a value set in the base
         # alternative (e.g. ``S4_Dry`` nulling out a base Map on
         # ``node.constraint_invested_capacity_coeff``).  Such a row must
@@ -368,62 +267,38 @@ class _ValueUnroll:
         # scenarios; every consumer guards ``df.height == 0``).
         #
         # SCOPE: this drops only a *whole* null value (``v is None``),
-        # never a null *leaf* inside a Map / TimeSeries / Array — those
-        # parse to container objects (not ``None``) and pass through
-        # untouched, so a Map's key-set / domain is never silently
-        # shrunk here.  A null leaf inside a Map does not trigger the
+        # never a null *leaf* inside a map — a map is an object (not
+        # ``None``) and passes through untouched, so a Map's key-set /
+        # domain is never silently shrunk here.  A null leaf inside a Map does not trigger the
         # bug anyway: the sibling structure still yields the index
         # column, so the shape resolver is satisfied.  Dropping whole-
         # null rows here (before discovery) is lossless for index
         # discovery because a scalar ``None`` contributes no index
         # column regardless (``_discover_index_cols(None) == []``).
-        rows = [(eid, v) for eid, v in rows if v is not None]
+        rows = [(entity, v) for entity, v in rows if v is not None]
         if not rows:
-            return {}, [], None
+            return self._frame_of_lists({}, ent_cols, [], None), []
 
-        columns: dict[str, list] | None = None
-        index_cols: list[str] = []
-
-        # Spec fix_map_reading.md §3.1 — per-row period/time placement for
-        # the dual-axis + period-only registry parameters.  Each Map level
-        # of each row is classified as ``period`` or ``t`` (by index_name,
-        # or by value domain against the global axis vocabulary for silent
-        # labels) and written into its OWN canonical column — so a
-        # ``Map(period)`` row and a ``Map(time)`` row of the same
-        # parameter no longer collide by position.  Returns ``None`` when
-        # nothing can be classified (no enums + silent labels, etc.); the
-        # legacy positional path below then runs, byte-for-byte as before.
-        if self._period_time_placement(entity_class, parameter_name, rows):
-            pt = self._unroll_period_time_rows(
-                rows, ent_cols, parameter_name, entity_class,
-            )
-            if pt is not None:
-                columns, index_cols = pt
-
-        if columns is None:
+        # Which index column each level of each row's value goes to.  Spec fix_map_reading.md §3.1: the rows of the
+        # dual-axis + period-only registry parameters are placed one by one -- each Map level is classified as
+        # ``period`` or ``t`` (by index_name, or by value domain against the global axis vocabulary for silent
+        # labels) and goes to its OWN canonical column, so a ``Map(period)`` row and a ``Map(time)`` row of the same
+        # parameter do not collide by position.  When nothing can be classified (no enums + silent labels, etc.)
+        # and for all other parameters, the levels go by position.
+        placed = (self._place_period_time_rows(rows, parameter_name, entity_class)
+                  if self._period_time_placement(entity_class, parameter_name, rows) else None)
+        if placed is not None:
+            index_cols, level_cols = placed
+        else:
             # Discover index columns from the widest-shaped row (spec
             # §5.2.5).  In practice flextool's params don't mix shapes
             # within one scenario — but we're defensive.
             index_cols = []
-            for _eid, v in rows:
+            for _entity, v in rows:
                 cand = self._discover_index_cols(v, parameter_name)
                 if len(cand) > len(index_cols):
                     index_cols = cand
-
-            # Pre-allocate one list per output column.
-            col_names = ent_cols + index_cols + ["value"]
-            columns = {name: [] for name in col_names}
-
-            # Walk each (entity_id, parsed_value) pair.  ``idx_path`` is a
-            # positional list mirroring ``index_cols`` — mutated via
-            # append/pop inside the recursion, no per-node dict copy.
-            idx_path: list[Any] = []
-            for eid, v in rows:
-                cls_id, ent_name = self._entity_by_id[eid]
-                ent_values = self._entity_dim_values(cls_id, ent_name)
-                self._unroll_value(
-                    v, index_cols, columns, ent_cols, ent_values, idx_path,
-                )
+            level_cols = [index_cols] * len(rows)
 
         # Apply the contract dtype only to parameters that contain at
         # least one Spine Map row.  Map is the only shape where Spine
@@ -433,21 +308,30 @@ class _ValueUnroll:
         #
         # Other shapes bypass the contract:
         #
-        # * Scalars (``str`` / ``float`` / ``bool``) — spinedb-api
-        #   returns them with the correct native Python type.  Forcing
-        #   the contract default of ``Float64`` here would reject every
-        #   scalar string parameter (e.g. ``node.node_type``).
-        # * ``TimeSeries`` — binary float arrays; no string-leaf risk.
+        # * Scalars (``str`` / ``float`` / ``bool``) have the right type
+        #   already.  Forcing the contract default of ``Float64`` here
+        #   would reject every scalar string parameter (e.g.
+        #   ``node.node_type``).
         # * ``Array`` — every FlexTool Array parameter holds Utf8
         #   leaves (period names, solve names, CLI args).  None are
         #   numeric, so the contract default would reject them
         #   (e.g. ``model.solves`` = ``["y2020_2day_dispatch", ...]``).
-        from spinedb_api.parameter_value import Map
-        has_map = any(isinstance(v, Map) for _, v in rows)
-        if has_map:
-            leaf_dtype = self._contract.value_dtype_for(
-                entity_class, parameter_name,
-            )
+        leaf_dtype = None
+        if any(isinstance(v, MapValue) for _, v in rows):
+            leaf_dtype = self._contract.value_dtype_for(entity_class, parameter_name)
+        if leaf_dtype == pl.Float64:
+            frame = self._frame_of_columns(rows, ent_cols, index_cols, level_cols)
+            if frame is not None:
+                return frame, index_cols
+
+        columns: dict[str, list] = {name: [] for name in ent_cols + index_cols + ["value"]}
+        for (entity, v), cols in zip(rows, level_cols):
+            value = _read(v, entity_class, entity, parameter_name)
+            if placed is None:
+                self._unroll_value(value, index_cols, columns, ent_cols, entity, [])
+            else:
+                self._emit_pt_value(value, cols, 0, {}, columns, ent_cols, entity, index_cols)
+        if leaf_dtype is not None:
             self._coerce_value_column(
                 columns, ent_cols, index_cols,
                 leaf_dtype=leaf_dtype,
@@ -455,7 +339,6 @@ class _ValueUnroll:
                 parameter_name=parameter_name,
             )
         else:
-            leaf_dtype = None
             sample = next(
                 (x for x in columns["value"] if x is not None), None,
             )
@@ -465,8 +348,74 @@ class _ValueUnroll:
                 leaf_dtype = pl.Float64
             elif isinstance(sample, str):
                 leaf_dtype = pl.Utf8
+        return self._frame_of_lists(columns, ent_cols, index_cols, leaf_dtype), index_cols
 
-        return columns, index_cols, leaf_dtype
+    @staticmethod
+    def _frame_of_lists(columns: dict[str, list], ent_cols: list[str], index_cols: list[str],
+                        leaf_dtype: pl.DataType | None) -> pl.DataFrame:
+        """The frame of the per-column lists; without a row the index columns are Utf8."""
+        if not columns or not columns["value"]:
+            return pl.DataFrame(schema={**dict.fromkeys(ent_cols + index_cols, pl.Utf8), "value": leaf_dtype or pl.Float64})
+        # ``strict=False`` preserves the tolerance of the pre-columnar
+        # ``pl.DataFrame(list_of_dicts)`` constructor for heterogeneous
+        # Map-index columns (e.g. solve.invest_periods with mixed
+        # String / Int64 indexes across entities).
+        overrides = {"value": leaf_dtype} if leaf_dtype is not None else None
+        return pl.DataFrame(columns, schema_overrides=overrides, strict=False)
+
+    @staticmethod
+    def _frame_of_columns(
+        rows: list[Row],
+        ent_cols: list[str],
+        index_cols: list[str],
+        level_cols: list[list[str]],
+    ) -> pl.DataFrame | None:
+        """The frame of *rows* straight from the columns of the input object: the entity names repeated, each key list
+        laid out once (*level_cols*: the index column of each level, per row) and the numbers in slices.
+
+        ``None``, so that the caller goes value by value, unless every value is a number or a map that its columns
+        hold completely (:meth:`~flextool.input_data.MapView.number_columns`) with an index column for each level,
+        and the keys of an index column are all texts or all numbers."""
+        if len({*ent_cols, *index_cols, "value"}) < len(ent_cols) + len(index_cols) + 1:
+            return None
+        layouts: list[tuple] = []  # per row: the key list and its columns
+        columns_of: dict[tuple, dict[str, pl.Series]] = {(): {}}
+        heights, numbers = [], []
+        for (_entity, v), cols in zip(rows, level_cols):
+            if type(v) is float:
+                layout, leaves = (), np.array([v])
+            else:
+                found = v.number_columns() if isinstance(v, MapView) else None
+                if found is None or len(found[0].levels) > len(cols):
+                    return None
+                keys, leaves = found
+                layout = (id(keys), *cols)
+                if layout not in columns_of:
+                    columns_of[layout] = dict(zip(cols, keys.keys.get_columns()))
+            layouts.append(layout)
+            heights.append(len(leaves))
+            numbers.append(leaves)
+        if not sum(heights):
+            return pl.DataFrame(schema={**dict.fromkeys(ent_cols + index_cols, pl.Utf8), "value": pl.Float64})
+
+        filled = {layout for layout, height in zip(layouts, heights) if height}
+        dtypes = {}
+        for col in index_cols:
+            found_dtypes = {columns_of[layout][col].dtype for layout in filled if col in columns_of[layout]}
+            if len(found_dtypes) > 1:
+                return None
+            dtypes[col] = found_dtypes.pop() if found_dtypes else pl.Null
+        height_of = dict(zip(layouts, heights))
+        laid_out = {
+            layout: pl.DataFrame([
+                columns_of[layout][col].alias(col) if col in columns_of[layout]
+                else pl.Series(col, [None], dtype=dtype).new_from_index(0, height_of[layout])
+                for col, dtype in dtypes.items()])
+            for layout in filled}
+        index = pl.concat([laid_out[layout] for layout, height in zip(layouts, heights) if height], rechunk=True)
+        entities = pl.DataFrame([entity for entity, _ in rows], schema=dict.fromkeys(ent_cols, pl.Utf8), orient="row")
+        return entities[np.repeat(np.arange(len(rows), dtype=np.int32), heights)].hstack(
+            [*index.get_columns(), pl.Series("value", np.concatenate(numbers), dtype=pl.Float64)])
 
     def _coerce_value_column(
         self,
@@ -579,40 +528,18 @@ class _ValueUnroll:
             f"(not as text)."
         )
 
-    def _entity_dim_values(self, class_id: int, ent_name: str) -> list[str]:
-        """Return the dim-element values for *ent_name* in class
-        *class_id*.  For 0-dim classes returns ``[ent_name]``; for
-        n-relationships, returns the cached element list.
-        """
-        dims = self._class_dim_names.get(class_id)
-        if dims is None:
-            return [ent_name]
-        for eid, name, elements in self._entities_by_class[class_id]:
-            if name == ent_name:
-                if elements is None:
-                    return [ent_name]
-                return elements
-        hidden = getattr(self, "_hidden_elements", {}).get((class_id, ent_name))
-        if hidden is not None:
-            return hidden
-        return [ent_name]
-
     def _discover_index_cols(self, v: Any, parameter_name: str) -> list[str]:
         """Walk the value's nesting structure and return the index
-        column names.  Scalar values return ``[]``.  Nested
-        :class:`Map` / :class:`TimeSeries` / :class:`Array` return one
+        column names.  Scalar values return ``[]``.  A map returns one
         name per level, falling back to canonical defaults from
-        ``_DEFAULT_INDEX_NAMES`` when ``index_name`` is empty.
+        ``_DEFAULT_INDEX_NAMES`` when ``index_name`` is empty; an array
+        its one position column.
         """
-        from spinedb_api.parameter_value import (
-            Map, TimeSeries, Array,
-        )
-
         cols: list[str] = []
         depth = 0
         cur = v
         while True:
-            if isinstance(cur, Map):
+            if isinstance(cur, MapValue):
                 name = cur.index_name or _DEFAULT_INDEX_NAMES[
                     depth if depth < len(_DEFAULT_INDEX_NAMES) else -1
                 ]
@@ -635,14 +562,11 @@ class _ValueUnroll:
                 cols.append(name)
                 depth += 1
                 # Probe the first child value to continue.
-                if len(cur.values) == 0:
+                if cur.size == 0:
                     break
                 cur = first_branch(cur)
                 continue
-            if isinstance(cur, TimeSeries):
-                cols.append("t")
-                break
-            if isinstance(cur, Array):
+            if isinstance(cur, ArrayValue):
                 # Use a non-axis name so cast_against_contract leaves
                 # this column alone.  "i" collides with the canonical
                 # tier_index axis ("i") whose vocabulary comes from
@@ -657,7 +581,7 @@ class _ValueUnroll:
     def _unroll_value(self, v: Any, index_cols: list[str],
                        columns: dict[str, list],
                        ent_cols: list[str],
-                       ent_values: list[str],
+                       ent_values: tuple[str, ...],
                        idx_path: list[Any]) -> None:
         """Recursively unroll *v* into per-column lists in ``columns``.
 
@@ -665,44 +589,35 @@ class _ValueUnroll:
         mutated via append/pop as we descend.  Each scalar leaf
         triggers an ``_emit_leaf`` that appends entity values + the
         current ``idx_path`` (padded with ``None`` for any
-        unreached trailing index columns) + the coerced leaf into the
+        unreached trailing index columns) + the leaf into the
         relevant column lists.
         """
-        from spinedb_api.parameter_value import (
-            Map, TimeSeries, Array,
-        )
-
         # Scalar leaf.
-        if not isinstance(v, (Map, TimeSeries, Array)):
+        if not isinstance(v, (MapValue, ArrayValue)):
             self._emit_leaf(
-                columns, ent_cols, ent_values, idx_path, index_cols,
-                _coerce_value(v),
+                columns, ent_cols, ent_values, idx_path, index_cols, v,
             )
             return
 
-        # Map / TimeSeries / Array all recurse identically once we know
-        # which index column applies at the current depth.  Map's
-        # ``index_name`` is already resolved into ``index_cols`` at
-        # discovery time; TimeSeries / Array fall through to the
-        # depth-indexed slot (or ``i`` if we've outrun the discovered
-        # index_cols, e.g. a shape-mixed parameter).
-        values = _scalar_leaves(v.values)
-        if values is None:
-            for idx, child in zip(v.indexes, v.values):
-                idx_path.append(_coerce_index(idx))
+        # Maps and arrays recurse identically once we know which index
+        # column applies at the current depth (a map's ``index_name`` is
+        # already resolved into ``index_cols`` at discovery time).
+        keys, values = v.indexes, v.values
+        if _has_branches(values):
+            for idx, child in zip(keys, values):
+                idx_path.append(idx)
                 self._unroll_value(
                     child, index_cols, columns, ent_cols, ent_values, idx_path,
                 )
                 idx_path.pop()
             return
-        # A level of scalar leaves (a Map of scalars, a TimeSeries, an Array): one column write per level.
-        keys, values = _level_lists(v, values)
+        # A level of scalar leaves (a map of scalars, an array): one column write per level.
         self._emit_leaf_level(columns, ent_cols, ent_values, idx_path, index_cols, keys, values)
 
     @staticmethod
     def _emit_leaf_level(columns: dict[str, list],
                          ent_cols: list[str],
-                         ent_values: list[str],
+                         ent_values: tuple[str, ...],
                          idx_path: list[Any],
                          index_cols: list[str],
                          keys: list[Any],
@@ -733,7 +648,7 @@ class _ValueUnroll:
 
     def _emit_leaf(self, columns: dict[str, list],
                     ent_cols: list[str],
-                    ent_values: list[str],
+                    ent_values: tuple[str, ...],
                     idx_path: list[Any],
                     index_cols: list[str],
                     value: Any) -> None:
@@ -773,14 +688,13 @@ class _ValueUnroll:
 
     def _classify_pt_level(
         self,
-        index_name: "str | None",
-        keys: "Any",
+        level: MapValue,
         *,
         entity_class: str,
         entity_name: str,
         parameter_name: str,
     ) -> "str | None":
-        """Classify ONE Map/TimeSeries level as ``"period"`` or ``"t"``.
+        """Classify ONE map level as ``"period"`` or ``"t"``.
 
         Shared by the reader's per-row placement (§3.1) and by
         :meth:`parameter_shape_info` / :meth:`parameter_shape_variants`
@@ -799,7 +713,7 @@ class _ValueUnroll:
         valid axis for a period/time parameter.
         """
         from flextool.engine.input._param_shapes import _normalise_label
-        norm = _normalise_label(index_name)
+        norm = _normalise_label(level.index_name)
         if norm == "period":
             return "period"
         if norm in ("time", "t"):
@@ -818,7 +732,7 @@ class _ValueUnroll:
                        if d_enum is not None else set())
             t_vocab = (set(t_enum.categories.to_list())
                        if t_enum is not None else set())
-            key_set = {str(k) for k in keys if k is not None}
+            key_set = {str(k) for k in level.indexes if k is not None}
             hits_d = bool(key_set & d_vocab)
             hits_t = bool(key_set & t_vocab)
             if hits_d and hits_t:
@@ -848,7 +762,7 @@ class _ValueUnroll:
         # Any other explicit label is not a valid axis for these params.
         raise FlexToolConfigError(
             f"Parameter ({entity_class!r}, {parameter_name!r}): entity "
-            f"{entity_name!r} has a Map index_name {index_name!r} which is "
+            f"{entity_name!r} has a Map index_name {level.index_name!r} which is "
             f"not a valid axis for a period/time parameter (expected "
             f"'period' or 'time')."
         )
@@ -861,40 +775,53 @@ class _ValueUnroll:
         entity_name: str,
         parameter_name: str,
     ) -> "list[str | None]":
-        """Classify every Map/TimeSeries level of one row value.
+        """Classify every map level of one row value.
 
         Returns an ordered list of ``"period"`` / ``"t"`` / ``None`` (one
         per nesting level; empty for a scalar).  ``None`` means "keep
         positional placement" (see :meth:`_classify_pt_level`)."""
-        from spinedb_api.parameter_value import Map, TimeSeries, Array
         out: list[str | None] = []
         cur = v
-        while True:
-            if isinstance(cur, Map):
-                out.append(self._classify_pt_level(
-                    cur.index_name, cur.indexes,
-                    entity_class=entity_class,
-                    entity_name=entity_name,
-                    parameter_name=parameter_name,
-                ))
-                if len(cur.values) == 0:
-                    break
-                cur = cur.values[0]
-                continue
-            if isinstance(cur, TimeSeries):
-                out.append("t")
-                break
-            if isinstance(cur, Array):
-                # Array keys are positional ints — out of scope for the
-                # period/time classifier; keep positional placement.
-                out.append(None)
-                break
-            break
+        while isinstance(cur, MapValue):
+            out.append(self._classify_pt_level(
+                cur,
+                entity_class=entity_class,
+                entity_name=entity_name,
+                parameter_name=parameter_name,
+            ))
+            if cur.size == 0:
+                return out
+            cur = cur.at(0)
+        if isinstance(cur, ArrayValue):
+            # Array keys are positional ints — out of scope for the
+            # period/time classifier; keep positional placement.
+            out.append(None)
         return out
+
+    def _classified_pt_paths(
+        self,
+        rows: list[Row],
+        entity_class: str,
+        parameter_name: str,
+    ) -> Iterator[tuple[str, list[str | None]]]:
+        """``(entity name, _classify_pt_path of its value)`` of each row.  Maps with the same keys, whose leaves are all
+        numbers, are classified alike: the first one tells it for all."""
+        known: "dict[tuple, list[str | None]]" = {}
+        for entity, v in rows:
+            name = "__".join(entity)
+            alike = v.keys_id if isinstance(v, MapView) and v.number_columns() is not None else None
+            alike = None if alike is None else (alike, v.index_names)
+            axes = known.get(alike)
+            if axes is None:
+                axes = self._classify_pt_path(
+                    v, entity_class=entity_class, entity_name=name, parameter_name=parameter_name)
+                if alike is not None:
+                    known[alike] = axes
+            yield name, axes
 
     def _classify_pt_rows(
         self,
-        rows: list[tuple[int, Any]],
+        rows: list[Row],
         entity_class: str,
         parameter_name: str,
     ) -> "list[tuple[str, ...]] | None":
@@ -908,100 +835,48 @@ class _ValueUnroll:
         legacy behaviour.  Shared by :meth:`parameter_shape_info` and
         :meth:`parameter_shape_variants`."""
         out: list[tuple[str, ...]] = []
-        for eid, v in rows:
-            _cls_id, ent_name = self._entity_by_id[eid]
-            axes = self._classify_pt_path(
-                v,
-                entity_class=entity_class,
-                entity_name=ent_name,
-                parameter_name=parameter_name,
-            )
+        for _name, axes in self._classified_pt_paths(rows, entity_class, parameter_name):
             if any(a is None for a in axes):
                 return None
-            path = tuple("time" if a == "t" else "period" for a in axes)
-            out.append(path)
+            out.append(tuple("time" if a == "t" else "period" for a in axes))
         return out
 
-    def _unroll_period_time_rows(
+    def _place_period_time_rows(
         self,
-        rows: list[tuple[int, Any]],
-        ent_cols: list[str],
+        rows: list[Row],
         parameter_name: str,
         entity_class: str,
-    ) -> "tuple[dict[str, list], list[str]] | None":
-        """Build the columnar dict for a PERIOD_TIME_PARAMS parameter with
-        per-row axis placement (spec §3.1).
+    ) -> "tuple[list[str], list[list[str]]] | None":
+        """The index columns of a PERIOD_TIME_PARAMS parameter (``period`` before ``t``, only axes that occur in some
+        row) and, per row, the column of each level of its value (spec §3.1).
 
-        Returns ``(columns, index_cols)`` where ``index_cols`` is the
-        canonical axis column list (``period`` before ``t``, only axes
-        that occur in some row).  Returns ``None`` to signal "fall back to
-        the legacy positional unroll" when nothing can be classified (so
-        the caller rebuilds via the unchanged legacy path).
+        Returns ``None`` to signal "place by position" when nothing can be classified.
         """
-        # Pass 1 — classify each row; collect which canonical axes appear.
-        classified: list[tuple[int, Any, list[str | None]]] = []
-        any_period = False
-        any_t = False
-        for eid, v in rows:
-            _cls_id, ent_name = self._entity_by_id[eid]
-            axes = self._classify_pt_path(
-                v,
-                entity_class=entity_class,
-                entity_name=ent_name,
-                parameter_name=parameter_name,
-            )
+        paths: "list[list[str | None]]" = []
+        for name, axes in self._classified_pt_paths(rows, entity_class, parameter_name):
             concrete = [a for a in axes if a is not None]
             if len(concrete) != len(set(concrete)):
                 raise FlexDataIntegrityError(
                     f"Parameter {entity_class}.{parameter_name}: entity "
-                    f"{ent_name!r} maps two Map levels to the same axis "
+                    f"{name!r} maps two Map levels to the same axis "
                     f"({concrete}); each axis may appear at most once."
                 )
-            classified.append((eid, v, axes))
-            for a in axes:
-                if a == "period":
-                    any_period = True
-                elif a == "t":
-                    any_t = True
-
-        canonical: list[str] = []
-        if any_period:
-            canonical.append("period")
-        if any_t:
-            canonical.append("t")
+            paths.append(axes)
+        canonical = [axis for axis in ("period", "t") if any(axis in axes for axes in paths)]
         if not canonical:
-            # Nothing classified (e.g. no enums + silent labels, or only
-            # scalar/Array rows) — fall back to the legacy path.
+            # Nothing classified (e.g. no enums + silent labels, or only scalar/Array rows).
             return None
-
-        columns: dict[str, list] = {
-            name: [] for name in (ent_cols + canonical + ["value"])
-        }
-        for eid, v, axes in classified:
-            cls_id, ent_name = self._entity_by_id[eid]
-            ent_values = self._entity_dim_values(cls_id, ent_name)
-            # Resolve each level to a concrete canonical column.  A
-            # classified level maps directly; an unclassified level keeps
+        level_cols: list[list[str]] = []
+        for axes in paths:
+            # A classified level maps directly; an unclassified level keeps
             # positional placement into the canonical column at its depth.
-            row_cols: list[str] = []
-            for i, a in enumerate(axes):
-                if a == "period":
-                    row_cols.append("period")
-                elif a == "t":
-                    row_cols.append("t")
-                else:
-                    row_cols.append(
-                        canonical[i] if i < len(canonical) else canonical[-1]
-                    )
+            row_cols = [a if a is not None else canonical[min(i, len(canonical) - 1)] for i, a in enumerate(axes)]
             if len(row_cols) != len(set(row_cols)):
-                # Positional fallback collided (pathological depth-2
-                # unclassified row with a 1-axis canonical set) — bail to
-                # the legacy path for the whole parameter.
+                # Positional fallback collided (pathological depth-2 unclassified row with a 1-axis canonical
+                # set) — the whole parameter goes by position.
                 return None
-            self._emit_pt_value(
-                v, row_cols, 0, {}, columns, ent_cols, ent_values, canonical,
-            )
-        return columns, canonical
+            level_cols.append(row_cols)
+        return canonical, level_cols
 
     def _emit_pt_value(
         self,
@@ -1011,7 +886,7 @@ class _ValueUnroll:
         pending: dict[str, Any],
         columns: dict[str, list],
         ent_cols: list[str],
-        ent_values: list[str],
+        ent_values: tuple[str, ...],
         canonical: list[str],
     ) -> None:
         """Recursively unroll *v* into ``columns`` using the per-row axis
@@ -1021,27 +896,25 @@ class _ValueUnroll:
         that depth; canonical columns not populated by this row's path are
         written as ``None``.
         """
-        from spinedb_api.parameter_value import Map, TimeSeries, Array
-        if not isinstance(v, (Map, TimeSeries, Array)):
+        if not isinstance(v, (MapValue, ArrayValue)):
             for col, val in zip(ent_cols, ent_values):
                 columns[col].append(val)
             for col in canonical:
                 columns[col].append(pending.get(col))
-            columns["value"].append(_coerce_value(v))
+            columns["value"].append(v)
             return
         col = row_cols[level]
-        values = _scalar_leaves(v.values)
-        if values is None:
-            for idx, child in zip(v.indexes, v.values):
-                pending[col] = _coerce_index(idx)
+        keys, values = v.indexes, v.values
+        if _has_branches(values):
+            for idx, child in zip(keys, values):
+                pending[col] = idx
                 self._emit_pt_value(
                     child, row_cols, level + 1, pending,
                     columns, ent_cols, ent_values, canonical,
                 )
             pending.pop(col, None)
             return
-        # A level of scalar leaves (a Map of scalars, a TimeSeries, an Array): one column write per level.
-        keys, values = _level_lists(v, values)
+        # A level of scalar leaves (a map of scalars, an array): one column write per level.
         n = len(values)
         pending.pop(col, None)
         if n == 0:

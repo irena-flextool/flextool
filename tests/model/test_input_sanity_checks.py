@@ -36,14 +36,12 @@ def _map(data: list, index_type: str = "str") -> list:
 
 
 def _validate(url: str, scenario: str) -> None:
-    from flextool.input_derivation._validators import validate_basic_sanity
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
+    from flextool.input_derivation._validators import TimeFacts, validate_basic_sanity
 
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
-
-    with SpineDBBackend(url, scenario) as backend:
-        backend._db = StorageViewMapping(backend._db)  # the storages as the run reads them (input_derivation)
-        validate_basic_sanity(backend)
+    data = load_input(url, scenario)
+    validate_basic_sanity(data, with_storages(data)[0], TimeFacts(data).solves)
 
 
 def _error(db: tuple[str, str]) -> str:

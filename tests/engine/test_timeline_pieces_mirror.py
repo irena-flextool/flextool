@@ -46,20 +46,12 @@ def _tests_db(tmp_path_factory) -> str:
 def _configs(url: str, scenario: str):
     """SolveConfig and TimelineConfig as the engine's loader has them right before the ``new_stepduration``
     aggregation (``_db_loader``: load, ``create_assumptive_parts``, ``validate_timeset_blocks``)."""
-    import spinedb_api as api
-
     from flextool.engine.input._solve_config import SolveConfig
     from flextool.engine.input._timeline import TimelineConfig
-    from flextool.update_flextool.db_handle import open_database_mapping
 
     log = logging.getLogger("test_timeline_pieces_mirror")
-    with open_database_mapping(url) as db:
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scenario))
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        solve = SolveConfig.load_from_db(db=db, logger=log)
-        timeline = TimelineConfig.load_from_db(db=db, logger=log)
+    solve = SolveConfig.load_from_db_url(url, scenario, logger=log)
+    timeline = TimelineConfig.load_from_db_url(url, scenario, logger=log)
     timeline.create_assumptive_parts(solve)
     timeline.validate_timeset_blocks(solve, set())
     return solve, timeline

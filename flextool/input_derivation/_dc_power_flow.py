@@ -1,7 +1,6 @@
 """DC power flow input-derivation — BFS reference-node + susceptance.
 
-Reads raw input through
-:class:`flextool.spinedb_backend.SpineDBBackend`, performs the
+Reads the run's :class:`~flextool.input_data.InputData`, performs the
 reference-node selection + susceptance computation, and emits five
 canonical frames into the :class:`FlexDataProvider`:
 
@@ -26,17 +25,22 @@ plan and Section 1 for the input/output contract.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 import polars as pl
 
 from flextool import run_warnings
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.input._storage_view import _leaves
 from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess.params._existing import INVEST_NOT_ALLOWED
 from flextool.input_derivation._n_1_security import DcNetworkInput, derive_n_1_security
+from flextool.input_derivation._validators._common import by_name, linked, numbers_of
 from flextool.input_derivation._validators._whole_units import validate_one_new_unit, whole_unit_entities
+from flextool.input_derivation._validators._time_facts import TimeFacts
+
+if TYPE_CHECKING:
+    from flextool.input_data import InputData
 
 
 #: The ``group.transfer_method`` choices with the DC power flow.
@@ -58,7 +62,8 @@ def conflicting_overrides_message(conflicts: "dict[str, dict[str, str]]") -> str
 
 
 def derive_dc_power_flow(
-    backend,
+    data: InputData,
+    facts: TimeFacts,
     provider,
     logger: logging.Logger,
 ) -> dict[str, str]:
@@ -66,12 +71,12 @@ def derive_dc_power_flow(
 
     Parameters
     ----------
-    backend : SpineDBBackend
-        The opened backend.  Used for raw EAV reads via
-        :meth:`SpineDBBackend.find_entities` and
-        :meth:`SpineDBBackend.find_parameter_values`.
+    data : InputData
+        The run's input with its storages and without the hidden start-up arcs.
+    facts : TimeFacts
+        The time facts of the run's input (the periods in which a solve invests).
     provider : FlexDataProvider
-        The cascade-input Provider; receives the four output frames.
+        The cascade-input Provider; receives the output frames.
     logger : logging.Logger
         Routed to the same logger as the legacy helper (DC PF warnings
         about missing reactance, zero existing capacity, and the
@@ -84,51 +89,23 @@ def derive_dc_power_flow(
         ct_method, passed by the caller to
         :func:`flextool.input_derivation._process_method.derive_process_method`.
 
-    Reads via ``backend.find_entities`` / ``backend.find_parameter_values``
-    and emits to the Provider via ``provider.put(key, frame)``.  The
-    four output frames use the canonical CSV column headers as their
+    Emits to the Provider via ``provider.put(key, frame)``.  The
+    output frames use the canonical CSV column headers as their
     polars columns so downstream byte-parity is preserved when the
     Provider is snapshotted to disk.
     """
     ct_method_overrides: dict[str, str] = {}
 
-    # --- Read group transfer_method parameters ---
-    group_transfer_methods: dict[str, str] = {}
-    for pv in backend.find_parameter_values(
-        entity_class_name="group",
-        parameter_definition_name="transfer_method",
-    ):
-        if pv["type"] is None:
-            continue
-        group_name = pv["entity_byname"][0]
-        group_transfer_methods[group_name] = str(pv["parsed_value"])
-
-    # --- Build group -> member_nodes mapping ---
-    group_nodes: dict[str, set[str]] = {}
-    for entity in backend.find_entities(entity_class_name="group__node"):
-        group_name = entity["entity_byname"][0]
-        node_name = entity["entity_byname"][1]
-        group_nodes.setdefault(group_name, set()).add(node_name)
+    group_transfer_methods = {group: str(method) for group, method in by_name(data, "group", "transfer_method").items()}
+    group_nodes = {group: set(nodes) for group, nodes in linked(data, "group__node").items()}
 
     # --- connection -> its (node1, node2) pairs from connection__node__node (every row: a group matches a
     # connection when one of its pairs has both nodes in the group) ---
     connection_endpoints: dict[str, list[tuple[str, str]]] = {}
-    for entity in backend.find_entities(entity_class_name="connection__node__node"):
-        conn_name = entity["entity_byname"][0]
-        node1 = entity["entity_byname"][1]
-        node2 = entity["entity_byname"][2]
+    for conn_name, node1, node2 in data.entities("connection__node__node"):
         connection_endpoints.setdefault(conn_name, []).append((node1, node2))
 
-    # --- Read is_DC parameter for connections ---
-    is_dc_connections: set[str] = set()
-    for pv in backend.find_parameter_values(
-        entity_class_name="connection",
-        parameter_definition_name="is_DC",
-    ):
-        if pv["type"] is None:
-            continue
-        if str(pv["parsed_value"]) == "yes":
-            is_dc_connections.add(pv["entity_byname"][0])
+    is_dc_connections = {c for c, value in by_name(data, "connection", "is_DC").items() if str(value) == "yes"}
 
     # --- Apply group transfer_method overrides for ALL groups ---
     dc_pf_groups: list[str] = []
@@ -170,14 +147,9 @@ def derive_dc_power_flow(
     explicit_refs: dict[str, str] = {}  # group -> its reference_node (a member)
     outside_refs: dict[str, str] = {}   # group -> a reference_node that is not one of its members
 
-    group_ref_nodes: dict[str, str] = {}
-    for pv in backend.find_parameter_values(
-        entity_class_name="group",
-        parameter_definition_name="reference_node",
-    ):
-        if pv["type"] is None:
-            continue
-        group_ref_nodes[pv["entity_byname"][0]] = str(pv["parsed_value"])
+    group_ref_nodes = {group: str(node) for group, node in by_name(data, "group", "reference_node").items()}
+    group_base_mva = by_name(data, "group", "base_MVA")
+    reactances = by_name(data, "connection", "reactance")
 
     for group_name in dc_pf_groups:
         nodes_in_group = group_nodes.get(group_name, set())
@@ -200,32 +172,11 @@ def derive_dc_power_flow(
                 outside_refs[group_name] = ref_node
 
         # --- Susceptance computation ---
-        base_mva = 100.0
-        for pv in backend.find_parameter_values(
-            entity_class_name="group",
-            parameter_definition_name="base_MVA",
-        ):
-            if pv["type"] is None:
-                continue
-            if pv["entity_byname"][0] == group_name:
-                base_mva = float(pv["parsed_value"])
-                break
-
-        # Read reactance for DC PF connections
-        reactance_map: dict[str, float] = {}
-        for pv in backend.find_parameter_values(
-            entity_class_name="connection",
-            parameter_definition_name="reactance",
-        ):
-            if pv["type"] is None:
-                continue
-            conn_name = pv["entity_byname"][0]
-            if conn_name in group_dc_connections:
-                reactance_map[conn_name] = float(pv["parsed_value"])
+        base_mva = float(group_base_mva.get(group_name, 100.0))
 
         # Compute susceptance (accumulated across groups); a line without a positive reactance is an input error
         for conn_name in group_dc_connections:
-            reactance = reactance_map.get(conn_name)
+            reactance = float(reactances[conn_name]) if conn_name in reactances else None
             if reactance is None:
                 no_reactance[conn_name] = "no reactance"
             elif reactance <= 0.0:
@@ -258,19 +209,19 @@ def derive_dc_power_flow(
         raise FlexToolConfigError("\n\n".join(errors))
 
     # A line that has no capacity and that no solve can build is in no network; one that a solve can build is in it.
-    with_existing, buildable = _lines_with_capacity(backend, dc_pf_connections)
-    whole = dc_pf_connections.intersection(whole_unit_entities(backend, "connection"))
-    validate_one_new_unit(backend, "connection", (whole & buildable) - with_existing)
+    with_existing, buildable = _lines_with_capacity(data, dc_pf_connections)
+    whole = dc_pf_connections.intersection(whole_unit_entities(data, "connection"))
+    validate_one_new_unit(data, facts, "connection", (whole & buildable) - with_existing)
     # In whole units a line that is not built is not in the network either (preprocess/flex_data/_dc_network.py).
     for conn_name in sorted(dc_pf_connections - with_existing - (whole & buildable)):
         run_warnings.warn("W-0405", conn_name, details={
             conn_name: "a solve can build it" if conn_name in buildable else "no solve can build it"})
-    capacities = _node_capacities(backend, dc_pf_nodes)
+    capacities = _node_capacities(data, dc_pf_nodes)
     reference_nodes = _network_references(dc_pf_nodes, with_existing | buildable, connection_endpoints, group_nodes,
                                           dc_pf_groups, explicit_refs, capacities)
 
-    links_with_capacity = set().union(*_lines_with_capacity(backend, is_dc_connections))
-    derive_n_1_security(backend, provider, DcNetworkInput(
+    links_with_capacity = set().union(*_lines_with_capacity(data, is_dc_connections))
+    derive_n_1_security(data, provider, DcNetworkInput(
         n_1_groups=[g for g in dc_pf_groups if group_transfer_methods[g] == "dc_power_flow_n_1"],
         group_nodes=group_nodes, endpoints=connection_endpoints, lines=dc_pf_connections, dc_links=is_dc_connections,
         with_capacity=with_existing | buildable | links_with_capacity))
@@ -336,36 +287,22 @@ def derive_dc_power_flow(
     return ct_method_overrides
 
 
-def _node_capacities(backend, nodes: set[str]) -> dict[str, float]:
+def _node_capacities(data: InputData, nodes: set[str]) -> dict[str, float]:
     """Existing capacity of *nodes*: existing × virtual_unitsize when that is above 0 (existing is then the number
     of units), else existing (a virtual_unitsize of 0 or below is ignored)."""
-    node_vu: dict[str, float] = {}
-    for pv in backend.find_parameter_values(entity_class_name="node", parameter_definition_name="virtual_unitsize"):
-        if pv["type"] is None:
-            continue
-        val = pv["parsed_value"]
-        if isinstance(val, (int, float)) and float(val) > 0.0:
-            node_vu[pv["entity_byname"][0]] = float(val)
-    out: dict[str, float] = {}
-    for pv in backend.find_parameter_values(entity_class_name="node", parameter_definition_name="existing"):
-        if pv["type"] is None:
-            continue
-        node_name = pv["entity_byname"][0]
-        val = pv["parsed_value"]
-        if node_name in nodes and isinstance(val, (int, float)):
-            out[node_name] = float(val) * node_vu.get(node_name, 1.0)
-    return out
+    unit_sizes = {node: float(size) for node, size in by_name(data, "node", "virtual_unitsize").items()
+                  if isinstance(size, (int, float)) and size > 0.0}
+    return {node: float(existing) * unit_sizes.get(node, 1.0) for node, existing in by_name(data, "node", "existing").items()
+            if node in nodes and isinstance(existing, (int, float))}
 
 
-def _lines_with_capacity(backend, lines: set[str]) -> tuple[set[str], set[str]]:
-    """``(with existing capacity, buildable)`` of the DC power-flow *lines* (or ``is_DC`` links): an ``existing`` above 0 (a constant, or in
-    some period), and an ``invest_method`` that allows investment."""
-    existing = {pv["entity_byname"][0] for pv in backend.find_parameter_values(
-        entity_class_name="connection", parameter_definition_name="existing")
-        if pv["type"] is not None and any(v > 0.0 for v in _leaves(pv["parsed_value"]))}
-    buildable = {pv["entity_byname"][0] for pv in backend.find_parameter_values(
-        entity_class_name="connection", parameter_definition_name="invest_method")
-        if pv["type"] is not None and str(pv["parsed_value"]) not in INVEST_NOT_ALLOWED}
+def _lines_with_capacity(data: InputData, lines: set[str]) -> tuple[set[str], set[str]]:
+    """``(with existing capacity, buildable)`` of the DC power-flow *lines* (or ``is_DC`` links): an ``existing`` above 0
+    (a constant, or in some period), and an ``invest_method`` that allows investment."""
+    existing = {line for (line,), numbers in numbers_of(data.values("connection", "existing")).items()
+                if any(number > 0.0 for number in numbers)}
+    buildable = {line for line, method in by_name(data, "connection", "invest_method").items()
+                 if str(method) not in INVEST_NOT_ALLOWED}
     return existing & lines, buildable & lines
 
 

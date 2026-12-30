@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from flextool.cli._timing import TimingRecorder
     from flextool.engine.input._solve_config import SolveConfig
     from flextool.engine.solve._handoff import SolveHandoff
+    from flextool.input_data import InputData
     from flextool.run_options import RunOptions
 
 
@@ -223,6 +224,9 @@ class RunnerState:
     # the ``input/<class>`` frames.  Typed as ``object`` to avoid
     # pulling :class:`FlexDataProvider` into the import graph.
     cascade_input_provider: object | None = None
+    # The scenario's input (``flextool.input_data.InputData``), read once at the start of ``run_chain_from_db``; the
+    # cascade's reader is made on it.  ``None`` on a state built without a database.
+    input_data: "InputData | None" = None
     # The run's input-database reader (``_orchestration._cascade._drive_cascade`` builds it): ``_run_model`` builds the run's
     # existing cohorts from it once, after the run calendar.  ``None`` outside a run.
     input_source: object | None = None

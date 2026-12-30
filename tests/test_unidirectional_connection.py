@@ -14,14 +14,16 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+import polars as pl
 from spinedb_api import import_data
 
+from flextool.engine.input._piecewise_curve import CURVE_SCHEMA
+from flextool.input_data import load_input
 from flextool.input_derivation._specs import METHODS_MAPPING
 from flextool.input_derivation._process_method import derive_process_method
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-from flextool.spinedb_backend import SpineDBBackend
-import spinedb_api as _spinedb_api
 from flextool.update_flextool.db_handle import open_database_mapping
+from tests.db_utils import new_db
 
 
 def test_methods_mapping_has_unidirectional() -> None:
@@ -29,34 +31,6 @@ def test_methods_mapping_has_unidirectional() -> None:
     assert METHODS_MAPPING.get(
         ("unidirectional", "no_startup", "fork_no")
     ) == "method_1way_1var_off"
-
-
-def _create_minimal_db(db_path: Path) -> str:
-    url = f"sqlite:///{db_path}"
-    with open_database_mapping(url, create=True) as db:
-        _, errors = import_data(
-            db,
-            entity_classes=[
-                ("node", ()),
-                ("unit", ()),
-                ("connection", ()),
-                ("unit__inputNode", ("unit", "node")),
-                ("unit__outputNode", ("unit", "node")),
-                ("connection__node__node", ("connection", "node", "node")),
-            ],
-            parameter_definitions=[
-                ("connection", "transfer_method"),
-                ("connection", "startup_method"),
-                ("connection", "delay"),
-                ("unit", "conversion_method"),
-                ("unit", "startup_method"),
-                ("unit", "delay"),
-                ("unit", "minimum_time_method"),
-            ],
-        )
-        assert not errors, f"DB init errors: {errors}"
-        db.commit_session("init schema")
-    return url
 
 
 def test_write_process_method_routes_unidirectional_to_1way_1var_off(
@@ -69,7 +43,7 @@ def test_write_process_method_routes_unidirectional_to_1way_1var_off(
     to add the mapping, this would flag it because the process would
     either be skipped (logged warning, no CSV row) or wrongly classified.
     """
-    db_url = _create_minimal_db(tmp_path / "uni.sqlite")
+    db_url = new_db(tmp_path / "uni.sqlite", alternatives=["Base"])
     with open_database_mapping(db_url) as db:
         _, errors = import_data(
             db,
@@ -88,14 +62,7 @@ def test_write_process_method_routes_unidirectional_to_1way_1var_off(
 
     logger = logging.getLogger("test_unidirectional_connection")
     provider = FlexDataProvider()
-    with open_database_mapping(db_url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        backend = SpineDBBackend.__new__(SpineDBBackend)
-        backend._db = db                                  # type: ignore[attr-defined]
-        backend._api = _spinedb_api                       # type: ignore[attr-defined]
-        derive_process_method(backend, provider, logger,
-                              ct_method_overrides={})
+    derive_process_method(load_input(db_url, alternatives="all"), provider, logger, ct_method_overrides={}, curves=pl.DataFrame(schema=CURVE_SCHEMA))
     frame = provider.get("input/process_method")
     assert frame is not None and frame.height > 0, "process_method frame empty"
     methods = {row["process"]: row["method"]

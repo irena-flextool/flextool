@@ -12,7 +12,8 @@ date (``D.M.YYYY``, as in the CHANGELOG ``## Release X (D.M.YYYY)`` heading); bo
 that ships the change fills them in (``tests/engine/test_behaviour_change_registry.py`` refuses a release that
 leaves one empty).
 
-A run calls :func:`start_run` with the markers of its input database (:func:`read_markers`).  :func:`notice`
+A run calls :func:`start_run`, and :func:`use_markers` with the markers of its input (:func:`markers_of`) once that is
+read.  :func:`notice`
 prints one coded ``Note:`` line (:mod:`flextool.run_warnings`; the full notice goes to the debug log) and announces
 each entity of a change once per run, so rolls and repeated solves of the same run do not repeat it.  :func:`mark_once` / :func:`already_warned` give other run-time checks the same
 once-per-run scope.
@@ -121,36 +122,21 @@ _announced: set[tuple[str, str]] = set()
 _warned: set = set()
 
 
-def read_markers(db) -> dict[str, str]:
-    """``{change id: marker value}`` of the behaviour-change markers of an open ``DatabaseMapping``."""
-    out: dict[str, str] = {}
-    for md in db.get_items("metadata"):
-        name = str(md["name"])
-        if name.startswith(MARKER_PREFIX):
-            out[name[len(MARKER_PREFIX):]] = str(md["value"])
-    return out
+def markers_of(metadata: Mapping[str, str]) -> dict[str, str]:
+    """``{change id: marker value}`` of the behaviour-change markers in the *metadata* of a database."""
+    return {name[len(MARKER_PREFIX):]: str(value) for name, value in metadata.items() if name.startswith(MARKER_PREFIX)}
 
 
-def read_markers_from_url(db_url: str) -> dict[str, str]:
-    """:func:`read_markers` of the database at *db_url* (a read-only look at its metadata table).
-
-    A database that cannot be opened gives ``{}``: the run reports that itself when it reads the model.
-    """
-    from spinedb_api import SpineDBAPIError
-    from flextool.update_flextool.db_handle import open_database_mapping
-
-    try:
-        with open_database_mapping(str(db_url)) as db:
-            return read_markers(db)
-    except SpineDBAPIError:
-        return {}
-
-
-def start_run(markers: Mapping[str, str] | None) -> None:
-    """Begin a run: remember the input database's markers and forget what earlier runs announced (also the coded
-    warnings of :mod:`flextool.run_warnings`)."""
+def use_markers(markers: Mapping[str, str]) -> None:
+    """Take *markers* as those of this run's input database."""
     _markers.clear()
-    _markers.update(dict(markers or {}))
+    _markers.update(markers)
+
+
+def start_run(markers: Mapping[str, str] | None = None) -> None:
+    """Begin a run: take *markers* (:func:`use_markers`) and forget what earlier runs announced (also the coded
+    warnings of :mod:`flextool.run_warnings`)."""
+    use_markers(markers or {})
     _announced.clear()
     _warned.clear()
     from flextool import run_warnings

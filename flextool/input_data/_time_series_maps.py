@@ -12,7 +12,7 @@ not changed.
 A time series that repeats or ignores the year has no single stamp per value; it is left as it is and the value-type
 check (``input_derivation._validators.validate_value_types``) refuses it with that reason.  On a timeline whose
 steps are not date-time stamps (``t0001`` ...), the converted keys are no time steps: the time-series key check says
-so, naming the value as a time series (:func:`stored_as_time_series`).
+so, naming the value as a time series (``InputData``: ``StoredValue.origin``).
 """
 from __future__ import annotations
 
@@ -131,8 +131,8 @@ def read_time_series_as_maps(db) -> None:
             db.override_parameter_value_sq_maker(partial(_converting_sq, original=sq, chunks=chunks))
 
 
-#: ``[file key, converted ids, chunks]`` of the database file converted last (:func:`_file_key`): a run opens its
-#: input database several times, and each open after the first reuses the conversion.
+#: ``[file key, converted ids, chunks]`` of the database file converted last (:func:`_file_key`): the
+#: representative-period tools open their database several times, and each open after the first reuses the conversion.
 _LAST_FILE: list = []
 
 
@@ -195,16 +195,3 @@ def _converting_sq(db_map, *, original, chunks: list[str]):
     return (db_map.query(*columns)
             .outerjoin(as_maps, as_maps.c.id == original.c.id)
             .subquery())
-
-
-def stored_as_time_series(src, value_id: Any) -> bool:
-    """Whether the parameter value *value_id* (an item's ``id``: its database id, or spinedb-api's ``TempId`` of it)
-    read through *src* (a mapping, or a ``SpineDBBackend`` / ``StorageViewMapping`` on one) is a Spine time series
-    read as a map (:func:`read_time_series_as_maps`)."""
-    db = src
-    while hasattr(db, "_db"):    # the wrappers keep the mapping they read as ``_db``
-        db = db._db
-    try:
-        return getattr(value_id, "db_id", value_id) in _CONVERTED.get(db, frozenset())
-    except TypeError:      # an object that cannot be a weak key: no conversion was installed on it
-        return False

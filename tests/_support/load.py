@@ -190,10 +190,11 @@ def run_scenario(
 
 
 def _scenario_axis_enums(db_url: str, scenario: str) -> tuple[dict, object]:
-    """The scenario-filtered axis Enum vocabulary and contract, built as an axis-Enum run builds them."""
+    """The scenario's axis Enum vocabulary and contract, built as an axis-Enum run builds them."""
+    from flextool.input_data import load_input
     from flextool.spinedb_backend._axis_enums import build_scenario_axis_enums
 
-    return build_scenario_axis_enums(db_url, scenario)
+    return build_scenario_axis_enums(load_input(db_url, scenario))
 
 
 def load_scenario(

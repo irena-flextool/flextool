@@ -267,11 +267,9 @@ def test_m1_part_on_a_v82_database(name: str, v82_schema_db_url: str, tmp_path: 
 def _input_startup_class(url: str, scenario: str, unit: str) -> str | None:
     """The startup class of *unit* in the run's process classification (``input/process_method`` of
     ``derive_process_method``, the one the engine reads) in *scenario*."""
-    import spinedb_api as api
-    from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
-
+    from flextool.input_data import load_input
+    from flextool.input_derivation._piecewise import parse_piecewise_curves
     from flextool.input_derivation._process_method import derive_process_method
-    from flextool.spinedb_backend import SpineDBBackend
 
     frames: dict = {}
 
@@ -285,20 +283,24 @@ def _input_startup_class(url: str, scenario: str, unit: str) -> str | None:
         def put(self, key, frame):
             frames[key] = frame
 
-    with open_database_mapping(url) as db:
-        scenario_filter_from_dict(db, scenario_filter_config(scenario))
-        backend = SpineDBBackend.__new__(SpineDBBackend)
-        backend._db = db  # type: ignore[attr-defined]
-        backend._api = api  # type: ignore[attr-defined]
-        backend._scenario_name = scenario  # type: ignore[attr-defined]
-        derive_process_method(backend, _Provider(), logging.getLogger("test_v83"), ct_method_overrides={})
+    data = load_input(url, scenario)
+    derive_process_method(data, _Provider(), logging.getLogger("test_v83"), ct_method_overrides={},
+                          curves=parse_piecewise_curves(data).frame)
     pm = frames["input/process_method"]
     return next((st for p, st in pm.select("process", "startup").iter_rows() if p == unit), None)
 
 
+@pytest.fixture
+def any_version(monkeypatch) -> None:
+    """The engine's reader takes a database at the version before the step too: the tests ask what it reads there."""
+    from flextool.input_data import _database_checks
+
+    monkeypatch.setattr(_database_checks, "check_version", lambda db, logger: None)
+
+
 @pytest.mark.nightly_heavy
 @pytest.mark.parametrize("name", DB_ROWS)
-def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, tmp_path: Path) -> None:
+def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, tmp_path: Path, any_version) -> None:
     """``online`` / ``need`` of the planner equal the run's process classification (startup ≠ no_startup in
     ``input/process_method``, which the engine reads) and the engine's ungated time reading (``_try_param``,
     ``float(v) > 0``) in every scenario of the row."""
@@ -327,7 +329,7 @@ def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, 
 
 @pytest.mark.nightly_heavy
 @pytest.mark.parametrize("name", DB_ROWS)
-def test_m3_gated_rows_after_part_1_keep_the_needed_times(name: str, v82_schema_db_url: str, tmp_path: Path) -> None:
+def test_m3_gated_rows_after_part_1_keep_the_needed_times(name: str, v82_schema_db_url: str, tmp_path: Path, any_version) -> None:
     """M3 after the engine gate (C rev 3 §10.3): on the database part 1 migrated, the gated ``_process_min_time``
     of ``u`` in each scenario equals the times the engine built before (the planner's ``need`` on the v82
     database), outside C §10.1: where a method of the user's resolves (§10.1 (1)) or in an undecided unit's

@@ -10,84 +10,49 @@ processor with ``KeyError: ['L1'] not in index``.
 """
 from __future__ import annotations
 
-import logging
-from pathlib import Path
-
-import pytest
-
-from tests._support.coded_warnings import capture_coded
+from flextool.input_data import InputBuilder, InputData
 from flextool.input_derivation._validators import (
     validate_connection_node_memberships,
 )
-from flextool.update_flextool.db_handle import open_database_mapping
+from tests._support.coded_warnings import capture_coded
 
 
-def _build_db(tmp_path: Path,
-              connections: list[str],
-              cnn_rows: list[tuple[str, str, str]]) -> str:
-    """Create a fresh SQLite DB with ``connection``, ``node`` and
-    ``connection__node__node`` classes, the supplied connection entities,
-    and the supplied ``connection__node__node`` byname triples.
-    """
-    db_path = tmp_path / "connection_warnings_test.sqlite"
-    url = f"sqlite:///{db_path}"
-
-    node_names: set[str] = set()
-    for _, n1, n2 in cnn_rows:
-        node_names.add(n1)
-        node_names.add(n2)
-
-    with open_database_mapping(url, create=True) as db:
-        db.add_update_item("entity_class", name="node")
-        db.add_update_item("entity_class", name="connection")
-        db.add_update_item("entity_class", name="connection__node__node",
-                           dimension_name_list=("connection", "node", "node"))
-
-        for c in connections:
-            db.add_update_item("entity", entity_class_name="connection",
-                               name=c, entity_byname=(c,))
-        for n in node_names:
-            db.add_update_item("entity", entity_class_name="node",
-                               name=n, entity_byname=(n,))
-        for row in cnn_rows:
-            db.add_update_item("entity",
-                               entity_class_name="connection__node__node",
-                               entity_byname=row)
-
-        db.commit_session("connection warnings test fixture")
-
-    return url
+def _input(connections: list[str], cnn_rows: list[tuple[str, str, str]]) -> InputData:
+    """An input with the *connections*, and the *cnn_rows* of ``connection__node__node`` with their nodes."""
+    builder = InputBuilder(["base"], {"s": ["base"]}, "s")
+    builder.add_class("node")
+    builder.add_class("connection")
+    builder.add_class("connection__node__node", ("connection", "node", "node"))
+    for node in sorted({node for _, *ends in cnn_rows for node in ends}):
+        builder.add_entity("node", (node,))
+    for connection in connections:
+        builder.add_entity("connection", (connection,))
+    for row in cnn_rows:
+        builder.add_entity("connection__node__node", row)
+    return builder.build()
 
 
-def _run_validation(url: str, caplog) -> list[str]:
+def _named(data: InputData) -> list[str]:
     """The connections W-0219 names."""
-    logger = logging.getLogger("test_connection_node_warnings")
-    with capture_coded() as got, open_database_mapping(url) as db:
-        db.fetch_all("entity")
-        validate_connection_node_memberships(db, logger)
+    with capture_coded() as got:
+        validate_connection_node_memberships(data)
     return got.names("W-0219")
 
 
-def test_connection_without_endpoints_warns(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_connection_without_endpoints_warns() -> None:
     """A connection with no connection__node__node row must warn — this is
     a connection with no endpoint relationship."""
-    url = _build_db(
-        tmp_path,
+    data = _input(
         connections=["L1", "L2"],
         cnn_rows=[("L2", "N1", "N2")],
     )
     # The well-formed connection must NOT warn.
-    assert _run_validation(url, caplog) == ["L1"]
+    assert _named(data) == ["L1"]
 
 
-def test_all_connections_wired_is_silent(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    url = _build_db(
-        tmp_path,
+def test_all_connections_wired_is_silent() -> None:
+    data = _input(
         connections=["L2", "L3"],
         cnn_rows=[("L2", "N1", "N2"), ("L3", "N2", "N3")],
     )
-    assert _run_validation(url, caplog) == []
+    assert _named(data) == []

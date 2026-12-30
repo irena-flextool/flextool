@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from flextool.input_data import load_input
 from flextool.spinedb_backend._axis_enums import build_scenario_axis_enums
 from tests.db_utils import new_db
 
@@ -18,6 +19,6 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "tests.json"
 
 def test_built_in_storage_parts_are_in_the_vocabulary(tmp_path: Path) -> None:
     url = new_db(tmp_path / "tests.sqlite", FIXTURE)
-    enums, _contract = build_scenario_axis_enums(url, "wind_battery_round_trip")
+    enums, _contract = build_scenario_axis_enums(load_input(url, "wind_battery_round_trip"))
     assert "battery_built_in|state" in enums["n"].categories.to_list()
     assert "battery_built_in|flow" in enums["p"].categories.to_list()

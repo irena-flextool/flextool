@@ -144,8 +144,7 @@ def _migrate_v56(db) -> None:
     # be controlled by the three ``group.output_*`` set
     # selectors (unaffected).  The gate site in
     # ``handoff_writers``, the cl_pars emitter in
-    # ``input_derivation/_specs.py``, the SET_LIKE_NAMES
-    # entry in ``spinedb_backend/_backend.py``, the autoscale
+    # ``input_derivation/_specs.py``, the autoscale
     # quantity-type row, the ``export_settings.yaml`` params
     # listing and the v44 parameter_group membership map are
     # all stripped in the same commit.
@@ -360,9 +359,8 @@ def _migrate_v56(db) -> None:
     # ``is_active``) to bypass spinedb_api's
     # compatibility.py shim which auto-collapses
     # ``is_active`` parameter_values back to
-    # entity_alternative on every commit.  Engine wire-up
-    # lives in SpineDBBackend.find_entities / entities /
-    # parameter_values and SpineDbReader.
+    # entity_alternative on every commit.  (v87 turns it into
+    # entity alternatives.)
     _migrate_v56_reactivate_is_enabled_parameter(db)
 
 
@@ -1126,17 +1124,8 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
     the same commit; the orphan ``is_active`` value list entry is
     dropped at the same time.
 
-    Engine wire-up
-    --------------
-
-    :meth:`flextool.spinedb_backend._backend.SpineDBBackend.find_entities`
-    / :meth:`SpineDBBackend.entities` / :meth:`parameter_values`
-    post-filter the three classes by ``is_enabled != "no"`` resolved
-    against the active scenario.  Likewise
-    :class:`flextool.engine.input._spinedb_reader.SpineDbReader`
-    drops disabled entities from its per-class caches at construction
-    time.  Together these replace the entity_alternative-based
-    gating spinedb_api's scenario_filter applied pre-v56.
+    No reader of a run knows ``is_enabled``: v87 turns its ``no``
+    values into inactive entity alternatives.
     """
     affected_classes = (
         "constraint",

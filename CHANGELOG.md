@@ -2,6 +2,11 @@
 
 **Data version 91.**  The upgrade renames two choices; the results do not change.
 
+### Behaviour changes — read before upgrading
+- **A key that stands twice in one map stops the run.**  For example, a price map with p2020 twice, 20 and 30, was read as a price of 50, without
+  a message.  The error names the entity, the alternative, the parameter and the key; remove one of the two.
+  - Affected: mostly maps that a script has written.  If a scenario stops with this error, its earlier results are likely wrong.
+
 ### Improvements
 - **N-1 security of a DC power-flow network**: with the new `transfer_method` *dc_power_flow_n_1* of a group, the flows after the
   loss of any one line stay within the lines' ratings, without a change of the dispatch.
@@ -95,6 +100,16 @@
   next roll's model is built; before, two of them were in memory at once.  In a test with eight rolls of 1460 hours and 60 nodes the
   solves needed 1.8 GB instead of 2.6 GB.  Writing the results after the last solve needs what it needed before.  Runs with small rolls
   and runs with `--save-memory` do not change.
+- **A run starts faster and needs less memory, most of all with a large input.**  FlexTool now reads the scenario from the input database once, in
+  a compact form; before, each stage read it again.  The results do not change.
+  - The largest scenario of the H2_trade model (3.5 million input numbers) is ready for its first solve in 9 seconds instead of 47, and needs 0.3 GB
+    for that instead of 1.3 GB.
+  - A whole run of a one-day scenario of the same model needs at most 2.3 GB instead of 3.2 GB, and reads and checks its input in 13 seconds instead
+    of more than 50.  A whole run of a small test model with two days takes 9 seconds instead of 12, with the same memory.  Other programs
+    were running during these measurements.
+- Developers: `tools/message_snapshot.py` records what a run says up to its first LP (warnings, notes, log lines and errors, in
+  order) for the test and example scenarios and a set of faulty inputs, and compares two such snapshots, so a change of the input
+  reading shows every message it changes.
 
 ### Fixes
 - **A unit without an input and with several outputs runs.**  Since 3.0.0 the outputs of such a unit, for example wind or solar
@@ -103,6 +118,12 @@
   fields are not populated (None): ['process_input_flows']*.
   - Now its capacity, `availability` and profiles limit the outputs, as for a unit with one output.
   - Affected: scenarios with a unit that has two or more `unit__outputNode` and no `unit__inputNode`.  Run them again.
+- A timeline whose steps are Spine date-times, not texts, runs instead of stopping with a Python error.
+- A contained solve without `period_timeset` and a scenario without alternatives are named in the error message.
+- A run says in plain words what is wrong with a database of an older or newer Spine version, a scenario name that the database does not have and a map
+  that cannot be read, instead of a Python error.  An input database that has not been upgraded is named before any error in its data.
+- `flextool-run` without `--scenario-name` finds the scenario filter of a database URL also when another filter stands before it, and says that
+  there is no scenario to run when the input file is missing, instead of a Python error.
 - **HiGHS no longer ends a problem with integers too early when the model has very large or small limits or costs.**  Autoscale then lets HiGHS
   scale the limits and costs (`user_bound_scale`, `user_objective_scale`), and HiGHS compares absolute amounts of cost with the scaled cost.  With an
   unscaled cost of 22 million and a scale of 2^-15, a solution 33 000 from the best could be called optimal, whatever `solver_mip_gap` was.
@@ -166,12 +187,18 @@
     and the parameter, also when the value was never given.
   - A null entry inside such a map is no entry, also in `timeset_weights`, `solver_arguments` and `fixes`.  A time step with a null length, and a null
     entry in an array, are input errors that name the entity and the parameter.
-- **A scenario runs also when the scenario filter is in the database URL**, as Spine Toolbox gives it.  The input checks then took the periods
+- **A scenario runs also when the scenario filter is in the database URL, or in the connection of Spine Toolbox.**  The input checks then took the periods
   and constraints of the scenario for those of the whole database, and stopped with *Map keys that are not periods of any solve in
   the database* (since 4.4.0) or *User-constraint coefficients keyed by a name that is no constraint* (since 4.8.1) where the data also serves other scenarios.
   - 11 of the shipped examples stopped so, for example `network_coal_wind_capacity_margin` and `coal_chp_extraction`.
   - The warning about a storage that the scenario leaves out (W-0318) was missing, and the error of a profile without a value did not name the
     alternative that has one.
+- **The FlexTool steps of a Spine Toolbox workflow treat a database as the commands do.**  Toolbox gives a step the address of a small server for each
+  database, not its file.
+  - *Scenario comparison* uses the *Comparison settings* again.  Before, it ignored them without a message.
+  - *Read input spreadsheet* finds the database.  Before, it stopped with *The input database must be a local sqlite file*.
+  - *Migrate database* refuses a frozen database, and keeps a copy of the old version as the command does.
+  - The run record names the database file, and runs that end together wait for each other to write *Output info*.
 - **A calibration that fails or is stopped puts the earlier margins back exactly.**  With `timed` sizing (the default) the time steps that
   got a margin only in the unfinished calibration stayed in the `energy_margin_adder` of the nodes that had margins before, since 4.8.0.
   The scenario then ran with too much margin, without a message.  With `uniform` sizing the margins came back right.

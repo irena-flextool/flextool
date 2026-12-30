@@ -100,7 +100,7 @@ GUI runs and the `flextool-run` console script supervises. Once it starts, no Sp
 Toolbox code is in the loop (the run's `_run.log` holds FlexTool's own console output; the
 solver's native lines are only in the Tool's console):
 
-- The engine reads inputs from the **Input data** Spine database via `SpineDBBackend`.
+- The engine reads inputs from the **Input data** Spine database.
 - Per-solve preprocessing produces polars frames in memory.
 - `polar_high` assembles the LP and HiGHS solves it in-process through `highspy`.
 - Solutions are written to parquet under `output_parquet/<scenario>/`, and CSV / Excel /

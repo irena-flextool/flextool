@@ -1,7 +1,6 @@
 """Process method input-derivation — (ct, startup, fork) → method LUT.
 
-The derivation reads raw input through
-:class:`flextool.spinedb_backend.SpineDBBackend`, applies the
+The derivation reads the run's :class:`~flextool.input_data.InputData`, applies the
 ``METHODS_MAPPING`` LUT (model invariant; mirrors ``set methods`` in
 ``flextool_base.dat``), and emits three canonical frames into the
 :class:`FlexDataProvider`:
@@ -40,7 +39,9 @@ plan.
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
 
@@ -48,11 +49,12 @@ from flextool import run_warnings
 
 from flextool.engine.input._piecewise_curve import curves_by_unit, rises_first, unit_flags
 from flextool.input_derivation._method_constants import MIN_TIME_ENABLES, STARTUP_CLASSES, startup_class
-from flextool.input_derivation._piecewise import parse_piecewise_curves
 from flextool.input_derivation._specs import METHODS_MAPPING
-from flextool.input_derivation._validators._common import delayed_units
-from flextool.engine.input._db_reader import parameter_definition_default
+from flextool.input_derivation._validators._common import by_name
 from flextool.engine.input._solve_state import FlexToolConfigError
+
+if TYPE_CHECKING:
+    from flextool.input_data import InputData
 
 
 #: The columns of ``input/process_method`` (all Utf8): the process, its internal method (``METHODS_MAPPING``;
@@ -78,19 +80,19 @@ def write_startup_classes(provider) -> None:
 
 
 def derive_process_method(
-    backend,
+    data: InputData,
     provider,
     logger: logging.Logger,
     *,
     ct_method_overrides: Mapping[str, str],
+    curves: pl.DataFrame,
 ) -> None:
     """Run the process_method derivation.
 
     Parameters
     ----------
-    backend : SpineDBBackend
-        The opened backend (raw EAV access via ``find_entities`` and
-        ``find_parameter_values``).
+    data : InputData
+        The run's input with its storages and without the hidden start-up arcs.
     provider : FlexDataProvider
         The cascade-input Provider; receives the three output frames.
     logger : logging.Logger
@@ -98,6 +100,9 @@ def derive_process_method(
         warning shapes.
     ct_method_overrides : Mapping[str, str]
         ``{process_name: overridden_ct_method}`` from :func:`._dc_power_flow.derive_dc_power_flow`.
+    curves : pl.DataFrame
+        The valid ``piecewise_linear_efficiency`` curves (``ParsedCurves.frame`` of
+        :func:`._piecewise.parse_piecewise_curves`), also those of a period that the input does not have.
     """
     ct_method_overrides_dict = dict(ct_method_overrides)
 
@@ -107,13 +112,7 @@ def derive_process_method(
         ("unit", "conversion_method"),
         ("connection", "transfer_method"),
     ]:
-        for pv in backend.find_parameter_values(
-            entity_class_name=cl, parameter_definition_name=par,
-        ):
-            if pv["type"] is None:
-                continue
-            process_name = pv["entity_byname"][0]
-            ct_method_map[process_name] = str(pv["parsed_value"])
+        ct_method_map |= {process: str(method) for process, method in by_name(data, cl, par).items()}
 
     # Apply group-level ct_method overrides (from DC PF and other
     # group transfer_methods).
@@ -124,23 +123,16 @@ def derive_process_method(
     # reads ``no_startup`` ---
     startup_method_map: dict[str, str] = {}
     for cl in ["unit", "connection"]:
-        default_sm = parameter_definition_default(backend, cl, "startup_method")
+        default_sm = data.definition(cl, "startup_method").default
         if default_sm is not None:
-            for entity in backend.find_entities(entity_class_name=cl):
-                startup_method_map[entity["entity_byname"][0]] = str(default_sm)
-        for pv in backend.find_parameter_values(
-            entity_class_name=cl, parameter_definition_name="startup_method",
-        ):
-            if pv["type"] is None:
-                continue
-            process_name = pv["entity_byname"][0]
-            startup_method_map[process_name] = str(pv["parsed_value"])
+            startup_method_map |= {process: str(default_sm) for (process,) in data.entities(cl)}
+        startup_method_map |= {process: str(method) for process, method in by_name(data, cl, "startup_method").items()}
 
     # --- minimum_time_method per unit: explicit, else the definition default, else none (the engine's reading
     # rule, ``params/_derived._scope._min_time_methods``) ---
-    units = [entity["entity_byname"][0] for entity in backend.find_entities(entity_class_name="unit")]
-    explicit_mtm = _explicit_values(backend, "minimum_time_method")
-    default_mtm = parameter_definition_default(backend, "unit", "minimum_time_method")
+    units = [unit for (unit,) in data.entities("unit")]
+    explicit_mtm = by_name(data, "unit", "minimum_time_method")
+    default_mtm = data.definition("unit", "minimum_time_method").default
     default_mtm = "none" if default_mtm is None else str(default_mtm)
     minimum_time_method_map = {u: str(explicit_mtm.get(u, default_mtm)) for u in units}
 
@@ -157,7 +149,6 @@ def derive_process_method(
     multi_line: set[str] = set()
     promoted: list[str] = []
     if piecewise:
-        curves = parse_piecewise_curves(backend).frame
         flags = unit_flags(curves)
         by_unit = curves_by_unit(curves)
         for process_name in piecewise:
@@ -184,36 +175,18 @@ def derive_process_method(
             provider.put("input/process__startup_method", sm)
 
     # --- Collect sources and sinks per process ---
-    source_counts: dict[str, int] = {}
-    for ent_class, dim_idx in [
-        ("unit__inputNode", [0, 1]),
-        ("connection__node__node", [0, 1]),
-    ]:
-        for entity in backend.find_entities(entity_class_name=ent_class):
-            process_name = entity["entity_byname"][dim_idx[0]]
-            source_counts[process_name] = source_counts.get(process_name, 0) + 1
-
-    sink_counts: dict[str, int] = {}
-    for ent_class, dim_idx in [
-        ("unit__outputNode", [0, 1]),
-        ("connection__node__node", [0, 2]),
-    ]:
-        for entity in backend.find_entities(entity_class_name=ent_class):
-            process_name = entity["entity_byname"][dim_idx[0]]
-            sink_counts[process_name] = sink_counts.get(process_name, 0) + 1
+    source_counts = Counter(entity[0] for cl in ("unit__inputNode", "connection__node__node") for entity in data.entities(cl))
+    sink_counts = Counter(entity[0] for cl in ("unit__outputNode", "connection__node__node") for entity in data.entities(cl))
 
     # --- Collect delayed processes ---
     # Units only: a connection ``delay`` is not implemented and is ignored
     # (``_validators.validate_connection_delay`` warns about it); it must
     # not make the connection ``fork_yes``.
-    delayed_processes = delayed_units(backend)
+    # The constant 0 is no delay.
+    delayed_processes = {unit for unit, delay in by_name(data, "unit", "delay").items() if delay != 0}
 
     # --- Collect all processes and which class they belong to ---
-    all_processes: dict[str, str] = {}  # process_name -> "unit" or "connection"
-    for entity in backend.find_entities(entity_class_name="unit"):
-        all_processes[entity["entity_byname"][0]] = "unit"
-    for entity in backend.find_entities(entity_class_name="connection"):
-        all_processes[entity["entity_byname"][0]] = "connection"
+    all_processes = {process: cl for cl in ("unit", "connection") for (process,) in data.entities(cl)}
 
     # --- Resolve method for each process ---
     rows: list[tuple[str, str, str, str, str, str]] = []
@@ -233,8 +206,8 @@ def derive_process_method(
         startup = startup_method_map.get(process_name, "no_startup")
 
         # fork_method: fork_yes if >1 source OR >1 sink OR delayed
-        n_sources = source_counts.get(process_name, 0)
-        n_sinks = sink_counts.get(process_name, 0)
+        n_sources = source_counts[process_name]
+        n_sinks = sink_counts[process_name]
         is_delayed = process_name in delayed_processes
         is_multi_line = process_class == "unit" and process_name in multi_line
         fork = "fork_yes" if (n_sources > 1 or n_sinks > 1 or is_delayed or is_multi_line) else "fork_no"
@@ -269,11 +242,11 @@ def derive_process_method(
     # ------------------------------------------------------------------
     # process_min_uptime / process_min_downtime
     # ------------------------------------------------------------------
-    times = {name: _unit_times(backend, units, name) for name in MIN_TIME_ENABLES}
+    times = {name: _unit_times(data, units, name) for name in MIN_TIME_ENABLES}
     gated = {name: [u for u in units if u in times[name] and minimum_time_method_map[u] in MIN_TIME_ENABLES[name]]
              for name in MIN_TIME_ENABLES}
     process_min_uptime, process_min_downtime = gated["min_uptime"], gated["min_downtime"]
-    _warn_min_time_not_enabled(backend, times, gated, minimum_time_method_map, set(explicit_mtm),
+    _warn_min_time_not_enabled(data, times, gated, minimum_time_method_map, set(explicit_mtm),
                                {u for u in units if startup_class(startup_method_map.get(u, "no_startup"))
                                 != "no_startup"})
 
@@ -298,14 +271,7 @@ _ENABLES_ANY = MIN_TIME_ENABLES["min_uptime"] | MIN_TIME_ENABLES["min_downtime"]
 _TIME_ROWS = {"min_uptime": "no minimum up time constraint", "min_downtime": "no minimum down time constraint"}
 
 
-def _explicit_values(backend, parameter: str) -> dict[str, object]:
-    """``{unit: parsed value}`` of the scenario's explicit (non-null) values of ``unit.<parameter>``."""
-    return {pv["entity_byname"][0]: pv["parsed_value"]
-            for pv in backend.find_parameter_values(entity_class_name="unit", parameter_definition_name=parameter)
-            if pv["type"] is not None}
-
-
-def _time_value(value) -> float:
+def _time_value(value: Any) -> float:
     """A minimum time read with the engine's test (``float(value)``; unreadable is 0)."""
     try:
         return float(value)
@@ -313,25 +279,25 @@ def _time_value(value) -> float:
         return 0.0
 
 
-def _unit_times(backend, units: list[str], parameter: str) -> dict[str, float]:
+def _unit_times(data: InputData, units: list[str], parameter: str) -> dict[str, float]:
     """``{unit: time}`` of the *units* whose ``unit.<parameter>`` (explicit, else the definition default) is
     above 0, as the engine reads it (``params/_derived._lookbacks._process_min_time``).  A non-scalar explicit value (malformed:
     the schema type is float) reads 0 here, while the engine reads its map leaves."""
-    explicit = _explicit_values(backend, parameter)
-    default = parameter_definition_default(backend, "unit", parameter)
+    explicit = by_name(data, "unit", parameter)
+    default = data.definition("unit", parameter).default
     out = {u: _time_value(explicit.get(u, default)) for u in units}
     return {u: v for u, v in out.items() if v > 0}
 
 
-def _list_lacks_min_uptime(backend) -> bool:
+def _list_lacks_min_uptime(data: InputData) -> bool:
     """The value list ``minimum_time_methods`` exists without ``min_uptime``: the fingerprint of an old upgrade
     that overwrote its first member (values that were ``min_uptime`` read ``none``)."""
-    members = [lv["parsed_value"] for lv in backend.find_list_values(parameter_value_list_name="minimum_time_methods")]
+    members = data.value_lists.get("minimum_time_methods", ())
     return bool(members) and "min_uptime" not in members
 
 
-def _warn_min_time_not_enabled(backend, times: dict[str, dict[str, float]], gated: dict[str, list[str]],
-                               methods: dict[str, str], explicit: set[str], online: set[str]) -> None:
+def _warn_min_time_not_enabled(data: InputData, times: dict[str, dict[str, float]],
+                               gated: dict[str, list[str]], methods: dict[str, str], explicit: set[str], online: set[str]) -> None:
     """W-0231: the units with a minimum time above 0 and no ``minimum_time_method`` value (a forgotten switch).  An
     explicit ``minimum_time_method`` is a choice and gives no warning, except on a corrupted list or for a unit
     the database upgrade could not decide (the marker ``minimum_time_method_written``)."""
@@ -341,7 +307,7 @@ def _warn_min_time_not_enabled(backend, times: dict[str, dict[str, float]], gate
     from flextool.engine import _behaviour_changes as bc
     rows = bc.marker_json("minimum_time_method_written").get("undecided") or []
     undecided = {str(row[0]): str(row[1]) for row in rows if isinstance(row, (list, tuple)) and len(row) >= 2}
-    corrupted = _list_lacks_min_uptime(backend)
+    corrupted = _list_lacks_min_uptime(data)
     details: dict[str, str] = {}
     for unit in dict.fromkeys(u for name in times for u in missing[name]):
         if unit in explicit and not corrupted and unit not in undecided:

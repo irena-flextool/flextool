@@ -502,10 +502,10 @@ def test_twin_of_node_is_the_storage_and_a_connection(tmp_path_factory, case) ->
 # ── guards (the storage view; a pure function) ───────────────────────────────────────────────────────────────────
 
 
-def _spine_time_map(values: list[float]):
-    from spinedb_api import Map
+def _time_map_value(values: list[float]):
+    from flextool.input_data import MapValue
 
-    return Map([STEPS[i] for i in range(len(values))], list(values), index_name="time")
+    return MapValue("time", "str", [STEPS[i] for i in range(len(values))], list(values))
 
 
 def _view(build, **params):
@@ -555,7 +555,7 @@ def test_sizes_and_availability_of_a_time_varying_efficiency() -> None:
     and does not vary), its efficiency eta = [0.9, 0.8], its availability availability 0.5 as given."""
     from flextool.engine.input._storage_view import build_storage_view
 
-    part = _view(build_storage_view, unit_size_flow=22.5, efficiency=_spine_time_map([0.81, 0.64]),
+    part = _view(build_storage_view, unit_size_flow=22.5, efficiency=_time_map_value([0.81, 0.64]),
                  availability=0.5).built_in["S"]
     conn = {name: v for cls, byname, name, v in part.values if (cls, byname) == ("connection", ("S|flow",))}
     assert conn["virtual_unitsize"] == pytest.approx(22.5)

@@ -1,8 +1,8 @@
-"""SpineDBBackend output → :class:`FlexDataProvider`.
+"""The run's input → :class:`FlexDataProvider`.
 
-The :mod:`input_derivation` tier sits between
-:mod:`flextool.spinedb_backend` (raw EAV → polars materialisation) and
-the in-cascade :class:`flextool.engine.preprocess._flex_data_provider.FlexDataProvider`
+The :mod:`input_derivation` tier sits between the run's input
+(:class:`flextool.input_data.InputData`) and the in-cascade
+:class:`flextool.engine.preprocess._flex_data_provider.FlexDataProvider`
 that the rest of the engine consumes.
 
 Architecture
@@ -10,12 +10,13 @@ Architecture
 
 ::
 
-    SpineDB → SpineDBBackend → input_derivation → FlexDataProvider → cascade
+    input database → InputData → input_derivation → FlexDataProvider → cascade
 
-A derivation in this package reads its raw inputs **through the
-:class:`SpineDBBackend`** (or, for derivations that compose other
-derivation outputs, the Provider) and emits one or more canonical-
-schema :class:`polars.DataFrame` objects to the Provider via
+The input checks, the frames of the spec lists
+(:mod:`._input_frames`) and every derivation read the
+:class:`~flextool.input_data.InputData` (or, when they compose other
+derivation outputs, the Provider); nothing here opens the database.  Each
+derivation emits one or more canonical-schema :class:`polars.DataFrame` objects to the Provider via
 ``provider.put(key, frame)``.
 
 **No disk writes.**  The derivation tier is purely in-memory; CSV
@@ -26,8 +27,7 @@ Hard rules
 ----------
 
 * No disk writes anywhere in this package.
-* No disk-fallback reads.  ``provider`` and ``backend`` are required
-  keyword arguments; the derivation fails loudly if either is missing.
+* No disk-fallback reads.  The derivation fails loudly without a ``provider``.
 * Each derivation populates the Provider via ``provider.put(...)``;
   return values are reserved for derivation-internal carriers (e.g.
   ``ct_method_overrides`` from DC power flow, consumed by process
@@ -38,18 +38,17 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
-import spinedb_api as api
 from flextool import run_warnings
-from flextool.update_flextool.db_handle import apply_selection_filters, open_database_mapping
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
-from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.input_data import load_input
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+    from flextool.input_data import InputData
+    from flextool.input_derivation._input_frames import InputFrames
 
 
 __all__ = ["run"]
@@ -84,21 +83,21 @@ def _timestep_keyed_drops() -> dict[str, tuple[list[str], str, frozenset[str]]]:
     }
 
 
-def _drop_timestep_keyed_rows(backend, kwargs: dict, frame: pl.DataFrame, *, key_cols: list[str],
+def _drop_timestep_keyed_rows(frames: InputFrames, spec: dict[str, Any], frame: pl.DataFrame, *, key_cols: list[str],
                               param_col: str, drop_keys: frozenset[str], timesteps: list[str]) -> pl.DataFrame:
-    """``frame`` (a period spec read with ``kwargs``) without its rows whose ``period`` is a time step and whose
+    """``frame`` (of the period *spec*) without its rows whose ``period`` is a time step and whose
     ``param_col`` is in ``drop_keys``.
 
     The period twins of time-series parameters (``pd_process`` / ``pd_node`` / ``pd_process_sink`` /
     ``pd_process_source`` next to their ``pt_*`` specs) also catch silent-``x`` time maps.  A timestep is never a
     period, so those rows would only pollute ``periodAll`` and be copied into the per-roll period lookups.  An
     explicitly period-labelled row (``index_name: "period"``) is never a silent-``x`` leak even when its key
-    happens to also be a timestep name (#76): the spec is re-read filtered to that index and any row it names is
+    happens to also be a timestep name (#76): the frame of that index alone is made too and any row it names is
     kept."""
     drop = pl.col(param_col).is_in(list(drop_keys)) & pl.col("period").is_in(timesteps)
     if not frame.select(drop.any()).item():
         return frame
-    explicit_period = backend.parameter_values(**{**kwargs, "filter_in_index": "period"})
+    explicit_period = frames.values(**{**spec, "filter_in_index": "period"})
     is_explicit = (
         frame.join(
             explicit_period.select(key_cols).unique().with_columns(pl.lit(True).alias("__explicit")),
@@ -133,9 +132,10 @@ def run(
     scenario_name: "str | None" = None,
     work_folder: "Path | None" = None,
     memory_recorder=None,
+    input_data: "InputData | None" = None,
 ) -> None:
     """Populate *provider* with the canonical ``input/`` + derivation
-    frames produced from the Spine database.
+    frames made from the run's input.
 
     Runs once per run, before the first solve; the per-solve work is
     :mod:`flextool.engine.preprocess.emit._solve_time`.
@@ -145,15 +145,17 @@ def run(
 
     1. **Spec loops and input checks** — the value types are checked
        first and alone (every value against the schema's type list, before
-       anything reads a value); the default-value and entity spec loops
+       anything reads a value), then the storages become the nodes and
+       connections that the engine models (their input errors stop the run
+       alone); the default-value and entity spec loops
        (``_DEFAULT_VALUES_SPECS``, ``_ENTITY_SPECS``) put their frames under
        ``input/<stem>``; the checks of the user's data (timeline durations,
        inflow and time-series keys, names, connection node pairs,
        constraint keys, period keys, profile links, basic sanity) run next
        and report together; then the parameter spec loop
        (``_PARAMETER_SPECS``).
-    2. **DB-driven derivations** — DC power flow and process method (each
-       stops the run alone: the later steps read their frames), then every
+    2. **Derivations** — DC power flow with its N-1 security and process
+       method (each stops the run alone: the later steps read their frames), then every
        remaining check (those that need the process method or the DC lines,
        and the group, membership and unit-of-measure checks), reporting
        together, then the commodity ladders (cumulative, annual, sets).
@@ -164,27 +166,31 @@ def run(
     Parameters
     ----------
     db_url
-        A Spine DB URL string (``sqlite:///...``), opened for the duration
-        of the call.
+        A Spine DB URL string (``sqlite:///...``), for a caller without
+        *input_data*.
     provider
         Cascade-input :class:`FlexDataProvider`.  All frames land here.
     logger
         Optional logger.  Defaults to ``logging.getLogger(__name__)``.
     scenario_name
-        Scenario filter applied to the DB mapping.  ``None`` runs
-        without a filter.
+        The scenario to load, with *db_url*.  ``None``: the scenario is
+        that of the filter in *db_url*.
     work_folder
         The run's work folder (the emitters' ``input`` and ``solve_data``
         folders are under it).  When ``None`` defaults to
         :func:`pathlib.Path.cwd`.
+    input_data
+        The run's input as :func:`flextool.input_data.load_input` made it;
+        loaded here from *db_url* and *scenario_name* when ``None``.
     """
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.input_derivation._input_frames import InputFrames
     from flextool.input_derivation._specs import (
         _ENTITY_SPECS,
         _PARAMETER_SPECS,
         _DEFAULT_VALUES_SPECS,
     )
-    from flextool.input_derivation._validators._time_facts import _branch_periods, _period_universe
+    from flextool.engine.input._input_steps import without_startup_only_arcs
+    from flextool.engine.input._storage_step import with_storages
     from flextool.input_derivation._validators import (
         validate_timeline_timestep_duration,
         validate_node_inflow_not_period,
@@ -194,10 +200,8 @@ def run(
         validate_value_types,
         validate_connection_nodes,
         validate_constraint_keys,
-        database_time_facts,
-        storages_with_values,
+        TimeFacts,
         warn_inactive_storages,
-        _scenario_time_vocab,
         validate_ladder_methods,
         validate_large_failure_methods,
         validate_group_output_memberships,
@@ -223,11 +227,11 @@ def run(
         whole_unit_entities,
         WHOLE_UNIT_CLASSES,
         warn_profiles_as_percent,
-        value_alternatives,
     )
     from flextool.engine.preprocess._provider_keys import INPUT_PROCESS_WHOLE_UNITS
     from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
     from flextool.input_derivation._fixed_flow_share import validate_fixed_flow_shares
+    from flextool.input_derivation._piecewise import parse_piecewise_curves
     from flextool.input_derivation._process_method import derive_process_method, write_startup_classes
     from flextool.input_derivation._commodity_ladder import (
         derive_commodity_ladder_cumulative,
@@ -256,117 +260,101 @@ def run(
             memory_recorder.checkpoint(label, logger, user_label=user_label)
 
     wf = work_folder if work_folder is not None else Path.cwd()
-    # Facts read from the whole database before the scenario filter.
-    whole_db: dict = {}
+    if input_data is None:
+        input_data = load_input(db_url, scenario_name, logger=logger)
 
-    def _do(db) -> None:
-        # The storage view: the backend and the validators read the storages as the engine models them.
-        from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
-
+    os.makedirs(wf / "input", exist_ok=True)
+    # The coded warnings of the pass (flextool.run_warnings) print one line per code when it ends.
+    with run_warnings.collecting():
         # Values of a type the parameter does not take, before the storage view or any check reads a value.
-        validate_value_types(db)
-        stored_db = db  # the names as the user gave them (the storage view adds the internal parts of storages)
-        db = StorageViewMapping(db)
-        # Step 1 — SpineDBBackend spec loops.
-        backend = SpineDBBackend.__new__(SpineDBBackend)
-        backend._db = db                              # type: ignore[attr-defined]
-        backend._api = api                            # type: ignore[attr-defined]
-        backend._scenario_name = scenario_name        # type: ignore[attr-defined]
+        validate_value_types(input_data)
+        # The input with the storages as the engine models them, with their input errors and warnings; the frames and the
+        # derivations do without the hidden start-up arcs too.
+        modelled, view = with_storages(input_data, warn=True)
+        ordinary = without_startup_only_arcs(modelled)[0]
+        frames = InputFrames(ordinary)
 
+        # Step 1 — the frames of the spec lists.
         for spec in _DEFAULT_VALUES_SPECS:
-            frame = backend.parameter_defaults(
-                cl_pars=spec["cl_pars"],
-                header=spec["header"],
-                filter_in_type=spec.get("filter_in_type"),
-            )
-            provider.put(_provider_key(spec["filename"]), frame)
+            provider.put(_provider_key(spec["filename"]), frames.defaults(
+                cl_pars=spec["cl_pars"], header=spec["header"], filter_in_type=spec.get("filter_in_type")))
 
         for spec in _ENTITY_SPECS:
-            frame = backend.entities(
-                classes=spec.classes,
-                header=spec.header,
-                entity_dimens=spec.entity_dimens,
-            )
-            provider.put(_provider_key(spec.filename), frame)
+            provider.put(_provider_key(spec.filename), frames.entities(
+                classes=spec.classes, header=spec.header, entity_dimens=spec.entity_dimens))
 
         # The checks of the input values report together: one FlexToolConfigError with the errors of all of them
         # (their warnings are printed as they go), so a database with several kinds of mistake needs one rerun.
-        time_vocab = _scenario_time_vocab(backend)
-        name_periods = _period_universe(backend, time_vocab[0]) | _branch_periods(backend)
-        name_steps = set().union(*time_vocab[1].values())
+        # The storage input errors and warnings are those of with_storages, above: this one repeats none.
+        facts = TimeFacts(input_data)
         _raise_together((
-            lambda: validate_timeline_timestep_duration(backend),
-            lambda: validate_node_inflow_not_period(backend, time_vocab),
-            lambda: validate_time_series_keys(backend, time_vocab, whole_db.get("time")),
-            lambda: validate_names(stored_db, name_periods, name_steps),
-            lambda: validate_connection_nodes(stored_db),
-            lambda: validate_constraint_keys(stored_db, whole_db.get("constraints")),
-            lambda: validate_period_keys(backend, whole_db.get("time"), time_vocab),
-            lambda: validate_profile_links(db, whole_db.get("profile_alternatives")),
-            lambda: validate_basic_sanity(backend),
-            lambda: validate_whole_units(backend),
-            lambda: validate_zero_conversion_coeff(db),
-            lambda: warn_inactive_storages(db, whole_db.get("storages")),
+            lambda: validate_timeline_timestep_duration(input_data, facts),
+            lambda: validate_node_inflow_not_period(modelled, facts),
+            lambda: validate_time_series_keys(modelled, facts),
+            lambda: validate_names(input_data, facts.period_names, facts.timesteps),
+            lambda: validate_connection_nodes(input_data),
+            lambda: validate_constraint_keys(input_data),
+            lambda: validate_period_keys(input_data, facts),
+            lambda: validate_profile_links(input_data, modelled, view),
+            lambda: validate_basic_sanity(input_data, modelled, facts.solves),
+            lambda: validate_whole_units(input_data, facts),
+            lambda: validate_zero_conversion_coeff(input_data),
+            lambda: warn_inactive_storages(input_data),
         ))
 
-        # Every time step of the scenario's timelines (``_scenario_time_vocab``, the steps ``input/timeline.csv``
-        # holds); read before the parameter specs because ``pd_node`` precedes ``timeline.csv`` among them.
-        # The steps are ``str(key)`` of the timeline map keys, the form the spec frames carry.  A
-        # ``timestep_duration`` stored as a Spine time series is read as a map keyed by its stamps
-        # (``spinedb_backend._time_series_maps``): its steps are those stamps.
-        timesteps = sorted(set().union(*time_vocab[1].values()))
+        # Every time step of the scenario's timelines (the steps ``input/timeline.csv`` holds, in the form the spec
+        # frames carry).
+        timesteps = sorted(facts.timesteps)
         timestep_keyed_drops = _timestep_keyed_drops()
-        spec_kwargs = [{k: v for k, v in spec.items() if k != "filename"} for spec in _PARAMETER_SPECS]
-        # One pass per (class, parameter) for all the specs that read it.
-        spec_frames = backend.parameter_values_many(spec_kwargs)
-        for spec, kwargs, frame in zip(_PARAMETER_SPECS, spec_kwargs, spec_frames):
-            drop = timestep_keyed_drops.get(spec["filename"])
+        for named in _PARAMETER_SPECS:
+            spec = {k: v for k, v in named.items() if k != "filename"}
+            frame = frames.values(**spec)
+            drop = timestep_keyed_drops.get(named["filename"])
             if drop is not None:
                 key_cols, param_col, drop_keys = drop
                 frame = _drop_timestep_keyed_rows(
-                    backend, kwargs, frame, key_cols=key_cols, param_col=param_col, drop_keys=drop_keys,
+                    frames, spec, frame, key_cols=key_cols, param_col=param_col, drop_keys=drop_keys,
                     timesteps=timesteps)
-            provider.put(_provider_key(spec["filename"]), frame)
+            provider.put(_provider_key(named["filename"]), frame)
         provider.put(INPUT_PROCESS_WHOLE_UNITS, pl.DataFrame(
-            {"process": [e for cls in WHOLE_UNIT_CLASSES for e in whole_unit_entities(backend, cls)]},
+            {"process": [e for cls in WHOLE_UNIT_CLASSES for e in whole_unit_entities(input_data, cls)]},
             schema={"process": pl.Utf8}))
         # The startup classes (no_startup / linear / binary) in place of the startup_method members.
         write_startup_classes(provider)
-        warn_profiles_as_percent(backend)
+        warn_profiles_as_percent(input_data)
         _mem("spine_db_read_end", "Spine DB loaded")
 
-        # Step 2 — DB-driven derivations.
-        ct_method_overrides = derive_dc_power_flow(backend, provider, logger)
-        derive_process_method(
-            backend, provider, logger,
-            ct_method_overrides=ct_method_overrides,
-        )
+        # Step 2 — the derivations.
+        ct_method_overrides = derive_dc_power_flow(ordinary, facts, provider, logger)
+        curves = parse_piecewise_curves(ordinary)
+        # (A curve of an unknown period counts here: its error comes with the checks below.)
+        derive_process_method(ordinary, provider, logger, ct_method_overrides=ct_method_overrides, curves=curves.frame)
         # The checks that read the process method or the DC power-flow lines (and the others that read the
-        # database only), together: one FlexToolConfigError with the errors of all of them, before the ladder
+        # input only), together: one FlexToolConfigError with the errors of all of them, before the ladder
         # derivations (which need validate_ladder_methods to have passed).
         _raise_together((
-            lambda: validate_unit_input_shares(db, provider, logger),
-            lambda: validate_fixed_flow_shares(db),
-            lambda: validate_startup_inputs(db, provider, logger),
-            lambda: validate_min_load_efficiency_inputs(db, logger),
-            lambda: validate_piecewise_linear_inputs(db, logger),
-            lambda: validate_min_share_of_min_load(db, provider, logger),
-            lambda: validate_ladder_methods(db, logger),
-            lambda: validate_connection_delay(db, logger),
-            lambda: validate_connection_startup(db, provider),
-            lambda: validate_large_failure_methods(backend, provider),
-            lambda: validate_group_increase_reserve_ratio(db, logger),
-            lambda: validate_capacity_margin_groups(db, logger),
-            lambda: validate_group_limit_flags(db, logger),
-            lambda: validate_non_sync_one_variable_connections(db, provider, logger),
-            lambda: validate_group_output_memberships(db, logger),
-            lambda: validate_connection_node_memberships(db, logger),
-            lambda: warn_node_connections(db),
-            lambda: validate_units_of_measure(db, logger),
+            lambda: validate_unit_input_shares(input_data),
+            lambda: validate_fixed_flow_shares(input_data),
+            lambda: validate_startup_inputs(input_data, modelled, provider),
+            lambda: validate_min_load_efficiency_inputs(input_data),
+            lambda: validate_piecewise_linear_inputs(input_data, facts, curves),
+            lambda: validate_min_share_of_min_load(input_data, provider),
+            lambda: validate_ladder_methods(input_data),
+            lambda: validate_connection_delay(input_data),
+            lambda: validate_connection_startup(input_data, provider),
+            lambda: validate_large_failure_methods(modelled, provider),
+            lambda: validate_group_increase_reserve_ratio(input_data),
+            lambda: validate_capacity_margin_groups(modelled),
+            lambda: validate_group_limit_flags(input_data),
+            lambda: validate_non_sync_one_variable_connections(modelled, provider),
+            lambda: validate_group_output_memberships(modelled, view),
+            lambda: validate_connection_node_memberships(input_data),
+            lambda: warn_node_connections(modelled),
+            lambda: validate_units_of_measure(input_data, modelled),
         ))
-        derive_commodity_ladder_cumulative(backend, provider, logger)
-        derive_commodity_ladder_annual(backend, provider, logger)
-        derive_commodity_ladder_sets(backend, provider)
+        derive_commodity_ladder_cumulative(ordinary, provider)
+        derive_commodity_ladder_annual(ordinary, facts, provider)
+        derive_commodity_ladder_sets(ordinary, provider)
         _mem("db_derivations_end", "DB-driven derivations done")
 
         # Step 3 — write_input-time native preprocessing emitters.
@@ -385,32 +373,7 @@ def run(
         _mid.emit_node_storage_binding_method(input_dir, solve_data_dir, provider=provider)
         _mid.emit_node_penalty_method(input_dir, solve_data_dir, provider=provider)
         _calc.emit_entity_total_caps(input_dir, solve_data_dir, provider=provider)
-        warn_existing_not_whole_units(db, provider)
+        warn_existing_not_whole_units(input_data, provider)
         _leaf.emit_node_state_subsets(solve_data_dir, provider=provider)
 
         _mem("preprocessing_writers_end", "Preprocessing writers done")
-
-    scen_config = (
-        api.filters.scenario_filter.scenario_filter_config(scenario_name)
-        if scenario_name else None
-    )
-    # The facts of the whole database are read first: a filter in the URL (Spine Toolbox) is applied after them, like
-    # the scenario's own.
-    with open_database_mapping(db_url, selection_filters=False) as db:
-        _db_reader.check_defaults(db)
-        read_time_series_as_maps(db)   # Spine time series are read as time maps
-        # Hot-load the DB: fetching upfront is faster than repeated
-        # parameter_value lookups.
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        whole_db["profile_alternatives"] = value_alternatives(db, "profile", "profile")
-        whole_db["time"] = database_time_facts(db)
-        whole_db["storages"] = storages_with_values(db, scenario_name)
-        whole_db["constraints"] = {e["entity_byname"][0] for e in db.find_entities(entity_class_name="constraint")}
-        apply_selection_filters(db, db_url)
-        if scen_config is not None:
-            api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
-        os.makedirs(wf / "input", exist_ok=True)
-        # The coded warnings of the pass (flextool.run_warnings) print one line per code when it ends.
-        with run_warnings.collecting():
-            _do(db)

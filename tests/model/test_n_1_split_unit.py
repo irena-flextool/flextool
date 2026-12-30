@@ -366,6 +366,15 @@ def test_input_errors(tmp_path_factory) -> None:
         assert re.search("unit " + message.replace("§", f"{case} "), str(error.value)), case
 
 
+def test_the_share_of_a_start_up_input_is_no_split(tmp_path_factory) -> None:
+    """A *startup_only* input has no flow, so U is at B only: the error is that of its share, not of unlike reserves at A and B."""
+    model = _plant(_network("reduced"), "K", {"C": {}}, 10.0, ratio=1.0)
+    _plant(model, "U", {"A": {"fixed_flow_share": 0.5, "startup_input_method": "startup_only"}, "B": {"fixed_flow_share": 0.5}}, 20.0, side="input", held=1.0)
+    _without(model, ["fast", "up", "U", "A"])
+    with pytest.raises(FlexToolConfigError, match="unit 'U', inputs: A has a share, but with startup_input_method startup_only it has no flow"):
+        _solve(tmp_path_factory, model)
+
+
 @pytest.mark.parametrize("case", [_fails, _replaces])
 def test_the_nodes_of_a_split_must_be_joined_in_every_step(tmp_path_factory, case) -> None:
     model = case("reduced")

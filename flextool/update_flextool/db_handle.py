@@ -14,6 +14,10 @@ Every FlexTool site opens a database through :func:`database_mapping` (or
 :func:`open_database_mapping`): a ``sqlite:///<path>`` string is turned into a
 SQLAlchemy URL object first (:func:`flextool.sqlite_url.to_sqlalchemy_url`),
 so a path holding ``%`` or ``#`` opens with every spinedb-api version.
+
+Spine Toolbox gives a tool no database URL but the address of a Spine DB server that it starts on one
+(``http://127.0.0.1:50123``).  :func:`database_url` asks the server for the URL behind it; every function here does so
+first, and a command that looks at the form of a URL (its file, its filters) has to.
 """
 
 from __future__ import annotations
@@ -25,21 +29,52 @@ from urllib.parse import urlencode
 
 from spinedb_api import DatabaseMapping, SpineDBAPIError
 from spinedb_api.filters.alternative_filter import ALTERNATIVE_FILTER_TYPE
-from spinedb_api.filters.scenario_filter import SCENARIO_FILTER_TYPE
+from spinedb_api.filters.scenario_filter import SCENARIO_FILTER_TYPE, scenario_name_from_dict
 from spinedb_api.filters.tools import FILTER_IDENTIFIER, apply_filter_stack, load_filters, pop_filter_configs
-from sqlalchemy.engine import URL, Engine
+from spinedb_api.filters.value_transformer import VALUE_TRANSFORMER_TYPE
+from spinedb_api.spine_db_client import get_db_url_from_server
+from sqlalchemy.engine import URL, Engine, make_url
 
-from flextool.sqlite_url import SQLITE_PREFIX, to_sqlalchemy_url
+from flextool.sqlite_url import (
+    SQLITE_PREFIX,
+    is_sqlite_url,
+    read_only_sqlite_url_string,
+    sqlite_file_path,
+    sqlite_url,
+    to_sqlalchemy_url,
+)
+
+#: The filters that choose among the values of a database; the others (value transformer, renamers) change its data.
+_SELECTION_FILTERS = frozenset({SCENARIO_FILTER_TYPE, ALTERNATIVE_FILTER_TYPE})
 
 
-#: The Spine filters that choose the data of a scenario or of some alternatives; the others rename or change values.
-_SELECTION_FILTERS = frozenset((SCENARIO_FILTER_TYPE, ALTERNATIVE_FILTER_TYPE))
+class DatabaseServerError(SpineDBAPIError):
+    """The Spine DB server at an address does not answer."""
+
+
+def database_url(url: str) -> str:
+    """The URL, with its filters, of the database behind *url* when that is the address of a Spine DB server
+    (``http://...``, from Spine Toolbox); any other *url* as it is.  Raises :class:`DatabaseServerError`."""
+    try:
+        return get_db_url_from_server(url)
+    except OSError as exc:
+        raise DatabaseServerError(f"The Spine database server {url} does not answer: {exc}") from exc
+
+
+def shown_url(url: str) -> str:
+    """*url* for a message or a record: the password of a database server is hidden."""
+    return url if is_sqlite_url(url) or "://" not in url else make_url(url).render_as_string(hide_password=True)
 
 
 def _split_filter_query(url: str | os.PathLike[str] | URL) -> tuple[str | URL, list]:
-    """*url* as :func:`~flextool.sqlite_url.to_sqlalchemy_url` reads it, without the Spine filter query of a
-    ``sqlite:///`` string, and the filter configurations of that query."""
+    """The database of *url* (:func:`database_url`) as :func:`~flextool.sqlite_url.to_sqlalchemy_url` reads it, without
+    its Spine filter query, and the filter configurations of that query."""
+    if isinstance(url, str):
+        url = database_url(url)
     target = to_sqlalchemy_url(url)
+    if isinstance(target, str) and FILTER_IDENTIFIER in target:     # no SQLite file: spinedb-api reads such a URL itself
+        configs, target = pop_filter_configs(target)
+        return target, configs
     if not (isinstance(url, str) and isinstance(target, URL) and FILTER_IDENTIFIER in target.query):
         return target, []
     values = target.query[FILTER_IDENTIFIER]
@@ -49,21 +84,13 @@ def _split_filter_query(url: str | os.PathLike[str] | URL) -> tuple[str | URL, l
     return target.difference_update_query([FILTER_IDENTIFIER]), configs
 
 
-def apply_selection_filters(db: DatabaseMapping, url: str | os.PathLike[str] | URL) -> None:
-    """Apply the scenario and alternative filters in the query of *url* to *db*, opened from it with
-    ``selection_filters=False``."""
-    _, configs = _split_filter_query(url)
-    apply_filter_stack(db, [f for f in load_filters(configs) if f["type"] in _SELECTION_FILTERS])
-
-
-def database_mapping(url: str | os.PathLike[str] | URL, *, selection_filters: bool = True, **kwargs) -> DatabaseMapping:
+def database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> DatabaseMapping:
     """``DatabaseMapping(url, **kwargs)`` with a ``sqlite:///`` string *url* read as a file path as it is
     (:func:`~flextool.sqlite_url.to_sqlalchemy_url`).
 
-    A Spine filter query of such a string (``?spinedbfilter=...``, e.g. from Spine Toolbox) is taken off the
+    A Spine filter query of *url*, or of the database behind a Spine DB server, is taken off the
     URL and its filters applied to the opened mapping, as ``DatabaseMapping`` does for a string
-    (``apply_filters=False`` skips them).  With *selection_filters* False its scenario and alternative filters are
-    left out: the mapping holds the whole database until :func:`apply_selection_filters`."""
+    (``apply_filters=False`` skips them)."""
     target, configs = _split_filter_query(url)
     apply_filters = kwargs.get("apply_filters", True)
     _refuse_missing_or_empty_sqlite_file(target, create=bool(kwargs.get("create", False)))
@@ -74,12 +101,51 @@ def database_mapping(url: str | os.PathLike[str] | URL, *, selection_filters: bo
         raise
     if configs and apply_filters:
         try:
-            apply_filter_stack(db, [f for f in load_filters(configs)
-                                    if selection_filters or f["type"] not in _SELECTION_FILTERS])
+            apply_filter_stack(db, load_filters(configs))
         except BaseException:
             db.close()
             raise
     return db
+
+
+def url_filters(url: str | os.PathLike[str]) -> list[dict]:
+    """The filters of the Spine filter query of *url* (``?spinedbfilter=...``), as their configurations; the
+    database is not opened."""
+    _, configs = _split_filter_query(url)
+    return load_filters(configs)
+
+
+def scenario_names(filters: list[dict]) -> list[str]:
+    """The scenario of each scenario filter among *filters* (:func:`url_filters`)."""
+    return [scenario_name_from_dict(config) for config in filters if config["type"] == SCENARIO_FILTER_TYPE]
+
+
+@contextmanager
+def open_read_only(url: str | os.PathLike[str]) -> Iterator[tuple[DatabaseMapping, dict[int, list[dict]]]]:
+    """:func:`open_database_mapping` for reading the whole database: a SQLite file (its path or URL) is
+    opened read-only, and the scenario and alternative filters of the URL are left out (:func:`url_filters` gives
+    them).  Its renamers apply to the mapping, in the order of the URL.
+
+    The value transformers are for the reader to apply: the second item has their instructions by the id of the
+    parameter definition.  As a filter of the mapping they fail above 500 values (each is a SELECT of its own in one
+    SQL statement), and the values of all alternatives count here."""
+    if isinstance(url, str):
+        url = database_url(url)
+    target, configs = _split_filter_query(url)
+    path = sqlite_file_path(url)
+    if path is not None:
+        _refuse_missing_or_empty_sqlite_file(sqlite_url(path), create=False)
+        target = read_only_sqlite_url_string(path)
+    with open_database_mapping(target) as db:
+        instructions: dict[int, list[dict]] = {}
+        for config in load_filters(configs):
+            if config["type"] == VALUE_TRANSFORMER_TYPE:
+                for row in db.query(db.entity_parameter_definition_sq):
+                    of_class = config["instructions"].get(row.entity_class_name, {})
+                    instructions.setdefault(row.id, []).extend(of_class.get(row.parameter_name, ()))
+            elif config["type"] not in _SELECTION_FILTERS:
+                apply_filter_stack(db, [config])
+        yield db, instructions
 
 
 def _refuse_missing_or_empty_sqlite_file(target: str | URL, *, create: bool) -> None:

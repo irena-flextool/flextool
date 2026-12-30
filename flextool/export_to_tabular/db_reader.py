@@ -14,7 +14,7 @@ from spinedb_api import Array, DatabaseMapping, Map, from_database
 
 from flextool.update_flextool.data_version import db_data_version
 from flextool.update_flextool.db_handle import database_mapping
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
+from flextool.input_data._time_series_maps import read_time_series_as_maps
 
 
 @dataclass
@@ -237,7 +237,7 @@ _NESTED_SERIES = re.compile(rb'"type"\s*:\s*"time_series"')
 
 def _read_parameter_values(db: DatabaseMapping, dc: DatabaseContents) -> None:
     """Read parameter values keyed by (class, entity_byname, param, alt).  A time series left as one (it repeats or
-    ignores the year: no FlexTool parameter takes it, :mod:`flextool.spinedb_backend._time_series_maps`) has no sheet
+    ignores the year: no FlexTool parameter takes it, :mod:`flextool.input_data._time_series_maps`) has no sheet
     form: it is left out, and one warning line names such values."""
     left_out: list[str] = []
     for pv in db.get_parameter_value_items():

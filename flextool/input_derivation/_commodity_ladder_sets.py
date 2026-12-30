@@ -24,34 +24,25 @@ Provider-aware ``_read_csv`` helper.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import polars as pl
 
+from flextool.input_derivation._validators._common import by_name
 
-def derive_commodity_ladder_sets(backend, provider) -> None:
+if TYPE_CHECKING:
+    from flextool.input_data import InputData
+
+
+def derive_commodity_ladder_sets(data: InputData, provider) -> None:
     """Run the commodity-ladder-sets derivation.
 
-    Reads ``commodity.price_method`` via the
-    :class:`SpineDBBackend` and emits three Provider frames.
+    Reads ``commodity.price_method`` and emits three Provider frames.
     """
-    # Read price_method per commodity directly from the Backend.
-    price_methods: dict[str, str] = {}
-    for pv in backend.find_parameter_values(
-        entity_class_name="commodity",
-        parameter_definition_name="price_method",
-    ):
-        if pv["type"] is None:
-            continue
-        price_methods[pv["entity_byname"][0]] = str(pv["parsed_value"])
-
-    with_ladder = list(dict.fromkeys(
-        c for c, m in price_methods.items() if m != "price"
-    ))
-    with_annual = list(dict.fromkeys(
-        c for c, m in price_methods.items() if m == "price_ladder_annual"
-    ))
-    with_cum = list(dict.fromkeys(
-        c for c, m in price_methods.items() if m == "price_ladder_cumulative"
-    ))
+    price_methods = by_name(data, "commodity", "price_method")
+    with_ladder = [c for c, m in price_methods.items() if m != "price"]
+    with_annual = [c for c, m in price_methods.items() if m == "price_ladder_annual"]
+    with_cum = [c for c, m in price_methods.items() if m == "price_ladder_cumulative"]
 
     for key, rows in (
         ("solve_data/commodity_with_ladder", with_ladder),

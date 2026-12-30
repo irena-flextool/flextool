@@ -1,12 +1,12 @@
-"""Build axis enums from the canonical contract + a SpineDBBackend.
+"""Build axis enums from the canonical contract + the run's input.
 
-This module is the EAV → axis-vocabulary bridge for the pl.Enum dtype
-refactor. It reads the contract at schemas/flextool_axis_contract.json,
-queries SpineDBBackend for entity-class vocabularies and parameter-map
-keys, and emits a dict[str, pl.Enum] keyed by axis name.
+It reads the contract at schemas/flextool_axis_contract.json, takes the
+entity names and parameter-map keys of the axes from the run's
+:class:`~flextool.input_data.InputData`, and emits a dict[str, pl.Enum]
+keyed by axis name.
 
 The cast helper :func:`cast_against_contract` validates frames at the
-Backend/SpineDbReader emit boundaries. On vocabulary
+SpineDbReader emit boundary. On vocabulary
 miss, it raises :class:`FlexDataIntegrityError` with a beginner-friendly
 4-paragraph message that names the offending token, where it appeared,
 and a short list of next-step suggestions.
@@ -25,8 +25,8 @@ Public API
 * :class:`AxisContract` — full parsed contract.
 * :func:`load_axis_contract` — parse the JSON file.
 * :func:`build_axis_enums` — emit ``{axis_name: pl.Enum}``.
-* :func:`build_scenario_axis_enums` — the scenario-filtered vocabulary +
-  contract for a database URL (what ``FLEXTOOL_AXIS_ENUMS=1`` activates).
+* :func:`build_scenario_axis_enums` — the vocabulary + contract of a
+  run's input (what ``FLEXTOOL_AXIS_ENUMS=1`` activates).
 * :func:`cast_against_contract` — cast a frame's dim columns; raise
   :class:`FlexDataIntegrityError` on vocabulary miss.
 * :class:`FlexDataIntegrityError` — beginner-friendly cast failure.
@@ -36,9 +36,11 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 import polars as pl
+
+from flextool.input_data import ArrayValue, InputData, MapValue
 
 
 _DTYPE_BY_NAME: dict[str, pl.DataType] = {
@@ -258,31 +260,13 @@ def load_axis_contract(path: Path | None = None) -> AxisContract:
 
 
 def _dedup_keep_order(items: Iterable[str]) -> list[str]:
-    """Return a list of *items* with duplicates removed; first
-    occurrence wins.
-
-    Used everywhere we union vocabularies — keeps the contract's
-    declaration order observable in the resulting enum.
-    """
-    seen: set[str] = set()
-    out: list[str] = []
-    for x in items:
-        if x in seen:
-            continue
-        seen.add(x)
-        out.append(x)
-    return out
+    """The *items* without duplicates, in first-occurrence order."""
+    return list(dict.fromkeys(items))
 
 
-def _entity_names(backend: Any, entity_class: str) -> list[str]:
-    """Return the entity names for *entity_class*.
-
-    ``backend.find_entities`` returns the raw spinedb_api rows; each
-    row's ``"name"`` field is the entity name we want for the enum
-    vocabulary.
-    """
-    rows = backend.find_entities(entity_class_name=entity_class)
-    return [row["name"] for row in rows]
+def _entity_names(data: InputData, entity_class: str) -> list[str]:
+    """The names of the active entities of *entity_class* (a class without dimensions)."""
+    return [byname[0] for byname in data.entities(entity_class)]
 
 
 def _allowlist_tokens_for(contract: AxisContract, axis_name: str) -> list[str]:
@@ -296,345 +280,163 @@ def _allowlist_tokens_for(contract: AxisContract, axis_name: str) -> list[str]:
     return _dedup_keep_order(out)
 
 
-def _collect_parameter_labels(backend: Any, entity_class: str, parameter: str, value_type: str) -> list[str]:
-    """The labels of the values of ``(entity_class, parameter)`` whose type is *value_type*: the top-level keys of
-    each map (``"map"``) or the elements of each array (``"array"``, e.g. ``solve.realized_periods``), as text,
-    in first-occurrence order without duplicates."""
-    rows = backend.find_parameter_values(
-        entity_class_name=entity_class,
-        parameter_definition_name=parameter,
-    )
-    attribute = "indexes" if value_type == "map" else "values"
-    out: list[str] = []
-    for param in rows:
-        if param.get("type") != value_type:
-            continue
-        pv = param.get("parsed_value")
-        if pv is None or not hasattr(pv, attribute):
-            continue
-        out.extend(str(x) for x in getattr(pv, attribute))
-    return _dedup_keep_order(out)
+def _maps(data: InputData, entity_class: str, parameter: str) -> Iterator[tuple[str, MapValue]]:
+    """``(entity, map)`` of the values of a parameter that are maps."""
+    return ((stored.entity[0], stored.value) for stored in data.values(entity_class, parameter)
+            if isinstance(stored.value, MapValue))
 
 
-def _collect_parameter_scalar_values(
-    backend: Any,
-    entity_class: str,
-    parameter: str,
-) -> list[str]:
-    """Collect the scalar string values of ``(entity_class, parameter)``.
-
-    Used for the ``branch`` axis (``solve.stochastic_branches`` is a
-    parameter whose scalar string value names the active branch).
-    """
-    rows = backend.find_parameter_values(
-        entity_class_name=entity_class,
-        parameter_definition_name=parameter,
-    )
-    out: list[str] = []
-    for param in rows:
-        ptype = param.get("type")
-        if ptype not in ("str", "float", "bool"):
-            continue
-        pv = param.get("parsed_value")
-        if pv is None:
-            continue
-        out.append(str(pv))
-    return _dedup_keep_order(out)
+def _map_keys(data: InputData, entity_class: str, parameter: str) -> list[str]:
+    """The top-level keys of the maps of a parameter, as text, in first-occurrence order without duplicates."""
+    return _dedup_keep_order(str(key) for _, value in _maps(data, entity_class, parameter) for key in value.indexes)
 
 
-def _discover_tier_vocabulary(
-    backend: Any,
-    entity_class: str,
-    parameter_prefix: str,
-) -> list[str]:
-    """Discover the ``i`` (tier_index) vocabulary by collecting the
-    distinct tier-level keys across all parameter definitions in
-    *entity_class* whose name starts with *parameter_prefix*.
+def _array_entries(data: InputData, entity_class: str, parameter: str) -> list[str]:
+    """The entries of the arrays of a parameter (``solve.realized_periods``), as :func:`_map_keys`."""
+    return _dedup_keep_order(str(entry) for stored in data.values(entity_class, parameter)
+                             if isinstance(stored.value, ArrayValue) for entry in stored.value.values)
+
+
+def _scalars(data: InputData, entity_class: str, parameter: str) -> list[str]:
+    """The scalar values of a parameter, as :func:`_map_keys`."""
+    return _dedup_keep_order(str(stored.value) for stored in data.values(entity_class, parameter)
+                             if stored.type in ("str", "float", "bool"))
+
+
+def _is_filled_map(value: object) -> bool:
+    return isinstance(value, MapValue) and value.size > 0
+
+
+def _tier_level(ladder: MapValue) -> Iterator[str]:
+    """The keys of the tier level of *ladder*: its own, or those of its child maps when one of these holds a map (they
+    are the ladders of the periods)."""
+    children = [child for child in ladder.values if _is_filled_map(child)]
+    if any(_is_filled_map(leaf) for child in children for leaf in child.values):
+        for child in children:
+            yield from _tier_level(child)
+    else:
+        yield from map(str, ladder.indexes)
+
+
+def _discover_tier_vocabulary(data: InputData, entity_class: str, parameter_prefix: str) -> list[str]:
+    """The ``i`` (tier index) vocabulary: the distinct tier keys of the parameters of *entity_class* whose name starts
+    with *parameter_prefix*, ascending when all are integers, else in first-occurrence order.
 
     A ``commodity.price_ladder_*`` map is ``tier → {price, quantity}`` or ``period → tier → {price, quantity}``: the
     tier keys sit at the level *immediately above the {price, quantity} leaves*, i.e. the level whose child maps hold
-    no map with content.  An empty map inside a ladder gives nothing there, so it tells no level.
-
-    Returns
-    -------
-    list[str]
-        Distinct tier keys in numeric-ascending order (or
-        first-occurrence order if any key is non-numeric).  Empty
-        when no map parameter rows exist.
-    """
-    db = backend._db
-    if db is None:  # pragma: no cover — backend lifecycle
-        return []
-    definitions = db.find_parameter_definitions()
-    candidates = [
-        d["name"] for d in definitions
-        if d.get("entity_class_name") == entity_class
-        and d.get("name", "").startswith(parameter_prefix)
-    ]
-    if not candidates:
-        return []
-
-    def _is_filled_map(node) -> bool:
-        return hasattr(node, "indexes") and len(node.indexes) > 0
-
-    def _collect_tier_level(node, out: list[str]) -> None:
-        """Append the indexes of the tier level of *node*: its own, or those of its child maps when one of these holds
-        a map (they are the ladders of the periods)."""
-        children = [child for child in node.values if _is_filled_map(child)]
-        if any(_is_filled_map(leaf) for child in children for leaf in child.values):
-            for child in children:
-                _collect_tier_level(child, out)
-            return
-        out.extend(str(idx) for idx in node.indexes)
-
-    tier_keys: list[str] = []
-    for pname in candidates:
-        rows = backend.find_parameter_values(
-            entity_class_name=entity_class,
-            parameter_definition_name=pname,
-        )
-        for param in rows:
-            if param.get("type") != "map":
-                continue
-            pv = param.get("parsed_value")
-            if _is_filled_map(pv):
-                _collect_tier_level(pv, tier_keys)
-    unique = _dedup_keep_order(tier_keys)
+    no map with content.  An empty map inside a ladder gives nothing there, so it tells no level."""
+    unique = _dedup_keep_order(tier for cls, name in data.definitions
+                               if cls == entity_class and name.startswith(parameter_prefix)
+                               for _, ladder in _maps(data, cls, name) if _is_filled_map(ladder)
+                               for tier in _tier_level(ladder))
     try:
         return sorted(unique, key=int)
     except ValueError:
         return unique
 
 
-def _discover_curve_line_vocabulary(backend: Any, entity_class: str, parameter: str) -> list[str]:
+def _discover_curve_line_vocabulary(data: InputData, entity_class: str, parameter: str) -> list[str]:
     """The ``seg`` (curve line) vocabulary: ``"0"`` .. ``"K"``, K = the largest number of points of one curve
     (a map over load shares) in *entity_class*.*parameter* (``unit.piecewise_linear_efficiency``), over every
     entity and every period of a curve per period.  ``"0"`` is the origin line, ``"k"`` segment k.  Empty when no
     entity has a curve."""
-    if getattr(backend, "_db", None) is None:  # pragma: no cover — backend lifecycle
-        return []
-    rows = backend.find_parameter_values(entity_class_name=entity_class, parameter_definition_name=parameter)
-    most = 0
+    def points(curve: MapValue) -> int:
+        values = curve.values
+        if values and all(isinstance(value, MapValue) for value in values):
+            return max(map(points, values))
+        return len(values)
 
-    def walk(node) -> None:
-        nonlocal most
-        values = list(getattr(node, "values", []))
-        if values and all(hasattr(v, "values") for v in values):
-            for v in values:
-                walk(v)
-        else:
-            most = max(most, len(values))
-
-    for row in rows:
-        pv = row.get("parsed_value")
-        if pv is not None and hasattr(pv, "values"):
-            walk(pv)
+    most = max((points(curve) for _, curve in _maps(data, entity_class, parameter)), default=0)
     return [str(k) for k in range(most + 1)] if most else []
 
 
-def _collect_stochastic_branch_period_tokens(backend: Any) -> list[str]:
-    """Enumerate forecast-branch period tokens from
-    ``solve.stochastic_branches``.
+def _collect_stochastic_branch_period_tokens(data: InputData) -> list[str]:
+    """The names of the forecast-branch periods, ``"{period}_{branch}"``, from ``solve.stochastic_branches``
+    (``period → branch → timestep → realized``); empty without stochastic branches.
 
-    The cascade constructs stochastic forecast-branch period labels by
-    splicing each realised period with each declared branch name:
-    ``"{period}_{branch}"`` (see ``_stochastic.py:492`` /
-    ``_stochastic.py:522`` where ``solve_branch = period + "_" + branch``).
-    These tokens flow through the cascade as values in the period (``d``)
-    column of frames like ``period__branch.csv``,
-    ``period_in_use_set.csv``, and downstream constraint / parameter
-    frames (``nodeBalance_eq``, ``maxFlow``, ``maxState``,
-    ``process_constraint_equal``).
+    The cascade makes these labels (``_stochastic.py``) and puts them in the period column of many frames
+    (``period__branch.csv``, ``period_in_use_set.csv``, ``nodeBalance_eq`` ...), so a non-strict cast against an
+    Enum without them drops those rows silently.  They are
 
-    Without these tokens in the period-axis Enum vocabulary, the
-    cascade's non-strict cast nulls them silently, dropping 60-75 % of
-    the rows in the listed constraint frames and yielding a degraded LP
-    objective.  Mirrors the ``branch.tokens`` allowlist pattern in
-    spirit, but the tokens are derived per-fixture (one per period ×
-    branch) rather than hard-coded.
+    * each (period, branch) pair of the map, and
+    * each period of the declaring solve with each of its branch names: after the branching period the cascade
+      extends the branches through the rest of the solve's periods, and ``period__branch.csv`` has the realized
+      branches there too.  The periods of a solve without ``period_timeset`` are those of the fallback rules
+      (:func:`~flextool.engine.input._timeline_rules.solve_period_timesets`).
 
-    The Spine Map for ``solve.stochastic_branches`` is shaped
-    ``period → branch → timestep → realized_yn``; level-1 keys are
-    periods, level-2 keys are branch names.  We walk both levels and
-    emit the canonical ``"{period}_{branch}"`` token for every
-    encountered (period, branch) pair across all solve entities.
-
-    Continuation fan-out: after the branching period, the cascade
-    extends every non-realized nonzero-weight branch through the
-    remaining periods of the solve with the same
-    ``"{period}_{branch}"`` splice (``_stochastic.py``
-    continuation-after-branching), and ``period__branch.csv`` carries
-    the full metadata fan (realized branches included) for those
-    periods too.  The vocabulary therefore splices every declared
-    branch name with EVERY period of the declaring solve's
-    ``period_timeset`` — not just the periods keyed in the
-    ``stochastic_branches`` map.  For single-period solves this is
-    identical to the map-keyed splice (byte-compatible with the
-    committed fixtures); for multi-period solves it adds the
-    continuation tokens (e.g. ``p2040_low``) whose absence would
-    otherwise null the ``d`` / ``b`` columns of every continuation
-    row.  Extra tokens are harmless — an Enum category without rows
-    costs nothing.
-
-    Returns
-    -------
-    list[str]
-        Forecast-branch period tokens in first-occurrence order; empty
-        for deterministic fixtures (where ``solve.stochastic_branches``
-        is empty / absent).
-    """
-    rows = backend.find_parameter_values(
-        entity_class_name="solve",
-        parameter_definition_name="stochastic_branches",
-    )
-    # Per-solve horizon periods (period_timeset map keys, horizon
-    # order) for the continuation-token splice.
-    pt_rows = backend.find_parameter_values(
-        entity_class_name="solve",
-        parameter_definition_name="period_timeset",
-    )
-    solve_periods: dict[str, list[str]] = {}
-    for param in pt_rows:
-        if param.get("type") != "map":
-            continue
-        pv = param.get("parsed_value")
-        if pv is None or not hasattr(pv, "indexes"):
-            continue
-        ent = param.get("entity_byname")
-        key = ent[0] if isinstance(ent, (tuple, list)) else str(ent)
-        solve_periods[key] = [str(i) for i in pv.indexes]
+    A name without rows costs nothing."""
     # Imported here: ``flextool.engine`` imports this module while it initialises.
-    from flextool.engine.input._timeline_rules import solve_period_timesets, time_structure_from_backend
+    from flextool.engine.input._timeline_rules import solve_period_timesets, time_structure
 
+    branches_of = list(_maps(data, "solve", "stochastic_branches"))
+    if not branches_of:
+        return []
+    solve_periods = {solve: [str(period) for period in value.indexes]
+                     for solve, value in _maps(data, "solve", "period_timeset")}
+    structure = time_structure(data)
     out: list[str] = []
-    time_structure = None
-    for param in rows:
-        if param.get("type") != "map":
-            continue
-        pv = param.get("parsed_value")
-        if pv is None or not hasattr(pv, "indexes"):
-            continue
-        branch_names: list[str] = []
-        # Top level: period keys.  Each value is itself a Map keyed by
-        # branch name.
-        for period, branch_map in zip(pv.indexes, pv.values):
-            period_str = str(period)
-            if not hasattr(branch_map, "indexes"):
-                continue
-            for branch in branch_map.indexes:
-                out.append(f"{period_str}_{branch}")
-                branch_names.append(str(branch))
-        # Continuation splice: every period of the declaring solve's
-        # horizon × every declared branch name.  Appended after the
-        # map-keyed tokens so single-period fixtures keep the exact
-        # pre-existing vocabulary order.  A solve without
-        # ``period_timeset`` takes its periods from the Rule 1 / 5b
-        # default of ``create_assumptive_parts`` (item #175).
-        ent = param.get("entity_byname")
-        key = ent[0] if isinstance(ent, (tuple, list)) else str(ent)
-        if key not in solve_periods:
-            if time_structure is None:
-                time_structure = time_structure_from_backend(backend)
-            pairs = solve_period_timesets(key, time_structure)
-            solve_periods[key] = _dedup_keep_order([d for d, _ts in pairs or []])
-        for period_str in solve_periods.get(key, []):
-            for branch in _dedup_keep_order(branch_names):
-                out.append(f"{period_str}_{branch}")
+    for solve, periods in branches_of:
+        pairs = [(str(period), str(branch)) for period, branches in zip(periods.indexes, periods.values, strict=True)
+                 if isinstance(branches, MapValue) for branch in branches.indexes]
+        out += [f"{period}_{branch}" for period, branch in pairs]
+        if solve not in solve_periods:
+            solve_periods[solve] = [period for period, _timeset in solve_period_timesets(solve, structure) or []]
+        out += [f"{period}_{branch}" for period in solve_periods[solve] for _, branch in pairs]
     return _dedup_keep_order(out)
 
 
-def _build_period_vocab(backend: Any, spec_source: dict) -> list[str]:
-    """Build the ``d`` (period) axis vocabulary.
-
-    Per the contract, ``d`` is sourced from
-      * keys of ``solve.years_represented`` (Map),
-      * values of ``solve.realized_periods`` (Array),
-      * keys of ``solve.invest_periods`` (Map),
-      * keys of ``solve.realized_invest_periods`` (Map).
-    All four are unioned (deterministic order).
-
-    For stochastic fixtures the period vocabulary is additionally
-    widened with the forecast-branch period tokens derived from
-    ``solve.stochastic_branches`` (see
-    :func:`_collect_stochastic_branch_period_tokens`).  The cascade
-    constructs ``"{period}_{branch}"`` labels and casts them against
-    this Enum at multiple sites (period__branch overlay,
-    ``period_in_use_set``, ``nodeBalance_eq``, etc.); without the
-    widening the non-strict cast silently nulls 60-75 % of rows in
-    stochastic LPs.
-    """
+def _build_period_vocab(data: InputData, spec_source: dict) -> list[str]:
+    """The ``d`` (period) vocabulary: the keys of the maps and the entries of the arrays of the contract's ``solve``
+    parameters (``years_represented``, ``realized_periods``, ``invest_periods``, ``realized_invest_periods``), and the
+    forecast-branch periods (:func:`_collect_stochastic_branch_period_tokens`)."""
     entity_class = spec_source.get("entity_class", "solve")
-    params = spec_source.get("parameters", [])
     out: list[str] = []
-    for param_name in params:
-        # Maps first (keys), arrays second (values).
-        out.extend(_collect_parameter_labels(backend, entity_class, param_name, "map"))
-        out.extend(_collect_parameter_labels(backend, entity_class, param_name, "array"))
-    # Stochastic forecast-branch period tokens (empty for deterministic
-    # fixtures — _collect_parameter_values returns no map rows).
-    out.extend(_collect_stochastic_branch_period_tokens(backend))
-    return _dedup_keep_order(out)
+    for parameter in spec_source.get("parameters", []):
+        out += _map_keys(data, entity_class, parameter) + _array_entries(data, entity_class, parameter)
+    return _dedup_keep_order(out + _collect_stochastic_branch_period_tokens(data))
 
 
-def _build_block_vocab(backend: Any, spec_source: dict) -> list[str]:
-    """Build the ``block`` axis vocabulary.
+def _build_block_vocab(data: InputData, spec_source: dict) -> list[str]:
+    """The ``block`` vocabulary (``axes/block.source`` of the contract: ``group.new_stepduration``).
 
-    Per the contract (``axes/block.source``), the block axis source is
-    ``group.new_stepduration`` with ``key_kind: "values_plus_default"``.
-    Block names are the names of ``group`` entities that carry a
-    non-null ``new_stepduration`` parameter value — regardless of
-    whether the parameter is authored as a per-period Map or as a
-    scalar-per-entity.  The synthetic ``default`` token is appended
-    later by the ``tokens_default_extension`` allowlist (folded by the
-    caller via :func:`_allowlist_tokens_for` for the ``block`` axis).
-
-    When ``key_kind == "values_plus_default"`` we enumerate group
-    entities whose ``new_stepduration`` value is set to anything (Map
-    or scalar).  For other ``key_kind`` values (or none specified) we
-    fall back to the original Map-key extraction for backwards
-    compatibility.
-    """
+    With ``key_kind`` ``values_plus_default`` the names of the entities that have a value, a map per period or one
+    number; the ``default`` block comes from the allowlist (:func:`_allowlist_tokens_for`).  Otherwise the keys of the
+    maps."""
     entity_class = spec_source.get("entity_class", "group")
     parameter = spec_source.get("parameter", "new_stepduration")
-    key_kind = spec_source.get("key_kind")
-    if key_kind == "values_plus_default":
-        rows = backend.find_parameter_values(
-            entity_class_name=entity_class,
-            parameter_definition_name=parameter,
-        )
-        out: list[str] = []
-        for param in rows:
-            if param.get("parsed_value") is None:
-                continue
-            ent = param.get("entity_byname")
-            if not ent:
-                continue
-            # ``entity_byname`` is a tuple — for the single-dim 'group'
-            # class the entity name lives at index 0.
-            out.append(str(ent[0]))
-        return _dedup_keep_order(out)
-    return _collect_parameter_labels(backend, entity_class, parameter, "map")
+    if spec_source.get("key_kind") == "values_plus_default":
+        return _dedup_keep_order(stored.entity[0] for stored in data.values(entity_class, parameter))
+    return _map_keys(data, entity_class, parameter)
+
+
+def _fixed_share_profiles(data: InputData, profiles: list[str]) -> list[str]:
+    """The names of the *profiles* of units with a ``fixed_flow_share``, times the share."""
+    from flextool.input_derivation._fixed_flow_share import PARAMETER, SIDES, shared_profile_names
+
+    given = [{stored.entity: stored.value for stored in data.values(cls, PARAMETER)} for cls in SIDES.values()]
+    return shared_profile_names(given, profiles)
 
 
 def build_axis_enums(
-    backend: Any,
+    data: InputData,
     contract: AxisContract,
 ) -> dict[str, pl.Enum]:
-    """Build the ``{axis_name: pl.Enum}`` mapping from *contract* +
-    *backend*.
+    """Build the ``{axis_name: pl.Enum}`` mapping from *contract* + the input *data*, whose entities and values are
+    taken as they are (:func:`build_scenario_axis_enums` gives it the input with the storages as nodes).
 
     For each axis in the contract:
-      * ``entity_class`` — vocabulary = ``find_entities(class)`` names.
+      * ``entity_class`` — vocabulary = the active entities of the class
+        (for ``f`` also the profiles times a ``fixed_flow_share``).
       * ``entity_class_union`` — union across the listed classes.
       * ``parameter_keys`` — vocabulary depends on the specific axis:
         - ``t``: keys of ``timeline.timestep_duration`` map.
         - ``d``: union of period keys/values across the four solve
           parameters (see :func:`_build_period_vocab`).
-        - ``i``: integers ``"1"..."N"`` where N is the max map depth
-          across ``commodity.price_ladder_*`` parameters.
+        - ``i``: the tier keys of the ``commodity.price_ladder_*``
+          maps (see :func:`_discover_tier_vocabulary`).
         - ``seg``: ``"0"``...``"K"``, K = the most points of one
           ``unit.piecewise_linear_efficiency`` curve.
-        - ``block``: keys of ``group.new_stepduration`` maps.
+        - ``block``: the groups with a ``group.new_stepduration``.
         - ``d_anchor``: the ``d`` vocabulary (anchors are periods).
       * ``parameter_value_list`` — scalar values of the named parameter
         (e.g. ``solve.stochastic_branches`` for ``branch``; ``branch``
@@ -662,79 +464,49 @@ def build_axis_enums(
         vocab: list[str] = []
         st = axis.source_type
         src = axis.source
+        spec_src = src if isinstance(src, dict) else {}
         if st == "entity_class":
-            vocab = _entity_names(backend, src)
+            vocab = _entity_names(data, src)
             if axis.name == "f" and vocab:
-                # The profiles of units with a fixed_flow_share, times the share.
-                from flextool.input_derivation._fixed_flow_share import shared_profile_names
-                vocab = vocab + shared_profile_names(backend, vocab)
+                vocab = vocab + _fixed_share_profiles(data, vocab)
         elif st == "entity_class_union":
-            members: list[str] = []
-            for cls in src or []:
-                members.extend(_entity_names(backend, cls))
-            vocab = _dedup_keep_order(members)
+            vocab = [name for cls in src or [] for name in _entity_names(data, cls)]
         elif st == "parameter_keys":
-            spec_src = src if isinstance(src, dict) else {}
             if axis.name == "t":
-                vocab = _collect_parameter_labels(
-                    backend,
+                vocab = _map_keys(
+                    data,
                     spec_src.get("entity_class", "timeline"),
                     spec_src.get("parameter", "timestep_duration"),
-                    "map",
                 )
             elif axis.name == "d":
-                vocab = _build_period_vocab(backend, spec_src)
+                vocab = _build_period_vocab(data, spec_src)
             elif axis.name == "i":
-                # Per the contract i_axis_depth review note: discover
-                # the tier vocabulary by walking the level-2 keys of
-                # every ``commodity.price_ladder_*`` map.  This emits
-                # the actual tier labels (typically integer strings
-                # ``"1"``..``"N"``) rather than a hard-coded ceiling.
                 vocab = _discover_tier_vocabulary(
-                    backend,
+                    data,
                     spec_src.get("entity_class", "commodity"),
                     spec_src.get("parameter_prefix", "price_ladder_"),
                 )
             elif axis.name == "seg":
                 vocab = _discover_curve_line_vocabulary(
-                    backend,
+                    data,
                     spec_src.get("entity_class", "unit"),
                     spec_src.get("parameter", "piecewise_linear_efficiency"),
                 )
             elif axis.name == "block":
-                vocab = _build_block_vocab(backend, spec_src)
+                vocab = _build_block_vocab(data, spec_src)
             elif axis.name == "d_anchor":
                 # The ``d`` vocabulary, added after the loop.
                 vocab = []
-            else:
+            elif "entity_class" in spec_src:
                 # Generic fallback: union over listed parameters.
-                ec = spec_src.get("entity_class")
-                params = spec_src.get("parameters") or []
-                if "parameter" in spec_src:
-                    params = [spec_src["parameter"]]
-                gathered: list[str] = []
-                for pname in params:
-                    if ec is None:
-                        continue
-                    gathered.extend(
-                        _collect_parameter_labels(backend, ec, pname, "map")
-                    )
-                vocab = _dedup_keep_order(gathered)
+                params = [spec_src["parameter"]] if "parameter" in spec_src else spec_src.get("parameters") or []
+                vocab = [key for name in params for key in _map_keys(data, spec_src["entity_class"], name)]
         elif st == "parameter_value_list":
-            spec_src = src if isinstance(src, dict) else {}
-            ec = spec_src.get("entity_class")
-            pn = spec_src.get("parameter")
-            if ec is not None and pn is not None:
-                vocab = _collect_parameter_scalar_values(backend, ec, pn)
-            else:
-                vocab = []
+            if "entity_class" in spec_src and "parameter" in spec_src:
+                vocab = _scalars(data, spec_src["entity_class"], spec_src["parameter"])
         elif st == "synthetic":
             vocab = list(axis.tokens or [])
-        else:
-            # Unknown source_type — empty vocabulary.  Contract schema
-            # validation upstream should prevent this from happening in
-            # practice; we degrade gracefully here.
-            vocab = []
+        # (An unknown source_type gives an empty vocabulary; the contract's schema validation prevents it.)
 
         # Merge synthetic-allowlist tokens.
         out[axis.name] = list(vocab) + _allowlist_tokens_for(contract, axis.name)
@@ -756,28 +528,25 @@ def build_axis_enums(
     return {name: pl.Enum(sorted(set(vocab))) for name, vocab in out.items()}
 
 
-def build_scenario_axis_enums(db_url: str, scenario: str) -> tuple[dict[str, pl.Enum], AxisContract]:
-    """Return the scenario-filtered axis Enum vocabulary of *db_url* and the contract it was built from.
+def build_scenario_axis_enums(data: InputData) -> tuple[dict[str, pl.Enum], AxisContract]:
+    """Return the axis Enum vocabulary of a run and the contract it was built from.
 
-    The vocabulary covers the entities and parameter keys active in *scenario* (a ``SpineDBBackend`` opened
-    with the scenario filter), with the storages as the engine models them: the storage view
-    (:class:`~flextool.spinedb_backend._storage_view_mapping.StorageViewMapping`, as ``input_derivation.run`` reads
-    the database) adds a built-in storage's internal state node and flow connection.  A run in axis-Enum mode
+    *data* is the run's input as the loader made it.  The vocabulary covers its active entities and parameter keys,
+    with the storages as the engine models them (:func:`~flextool.engine.input._storage_step.with_storages`): a
+    built-in storage's internal state node and flow connection are in it.  A run in axis-Enum mode
     sets both on its ``FlexDataProvider`` (``provider.axis_enums`` / ``provider.contract``); ``load_flextool`` and
     the cascade reader then cast every axis column to these Enums.
     """
+    # Imported here: ``flextool.engine`` imports this module while it initialises.
+    from flextool.engine.input._storage_step import with_storages
     from flextool.input_derivation._validators._value_types import validate_value_types
-    from flextool.spinedb_backend import SpineDBBackend
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
     contract = load_axis_contract()
-    with SpineDBBackend(db_url, scenario) as backend:
-        # As input_derivation.run: the value types first (a wrong type is its own input error, not a storage view
-        # one); the input derivation that follows gives the storage view's warnings, so they are not given here.
-        validate_value_types(backend._db)
-        backend._db = StorageViewMapping(backend._db, warn=False)
-        enums = build_axis_enums(backend, contract)
-    return enums, contract
+    # As input_derivation.run: the value types first (a wrong type is its own input error, not a storage view one).
+    validate_value_types(data)
+    # (the input derivation that follows gives the storages' warnings)
+    with_view, _view = with_storages(data)
+    return build_axis_enums(with_view, contract), contract
 
 
 # ---------------------------------------------------------------------------

@@ -73,7 +73,7 @@ def test_every_schema_solve_parameter_is_classified():
 def test_every_solve_config_dict_is_classified(tmp_path):
     """Every dict attribute of a loaded SolveConfig (also inside its solver dataclasses) is a per-solve field that
     copies are made with, a per-solve field that is not copied (with its reason), or keyed by something else: a
-    new per-solve attribute cannot be silently left out of the copies (``load_from_db`` runs the same check)."""
+    new per-solve attribute cannot be silently left out of the copies (``SolveConfig.load`` runs the same check)."""
     from flextool.engine.input._derived_solves import _check_field_registry
 
     sc, _tc, _reader = _load(_spec("realized_periods"), tmp_path)
@@ -177,11 +177,9 @@ def _field(sc, tc, name: str) -> dict:
 
 def _reader_values(reader, solve: str) -> dict:
     """``{parameter: parsed value}`` of the ``solve`` entity *solve* in *reader*."""
-    solve_cls = reader._class_name_to_id["solve"]
-    eid = next(e for e, name, _ in reader._entities_by_class[solve_cls] if name == solve)
-    names = {pdef["id"]: name for (cls, name), pdef in reader._pdef_by_class_name.items() if cls == solve_cls}
-    return {names[pdef_id]: value for (cls, pdef_id), rows in reader._param_rows.items() if cls == solve_cls
-            for e, value in rows if e == eid}
+    assert solve in reader.entities("solve")["name"].to_list()
+    values = {name: reader.explicit_values("solve", name) for cls, name in reader._data.definitions if cls == "solve"}
+    return {name: of_solve[(solve,)] for name, of_solve in values.items() if (solve,) in of_solve}
 
 
 def _map_rows(value, names=("period", "branch", "analysis_time", "realized")) -> list[tuple]:

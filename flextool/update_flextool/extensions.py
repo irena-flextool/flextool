@@ -3,8 +3,7 @@
 An extension is a set of entity classes, parameter definitions and value-list entries.  Every schema item belongs
 to core or to exactly one extension (its *tag*); an extension may depend on others, and installing it installs
 them.  A database without an extension runs as a full database in which that extension's parameters are unset: the
-engine readers fall back to the shipped schema for a class or definition the database lacks
-(``engine/input/_spinedb_reader/``, ``engine/input/_db_reader.parameter_definition_default``).
+run's input (``flextool/input_data/``) has the shipped schema's classes and definitions that the database lacks.
 
 * :data:`EXTENSIONS` holds the rules.  ``sync_master_json_template`` expands them into the ``extensions`` section of
   ``schemas/spinedb_schema.json`` (:func:`tag_section`): the registry and one row per tagged item (class,
@@ -570,19 +569,9 @@ def _shipped_definitions() -> dict[tuple[str, str], Any]:
     return {(row[0], row[1]): row[2] for row in _shipped()["parameter_definitions"]}
 
 
-@functools.cache
-def _shipped_classes() -> dict[str, tuple[str, ...]]:
-    return {row[0]: tuple(row[1] or ()) for row in _shipped()["entity_classes"]}
-
-
 def shipped_definitions() -> tuple[tuple[str, str], ...]:
     """``(class, name)`` of every parameter definition of the shipped schema."""
     return tuple(_shipped_definitions())
-
-
-def shipped_classes() -> dict[str, tuple[str, ...]]:
-    """``{class: dimension classes}`` of the shipped schema (``()`` for a 0-dimensional class)."""
-    return dict(_shipped_classes())
 
 
 def shipped_definition_default(entity_class: str, parameter: str) -> Any:

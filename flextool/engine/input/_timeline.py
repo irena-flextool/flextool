@@ -7,10 +7,7 @@ Architecture notes
   orchestration loop) reads ``state.timeline.<dict>`` keys produced
   here.  Quirks:
 
-  - the ``representative_period_weights`` decoder accepts BOTH
-    :class:`spinedb_api.Map` and ``list[tuple]`` shapes (Spine API
-    quirk); ``timeset_weights``
-    is read from the raw Map and its index shape-checked.
+  - the index label of ``timeset_weights`` is checked while loading.
   - ``new_step_durations`` is solve-scoped as of DB v50 (was
     timeset-scoped pre-v50; ``update_flextool/db_migration/`` upgrades
     older DBs before this loader runs).
@@ -44,8 +41,8 @@ Architecture notes
 
 * ``_derived/_time.py::dt_and_step_duration_from_source`` is a
   polars-lazy alternative that consumes the per-(entity_class,
-  parameter_name) ``InputSource`` Protocol; this module uses
-  ``params_to_dict`` directly.  The two paths produce identical
+  parameter_name) ``InputSource`` Protocol; this module reads the
+  run's ``InputData`` directly.  The two paths produce identical
   timeline / timeset state and coexist because they serve different
   consumers — the InputSource one feeds Param-frame helpers, this one
   feeds the orchestration loop.
@@ -58,7 +55,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import polars as pl
-import spinedb_api as api
 
 from flextool.engine.input._active_time import (
     get_active_time,
@@ -69,7 +65,7 @@ from flextool.engine.input._active_time import (
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._market_config import stages_of_designs
 from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
-from flextool.engine.input._db_reader import DictMode, get_single_entities, params_to_dict, without_nulls
+from flextool.engine.input._input_steps import given_values, plain_values
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
 )
@@ -84,13 +80,17 @@ from flextool.engine.preprocess._provider_io import (
     _provider_key,
 )
 from flextool.timeline_pieces import aggregate_timeline_pieces, group_step_solves, timeline_pieces_of_group
-from flextool.sqlite_url import sqlite_url_string
+from flextool.input_data import ArrayValue, InputData, MapValue, load_input
 
 if TYPE_CHECKING:
-    from spinedb_api import DatabaseMapping
-
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.engine.input._solve_config import SolveConfig
+
+
+#: The parameters that :meth:`TimelineConfig.load` reads.
+TIMELINE_CONFIG_PARAMETERS: tuple = (
+    ("timeline", "timestep_duration"), ("timeset", "timeline"), ("timeset", "timeset_duration"),
+    ("timeset", "representative_period_weights"), ("timeset", "timeset_weights"), ("solve", "new_stepduration"))
 
 
 # ---------------------------------------------------------------------------
@@ -164,73 +164,21 @@ class TimelineConfig:
     # ------------------------------------------------------------------
 
     @classmethod
-    def load_from_db(
-        cls, db: "DatabaseMapping", logger: logging.Logger
-    ) -> "TimelineConfig":
-        """Read all timeline-level parameters from *db* into a TimelineConfig.
+    def load(cls, data: InputData) -> "TimelineConfig":
+        """The timelines and timesets of the input *data*, as the loader made it: the parameters
+        :data:`TIMELINE_CONFIG_PARAMETERS`.  The order of a map is the order of time, and a date-time key is its ISO text.
 
-        Reads:
-
-        * ``timeline.timestep_duration`` — base timeline definitions.
-        * ``timeset`` entities — flat list.
-        * ``timeset.timeset_duration`` — (start, count) blocks per timeset.
-        * ``timeset.timeline`` — timeset → timeline mapping.
-        * ``solve.new_stepduration`` — per-solve aggregation override
-          (DB v50+; older DBs are upgraded by db_migration first).
-        * ``timeset.representative_period_weights`` — nested Map decoder
-          (handles BOTH ``api.Map`` and ``list[tuple]`` shapes).
-        * ``timeset.timeset_weights`` — flat ``time`` Map, shape-checked
-          (:func:`_read_timeset_weights`).
-        """
-        _check_timestep_durations(db)
-        timelines: defaultdict = params_to_dict(
-            db=db,
-            cl="timeline",
-            par="timestep_duration",
-            mode=DictMode.DEFAULTDICT,
-        )
-        timesets: list = get_single_entities(
-            db=db, entity_class_name="timeset"
-        )
-        timeset_durations: defaultdict = params_to_dict(
-            db=db,
-            cl="timeset",
-            par="timeset_duration",
-            mode=DictMode.DEFAULTDICT,
-        )
-        timesets__timeline: defaultdict = params_to_dict(
-            db=db, cl="timeset", par="timeline", mode=DictMode.DEFAULTDICT
-        )
-        new_step_durations: dict = params_to_dict(
-            db=db,
-            cl="solve",
-            par="new_stepduration",
-            mode=DictMode.DICT,
-        )
-        # Representative period weights: nested Map
-        # ``base_start -> {rep_start -> weight}``.  ``params_to_dict``
-        # returns the raw spinedb value because the inner is a Map
-        # (the DICT mode doesn't auto-flatten nested Map-of-Map).
-        rp_weights_raw = params_to_dict(
-            db=db,
-            cl="timeset",
-            par="representative_period_weights",
-            mode=DictMode.DICT,
-        )
-        rp_weights: dict = _decode_rp_weights(rp_weights_raw)
-
-        # Flat Map: ``timestep -> weight``.  Used for non-RP per-step
-        # cost/slack weighting.  Read from the raw values so the Map's
-        # ``index_name`` is validated (a period map or a scalar raises).
-        timeset_weights = _read_timeset_weights(db)
+        A null, an empty map and a null inside a map are no value (``_input_steps.given_values``), except the length of
+        a time step: left out, the step would be missing from the timeline, so a null one stops the run."""
+        _check_timestep_durations(data)
         return cls(
-            timelines=timelines,
-            timesets=timesets,
-            timesets__timeline=timesets__timeline,
-            timeset_durations=timeset_durations,
-            new_step_durations=new_step_durations,
-            rp_weights=rp_weights,
-            timeset_weights=timeset_weights,
+            timelines=defaultdict(list, plain_values(data, "timeline", "timestep_duration")),
+            timesets=[name for (name,) in data.entities("timeset")],
+            timesets__timeline=defaultdict(list, plain_values(data, "timeset", "timeline")),
+            timeset_durations=defaultdict(list, plain_values(data, "timeset", "timeset_duration")),
+            new_step_durations=plain_values(data, "solve", "new_stepduration"),
+            rp_weights=_read_rp_weights(data),
+            timeset_weights=_read_timeset_weights(data),
         )
 
     @classmethod
@@ -240,31 +188,9 @@ class TimelineConfig:
         scenario: str,
         logger: logging.Logger | None = None,
     ) -> "TimelineConfig":
-        """Convenience factory: open *db_url*, apply *scenario*, load.
-
-        Mirrors :meth:`flextool.engine.input._solve_config.SolveConfig.load_from_db_url`
-        — same pattern.
-        """
-        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
-        from flextool.update_flextool.db_handle import open_database_mapping
-        from spinedb_api.filters.scenario_filter import (
-            apply_scenario_filter_to_subqueries,
-        )
-
-        if logger is None:
-            logger = logging.getLogger(f"flextool.engine.timeline[{scenario}]")
-        url = str(db_url)
-        if "://" not in url:
-            url = sqlite_url_string(url)
-        with open_database_mapping(url) as db:
-            read_time_series_as_maps(db)
-            apply_scenario_filter_to_subqueries(db, scenario)
-            # Pre-warm caches — see SolveConfig.load_from_db_url for
-            # the rationale.  Measured 1.76× speedup on large customer
-            # DBs (H2_trade), insignificant noise on small test DBs.
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            return cls.load_from_db(db, logger)
+        """The timelines and timesets of *scenario* in the database *db_url*, for a caller without the run's input: it
+        reads the values that :meth:`load` needs."""
+        return cls.load(load_input(db_url, scenario, parameters=TIMELINE_CONFIG_PARAMETERS, logger=logger))
 
     # ------------------------------------------------------------------
     # Methods
@@ -1238,119 +1164,56 @@ def _build_frame_with_headers(
     )
 
 
-def _decode_rp_weights(rp_weights_raw: dict) -> dict:
-    """Decode :attr:`TimelineConfig.rp_weights`.
-
-    Spine API quirk: a ``Map`` of ``Map`` may come back from
-    ``params_to_dict`` either as :class:`spinedb_api.Map` (when the
-    outer Map is read directly) or as ``list[tuple]`` (when the outer
-    is flattened via ``convert_map_to_table``).  Both shapes must
-    decode to the same nested ``{base: {rep: weight}}`` dict.
-
-    Mirrors lines 100-130 of the flextool source.
-    """
-    rp_weights: dict = {}
-    for timeset_name, nested_map in rp_weights_raw.items():
-        if isinstance(nested_map, api.Map):
-            weight_dict: dict[str, dict[str, float]] = {}
-            for i, base_key in enumerate(nested_map.indexes):
-                inner = nested_map.values[i]
-                if isinstance(inner, api.Map):
-                    weight_dict[str(base_key)] = {
-                        str(k): float(v)
-                        for k, v in zip(inner.indexes, inner.values)
-                    }
-            rp_weights[timeset_name] = weight_dict
-        elif isinstance(nested_map, list):
-            # Two list-of-entry shapes coming from ``params_to_dict``:
-            #   (a) Flat triples [base, rep, weight] — what
-            #       ``convert_map_to_table`` produces when a 2-level Map
-            #       is flattened.
-            #   (b) Nested [(base, inner_map_or_list), ...] — emitted when
-            #       only the outer Map is flattened.
-            # Both decode to {base: {rep: weight}}.
-            weight_dict: dict[str, dict[str, float]] = {}
-            for entry in nested_map:
-                if len(entry) >= 3 and not isinstance(entry[1], (list, api.Map)):
-                    # (a) flat triple
-                    base_key = str(entry[0])
-                    rep_key = str(entry[1])
-                    weight = float(entry[2])
-                    weight_dict.setdefault(base_key, {})[rep_key] = weight
-                elif len(entry) >= 2:
-                    # (b) [base, inner]
-                    base_key = str(entry[0])
-                    inner_data = entry[1]
-                    if isinstance(inner_data, list):
-                        weight_dict[base_key] = {
-                            str(k): float(v) for k, v in inner_data
-                        }
-                    elif isinstance(inner_data, api.Map):
-                        weight_dict[base_key] = {
-                            str(k): float(v)
-                            for k, v in zip(
-                                inner_data.indexes, inner_data.values
-                            )
-                        }
-            if weight_dict:
-                rp_weights[timeset_name] = weight_dict
-    return rp_weights
-
-
-def _check_timestep_durations(db: "DatabaseMapping") -> None:
+def _check_timestep_durations(data: InputData) -> None:
     """Raise when a time step of a ``timeline.timestep_duration`` has a null duration: read as no entry, as in the
     other maps, the step would be missing from the timeline."""
-    for param in db.find_parameter_values(
-        entity_class_name="timeline", parameter_definition_name="timestep_duration"
-    ):
-        value = api.from_database(param["value"], param["type"])
-        if not isinstance(value, api.Map):
+    for timeline, value in given_values(data, "timeline", "timestep_duration").items():
+        if not isinstance(value, MapValue):
             continue
         steps = [str(step) for step, hours in zip(value.indexes, value.values) if hours is None]
         if steps:
             more = f" (+{len(steps) - 5} more)" if len(steps) > 5 else ""
             raise FlexToolConfigError(
-                f"timeline '{param['entity_name']}': timestep_duration has no value (null) for the time step(s) "
+                f"timeline '{timeline}': timestep_duration has no value (null) for the time step(s) "
                 f"{', '.join(steps[:5])}{more}. Every time step needs its length in hours: give it, or remove the step.")
 
 
-def _read_timeset_weights(db: "DatabaseMapping") -> dict[str, dict[str, float]]:
+def _read_rp_weights(data: InputData) -> dict[str, dict[str, dict[str, float]]]:
+    """``{timeset: {base start: {representative start: weight}}}`` of ``timeset.representative_period_weights``."""
+    rp_weights: dict[str, dict[str, dict[str, float]]] = {}
+    for timeset, rows in plain_values(data, "timeset", "representative_period_weights").items():
+        for row in rows if isinstance(rows, list) else ():
+            if len(row) >= 3:
+                base, representative, weight = row[:3]
+                rp_weights.setdefault(timeset, {}).setdefault(str(base), {})[str(representative)] = float(weight)
+    return rp_weights
+
+
+def _read_timeset_weights(data: InputData) -> dict[str, dict[str, float]]:
     """``{timeset: {timestep: weight}}`` of ``timeset.timeset_weights``.
 
-    Each value must be a 1-D Map indexed by ``time`` (or Spine's silent
-    ``x``): the shape is checked against the parameter's allow-list by
-    :func:`flextool.engine.input._param_shapes.check_index_name_path`, the
-    same rule the DB-direct reader (``_derived.p_timestep_weight_from_source``)
-    applies, so a period map, a scalar or a deeper map raises
-    :class:`FlexToolConfigError` instead of being read as weights of no
-    timestep.
+    Each value must be a 1-D map indexed by ``time`` (or Spine's silent ``x``): the shape is checked against the
+    parameter's allow-list by :func:`flextool.engine.input._param_shapes.check_index_name_path`, the same rule the
+    DB-direct reader (``_derived.p_timestep_weight_from_source``) applies, so a period map, a scalar or a deeper map
+    raises :class:`FlexToolConfigError` instead of being read as weights of no timestep.
     """
     from flextool.engine.input._param_shapes import check_index_name_path
-    from flextool.engine.input._solve_state import FlexToolConfigError
 
     timeset_weights: dict[str, dict[str, float]] = {}
-    for param in db.find_parameter_values(
-        entity_class_name="timeset", parameter_definition_name="timeset_weights"
-    ):
-        value = without_nulls(api.from_database(param["value"], param["type"]))
-        if value is None:
-            continue
-        name = param["entity_name"]
-        if not isinstance(value, api.Map):
-            if isinstance(value, (float, int, str)):
-                check_index_name_path("timeset", "timeset_weights", name, [])
+    for name, value in given_values(data, "timeset", "timeset_weights").items():
+        if isinstance(value, ArrayValue):
             raise FlexToolConfigError(
                 f"Parameter ('timeset', 'timeset_weights') of {name!r} must be a map "
-                f"(timestep -> weight); got {type(value).__name__}.")
+                f"(timestep -> weight); got Array.")
         labels: list[str | None] = []
         level: Any = value
-        while isinstance(level, api.Map):
+        while isinstance(level, MapValue):
             labels.append(level.index_name)
-            level = level.values[0] if len(level.values) else None
+            level = next((under for under in level.values if under is not None), None)
         check_index_name_path("timeset", "timeset_weights", name, labels)
-        timeset_weights[name] = {
-            str(k): float(v) for k, v in zip(value.indexes, value.values)
-        }
+        weights = {str(step): float(weight) for step, weight in zip(value.indexes, value.values) if weight is not None}
+        if weights:
+            timeset_weights[name] = weights
     return timeset_weights
 
 

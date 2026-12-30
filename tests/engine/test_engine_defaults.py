@@ -1,6 +1,6 @@
 """The engine's own defaults are those of the shipped schema.
 
-A run needs a database with FlexTool's defaults (``_db_reader.check_defaults``), but the readers do not all take them
+A run needs a database with FlexTool's defaults (``_database_checks.check_defaults``), but the readers do not all take them
 from it: some have the value in Python.  Two ties:
 
 * the named constants, against ``schemas/spinedb_schema.json``;
