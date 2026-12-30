@@ -23,6 +23,7 @@ from pathlib import Path
 import openpyxl
 import pytest
 from spinedb_api import to_database
+from spinedb_api.spine_db_server import closing_spine_db_server
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -35,6 +36,14 @@ def _run(monkeypatch, *argv: str) -> None:
 
     monkeypatch.setattr(sys, "argv", ["flextool-read-tabular-input", *argv])
     cmd_read_tabular_input.main()
+
+
+def test_the_target_behind_a_spine_db_server_is_its_file(tmp_path) -> None:
+    """Spine Toolbox gives the address of a server; before, the step said that the input must be a local sqlite file."""
+    from flextool.cli.cmd_read_tabular_input import _target_path
+
+    with closing_spine_db_server(new_db(tmp_path / "in.sqlite")) as server:
+        assert _target_path(server) == tmp_path / "in.sqlite"
 
 
 def _current_db(path: Path, node: str, alternative: str = "Base", inflow: float = -1.0) -> str:

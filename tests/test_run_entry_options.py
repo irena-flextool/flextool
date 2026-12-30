@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
+from spinedb_api.spine_db_server import closing_spine_db_server
 
 from flextool._resources import package_data_path
 from flextool.engine.input._solve_state import FlexToolConfigError
@@ -181,6 +182,31 @@ def test_write_outputs_has_no_input_db_url():
 # ---------------------------------------------------------------------------
 # The comparison's --alternatives with a relative sqlite:/// URL
 # ---------------------------------------------------------------------------
+
+def test_the_comparison_reads_its_settings_behind_a_spine_db_server(tmp_path, monkeypatch):
+    """Spine Toolbox gives the address of a server for each database: the settings database, and the output-info database that
+    a run writes."""
+    from flextool.cli import cmd_scenario_results
+
+    info, settings = (f"sqlite:///{(tmp_path / name).as_posix()}" for name in ("info.sqlite", "settings.sqlite"))
+    record_run(info, folder="base", scenario_name="base", output_location=str(tmp_path / "A"))
+    with open_database_mapping(settings, create=True) as db:
+        db.add_entity_class(name="settings")
+        db.add_parameter_definition(entity_class_name="settings", name="plot-file-format")
+        db.add_entity(entity_class_name="settings", name="mine")
+        db.add_parameter_value(entity_class_name="settings", entity_byname=("mine",), alternative_name="Base",
+                               parameter_definition_name="plot-file-format", parsed_value="svg")
+        db.commit_session("settings")
+    seen: dict = {}
+    monkeypatch.setattr(cmd_scenario_results.orchestrator, "run", lambda **k: seen.update(k))
+    with closing_spine_db_server(info) as info_server, closing_spine_db_server(settings) as settings_server:
+        record_run(info_server, folder="other", scenario_name="other", output_location=str(tmp_path / "B"))
+        monkeypatch.setattr(sys, "argv", ["scenario_results", info_server, "--settings-db-url", settings_server,
+                                          "--plot-dir", str(tmp_path / "cmp")])
+        cmd_scenario_results.main()
+    assert seen["scenario_folders"] == {"base": str(tmp_path / "A"), "other": str(tmp_path / "B")}
+    assert "svg" in seen.values()
+
 
 def test_alternatives_keep_a_relative_output_info_url(tmp_path, monkeypatch):
     """``sqlite:///info.sqlite`` in the working folder with ``--alternatives base``: before, the filter turned the

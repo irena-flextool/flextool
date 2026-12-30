@@ -68,6 +68,7 @@ from flextool.engine.solve._orchestration._guards import (
 from flextool.engine.solve._orchestration._lp_solver import LpSolver, SolveSettings
 from flextool.engine.solve._orchestration._n_1_rounds import n_1_rounds, refuse_with_benders
 from flextool.engine.solve._orchestration._repeated_solves import solve_until_done
+from flextool.update_flextool.db_handle import shown_url
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +233,7 @@ def _drive_cascade(
         )
     except Exception as exc:  # noqa: BLE001 — any failure is re-raised with context
         raise FlexToolConfigError(
-            f"Could not open the input database {db_url} for scenario {scenario_name!r}: "
+            f"Could not open the input database {shown_url(db_url)} for scenario {scenario_name!r}: "
             f"{type(exc).__name__}: {exc}. Check that the database file exists, is not locked "
             "by another program, is migrated to the current FlexTool version, and contains "
             "this scenario."

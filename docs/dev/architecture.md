@@ -278,12 +278,20 @@ README.md, CHANGELOG.md
 
 A run reads its input database once. `run_chain_from_db` calls
 `load_input(source, scenario)` before anything else asks for input. The loader
-opens the database read-only and without the filters of a Spine Toolbox URL
-(it takes the scenario from them), checks the Spine schema, the data version
+opens the database read-only and without the scenario and alternative filters of
+the URL (it takes the scenario from them), checks the Spine schema, the data version
 and the defaults (`_database_checks.py`), reads the scenario and closes the
 database. A value that cannot be read and a key that stands twice in one map
 stop the run here. The result, `InputData`, knows nothing of Spine, and all
 later code takes the input from it.
+
+Spine Toolbox gives a tool the address of a Spine DB server (`http://127.0.0.1:50123`)
+that stands before the URL with the filters. `db_handle.database_url` asks the server
+for that URL; code that looks at the form of a URL (its file, its filters) calls it first.
+The filters that change data work for both forms, on the whole database: a renamer
+acts in the queries of the loader, and the loader applies a value transformer to each value
+that it reads. The folders of the results and of the solver options follow from the URL
+as it was given, so a server address leads to none.
 
 One other read of the file is left in a run: the W-0490 check of the migration
 history (`update_flextool/value_list_history.py`), which must speak also for a

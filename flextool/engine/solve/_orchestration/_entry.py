@@ -20,6 +20,7 @@ from flextool.engine.input._solve_state import (
     RunnerState,
 )
 from flextool.sqlite_url import sqlite_url_string
+from flextool.update_flextool.db_handle import database_url, shown_url
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -416,7 +417,7 @@ def _run_chain_from_db(
     if not scenario_name:
         raise FlexToolConfigError(
             f"run_chain_from_db needs scenario_name (got {scenario_name!r}) for the input database "
-            f"{input_db_url}: every sub-solve loads its parameters through a SpineDbReader filtered "
+            f"{shown_url(str(input_db_url))}: every sub-solve loads its parameters through a SpineDbReader filtered "
             "to that scenario. Pass the scenario to run (CLI: --scenario-name)."
         )
     from flextool.engine.input._db_loader import FlexToolRunner
@@ -457,6 +458,7 @@ def _run_chain_from_db(
     db_url = str(input_db_url)
     if "://" not in db_url:
         db_url = sqlite_url_string(db_url)
+    given_url, db_url = db_url, database_url(db_url)  # (Spine Toolbox gives the address of a Spine DB server)
 
     from flextool.engine import _behaviour_changes
     _behaviour_changes.start_run()
@@ -497,7 +499,7 @@ def _run_chain_from_db(
     resolved_here = solver_config_source is None or solver_config_dir is not None
     if resolved_here:
         solver_config_source = resolve_solver_config_source(
-            explicit=solver_config_dir, run_options=run_options, input_db_url=db_url,
+            explicit=solver_config_dir, run_options=run_options, input_db_url=given_url,
         )
     from flextool.engine.solve._solver_dispatch import reset_run_warnings
     reset_run_warnings()

@@ -1,10 +1,12 @@
 """Read a Spine database into an :class:`~flextool.input_data._data.InputData`.
 
-The database is opened once, read-only and without the filters of its URL, and closed before :func:`load_input`
-returns or raises. The scenario's values are chosen in FlexTool's own code by the rules of Spine's scenario filter
-(:func:`_winners`, :func:`_active_entities`), so that the facts of the whole database come from the same open. Values
-are read through the public query attributes of ``DatabaseMapping``, never as its mapped items, and parsed a few at a
-time without spinedb-api's value objects: the stored texts of a large input take many times the memory of its numbers.
+The database is opened once, read-only and without the scenario and alternative filters of its URL, and closed before
+:func:`load_input` returns or raises. The scenario's values are chosen in FlexTool's own code by the rules of Spine's
+scenario filter (:func:`_winners`, :func:`_active_entities`), so that the facts of the whole database come from the same
+open. Values are read through the public query attributes of ``DatabaseMapping`` (``*_sq``, through which the renamers of
+the URL act), never as its mapped items, and parsed a few at a time without spinedb-api's value objects: the stored
+texts of a large input take many times the memory of its numbers. The value transformers of the URL change them first
+(:func:`_transformed`).
 """
 
 from __future__ import annotations
@@ -17,17 +19,15 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple
 
-from spinedb_api import DateTime, Duration, SpineDBAPIError, SpineDBVersionError, from_database
-from spinedb_api.filters.alternative_filter import ALTERNATIVE_FILTER_TYPE
-from spinedb_api.filters.execution_filter import EXECUTION_FILTER_TYPE
-from spinedb_api.filters.scenario_filter import SCENARIO_FILTER_TYPE
+from spinedb_api import DateTime, Duration, SpineDBAPIError, SpineDBVersionError, from_database, to_database
+from spinedb_api.filters.value_transformer import _transform  # (its rules, without its limit: open_read_only)
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import _database_checks
 from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder, scalar_type
 from flextool.input_data._data import TIME_SERIES, ArrayValue, ByName, InputData, MapValue, ParameterKey, UnreadValue
 from flextool.input_data._time_series_maps import _as_map_json
-from flextool.update_flextool.db_handle import open_read_only, scenario_names, url_filters
+from flextool.update_flextool.db_handle import database_url, open_read_only, scenario_names, url_filters
 from flextool.update_flextool.shipped_schema import shipped_schema
 
 _logger = logging.getLogger(__name__)
@@ -50,10 +50,6 @@ _DECODE_ERRORS = (
     RecursionError,
 )
 
-#: The filters of a URL that a load can do without: it applies the scenario itself, and the others choose no value of
-#: a scenario.
-_FILTERS_LEFT_OUT = frozenset({SCENARIO_FILTER_TYPE, ALTERNATIVE_FILTER_TYPE, EXECUTION_FILTER_TYPE})
-
 
 def load_input(
     source: str | os.PathLike[str],
@@ -63,7 +59,7 @@ def load_input(
     parameters: Iterable[str | ParameterKey] | Literal["names"] | None = None,
     logger: logging.Logger | None = None,
 ) -> InputData:
-    """The input in the database *source* (a path or URL).
+    """The input in the database *source* (a path, a URL or the address of a Spine DB server).
 
     *alternatives*: ``"scenario"`` reads the active entities and the values of one scenario, named by *scenario* or by
     the scenario filter of the URL (Spine Toolbox); ``"all"`` every entity and the values of every alternative.
@@ -77,21 +73,17 @@ def load_input(
     if alternatives == "all":
         if scenario is not None:
             raise ValueError("a load of all alternatives takes no scenario")
-    filters = url_filters(source)
-    other = sorted({config["type"] for config in filters} - _FILTERS_LEFT_OUT)
-    if other:
-        raise FlexToolConfigError(
-            f"FlexTool does not read a database through the filter {', '.join(other)} of its URL: use a scenario filter only."
-        )
+    if isinstance(source, str):
+        source = database_url(source)
     if alternatives == "scenario" and scenario is None:
-        scenario = _scenario_of(filters)
+        scenario = _scenario_of(url_filters(source))
     wanted = _wanted(parameters)
     try:
-        with open_read_only(source) as db:
+        with open_read_only(source) as (db, instructions):
             _database_checks.check_version(db, logger or _logger)
             if alternatives == "scenario":  # (the input of a run)
                 _database_checks.check_defaults(db)
-            data = _Reader(db, scenario, wanted).read()
+            data = _Reader(db, scenario, wanted, instructions).read()
     except SpineDBVersionError as exc:
         raise FlexToolConfigError(_database_checks.schema_version_message(os.fspath(source), exc)) from None
     if alternatives == "scenario" and not data.alternatives:
@@ -194,10 +186,11 @@ def _winners(heads: Iterable[_Head], active: set[int], rank: dict[int, int]) -> 
 class _Reader:
     """One load of the open database *db*."""
 
-    def __init__(self, db, scenario: str | None, wanted: _Wanted) -> None:
+    def __init__(self, db, scenario: str | None, wanted: _Wanted, instructions: dict[int, list[dict]]) -> None:
         self._db = db
         self._scenario = scenario
         self._wanted = wanted
+        self._instructions = instructions
         self._series_stamps: dict[str, list[str]] = {}
 
     def read(self) -> InputData:
@@ -327,14 +320,16 @@ class _Reader:
             if of_parameter is None:
                 continue
             if self._read_keys is None or key in self._read_keys:
-                self._read_parameter(key, of_parameter if rank is None else _winners(of_parameter, active, rank))
+                chosen = of_parameter if rank is None else _winners(of_parameter, active, rank)
+                self._read_parameter(key, chosen, self._instructions.get(definition))
             if key in WHOLE_PARAMETERS:
-                self._read_whole_parameter(key, of_parameter)
+                self._read_whole_parameter(key, of_parameter, self._instructions.get(definition))
 
-    def _read_parameter(self, key: ParameterKey, heads: Sequence[_Head]) -> None:
+    def _read_parameter(self, key: ParameterKey, heads: Sequence[_Head], instructions: list[dict] | None) -> None:
         for head, stored, stored_type in self._stored(heads):
             byname, alternative = self._bynames[head.entity], self._alternatives[head.alternative]
             try:
+                stored, stored_type = _transformed(stored, stored_type, instructions)
                 value, type_, origin = stored_value(stored, stored_type, self._series_stamps)
                 self._builder.add_value(*key, byname, alternative, value, type_, origin)
             except _DECODE_ERRORS as exc:
@@ -348,10 +343,11 @@ class _Reader:
                     f"\nReason: {_spine_error(stored, stored_type) or exc}"
                 ) from exc
 
-    def _read_whole_parameter(self, key: ParameterKey, heads: Sequence[_Head]) -> None:
+    def _read_whole_parameter(self, key: ParameterKey, heads: Sequence[_Head], instructions: list[dict] | None) -> None:
         for head, stored, stored_type in self._stored(heads):
             byname, alternative = self._bynames[head.entity], self._alternatives[head.alternative]
             try:
+                stored, stored_type = _transformed(stored, stored_type, instructions)
                 self._builder.add_whole_value(
                     *key, byname, alternative, *stored_value(stored, stored_type, self._series_stamps)
                 )
@@ -372,6 +368,11 @@ class _Reader:
 
 
 # -- the stored forms ----------------------------------------------------------------------------------------
+
+
+def _transformed(stored: bytes, type_: str | None, instructions: list[dict] | None) -> tuple[bytes, str | None]:
+    """The stored form and type of a value after the *instructions* of the value transformers of the URL."""
+    return to_database(_transform(from_database(stored, type_), instructions)) if instructions else (stored, type_)
 
 
 def stored_value(

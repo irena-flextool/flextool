@@ -65,10 +65,11 @@ def check_defaults(db) -> None:
 
 def schema_version_message(db_url: str, exc: Exception) -> str:
     """The run error for an input database whose SpineDB schema revision is not this spinedb_api's."""
+    from flextool.update_flextool.db_handle import shown_url
     from flextool.update_flextool.frozen import sqlite_path_from
 
     path = sqlite_path_from(str(db_url))
-    location = quoted_for(path if path is not None else str(db_url))
+    location = quoted_for(path if path is not None else shown_url(str(db_url)))
     if getattr(exc, "upgrade_available", True):
         return (
             "The SpineDB schema of the input database is older than this FlexTool's spinedb_api, and FlexTool does "

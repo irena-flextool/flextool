@@ -183,12 +183,18 @@
     and the parameter, also when the value was never given.
   - A null entry inside such a map is no entry, also in `timeset_weights`, `solver_arguments` and `fixes`.  A time step with a null length, and a null
     entry in an array, are input errors that name the entity and the parameter.
-- **A scenario runs also when the scenario filter is in the database URL**, as Spine Toolbox gives it.  The input checks then took the periods
+- **A scenario runs also when the scenario filter is in the database URL, or in the connection of Spine Toolbox.**  The input checks then took the periods
   and constraints of the scenario for those of the whole database, and stopped with *Map keys that are not periods of any solve in
   the database* (since 4.4.0) or *User-constraint coefficients keyed by a name that is no constraint* (since 4.8.1) where the data also serves other scenarios.
   - 11 of the shipped examples stopped so, for example `network_coal_wind_capacity_margin` and `coal_chp_extraction`.
   - The warning about a storage that the scenario leaves out (W-0318) was missing, and the error of a profile without a value did not name the
     alternative that has one.
+- **The FlexTool steps of a Spine Toolbox workflow treat a database as the commands do.**  Toolbox gives a step the address of a small server for each
+  database, not its file.
+  - *Scenario comparison* uses the *Comparison settings* again.  Before, it ignored them without a message.
+  - *Read input spreadsheet* finds the database.  Before, it stopped with *The input database must be a local sqlite file*.
+  - *Migrate database* refuses a frozen database, and keeps a copy of the old version as the command does.
+  - The run record names the database file, and runs that end together wait for each other to write *Output info*.
 - **A calibration that fails or is stopped puts the earlier margins back exactly.**  With `timed` sizing (the default) the time steps that
   got a margin only in the unfinished calibration stayed in the `energy_margin_adder` of the nodes that had margins before, since 4.8.0.
   The scenario then ran with too much margin, without a message.  With `uniform` sizing the margins came back right.

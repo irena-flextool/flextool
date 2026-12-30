@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from spinedb_api import DatabaseMapping
+from spinedb_api.spine_db_server import closing_spine_db_server
 
 from flextool.cli import cmd_freeze_database, cmd_migrate_database
 from flextool.update_flextool.migrate_before_run import migrate_before_run
@@ -134,6 +135,10 @@ def test_cli_refuses_a_frozen_older_database(tmp_path: Path, old_db_template: Pa
     assert cmd_migrate_database.main([str(db)]) == cmd_migrate_database.EXIT_FROZEN == 2
     err = capsys.readouterr().err
     assert "is frozen" in err and LABEL in err and "--copy-to" in err and "--allow-migrate-frozen" in err
+    # Spine Toolbox gives the address of a Spine DB server.
+    with closing_spine_db_server(f"sqlite:///{db.as_posix()}") as server:
+        assert cmd_migrate_database.main([server]) == cmd_migrate_database.EXIT_FROZEN
+    assert "is frozen" in capsys.readouterr().err
     assert fz.sha256_of(db) == digest
 
 

@@ -36,8 +36,9 @@ from flextool.run_options import RunOptions
 from flextool._solver_config_source import resolve_solver_config_source
 from flextool._thread_budget import header_text, peek_mismatch
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
-from flextool.update_flextool.db_handle import scenario_names, url_filters
+from flextool.update_flextool.db_handle import database_url, scenario_names, shown_url, url_filters
 from flextool.sqlite_url import as_db_url, sqlite_file_path
+from spinedb_api import SpineDBAPIError
 
 # Start the memory sampler as the first statement after imports.  The
 # few hundred ms of import-cascade RSS that precede this point are not
@@ -113,7 +114,7 @@ def _start_run_record(*, args, run_options, scenario_name, output_location, outp
     try:
         rec = run_record.RunRecorder.start(
             parquet_dir=parquet_dir,
-            input={"db_url": args.input_db_url, "scenario": scenario_name, "source_file": args.input_source_file},
+            input={"db_url": shown_url(args.database_url), "scenario": scenario_name, "source_file": args.input_source_file},
             output={
                 "location": output_location,
                 "subdir": output_subdir,
@@ -991,11 +992,19 @@ def main():
         except Exception as _exc:
             logging.warning("Failed to auto-seed %s: %s", _candidate, _exc)
 
+    # The database behind the Spine DB server that Spine Toolbox gives; the URL itself in any other case.  The folders of
+    # the results and of the solver options follow from the URL as it was given.
+    try:
+        args.database_url = database_url(input_db_url)
+    except SpineDBAPIError as exc:
+        logging.error("%s", exc)
+        sys.exit(1)
+
     # --migrate: bring an older input database to the current version before anything opens it (the engine refuses
     # one that is not current).  A frozen database stops the run, as flextool-migrate-database does.
     if args.migrate:
         from flextool.update_flextool.migrate_before_run import migrate_or_report
-        migrate_code = migrate_or_report(input_db_url)
+        migrate_code = migrate_or_report(args.database_url)
         if migrate_code:
             sys.exit(migrate_code)
 
@@ -1018,12 +1027,12 @@ def main():
     # URL names it (the database is not opened).  ``run_chain_from_db`` requires a concrete
     # scenario (it never picks one), so stop here when there is none.
     if not scenario_name:
-        scenario_name = next(iter(scenario_names(url_filters(input_db_url))), None)
+        scenario_name = next(iter(scenario_names(url_filters(args.database_url))), None)
     if not scenario_name:
         logging.error(
             "No scenario to run for %s: pass --scenario-name, or use a database URL "
             "that carries a scenario filter (Spine Toolbox: connect a scenario filter "
-            "to the tool).", input_db_url,
+            "to the tool).", shown_url(args.database_url),
         )
         sys.exit(1)
 
@@ -1154,7 +1163,7 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
     # what's being run.
     _header_pairs = [
         ("Work dir", str(work_folder)),
-        ("DB URL", str(input_db_url)),
+        ("DB URL", shown_url(args.database_url)),
         ("Scenario", scenario_name),
         ("Output", str(output_location)),
         ("Options", ", ".join(run_options.summary_lines()) or "defaults"),

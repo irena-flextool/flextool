@@ -7,11 +7,14 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
-from urllib.parse import urlencode
 
 import pytest
 from spinedb_api import SpineDBAPIError, from_database
-from spinedb_api.filters.scenario_filter import apply_scenario_filter_to_subqueries
+from spinedb_api.filters.renamer import parameter_renamer_config
+from spinedb_api.filters.scenario_filter import apply_scenario_filter_to_subqueries, scenario_filter_config
+from spinedb_api.filters.tools import append_filter_config
+from spinedb_api.filters.value_transformer import value_transformer_config
+from spinedb_api.spine_db_server import closing_spine_db_server
 
 from flextool._child_python import quoted_for
 from flextool._resources import package_data_path
@@ -406,12 +409,87 @@ def test_a_scenario_that_is_not_there(tmp_path, arguments, says):
         load_input(nodes_with(tmp_path), **arguments)
 
 
-def test_a_filter_that_changes_the_data_is_refused(tmp_path):
-    config = tmp_path / "renamer.json"
-    config.write_text(json.dumps({"type": "entity_class_renamer", "name_map": {"node": "bus"}}), encoding="utf-8")
-    query = urlencode({"spinedbfilter": config.as_posix()})
-    with pytest.raises(FlexToolConfigError, match="through the filter entity_class_renamer of its URL"):
-        load_input(f"{nodes_with(tmp_path)}?{query}", "s")
+def everything(data) -> tuple:
+    """What a load gave, in a form that compares."""
+    tables = {key: [(v.entity, v.alternative, v.type, walked(v.value)) for v in t] for key, t in data.tables.items()}
+    whole = data.whole
+    return (
+        data.scenario,
+        data.alternatives,
+        {key: rows for key, rows in tables.items() if rows},
+        {name: list(data.entities(name)) for name in whole.entities},
+        {key: [(v.entity, v.alternative, walked(v.value)) for v in values] for key, values in whole.values.items()},
+        (whole.scenarios, whole.entities, whole.profile_alternatives, whole.storage_alternatives),
+    )
+
+
+def with_filters(url: str, *configs: dict) -> str:
+    for config in configs:
+        url = append_filter_config(url, config)
+    return url
+
+
+def test_the_address_of_a_spine_db_server_is_the_database_behind_it(tmp_path):
+    """Spine Toolbox gives a tool this address, never the URL with the filter: also the facts of the whole database are
+    those of the file."""
+    url = with_filters(database(tmp_path, **whole_database_rows()), scenario_filter_config("s"))
+    with closing_spine_db_server(url) as server:
+        assert server.startswith("http://")
+        got_from_server = everything(load_input(server))
+        assert load_input(server, "low_only").scenario == "low_only"
+    assert got_from_server == everything(load_input(url)) and got_from_server[0] == "s"
+    with pytest.raises(SpineDBAPIError, match=f"{server} does not answer"):
+        load_input(server)
+
+
+def test_the_filters_that_change_the_data_act_before_the_scenario_is_read(tmp_path):
+    """A value transformer (numbers, time series and the facts of the whole database) and a renamer, wherever they stand
+    beside the scenario filter, in the URL and behind a Spine DB server."""
+    url = database(
+        tmp_path,
+        entities=[["node", "west"], ["solve", "one"]],
+        entity_alternatives=[["node", "west", "low", True]],
+        parameter_values=[
+            ["node", "west", "penalty_up", 3.0, "low"],
+            ["node", "west", "penalty_up", 4.0, "other"],
+            ["node", "west", "inflow", b64_map({"t1": -1.5, "t2": 2.0}, "time"), "low"],
+            ["node", "west", "penalty_down", 5.0, "low"],
+            ["solve", "one", "years_represented", b64_map({"p2020": 1.0}), "low"],
+            ["solve", "one", "years_represented", b64_map({"p2025": 2.0}), "other"],
+        ],
+    )
+    double = [{"operation": "multiply", "rhs": 2.0}]
+    transformer = value_transformer_config(
+        {"node": {"penalty_up": double, "inflow": double}, "solve": {"years_represented": double}}
+    )
+    renamer = parameter_renamer_config({"node": {"penalty_down": "existing"}})
+    scenario = scenario_filter_config("s")
+    for filters in ((scenario, transformer, renamer), (renamer, transformer, scenario)):
+        filtered = with_filters(url, *filters)
+        data = load_input(filtered)
+        assert got(data, "node", "penalty_up") == [("west", "low", 6.0)]
+        assert got(data, "node", "inflow") == [("west", "low", MapValue("time", "str", ["t1", "t2"], [-3.0, 4.0]))]
+        assert got(data, "node", "existing") == [("west", "low", 5.0)] and got(data, "node", "penalty_down") == []
+        whole = data.whole.values["solve", "years_represented"]
+        assert [(v.alternative, v.value.indexes, v.value.values) for v in whole] == [
+            ("low", ["p2020"], [2.0]),
+            ("other", ["p2025"], [4.0]),
+        ]
+        with closing_spine_db_server(filtered) as server:
+            assert everything(load_input(server)) == everything(data)
+
+
+def test_a_value_transformer_changes_more_than_500_values(tmp_path):
+    """Spine's own filter puts each value into one SQL statement as a SELECT, of which SQLite takes 500."""
+    names = [f"n{i}" for i in range(501)]
+    url = database(
+        tmp_path,
+        entities=[["node", name] for name in names],
+        entity_alternatives=[["node", names[0], "low", True]],
+        parameter_values=[["node", name, "penalty_up", 1.5, "low"] for name in names],
+    )
+    transformer = value_transformer_config({"node": {"penalty_up": [{"operation": "negate"}]}})
+    assert got(load_input(with_filters(url, transformer), "s"), "node", "penalty_up")[0] == (names[0], "low", -1.5)
 
 
 def test_a_missing_file_is_not_created(tmp_path):

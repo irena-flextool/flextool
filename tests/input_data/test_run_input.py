@@ -3,7 +3,11 @@ that object."""
 
 from __future__ import annotations
 
+import contextlib
+import json
+import os
 import sqlite3
+import subprocess
 import sys
 
 import pytest
@@ -11,6 +15,7 @@ from spinedb_api import DatabaseMapping
 from spinedb_api.filters.execution_filter import execution_filter_config
 from spinedb_api.filters.scenario_filter import scenario_filter_config
 from spinedb_api.filters.tools import append_filter_config
+from spinedb_api.spine_db_server import closing_spine_db_server
 
 from flextool import input_derivation
 from flextool.engine import run_chain_from_db
@@ -102,8 +107,8 @@ def _opener() -> str:
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("filtered", [False, True], ids=["plain_url", "toolbox_filter"])
-def test_a_run_opens_the_input_database_once(tmp_path, monkeypatch, filtered):
+@pytest.mark.parametrize("form", ["plain_url", "filter_in_the_url", "spine_db_server"])
+def test_a_run_opens_the_input_database_once(tmp_path, monkeypatch, form):
     """The loader's open is the only one, and it is closed when the input derivation starts.  The one exception is the
     check of the migration history (W-0490), which reads the commit table with sqlite3 before the run's first log line."""
     url = new_db(tmp_path / "counted_input.sqlite", FIXTURES / "tests.json")
@@ -127,16 +132,35 @@ def test_a_run_opens_the_input_database_once(tmp_path, monkeypatch, filtered):
         open_at_derivation.extend(_is_open(connection) for _opened_by, connection in connections)
         return derive(*args, **kwargs)
 
-    monkeypatch.setattr(sqlite3, "connect", counted)
-    monkeypatch.setattr(sqlite3.dbapi2, "connect", counted)  # (the one that SQLAlchemy calls)
-    monkeypatch.setattr(DatabaseMapping, "__init__", counted_mapping)
-    monkeypatch.setattr(input_derivation, "run", derived)
-    if filtered:
+    if form != "plain_url":
         url = append_filter_config(url, scenario_filter_config("coal"))
-    run_chain_from_db(url, "coal", work_folder=tmp_path / "work")
+    # (the server opens the database for itself, in a process of its own)
+    with closing_spine_db_server(url) if form == "spine_db_server" else contextlib.nullcontext(url) as address:
+        monkeypatch.setattr(sqlite3, "connect", counted)
+        monkeypatch.setattr(sqlite3.dbapi2, "connect", counted)  # (the one that SQLAlchemy calls)
+        monkeypatch.setattr(DatabaseMapping, "__init__", counted_mapping)
+        monkeypatch.setattr(input_derivation, "run", derived)
+        run_chain_from_db(address, "coal", work_folder=tmp_path / "work")
     assert mappings == ["run"]
     assert [opened_by for opened_by, _connection in connections] == ["value-list check", "run"]
     assert open_at_derivation == [False, False]
+
+
+@pytest.mark.solver
+def test_the_run_command_of_spine_toolbox(tmp_path):
+    """Toolbox passes the address of a Spine DB server and no scenario name: the scenario is that of the filter behind
+    it, and the run record names the database file."""
+    path = tmp_path / "input.sqlite"
+    url = append_filter_config(new_db(path, FIXTURES / "tests.json"), scenario_filter_config("coal"))
+    with closing_spine_db_server(url) as server:
+        done = subprocess.run(
+            [sys.executable, "-m", "flextool.cli.cmd_run_flextool", server, "--write-methods", "parquet"]
+            + ["--output-location", str(tmp_path), "--work-folder", str(tmp_path / "work")],
+            cwd=tmp_path, env=os.environ, capture_output=True, text=True, encoding="utf-8", timeout=300,
+        )
+    assert done.returncode == 0, done.stdout + done.stderr
+    record = json.loads((tmp_path / "output_parquet" / "coal" / "_run_status.json").read_text(encoding="utf-8"))
+    assert record["input"]["scenario"] == "coal" and record["input"]["db_path"] == str(path.resolve())
 
 
 def test_arcs_whose_names_join_alike_keep_their_own_values(tmp_path):
