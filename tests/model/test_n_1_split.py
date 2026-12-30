@@ -365,6 +365,7 @@ def test_a_circulating_flow_is_no_loss(tmp_path_factory) -> None:
     assert lost_report(d, sol, Steps(d, None)).filter(pl.col("outage") == "ab")["lost"].to_list() == [pytest.approx(70.0, abs=1e-4)] * 2
 
 
+@pytest.mark.nightly_heavy
 def test_in_one_region_of_a_benders_solve(tmp_path_factory) -> None:
     [step] = _benders(tmp_path_factory, "split_benders", _three(30.0, b=0.2), region_A="ABC")
     output = _mw(step, "gA")

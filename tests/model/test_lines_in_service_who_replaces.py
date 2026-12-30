@@ -145,6 +145,7 @@ def test_the_last_circuit_fails_whole(tmp_path_factory) -> None:
         assert _uncovered(step) is None
 
 
+@pytest.mark.nightly_heavy
 def test_the_last_pole_fails_whole(tmp_path_factory) -> None:
     model = Model(demand={"A": 100.0}, lines={"ab": ("AB", {"existing": 25.0}), "q": ("AC", new(80.0, 1.0))}).node("X", reserve=False)
     model.link("dc", "A", "X", **TWO_POLES, is_DC="yes", fixed_cost=100.0 * 8.76 / 50.0, capacity_integrality_method="integer", invest_method="retire_no_limit", discount_rate=0.0,
@@ -274,6 +275,7 @@ def test_the_loss_of_what_must_run(tmp_path_factory, cases, rounds) -> None:
     assert _uncovered(step) is None
 
 
+@pytest.mark.nightly_heavy
 @ONE_METHOD
 def test_a_split_plant_without_a_real_limit(tmp_path_factory, rounds) -> None:
     """U at A 0.6 and B 0.4, with C-A of 50 MW: 1450.  A second line C-A of 50 MW beside it: two carry all that U gave, 1000 + X."""

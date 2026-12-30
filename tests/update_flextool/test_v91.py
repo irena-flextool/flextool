@@ -366,6 +366,10 @@ DELETED = {
 }
 
 
+#: Parts that version 91 handles as another one, which every run deletes.
+_ALIKE = ("connection.reactance", "class reserve", "list yes_no")
+
+
 def _after_a_change(tmp_path_factory, tmp_path, version: int, change) -> dict:
     """The database of data version *version* after *change* ``(db)``, upgraded: its classes, definitions ``{(class, name):
     (default, list, group)}`` and value lists."""
@@ -398,7 +402,7 @@ def _check_added(got: dict, extensions: "set[str] | None" = None) -> None:
 
 
 @pytest.mark.parametrize(("version", "deleted"), [
-    *((90, deleted) for deleted in DELETED),
+    *((90, deleted) for deleted in DELETED if deleted not in _ALIKE), *(pytest.param(90, deleted, marks=pytest.mark.nightly_heavy) for deleted in _ALIKE),
     *(pytest.param(version, deleted, marks=pytest.mark.nightly_heavy) for version, parts in (
         (56, ("nothing", "group.transfer_method", "list transfer_methods_group", "list yes_no")), (84, DELETED)) for deleted in parts)])
 def test_a_database_without_a_part_of_the_schema_is_upgraded(tmp_path_factory, tmp_path, version, deleted) -> None:

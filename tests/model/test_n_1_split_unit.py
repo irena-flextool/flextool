@@ -238,7 +238,7 @@ def _linear_cases() -> "dict[str, Case]":
                     "all at A": _with_zero({"A": 1.0, "B": 0.0}), "parted": _on_both_sides(1.0, 2400.0), "parted no ratio": _on_both_sides(0.0, 400.0), "two": _in_two_networks()}
 
 
-@METHODS
+@ONE_METHOD
 def test_split_units(tmp_path_factory, rounds) -> None:
     step, seen = _all(tmp_path_factory, _linear_cases(), rounds=rounds)
     for (name, _version), one in seen.items():
@@ -253,6 +253,7 @@ def test_split_units(tmp_path_factory, rounds) -> None:
     assert {"50.f.U (fast up)", "50.r.U (fast up)", "zero.r.U (fast up)", "two.r.U at two.r.A and 1 more (fast up)", "two.r.U at two.r.D and 1 more (fast up)"} <= set(outages)
 
 
+@pytest.mark.nightly_heavy
 @ONE_METHOD
 def test_units_in_whole_numbers_and_consumers(tmp_path_factory, rounds) -> None:
     cases = {method: _pair(lambda network, method=method: _fails(network, 25.0, plant=INTEGER | {"large_failure_method": method}), 2125.0, U=87.5, L=12.5)

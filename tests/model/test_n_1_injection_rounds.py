@@ -83,7 +83,7 @@ def _without_blocks(step) -> tuple:
 # ─── which blocks ──────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("listed", [False, True])
+@pytest.mark.parametrize("listed", [False, pytest.param(True, marks=pytest.mark.release_only)])
 def test_a_unit_outage(tmp_path_factory, solves, listed) -> None:
     model = _only(_town(), "unit", "U") if listed else _town()
     [step] = _run(tmp_path_factory, f"blocks_e_{listed}", model)

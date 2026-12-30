@@ -147,7 +147,7 @@ def test_warm_start_keeps_the_relaxation_out_of_its_basis(tmp_path_factory, monk
     assert solves[:5] == [(r, p, pytest.approx(c, rel=1e-9)) for r, p, c in solves[5:]]
 
 
-@pytest.mark.parametrize("how", ["rejected", "raised"])
+@pytest.mark.parametrize("how", [pytest.param("rejected", marks=pytest.mark.release_only), "raised"])
 def test_a_relaxation_without_a_solution_is_no_end(tmp_path_factory, monkeypatch, solves, capsys, how) -> None:
     """The first phase stops, here at a time limit, with a rejected solution or, of a solver in a process of its own, with none: the integer problem finds all rows itself."""
     if how == "raised":
@@ -338,6 +338,7 @@ def test_a_limit_without_a_secure_solution_stops_the_run(tmp_path_factory, monke
     assert [kind for kind, *_rest in solves] == ["relaxed", "relaxed", "full", "fixed"]
 
 
+@pytest.mark.nightly_heavy
 def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, monkeypatch) -> None:
     """Plants whose large-failure reserve goes by units online (*exact_subunit*, *full_subunit_when_online*), a link that carries power one way at a time and V2: without
     integers it is the LP of the same variables and rows, not that of *full_subunit_always*, which a solve gets whose user leaves the integers out.  Its cost is a lower bound; with the integers fixed at

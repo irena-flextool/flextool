@@ -59,7 +59,7 @@ def test_a_ramp_limits_what_can_come(tmp_path_factory) -> None:
 
 
 @pytest.mark.parametrize("method, second, rest", [
-    ("full_subunit_when_online", 0.0, 20.0), ("full_subunit_always", 30.0, 0.0), ("exact_subunit", 20.0, 10.0)])
+    ("full_subunit_when_online", 0.0, 20.0), pytest.param("full_subunit_always", 30.0, 0.0, marks=pytest.mark.release_only), ("exact_subunit", 20.0, 10.0)])
 def test_a_full_subunit_must_be_replaced(tmp_path_factory, method, second, rest) -> None:
     plant = {"mw": 4.0, "virtual_unitsize": 25.0, "startup_method": "integer", "startup_cost": 5.0, "large_failure_method": method}
     model = _town(plant=plant, ab=15.0, ac=15.0, cb=100.0, demand={"A": by_index("time", dict(zip(("t0001", "t0002", "t0003"), (-80.0, -30.0, -80.0))))})
@@ -91,7 +91,7 @@ def test_several_groups_on_one_network(tmp_path_factory) -> None:
 @pytest.mark.parametrize("parameter, value, output", [
     ("reduce_unit_detail_method", "none", 20.0), ("reduce_unit_detail_method", "integers", 100.0),
     pytest.param("reduce_unit_detail_method", "online", 100.0, marks=pytest.mark.release_only),
-    ("reduce_network_detail_method", "n_1", 100.0), ("reduce_network_detail_method", "dc_power_flow", 100.0)])
+    ("reduce_network_detail_method", "n_1", 100.0), pytest.param("reduce_network_detail_method", "dc_power_flow", 100.0, marks=pytest.mark.release_only)])
 def test_levels_of_detail(tmp_path_factory, parameter, value, output) -> None:
     step = _solve(tmp_path_factory, f"comb_{parameter[7:11]}_{value}", _plant(INTEGER, 0.0, 10.0), ["solve", SOLVE, parameter, b64(value)],
                   ["solve", SOLVE, "solver_mip_gap", b64(0.0)])

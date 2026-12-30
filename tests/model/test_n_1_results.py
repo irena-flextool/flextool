@@ -103,7 +103,7 @@ def test_a_line_that_is_the_only_path_loses_its_flow(tmp_path_factory) -> None:
     assert not (folder / "n_1_loading_dt_e.parquet").exists()
 
 
-@pytest.mark.parametrize("fails, name, mw", [(ONE_CIRCUIT, "link", 20.0), ({}, "link__all_circuits", 40.0)], ids=["one_pole", "both"])
+@pytest.mark.parametrize("fails, name, mw", [pytest.param(ONE_CIRCUIT, "link", 20.0, marks=pytest.mark.release_only), ({}, "link__all_circuits", 40.0)], ids=["one_pole", "both"])
 def test_a_link_that_is_the_only_path_loses_the_power_of_its_failed_poles(tmp_path_factory, fails, name, mw) -> None:
     """A-C and B-D, joined by an ``is_DC`` link A-B of 2 poles of 30 MW, demand 40 at B: one pole loses 20 MW, both 40."""
     line = {"existing": 100.0, "reactance": 0.1}
@@ -306,7 +306,7 @@ def test_the_names_of_the_outages_in_a_workbook_and_a_database(tmp_path_factory)
     assert held["cb", "n_1_worst_outage"] == {name: {SOLVE: {"p2020": value}} for name, value in zip(names, ("ab", "line", "t0002") * 2)}
 
 
-@pytest.mark.parametrize("left_out", ["n_1", "dc_power_flow"])
+@pytest.mark.parametrize("left_out", ["n_1", pytest.param("dc_power_flow", marks=pytest.mark.release_only)])
 def test_a_solve_without_n_1_has_empty_cells(tmp_path_factory, left_out) -> None:
     """s1 (p2020) leaves N-1 security out, s2 (p2025) has it: no number in p2020, not 0."""
     extra = [["model", "flexTool", "solves", names(["s1", "s2"])], ["solve", "s1", "reduce_network_detail_method", b64(left_out)]]

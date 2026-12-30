@@ -215,6 +215,7 @@ def test_the_solves_have_other_lines(tmp_path_factory, coded_log) -> None:
     assert _insecure(coded_log()) == ["solve 's2' is not N-1 secure: 2 lines, 2 steps, worst 50 MW on ac after ab"]
 
 
+@pytest.mark.release_only
 def test_the_first_solve_loses_nothing(tmp_path_factory, coded_log) -> None:
     """One line A-B, demand 80 at B.  In p2020 gB gives it, so the outage loses 0 MW, which is not empty; in p2025 gB is away: 80."""
     solves = _solves(s1=(P20, P20, {}), s2=(P25, P25, {}))
@@ -261,6 +262,7 @@ def test_the_outages_of_units_in_one_solve_only(tmp_path_factory, coded_log, lef
 # ─── steps that are only planned ───────────────────────────────────────────
 
 
+@pytest.mark.release_only
 def test_rolls_that_look_ahead(tmp_path_factory, coded_log) -> None:
     """A ratio of 2 in the first hour and 1 in the second.  The first roll sees the overload of the second hour too, but does not realize it."""
     run = Written(tmp_path_factory, "n1u_rolls", _triangle(extra=LOOKING_AHEAD, ratio=by_index("time", {"t0001": 2.0, "t0002": 1.0})))
@@ -329,6 +331,7 @@ def test_a_run_that_realizes_nothing(tmp_path_factory, coded_log, horizon) -> No
 # ─── the comparison ────────────────────────────────────────────────────────
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("order", [("none", "secure", "one"), pytest.param(("one", "none", "secure"), marks=pytest.mark.release_only)], ids="-".join)
 def test_a_comparison_of_runs_with_and_without_n_1(tmp_path_factory, order) -> None:
     """*one*: only s2 (p2025) has it, with overloads.  *none*: a run of p2020 without it.  *secure*: a run of p2020 without an overload.  The steps of the

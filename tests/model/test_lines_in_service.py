@@ -186,6 +186,7 @@ def test_a_line_that_can_be_extended(tmp_path_factory, extend, cost, flow) -> No
     assert _in_service(step.solution) == {"p2025": 1.0 if flow == 150.0 else 0.0}       # in p2020 it exists
 
 
+@pytest.mark.release_only
 def test_a_linear_line_is_as_before(tmp_path_factory) -> None:
     """Until it is built it holds the angles of A and B equal: 9000.  A MW on it lets 1.5 MW flow, worth 45: built below X = 4500."""
     limited = {**NEW, "invest_method": "invest_total", "invest_max_total": 100.0}
@@ -367,6 +368,7 @@ def test_a_line_with_little_capacity_left_is_named(tmp_path_factory, coded_log) 
     assert "link" in noted
 
 
+@pytest.mark.release_only
 def test_whole_units_without_a_decision_change_nothing(tmp_path_factory) -> None:
     """*integer* on a line whose capacity no solve decides changes nothing."""
     fixed = {**LINE, "existing": 1.0, "virtual_unitsize": 100.0, "invest_method": "not_allowed"}

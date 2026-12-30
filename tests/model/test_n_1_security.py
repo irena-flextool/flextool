@@ -72,7 +72,7 @@ def test_triangle(tmp_path_factory, method, ratio, expected) -> None:
 
 
 @pytest.mark.parametrize("ratio", [
-    by_index("period", {"p2020": 1.2}),
+    pytest.param(by_index("period", {"p2020": 1.2}), marks=pytest.mark.release_only),
     by_index("time", dict.fromkeys(STEPS, 1.2)),
 ], ids=["period", "time"])
 def test_the_rating_ratio_has_one_effect_in_every_shape(tmp_path_factory, ratio) -> None:
@@ -220,7 +220,7 @@ def test_the_circuits_of_a_line_that_is_kept_beyond_its_lifetime(tmp_path_factor
     assert _by_period(step, "gA") == {d: pytest.approx(200.0, abs=1e-4) for d in _TWO_PERIODS}
 
 
-@pytest.mark.parametrize("existing", [2.0, by_index("period", {"p2020": 2.0, "p2025": 0.0})], ids=["constant", "period_map"])
+@pytest.mark.parametrize("existing", [pytest.param(2.0, marks=pytest.mark.release_only), by_index("period", {"p2020": 2.0, "p2025": 0.0})], ids=["constant", "period_map"])
 def test_the_circuits_of_a_line_that_an_earlier_solve_rebuilt(tmp_path_factory, existing) -> None:
     """s1 (without N-1) builds the 2 × 50 MW of ab again where they are gone in p2025: at 1 CUR/kW the line is worth it for a demand of
     100.  s2 dispatches with N-1: one circuit must do in both periods, 50 MW each.  With a period map ``existing`` is 0 in p2025: the
@@ -275,7 +275,7 @@ def test_the_outage_of_a_link_moves_its_power_to_the_lines(tmp_path_factory) -> 
 # ─── lines out of service ──────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("method, first, second", [("dc_power_flow_n_0", 180.0, 180.0), ("dc_power_flow_n_1", 100.0, 500.0 / 3.0)],
+@pytest.mark.parametrize("method, first, second", [pytest.param("dc_power_flow_n_0", 180.0, 180.0, marks=pytest.mark.release_only), ("dc_power_flow_n_1", 100.0, 500.0 / 3.0)],
                          ids=["n_0", "n_1"])
 def test_a_line_out_for_maintenance_is_not_in_the_network(tmp_path_factory, method, first, second) -> None:
     """The triangle with two lines A-C and two C-B, demand 180; ab has ``availability`` 0 in the first hour.
@@ -294,7 +294,7 @@ def test_a_line_out_for_maintenance_is_not_in_the_network(tmp_path_factory, meth
 # ─── investment ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("method, each", [("dc_power_flow_n_0", 0.0), ("dc_power_flow_n_1", 50.0)], ids=["n_0", "n_1"])
+@pytest.mark.parametrize("method, each", [pytest.param("dc_power_flow_n_0", 0.0, marks=pytest.mark.release_only), ("dc_power_flow_n_1", 50.0)], ids=["n_0", "n_1"])
 def test_n_1_reinforces_the_lines(tmp_path_factory, method, each) -> None:
     lines = ("ab", "ac", "cb")
     extra = [["solve", SOLVE, "invest_periods", names(["p2020"])],

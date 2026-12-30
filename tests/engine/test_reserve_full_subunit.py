@@ -239,7 +239,7 @@ def test_a_shortfall_is_the_smaller_loss(tmp_path_factory) -> None:
     assert [_report(step, c, "shortfall") for c in cases] == [_near(90.0), _near(100.0)]
 
 
-@pytest.mark.parametrize("shape", ["constant", "time"])
+@pytest.mark.parametrize("shape", [pytest.param("constant", marks=pytest.mark.release_only), "time"])
 def test_a_rolling_run_and_the_shapes_of_availability(tmp_path_factory, shape) -> None:
     availability = AVAILABLE if shape == "constant" else [AVAILABLE, AVAILABLE]
     cases = {"load": TWO_STEPS["load"], "away": _plant([200.0, 90.0], plant={"availability": availability})}

@@ -100,6 +100,7 @@ def _many(places: list, n: int = 12) -> Model:
     return model
 
 
+@pytest.mark.nightly_heavy
 def test_plants_at_one_node(tmp_path_factory, solves) -> None:  # noqa: F811
     [step] = _run(tmp_path_factory, "turns_one", _many([None]))
     assert per_hour(step) == pytest.approx(4813.2, rel=1e-6) and secure(step)

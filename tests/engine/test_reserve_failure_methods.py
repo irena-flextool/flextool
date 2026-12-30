@@ -286,7 +286,7 @@ def test_capacity_of_the_same_solve(tmp_path_factory, name, method, existing, lo
     assert _report(dispatch, "b", "shortfall") == _near(then)
 
 
-@pytest.mark.parametrize("method", [ONLINE, EXACT, *(pytest.param(method, marks=pytest.mark.release_only) for method in (ALWAYS, SHARE))])
+@pytest.mark.parametrize("method", [EXACT, *(pytest.param(method, marks=pytest.mark.release_only) for method in (ALWAYS, ONLINE, SHARE))])
 def test_a_plant_that_is_not_built_asks_for_nothing(tmp_path_factory, method) -> None:
     """Building costs more than unserved energy."""
     for step in _build_then_dispatch(tmp_path_factory, f"lfm_not_built_{METHODS.index(method)}", 240.0, 0.0, method, invest_cost=1.0e9):

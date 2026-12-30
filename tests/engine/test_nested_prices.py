@@ -110,6 +110,7 @@ def test_integer_start_ups_in_the_solve_above_hand_no_price(tmp_path_factory, co
         assert priced.solution.obj == pytest.approx(free.solution.obj, rel=1e-9)
 
 
+@pytest.mark.release_only
 def test_start_ups_relaxed_in_the_solve_above_give_its_prices(tmp_path_factory, coded_log) -> None:
     relaxed, plain = (_steps(tmp_path_factory, values) for values in ([*START_UPS, RELAXED], []))
     assert _handed(relaxed["up"]) and _handed(relaxed["up"]) == [(d, t, pytest.approx(p, rel=1e-9)) for d, t, p in _handed(plain["up"])]

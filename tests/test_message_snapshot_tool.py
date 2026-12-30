@@ -318,6 +318,7 @@ def test_the_fast_cases_are_error_cases_and_every_case_has_its_folder(tool) -> N
         tool.select("err.none", fast=False)
 
 
+@pytest.mark.nightly_heavy
 def test_a_snapshot_runs_its_own_checkout_from_any_folder(tool, tmp_path: Path) -> None:
     """A snapshot by the command line, without ``PYTHONPATH`` and with a setting of the caller's that a run would show,
     records what a run in this process says, with either URL; the worker says which ``flextool`` it ran."""
