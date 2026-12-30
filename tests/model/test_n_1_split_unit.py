@@ -34,7 +34,7 @@ from flextool.engine.model._n_1_flows import Steps, _line_flows
 from flextool.engine.output._n_1_report import line_report
 from tests.db_utils import storage_rows
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8
-from tests.model._n_1_db import SOLVE, by_index
+from tests.model._n_1_db import ONE_METHOD, SOLVE, by_index
 from tests.model._split_units import side_by_side
 from tests.model.test_lines_in_service_reserve import checked, decides, in_service, new, per_hour, secure
 from tests.model.test_n_1_injection import LINK, UNIT, Model, _benders, _mw, _outages, _tables, _twice
@@ -43,8 +43,6 @@ pytestmark = pytest.mark.solver
 
 _RUNS = RunCache()
 METHODS = pytest.mark.parametrize("rounds", ["all_constraints", "violated_constraints"])
-#: Where :func:`test_split_units` shows for the same kind of outage that both methods have one cost.
-ONE_METHOD = pytest.mark.parametrize("rounds", [pytest.param("all_constraints", marks=pytest.mark.release_only), "violated_constraints"])
 SHARES = {"A": 0.6, "B": 0.4}
 WIDE = 1000.0
 NODES = list("ABCDEFRXWT")

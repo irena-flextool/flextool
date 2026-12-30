@@ -18,6 +18,10 @@ ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window")], ["solve", SOLV
 N_1_METHODS = ("all_constraints", "violated_constraints")
 
 
+#: For a test whose kind of outage has another test with both methods.
+ONE_METHOD = pytest.mark.parametrize("rounds", [pytest.param("all_constraints", marks=pytest.mark.release_only), "violated_constraints"])
+
+
 def with_methods(arguments: str, cases: dict, *, both: int = 1):
     """Decorator: the *cases* ``{id: values of the *arguments*}`` with each ``n_1_solve_method`` (argument ``rounds``).  On a pull request the first *both* have the
     two, the others one of them in turn; what is left is ``release_only``: both methods have one cost, which one case of each kind shows."""

@@ -39,7 +39,7 @@ from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import largest_uncovered, line_report, lost_report, uncovered_report
 from flextool.engine.preprocess.flex_data import _node_power
 from tests.engine._unit_db import b64, build
-from tests.model._n_1_db import SOLVE
+from tests.model._n_1_db import ONE_METHOD, SOLVE
 from tests.model._split_units import side_by_side
 from tests.model.test_lines_in_service import _said
 from tests.model.test_lines_in_service_reserve import METHODS, _behind as _reserve_behind, chain, checked, in_service, new, old, per_hour, secure, solved, solved_together
@@ -79,7 +79,7 @@ def _behind_a_line_that_goes(retires: bool = True) -> Model:
     return _model({"k": ("AB", THERE), "q": ("DB", new(80.0, 100.0)), "r": ("AD", r), "d2": ("AC", THERE)}).reserve("q", "B", 1.0, cls=LINK)
 
 
-@METHODS
+@ONE_METHOD
 def test_a_line_replaces_nothing_with_its_reserve(tmp_path_factory, rounds) -> None:
     step = solved(tmp_path_factory, _behind_a_line_that_goes(), _rounds(rounds))
     assert per_hour(step) == pytest.approx(3600.0, rel=1e-6) and in_service(step)["r"] == 0.0
@@ -227,7 +227,7 @@ def test_the_warning_names_what_nothing_limits(tmp_path_factory, coded_log) -> N
     assert "'U'" in warned and "'q'" not in warned
 
 
-@METHODS
+@ONE_METHOD
 @pytest.mark.parametrize("size", [*(pytest.param(size, marks=pytest.mark.release_only) for size in (100.0, 1e6)), 1e8])
 def test_an_existing_capacity_without_a_real_limit(tmp_path_factory, coded_log, size, rounds) -> None:
     """The line pays at both prices, and the cost is that of a plant of 100 MW, whatever the capacity says."""
@@ -262,7 +262,8 @@ def _must_run(what: str) -> Model:
 
 
 @pytest.mark.parametrize("cases, rounds", [
-    ({"inertia": 32500.0, "link": 30500.0}, "all_constraints"), ({"inertia": 32500.0, "link": 30500.0}, "violated_constraints"), ({"heat": 32500.0}, "violated_constraints"),
+    ({"inertia": 32500.0, "link": 30500.0}, "all_constraints"), ({"heat": 32500.0}, "violated_constraints"),
+    pytest.param({"inertia": 32500.0, "link": 30500.0}, "violated_constraints", marks=pytest.mark.release_only),
     pytest.param({"heat": 32500.0}, "all_constraints", marks=pytest.mark.release_only)], ids=lambda x: x if isinstance(x, str) else "_".join(x))
 def test_the_loss_of_what_must_run(tmp_path_factory, cases, rounds) -> None:
     step = solved_together(tmp_path_factory, {what: _must_run(what) for what in cases}, _rounds(rounds)) if len(cases) > 1 else solved(
@@ -273,7 +274,7 @@ def test_the_loss_of_what_must_run(tmp_path_factory, cases, rounds) -> None:
     assert _uncovered(step) is None
 
 
-@METHODS
+@ONE_METHOD
 def test_a_split_plant_without_a_real_limit(tmp_path_factory, rounds) -> None:
     """U at A 0.6 and B 0.4, with C-A of 50 MW: 1450.  A second line C-A of 50 MW beside it: two carry all that U gave, 1000 + X."""
     models = {key: _split_plant("reduced", 50.0, more={"q": ("CA", new(50.0, x))}, plant={"mw": 1e8}) for key, x in (("built.", 100.0), ("dear.", 1000.0))}

@@ -23,7 +23,7 @@ from flextool.engine.model import _n_1_check, _n_1_flows
 from flextool.engine.model._n_1_flows import Steps, as_built
 from flextool.engine.output._n_1_report import largest_overload, line_report
 from tests.engine._unit_db import RunCache, b64, utf8, write_run_outputs
-from tests.model._n_1_db import N_1_METHODS, dc_model, with_methods
+from tests.model._n_1_db import N_1_METHODS, ONE_METHOD, dc_model, with_methods
 from tests.model.test_lines_in_service import AB, AC, CB, LINE, NEW, RELAXED, RETIRABLE, _ac, _chain, _cost, _flows, _in_service, _new_line, _said
 from tests.model.test_lines_in_service_n_1 import METHODS, N_1, TRIANGLE, _guarded, _listed, _lost, _report, _solve_method
 from tests.model.test_n_1_results import _cells
@@ -117,7 +117,7 @@ def test_only_networks_that_are_not_checked(tmp_path_factory, coded_log) -> None
 # ─── a retirement that leaves a lone connection ────────────────────────────
 
 
-@with_methods("protected", {"+".join(lines): (lines,) for lines in (("bd",), ("bd", "ab"), ("bd", "link"), ("ab",), ("link",))})
+@with_methods("protected", {"+".join(lines): (lines,) for lines in (("bd",), ("bd", "ab"), ("bd", "link"), ("ab",), ("link",))}, both=0)
 def test_a_lone_connection_carries_nothing_whatever_is_protected(tmp_path_factory, protected, rounds) -> None:
     """The line that can be retired, the one that would be left, or only a third line to D, where nothing is, is protected."""
     model = _ac(RETIRABLE, 90.0, {"ab": AB, "bd": ("B", "D", LINE)}, x=1000.0, method=N_1, extra=_solve_method(rounds))
@@ -207,7 +207,7 @@ def test_the_last_circuit_that_a_retirement_leaves(tmp_path_factory, rounds) -> 
         assert largest_overload(step.flex_data, step.solution) is None
 
 
-@pytest.mark.parametrize("rounds", [pytest.param("all_constraints", marks=pytest.mark.release_only), "violated_constraints"])
+@ONE_METHOD
 def test_the_circuit_that_is_left_when_none_is_retired(tmp_path_factory, rounds) -> None:
     beside = {"existing": 150.0, "reactance": 0.4}
     ents, vals = _chain({**RETIRABLE, "existing": 2.0}, 300.0, {"e1": ("A", "B", beside), "e2": ("A", "B", beside)}, method=N_1, x=1.0)

@@ -37,7 +37,7 @@ from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import largest_overload, largest_uncovered, line_report, lost_report, uncovered_report
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from tests.engine._unit_db import RunCache, b64, build, cstr_over, unitsize, utf8
-from tests.model._n_1_db import SOLVE, by_index, names
+from tests.model._n_1_db import ONE_METHOD, SOLVE, by_index, names
 from tests.model._split_units import side_by_side
 from tests.model.test_n_1_injection import LINK, STORAGE, Model, _town
 from tests.model.test_n_1_split import _plant, _ratio
@@ -217,7 +217,7 @@ def test_the_bound_of_the_angle_over_lines_that_may_not_be_there(tmp_path_factor
     assert solved_with(step, per_lost=0.5) == pytest.approx(4500.0, rel=1e-6)
 
 
-@METHODS
+@ONE_METHOD
 def test_in_a_loop(tmp_path_factory, rounds) -> None:
     cases = {"built.": _town().link("q", "A", "B", **new(40.0, 700.0)), "dear.": _town().link("q", "A", "B", **new(40.0, 800.0))}
     step = solved_together(tmp_path_factory, cases, ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
