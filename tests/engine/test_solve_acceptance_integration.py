@@ -47,7 +47,7 @@ def test_near_optimal_accept_does_not_abort_cascade(
 
     seen: list[bool] = []
 
-    def _fake(sol, *, ranges_post, solve_name, highs_options=None):
+    def _fake(sol, *, ranges_post, solve_name, highs_options=None, rules_of_user=True):
         # Run the real classifier for side-effect-free validation, then
         # override to the NEAR-optimal accept branch so the fall-through is
         # exercised even though the genuine solve certifies kOptimal.
@@ -94,7 +94,7 @@ def test_reject_still_raises(scenario_workdir, monkeypatch) -> None:
     sqlite = scenario_workdir("base") / "tests.sqlite"
     scenario = _first_scenario(sqlite)
 
-    def _fake(sol, *, ranges_post, solve_name, highs_options=None):
+    def _fake(sol, *, ranges_post, solve_name, highs_options=None, rules_of_user=True):
         return Acceptance(
             accepted=False,
             near_optimal=False,
