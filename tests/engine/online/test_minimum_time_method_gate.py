@@ -146,6 +146,8 @@ def _w0231(schema_db_url: str, tmp_path: Path, units: dict[str, dict], *, corrup
     import sqlite3
 
     from flextool.engine import _behaviour_changes as bc
+    from flextool.engine.input._piecewise_curve import CURVE_SCHEMA
+    from flextool.input_data import load_input
     from flextool.input_derivation._process_method import derive_process_method
 
     path = tmp_path / "w0231.sqlite"
@@ -173,8 +175,9 @@ def _w0231(schema_db_url: str, tmp_path: Path, units: dict[str, dict], *, corrup
             con.close()
     bc.start_run(markers or {})
     try:
-        with capture_coded() as got, open_database_mapping(url) as db:
-            derive_process_method(db, _Provider(), logging.getLogger(__name__), ct_method_overrides={})
+        with capture_coded() as got:
+            derive_process_method(load_input(url, alternatives="all"), _Provider(), logging.getLogger(__name__), ct_method_overrides={},
+                                  curves=pl.DataFrame(schema=CURVE_SCHEMA))
     finally:
         bc.start_run({})
     return {n: got.detail("W-0231", n) for n in got.names("W-0231")}

@@ -178,7 +178,7 @@ The loaders are stacked on two protocols defined in `input/_input_source.py`:
 parameter definitions of the shipped schema that the database lacks (an extension it does not have installed,
 `update_flextool/extensions.py`): a class without entities and a definition with its shipped default and no values.  A database without
 an extension therefore reads as a full one in which that extension's parameters are unset (the same LP,
-`tests/engine/test_extension_lp_identity.py`); `_db_reader.parameter_definition_default` falls back the same way.
+`tests/engine/test_extension_lp_identity.py`).
 
 **The defaults.**  There is no single place where a parameter's default is applied, and the engine runs only a database
 with FlexTool's defaults.  `_db_reader.check_defaults` refuses another one where a scenario is loaded

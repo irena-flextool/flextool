@@ -327,7 +327,7 @@ def _classify(url: str, caplog) -> tuple[dict[str, str], list[str], _Provider]:
     provider.put("input/process__startup_method",
                  pl.DataFrame({"process": ["B"], "startup_method": ["binary"]}))
     with capture_coded() as got, open_database_mapping(url) as db:
-        derive_process_method(db, provider, logger, ct_method_overrides={})
+        derive_process_method(load_input(url, alternatives="all"), provider, logger, ct_method_overrides={}, curves=parse_piecewise_curves(db).frame)
     pm = provider.get("input/process_method")
     return dict(zip(pm["process"].to_list(), pm["method"].to_list())), _cases(got), provider
 

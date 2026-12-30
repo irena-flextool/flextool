@@ -1,12 +1,12 @@
 """What the checks share to read values.
 
 Of the run's :class:`~flextool.input_data.InputData`: the values of a parameter under the name the user gave it
-(:func:`own_values`), the entities with a value (:func:`with_value`), texts (:func:`texts`), a method or its default
-(:func:`with_default`; :func:`chosen` tells which of the two), the numbers of each value (:func:`numbers_of`), its first
-bad one (:func:`first_bad`), the numbers of a period map (:func:`keyed_numbers`) and what an entity is linked to, as the
-nodes of a unit (:func:`linked`).
+(:func:`own_values`), the entities with a value (:func:`with_value`), the values of a class without dimensions
+(:func:`by_name`), texts (:func:`texts`), a method or its default (:func:`with_default`; :func:`chosen` tells which of
+the two), the numbers of each value (:func:`numbers_of`), its first bad one (:func:`first_bad`), the numbers of a period
+map (:func:`keyed_numbers`) and what an entity is linked to, as the nodes of a unit (:func:`linked`).
 
-Of the Provider: :func:`_process_methods`.  Of a database mapping: :func:`delayed_units`, for the process method.
+Of the Provider: :func:`_process_methods`.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -46,6 +46,11 @@ def own_values(data: InputData, cls: str, parameter: str) -> ValueTable | Shared
 def with_value(table: ValueTable | SharedRows) -> set[ByName]:
     """The entities with a value that is no null; an empty map is one."""
     return {table.entity_names[at] for at, kind in zip(table.entity.tolist(), table.types) if kind is not None}
+
+
+def by_name(data: InputData, cls: str, parameter: str) -> dict[str, Any]:
+    """``{entity: value}`` of a parameter of a class without dimensions, without the nulls."""
+    return {entity: value for (entity,), _, value in rows(data.values(cls, parameter))}
 
 
 def texts(table: ValueTable | SharedRows) -> dict[ByName, str]:
@@ -153,13 +158,7 @@ def keyed_numbers(value: Any) -> dict[str, float] | None:
     return {key: float(v) for key, v in entries.items()} if all(map(is_number, entries.values())) else None
 
 
-# ---- of a database mapping and of the Provider -------------------------------------------------------------------
-
-
-def delayed_units(db) -> set[str]:
-    """The units with a ``delay``: a value other than the constant 0, which is no delay."""
-    return {pv["entity_byname"][0] for pv in db.find_parameter_values(
-        entity_class_name="unit", parameter_definition_name="delay") if pv["type"] is not None and pv["parsed_value"] != 0}
+# ---- of the Provider ---------------------------------------------------------------------------------------------
 
 
 def _process_methods(provider) -> dict[str, str]:

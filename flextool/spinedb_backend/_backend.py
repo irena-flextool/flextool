@@ -22,7 +22,7 @@ _HIDING_CLASSES: frozenset[str] = frozenset({"unit__inputNode"})
 
 
 class SpineDBBackend:
-    """The entities, values and definitions of a scenario.
+    """The entities and values of a scenario.
 
     Opens the database and applies the scenario filter once.
 
@@ -166,8 +166,8 @@ class SpineDBBackend:
 
         Thin passthrough over the underlying
         :meth:`spinedb_api.DatabaseMapping.find_entities`, exposed so
-        consumers in :mod:`flextool.input_derivation` (DC power flow,
-        process method, commodity ladder) can perform DB-driven
+        consumers in :mod:`flextool.input_derivation` (N-1 security,
+        commodity ladder) can perform DB-driven
         derivations without reaching past the Backend boundary.  The
         ``startup_only`` arcs of :data:`_HIDING_CLASSES` are left out.
         """
@@ -219,18 +219,6 @@ class SpineDBBackend:
             entity_class_name=entity_class_name,
             parameter_definition_name=parameter_definition_name,
         )
-
-    def find_parameter_definitions(self, **kwargs: Any) -> list:
-        """The parameter definitions matching *kwargs* (a passthrough, as :meth:`find_parameter_values`)."""
-        if self._db is None:
-            raise RuntimeError("SpineDBBackend is closed")
-        return self._db.find_parameter_definitions(**kwargs)
-
-    def find_list_values(self, **kwargs: Any) -> list:
-        """The value-list members matching *kwargs* (a passthrough, as :meth:`find_parameter_values`)."""
-        if self._db is None:
-            raise RuntimeError("SpineDBBackend is closed")
-        return self._db.find_list_values(**kwargs)
 
     @property
     def api(self):

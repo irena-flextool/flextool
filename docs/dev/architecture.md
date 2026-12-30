@@ -271,11 +271,10 @@ README.md, CHANGELOG.md
 
 ### `flextool/spinedb_backend/` — the database's rows
 
-`SpineDBBackend` passes the scenario's entities, values and definitions
-through (`find_entities`, `find_parameter_values`,
-`find_parameter_definitions`) to the input derivations that still read the
-database: process method, DC power flow, N-1, piecewise curves and
-commodity ladders. The axis names (`_axis_enums.py`) are made here too.
+`SpineDBBackend` passes the scenario's entities and values through
+(`find_entities`, `find_parameter_values`) to the input derivations that still
+read the database: N-1, piecewise curves and commodity ladders. The axis names
+(`_axis_enums.py`) are made here too.
 Everything else of a run reads the input object below.
 
 ### `flextool/input_data/` — the input as FlexTool's own object

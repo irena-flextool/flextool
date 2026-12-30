@@ -12,9 +12,10 @@ Architecture
 
     SpineDB → InputData → input_derivation → FlexDataProvider → cascade
 
-The input checks and the frames of the spec lists
-(:mod:`._input_frames`) read the :class:`~flextool.input_data.InputData`.
-The other derivations still read their raw inputs through the
+The input checks, the frames of the spec lists
+(:mod:`._input_frames`), the DC power flow and the process method read the
+:class:`~flextool.input_data.InputData`.  N-1 security, the piecewise curves and
+the commodity ladders still read their raw inputs through the
 :class:`SpineDBBackend` (or, when they compose other derivation outputs,
 the Provider).  Each emits one or more canonical-
 schema :class:`polars.DataFrame` objects to the Provider via
@@ -185,8 +186,8 @@ def run(
     input_data
         The run's input as :func:`flextool.input_data.load_input` made it
         (the scenario of *scenario_name*); loaded here when ``None``.
-        The checks and the frames of the spec lists are made from it; the
-        derivations still take the DB mapping.
+        N-1 security, the piecewise curves and the commodity ladders still
+        take the DB mapping.
     """
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.input_derivation._input_frames import InputFrames
@@ -276,9 +277,11 @@ def run(
         # Values of a type the parameter does not take, before the storage view or any check reads a value.
         validate_value_types(input_data)
         db = StorageViewMapping(db)
-        # The input with the storages as the engine models them; the frames do without the hidden start-up arcs too.
+        # The input with the storages as the engine models them; the frames and the derivations do without the hidden
+        # start-up arcs too.
         modelled, view = with_storages(input_data)
-        frames = InputFrames(without_startup_only_arcs(modelled)[0])
+        ordinary = without_startup_only_arcs(modelled)[0]
+        frames = InputFrames(ordinary)
         backend = SpineDBBackend.__new__(SpineDBBackend)
         backend._db = db                              # type: ignore[attr-defined]
         backend._api = api                            # type: ignore[attr-defined]
@@ -335,10 +338,12 @@ def run(
         _mem("spine_db_read_end", "Spine DB loaded")
 
         # Step 2 — DB-driven derivations.
-        ct_method_overrides = derive_dc_power_flow(backend, provider, logger, input_data, facts)
+        ct_method_overrides = derive_dc_power_flow(ordinary, facts, provider, logger, backend)
         derive_process_method(
-            backend, provider, logger,
+            ordinary, provider, logger,
             ct_method_overrides=ct_method_overrides,
+            # (A curve of an unknown period counts here: its error comes with the checks below.)
+            curves=parse_piecewise_curves(db).frame,
         )
         # The checks that read the process method or the DC power-flow lines (and the others that read the
         # database only), together: one FlexToolConfigError with the errors of all of them, before the ladder

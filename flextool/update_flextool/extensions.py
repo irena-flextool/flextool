@@ -3,8 +3,7 @@
 An extension is a set of entity classes, parameter definitions and value-list entries.  Every schema item belongs
 to core or to exactly one extension (its *tag*); an extension may depend on others, and installing it installs
 them.  A database without an extension runs as a full database in which that extension's parameters are unset: the
-engine readers fall back to the shipped schema for a class or definition the database lacks
-(``engine/input/_spinedb_reader/``, ``engine/input/_db_reader.parameter_definition_default``).
+run's input (``flextool/input_data/``) has the shipped schema's classes and definitions that the database lacks.
 
 * :data:`EXTENSIONS` holds the rules.  ``sync_master_json_template`` expands them into the ``extensions`` section of
   ``schemas/spinedb_schema.json`` (:func:`tag_section`): the registry and one row per tagged item (class,
