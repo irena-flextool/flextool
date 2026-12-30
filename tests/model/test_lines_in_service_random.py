@@ -214,7 +214,7 @@ def test_the_flows_are_those_of_the_lines_in_service(tmp_path_factory, series) -
 @random_models
 def test_relaxed_integers_give_a_lower_bound(tmp_path_factory, series) -> None:
     seeds = of_series(SEEDS, series)
-    whole, relaxed = _solved(tmp_path_factory, seeds), _solved(tmp_path_factory, seeds, [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]])
+    whole, relaxed = _solved(tmp_path_factory, seeds), _solved(tmp_path_factory, seeds, [["solve", SOLVE, "reduce_network_detail_method", b64("whole_units")]])
     costs = [[_cost(_network(seed), _output(step, seeds), _capacity(step, seeds)) for seed in seeds] for step in (relaxed, whole)]
     assert all(low <= high * (1.0 + 1e-6) for low, high in zip(*costs))
     assert series != USUAL or sum(low < high * (1.0 - 1e-4) for low, high in zip(*costs)) > 5

@@ -81,7 +81,7 @@ Which `has_*` flags each level turns off is listed under [Feature flags](#featur
     from its fields only and drop them. Unchanged frames are shared. A level that changes nothing returns the
     same object, so the LP is byte-identical.
 
-- **Only clears, prunes, relaxes or folds to full load.** Each part sets its fields to `None` (the field lists `RAMP_FIELDS`, `ONLINE_FIELDS`, `RESERVE_FIELDS`, ... in `_reduce_detail.py`), except `relax_integrality` (integer online columns continuous), the full-load efficiency of `min_load_efficiency` and multi-line `piecewise_linear` units under `online*` (a constant_efficiency unit: `p_slope + p_section / W`, `p_section = 0`, `W` the weighted output one unit online gives at full output, `_unit_widths`; a multi-line unit leaves `process_piecewise` and its lines with `p_slope = 1/η(1)` (`W = 1`) or `max_g(α_g·W + β_g) / W`, `_full_load_piecewise`; the full model's fuel at full output and its input limits; module docstring "Full-load efficiency"; under `*_min_limits` the same fold for the `min_load_efficiency` units with a negative `p_section`, `_falling_min_load_eff`, which also leave `process_min_load_eff`) and the pruning of online variables without a use.
+- **Only clears, prunes, relaxes or folds to full load.** Each part sets its fields to `None` (the field lists `RAMP_FIELDS`, `ONLINE_FIELDS`, `RESERVE_FIELDS`, ... in `_reduce_detail.py`), except `relax_integrality` (integer online columns continuous), `relax_whole_units` (capacity of connections in any size), the full-load efficiency of `min_load_efficiency` and multi-line `piecewise_linear` units under `online*` (a constant_efficiency unit: `p_slope + p_section / W`, `p_section = 0`, `W` the weighted output one unit online gives at full output, `_unit_widths`; a multi-line unit leaves `process_piecewise` and its lines with `p_slope = 1/η(1)` (`W = 1`) or `max_g(α_g·W + β_g) / W`, `_full_load_piecewise`; the full model's fuel at full output and its input limits; module docstring "Full-load efficiency"; under `*_min_limits` the same fold for the `min_load_efficiency` units with a negative `p_section`, `_falling_min_load_eff`, which also leave `process_min_load_eff`) and the pruning of online variables without a use.
 
     Under the `integers*` levels, `online_uses` lists, on the data after the level's removals, the uses of each
     process's online variables (`ONLINE_USES`: start-up cost, min load / min_share_of_min_load floors, min up / down
@@ -100,7 +100,7 @@ Which `has_*` flags each level turns off is listed under [Feature flags](#featur
     its list by name, and for the system and network features also by the columns the frames hold. A new field of a feature
     must be added there.
 
-- **Warm start.** `relax_integrality` is a FlexData field in `_warm._STRUCTURAL_FIELDS`, so a warm LP built under one integrality is never reused under the other.
+- **Warm start.** `relax_integrality` and `relax_whole_units` are FlexData fields in `_warm._STRUCTURAL_FIELDS`, so a warm LP built under one integrality is never reused under the other.
 
     The level strings are not fields: two sub-solves whose reduced data are identical may share a warm LP.
 
@@ -402,7 +402,8 @@ off by clearing their switch fields before the build ([Solve-level detail reduct
 ramp-cost set, `*min_limits` the min-load and min-time sets, `reserves` the `has_reserve` gate, `inertia` /
 `non_synchronous` the group sets behind `has_inertia` / `has_non_sync`, `n_1` (network) the N-1 fields, and `dc_power_flow` (network) those and the DC sets.
 `integers*` keeps the online flags and sets `relax_integrality`, which `_online` and `_exact` read as
-`integer=not d.relax_integrality`, and `_dc_power_flow` for `v_line_in_service`, and with which `_whole_units` adds nothing. The capacity margin is never cleared.
+`integer=not d.relax_integrality`. `whole_units` (network) sets `relax_whole_units`, which `_dc_power_flow` reads for `v_line_in_service`, and
+with which `_whole_units` adds nothing. The capacity margin is never cleared.
 
 **Dense axes.** `_prepare` also declares FlexTool's dense trailing axes,
 `m.declare_dense_axes(("d", "t"))` — `(period, timestep)`. polar-high then
@@ -533,7 +534,7 @@ For a unit, connection or storage node `e` in period `d`:
     the binary `v_line_in_service` = 1 exactly when `cap` ≥ 1 (at most N, `p_dc_line_most_units`), and `dc_flow_switched_{max,min}` with a bound M
     (`p_dc_line_big_m`, `flex_data/_dc_network.py`) in place of `dc_flow_eq`.  N and M must hold every plan of the solve: both start from
     `_line_capacity.most_capacity`.  A new line has one unit at most (`p_new_line_one_unit`), also without the power flow.  The decisions are whole, `cap` need not be: `existing` can hold a part of a unit, which an `existing` per
-    period can change from period to period, and an earlier solve that relaxes its integers hands on any size;
+    period can change from period to period, and an earlier solve that leaves out whole units hands on any size;
   - `cap[e,d] = existing[e,d] + invested[e,d] − retired[e,d]`.
 - `existing_mw[e,d]` (`p_entity_all_existing`, MW or MWh; the `existing` of
   `cap` is `existing_mw / unitsize`) — the capacity a solve starts from, from

@@ -247,20 +247,20 @@ security with lines and plants, and `startup_method` *integer*.
 | Usual question | Investment solve | Dispatch solve |
 |---|---|---|
 | Which plants? The lines are given, or change little | without N-1 security | with N-1 security |
-| Which lines? | with N-1 security for the lines, new lines whole | with N-1 security for lines and plants |
+| Which lines? | with N-1 security for the lines, new lines whole, start-ups in part | with N-1 security for lines and plants |
 
 Parameters of the investment solve that leave detail out:
 
-- `reduce_network_detail_method` *n_1*: no N-1 security. *Linear* new lines then work too.
+- `reduce_network_detail_method` *n_1*: no N-1 security. *Linear* new lines then work too. With *whole_units* or
+  *whole_units_n_1* the solve also builds whole lines in any size, so do not use these in a solve that must build whole lines.
 - `reduce_system_detail_method` *reserves*: no reserves. N-1 security, where the solve keeps it, then checks lines only.
-- `reduce_unit_detail_method` *integers*: start-ups in any size. **It also builds new lines in any size**, so do not use it in a solve that must
-  build whole lines.
+- `reduce_unit_detail_method` *integers*: start-ups in part. New lines stay whole: this parameter is about how units and connections run.
 
 **(n_1_security.sqlite, scenarios: chain_linear, chain_whole)**
 
 - *chain_linear*: a linear investment solve without N-1 security. All three are set.
-- *chain_whole*: whole lines with N-1 security of the lines. Only the reserves are left out. The *integer* start-ups stay in the
-    investment solve, which only a small model can afford.
+- *chain_whole*: whole lines with N-1 security of the lines. The reserves are left out, and start-ups are in part. The dispatch solve
+    then has the whole line, N-1 security for all outages and *integer* start-ups.
 
 | [M CUR/a] | *n_1_start_ups* (no new line) | *chain_linear* | *chain_whole* |
 |---|---|---|---|
@@ -348,7 +348,7 @@ The times below are for the IEEE 118-node network with 177 lines, on one compute
 - **Check only lines in the investment solve.** `n_1_outage_method` belongs to the group, so it holds for every solve of the scenario. To
   check plants in the dispatch only, leave the reserves out of the investment solve, as *chain_whole* does.
 - **Protect only the lines that can be a problem** (`n_1_monitored_lines`).
-- **No *integer* start-ups beside new lines in whole units.** See [Many candidate lines](performance.md#many-candidate-lines).
+- **No *integer* start-ups beside new lines in whole units.** Set `reduce_unit_detail_method` *integers* on the investment solve, as *chain_whole* does. See [Many candidate lines](performance.md#many-candidate-lines).
 
 ## How to state a rule for the supply of a town
 

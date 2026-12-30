@@ -112,6 +112,7 @@ _STRUCTURAL_FIELDS: tuple[str, ...] = (
     "process_online", "process_online_linear", "process_online_integer", "process_exact",
     "process_whole_units",
     "relax_integrality",
+    "relax_whole_units",
     "process_minload", "process_min_load_eff",
     "p_online_dt", "pdt_online_linear", "pdt_online_integer",
     "pdt_uptime_set", "pdt_downtime_set",

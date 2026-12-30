@@ -121,10 +121,10 @@ def _validate_whole_units(data: FlexData) -> None:
     of the regions, which a mixed-integer region has not, and the master's optimum as the lower bound comes from an LP that is
     solved again in each round."""
     names = sorted(_whole_units.deciding(data))
-    if names and not data.relax_integrality:
+    if names and not data.relax_whole_units:
         raise FlexToolConfigError(
             f"Benders decomposition cannot decide capacity in whole units (capacity_integrality_method integer): "
-            f"{', '.join(names)}.  Use linear, or reduce_unit_detail_method integers in this solve (any capacity), or solve "
+            f"{', '.join(names)}.  Use linear, or reduce_network_detail_method whole_units in this solve (any capacity), or solve "
             "the model without Benders decomposition.")
 
 

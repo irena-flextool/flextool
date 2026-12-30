@@ -44,7 +44,7 @@ class N1Rounds:
         self._data, self._check = data, check
         self.title = f"N-1 security of solve {label}"
         #: A line that is built in part is no network, so its flows say little of those after an outage.
-        lines = decides_lines(data) or _has_rows(data.dc_line_switched) and has_outages(data)
+        lines = not data.relax_whole_units and (decides_lines(data) or _has_rows(data.dc_line_switched) and has_outages(data))
         self.keep_integers = ("v_line_in_service", *(whole for whole, _row in FAMILIES.values())) if lines else ()
         self._written = Chosen() if guess is None else check.first_guess(guess, FIRST_GUESS_ROWS)
         self._checked = 0
@@ -105,12 +105,12 @@ def n_1_rounds(data: "FlexData", method: str, label: str, guess: "pl.DataFrame |
     ``n_1_solve_method`` *all_constraints*, and with *automatic* up to :data:`AUTOMATIC_ROWS` rows (:data:`AUTOMATIC_ROWS_INTEGERS` with integers).  *guess* ``(p, o, steps)``: the
     pairs at their limit in an earlier solve, whose rows the first solve gets; which they are has no effect on the result.
 
-    Always all rows where relaxed integers can build a line in whole units in part: such a line has no power flow after an outage, so nothing could
+    Always all rows where a solve that leaves out whole units can build a line in part: such a line has no power flow after an outage, so nothing could
     say that a row that was left out holds."""
     if method == "all_constraints" or not (has_pairs(data) or has_outages(data)):
         return None
-    if data.relax_integrality and decides_lines(data):
-        write_log_only(f"N-1 security of solve {label}: one solve with every outage, because relaxed integers can build a line in part, which has no "
+    if data.relax_whole_units and decides_lines(data):
+        write_log_only(f"N-1 security of solve {label}: one solve with every outage, because a solve without whole units can build a line in part, which has no "
                        "flows after an outage to check")
         return None
     check = N1Check(data)
@@ -121,7 +121,8 @@ def n_1_rounds(data: "FlexData", method: str, label: str, guess: "pl.DataFrame |
 
 def _has_integers(data: "FlexData") -> bool:
     """Whether the solve has start-ups, capacity or connections with integers.  Those that only the reserve of a failure has come with start-ups."""
-    return not data.relax_integrality and (_has_rows(data.process_online_integer) or _has_rows(data.process_exact) or bool(deciding(data)))
+    operation = not data.relax_integrality and (_has_rows(data.process_online_integer) or _has_rows(data.process_exact))
+    return operation or not data.relax_whole_units and bool(deciding(data))
 
 
 def refuse_with_benders(data: Any, method: str, solve_name: str) -> None:

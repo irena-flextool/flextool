@@ -9,7 +9,7 @@ Each decision is whole, not only the capacity in service that they add up to: in
 are one whole unit, as are 2.6 units extended and 0.4 built.  What was in service before stays as it is, so a part of a unit in
 ``existing`` is kept until its lifetime ends.
 
-A solve whose ``reduce_unit_detail_method`` relaxes integers (``d.relax_integrality``) has none of this: the LP of *linear*.
+A solve whose ``reduce_network_detail_method`` leaves out *whole_units* (``d.relax_whole_units``) has none of this: the LP of *linear*.
 """
 from __future__ import annotations
 
@@ -44,13 +44,13 @@ def _decisions(d) -> dict[str, pl.DataFrame]:
 
 
 def deciding(d) -> set[str]:
-    """The processes whose capacity the solve of *d* decides in whole units, or would without ``relax_integrality``."""
+    """The processes whose capacity the solve of *d* decides in whole units, or would without ``relax_whole_units``."""
     return {str(p) for frame in _decisions(d).values() for p in frame.get_column("p").cast(pl.Utf8).to_list()}
 
 
 def add_constraints(b: "_Build") -> None:
     """The integer columns and wholeInvest_p, wholeDivest_p, wholeDivest_built_p, wholeExtend_p."""
-    if b.d.relax_integrality:
+    if b.d.relax_whole_units:
         return
     for family, rows in _decisions(b.d).items():
         decision = getattr(b, family, None)
@@ -65,7 +65,7 @@ def add_constraints(b: "_Build") -> None:
         # v_divest_built_whole_p[p,c,d] ∈ {0, 1, 2, …}  ∀ (p,c,d) ∈ cd_divest_built, p ∈ process_whole_units
         # v_extend_whole_p[p,c,d] ∈ {0, 1, 2, …}        ∀ (p,c,d) ∈ cd_extend, p ∈ process_whole_units
         # The units built, retired and extended by each decision.  No bound: the limits of the decision hold.
-        # None of them exists in a solve that relaxes integers (d.relax_integrality).
+        # None of them exists in a solve that leaves out whole units (d.relax_whole_units).
         # ─── EQ. ─── wholeInvest_p / wholeDivest_p / wholeDivest_built_p / wholeExtend_p ─
         # ─────────────────────────────────────────────────────────────────────
         # v_invest_p[p,d] = v_invest_whole_p[p,d]                     over the index of v_invest_whole_p

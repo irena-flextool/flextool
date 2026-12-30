@@ -17,7 +17,7 @@ Loading and overload are those of the worst of *all* outages that N-1 security c
 bind are not written there (``model._n_1_security.rows_to_write``), and an outage without effect on a line leaves its flow as it was.
 Where the solve decided on lines in whole units the outages and the flows are those of the network that it built (``_n_1_flows.as_built``): an outage that
 the solve did not check, because it splits the network without the new lines, counts here when a new line holds the network together.
-Where relaxed integers built a line in part, its network has no flows after an outage: its protected lines have rows without a loading and without an overload, and the
+Where a solve that leaves out whole units built a line in part, its network has no flows after an outage: its protected lines have rows without a loading and without an overload, and the
 solve is not known to be N-1 secure.
 They come from the flows, not from the slack of the model, which is one for the two directions of a line and free within a coarse step.
 The flows after the outages come one outage at a time (:mod:`flextool.engine.model._n_1_flows`) and are folded to the worst ones.

@@ -143,9 +143,15 @@ realizes the operations (`realized_periods`). Then set on the investment solve:
     If this solve keeps the reserves, a large_failure requirement that depends on the units online (`large_failure_method`
     *full_subunit_when_online* or *exact_subunit*) covers a full subunit whether the plant runs or not, and a plant that the solve itself builds as a whole (see [What fails](../reference/reserves.md#what-fails-in-a-large_failure-requirement)).
 
+    This parameter does not touch connections that are built in [whole units](../reference/connections.md#capacity-in-whole-units)
+    (`capacity_integrality_method` *integer*): the solve still builds whole lines, and is then an integer problem. That is the
+    set-up for a transmission plan: whole lines without start-ups first, then the dispatch with those lines, start-ups and N-1 security.
+    An example is *chain_whole* in [N-1 security and new lines](n_1_security.md#invest-first-then-check-with-a-detailed-dispatch). To make
+    the solve an LP, set `reduce_network_detail_method` *whole_units* too: it then builds lines of any size.
+
 - `reduce_system_detail_method`: *reserves* (or *reserves_inertia_non_synchronous* to also leave out the inertia and non-synchronous limits).
 
-Leave both at *none* on the dispatch solve. The dispatch solve then commits the invested units with integer units
+Leave them at *none* on the dispatch solve. The dispatch solve then commits the invested units with integer units
 online, ramps and holds the reserves.
 
 **An example to start from.** In *examples.sqlite*, the scenario `5weeks_invest_fullYear_dispatch_coal_wind` has

@@ -444,7 +444,7 @@ def test_repeated_solves_where_highs_scales_the_costs(tmp_path_factory, usual, s
 @random_models
 def test_relaxed_integers_give_a_lower_bound(tmp_path_factory, series) -> None:
     seeds = of_series(SEEDS, series)
-    whole, relaxed = (_found(_solved(tmp_path_factory, seeds, "all_constraints", extra), seeds) for extra in ((), [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]]))
+    whole, relaxed = (_found(_solved(tmp_path_factory, seeds, "all_constraints", extra), seeds) for extra in ((), [["solve", SOLVE, "reduce_network_detail_method", b64("whole_units")]]))
     assert all(relaxed[seed][0] <= whole[seed][0] * (1.0 + 1e-6) for seed in seeds)
     assert series != USUAL or sum(relaxed[seed][0] < whole[seed][0] * (1.0 - 1e-4) for seed in seeds) > 2
 

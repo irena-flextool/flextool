@@ -33,6 +33,7 @@ WHOLE = ("connection", "link", "capacity_integrality_method", "integer")
 #: Integer start-ups that change nothing: no cost, no minimum load.
 START_UPS = [("unit", "gas", "startup_method", "integer")]
 RELAXED = ("solve", "up", "reduce_unit_detail_method", "integers")
+ANY_SIZE = ("solve", "up", "reduce_network_detail_method", "whole_units")
 
 
 def _steps(tmp_path_factory, values: list, entities: list = (), *, method: str = "fix_price") -> dict:
@@ -75,16 +76,17 @@ def _warned(coded_log) -> list[str]:
     return [line for line in coded_log().splitlines() if "W-0669" in line]
 
 
-def test_whole_units_in_the_solve_above_are_an_error(tmp_path_factory) -> None:
+@pytest.mark.parametrize("relaxed", [[], [RELAXED]], ids=["none", "units_only"])
+def test_whole_units_in_the_solve_above_are_an_error(tmp_path_factory, relaxed) -> None:
     with pytest.raises(FlexToolConfigError) as error:
-        _steps(tmp_path_factory, [*LINK_VALUES, WHOLE], LINK)
-    for text in ("solve 'up'", "'disp'", "connection 'link'", "storage 'S'", "fix_quantity", "fix_usage", "reduce_unit_detail_method"):
+        _steps(tmp_path_factory, [*LINK_VALUES, WHOLE, *relaxed], LINK)
+    for text in ("solve 'up'", "'disp'", "connection 'link'", "storage 'S'", "fix_quantity", "fix_usage", "reduce_network_detail_method whole_units"):
         assert text in str(error.value), text
 
 
 def test_whole_units_relaxed_in_the_solve_above_give_its_prices(tmp_path_factory, coded_log) -> None:
     linear = _steps(tmp_path_factory, LINK_VALUES, LINK)
-    relaxed = _steps(tmp_path_factory, [*LINK_VALUES, WHOLE, RELAXED], LINK)
+    relaxed = _steps(tmp_path_factory, [*LINK_VALUES, WHOLE, ANY_SIZE], LINK)
     for steps in (linear, relaxed):
         assert max(price for _d, _t, price in _handed(steps["up"])) == pytest.approx(60.0, rel=1e-3)
         assert _rolls(steps)[2].solution.obj == pytest.approx(136875.0, rel=1e-6)

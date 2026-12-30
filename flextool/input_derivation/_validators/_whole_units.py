@@ -23,7 +23,7 @@ from flextool.engine.input._lifetime_roles import (
     resolve_lifetime_method,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.preprocess._reduce_detail import unit_parts
+from flextool.engine.preprocess._reduce_detail import network_parts
 from flextool.engine.preprocess.params._existing import DIVEST_NOT_ALLOWED, INVEST_NOT_ALLOWED, LIMIT_METHODS
 from flextool.input_derivation._validators._common import _effective_values, _explicit_values, _parsed_then_evict, _pv_rows
 from flextool.input_derivation._validators._limits import given_limit
@@ -189,8 +189,8 @@ def validate_whole_units(src) -> None:
         lead_times = given_limit(src, cls, "construction_lead_time").own
         limits = {name: _values(src, cls, name) for pair in _INVEST_PAIRS for name in pair[:2]}
         investing = solve_facts(src).invest_periods
-        relaxed = {solve for solve, (value, _default) in _effective_values(src, "solve", "reduce_unit_detail_method").items()
-                   if solve in investing and "integers" in unit_parts(value)}
+        relaxed = {solve for solve, (value, _default) in _effective_values(src, "solve", "reduce_network_detail_method").items()
+                   if solve in investing and "whole_units" in network_parts(value)}
         invest_periods = sorted(set().union(*(periods for solve, periods in investing.items() if solve not in relaxed)))
         for entity in names:
             method = methods.get(entity, "not_allowed")

@@ -140,7 +140,7 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
 
     - *reduce_unit_detail_method*: choice. Detail of units and connections this solve leaves out: integer units online, ramps, min limits or the online variables. Default `none`.
     - *reduce_system_detail_method*: choice. System detail this solve leaves out: reserves, inertia limits or non-synchronous limits. Default `none`.
-    - *reduce_network_detail_method*: (extension *transfer physics*) choice. Network detail this solve leaves out: N-1 security, or the DC power flow. Default `none`.
+    - *reduce_network_detail_method*: (extension *transfer physics*) choice. Network detail this solve leaves out: capacity in whole units, N-1 security or the DC power flow, in any combination. Default `none`.
 
   - N-1 security (extension *transfer physics*):
 
@@ -192,7 +192,7 @@ the feature is untouched. A level that finds nothing to leave out says so in the
 What each value removes:
 
 - `none` removes nothing.
-- `integers` removes: whole units online (they become continuous), [capacity in whole units](connections.md#capacity-in-whole-units) (any capacity can be decided, and an AC line can be in the network in part) and the `exclusive_mip` connection method (those connections become *regular*).
+- `integers` removes: whole units online (they become continuous) and the `exclusive_mip` connection method (those connections become *regular*).
 - `integers_ramps` removes: what `integers` removes, and the ramp limits and ramp costs.
 - `integers_min_limits` removes: what `integers` removes, and min load, the `min_share_of_min_load` floors and the minimum up and down times. A `min_load_efficiency` unit more efficient at min load than at full load runs at its full-load efficiency.
 - `integers_ramps_min_limits` removes: what `integers` removes, the ramp limits and ramp costs, and the min limits.
@@ -208,7 +208,8 @@ The parts in detail:
 
     The rows stay the same, so units online, start-ups and shut-downs can be fractional. A connection with
     `transfer_method` *exclusive_mip* behaves as *regular*: both directions keep their own flow and losses, only the binary
-    that blocks simultaneous flow in both directions goes. Without other integer variables the solve is an LP: node
+    that blocks simultaneous flow in both directions goes. The [capacity of connections in whole units](connections.md#capacity-in-whole-units)
+    is not about operation, so it stays: `reduce_network_detail_method` leaves it out. Without other integer variables the solve is an LP: node
     and reserve prices are LP duals, and `solver_mip_gap` no longer applies. A large_failure reserve requirement
     with `large_failure_method` *full_subunit_when_online* or *exact_subunit* then works as *full_subunit_always*, at every level of this parameter
     (see [What fails](reserves.md#what-fails-in-a-large_failure-requirement)).
@@ -244,7 +245,7 @@ The parts in detail:
     the poorer full-load efficiency and so uses more fuel at part load than with the online variables. A user constraint with a `constraint_online_coeff` term is left out of
     the solve whole, with a warning that names it. Ramp limits that are kept apply to the capacity, so a unit that
     starts from zero ramps up at its ramp speed (there is no start-up allowance). `online` contains every effect of
-    `integers`, so the solve is an LP.
+    `integers`, so the solve is an LP, unless it decides the capacity of connections in whole units.
 
 - **Online variables without a use (`integers*` only).** After its own removals, an `integers*` level also leaves out
   the online variables of each unit or connection that nothing in the solve still uses, as if its `startup_method`
@@ -296,14 +297,36 @@ The parts in detail:
 - **Inertia.** The inertia limits of groups with `has_inertia` and their shortfall penalty.
 - **Non-synchronous.** The non-synchronous share limits of groups with `has_non_synchronous` and their shortfall penalty.
 
-**`reduce_network_detail_method`.** Each value leaves out:
+**`reduce_network_detail_method`.** Each value leaves out the parts in its name. Without the DC power flow there is no
+N-1 security either:
 
-- `none` removes nothing.
-- `n_1` removes: the [N-1 security](groups.md#n-1-security) of `dc_power_flow_n_1` groups, which then run as `dc_power_flow_n_0`.
-- `dc_power_flow` removes: the voltage angles of `dc_power_flow_n_0` and `dc_power_flow_n_1` groups, and N-1 security. The lines become lossless transport connections limited by their capacity.
+| value | capacity in whole units | N-1 security | DC power flow |
+|---|---|---|---|
+| `none` (default) | | | |
+| `whole_units` | any size | | |
+| `n_1` | | left out | |
+| `whole_units_n_1` | any size | left out | |
+| `dc_power_flow` | | left out | left out |
+| `whole_units_dc_power_flow` | any size | left out | left out |
+
+The parts in detail:
+
+- **Capacity in whole units.** A connection with `capacity_integrality_method` *integer* can get [any capacity](connections.md#capacity-in-whole-units).
+
+    A new AC line is then in the network in part, and its flow follows the voltage angles only loosely. The cost is a lower
+    bound of the cost with whole units. Without other integer variables the solve is an LP. A solve after it that keeps whole units
+    adds whole units to what this one built.
+
+- **N-1 security.** The [N-1 security](groups.md#n-1-security) of `dc_power_flow_n_1` groups, which then run as `dc_power_flow_n_0`.
+- **DC power flow.** The voltage angles of `dc_power_flow_n_0` and `dc_power_flow_n_1` groups. The lines become lossless transport connections limited by their capacity.
 
     Loop flows disappear, so a meshed network can carry more than its physics allows, and an investment solve
     invests less in lines. Links with `is_DC` = *yes* keep their own method.
+
+**Units and network apart.** `reduce_unit_detail_method` is about how units and connections run, and
+`reduce_network_detail_method` about the network and the size of its lines. Neither changes what the other is about. An investment
+solve with `reduce_unit_detail_method` *integers* and `reduce_network_detail_method` *none* has start-ups in part and builds whole
+lines; one with *none* and *whole_units* is the other way round.
 
 The capacity margin (`capacity_margin_method`) is never left out.
 

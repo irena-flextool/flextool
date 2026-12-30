@@ -48,7 +48,7 @@ SHORTFALL = 1e-6
 #: Where a requirement has no shortfall, a part of a loss that nothing can replace counts when it is more than this share of the need of the outage (at least of 1 MW):
 #: the requirement row holds up to the noise of a solver, so more says that the reserve cannot come.
 NOT_COVERED = 1e-5
-#: ``v_line_in_service`` further than this from 0 and 1: a line that relaxed integers built in part.  The noise of an integer solution is far below.
+#: ``v_line_in_service`` further than this from 0 and 1: a line that a solve without whole units built in part.  The noise of an integer solution is far below.
 IN_PART = 1e-3
 
 
@@ -56,7 +56,7 @@ def as_built(d: "FlexData", sol: "Solution", plan: "InjectionPlan | None" = None
     """The data with the factors of the network that the solution has (``preprocess/flex_data/_n_1_security.apply_built_network``); *d* itself where the solve
     decided on no line in whole units.  The rows of the model have the factors of the network without the new lines, and unknowns for the rest.
 
-    A network in which relaxed integers built a line in part has no flows after an outage in the period: its lines are ``n_1_unchecked``, and
+    A network in which a solve that leaves out whole units built a line in part has no flows after an outage in the period: its lines are ``n_1_unchecked``, and
     are never taken for lines that an outage leaves as they were.  ``n_1_plan_of_model`` is the plan of the outages that reserve replaces, whose variables the solution
     has (*plan*, if the caller has it): what they deploy was chosen for the network that it built.  ``n_1_data_of_model`` is *d*.  ``n_1_rows`` are the lines and steps that the solution
     has an overload for, which is read by them: the rows of the model do not follow from the network that was built."""

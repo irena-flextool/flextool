@@ -54,8 +54,10 @@ def db_url(tmp_path_factory) -> str:
 class Results:
     """The result tables of one scenario."""
 
-    def __init__(self, folder) -> None:
+    def __init__(self, folder, steps) -> None:
         self.folder = folder
+        #: ``{solve: its integer variables}``.
+        self.integers = {solve: {name for name, var in step.solution._vars.items() if var.integer} for solve, step in steps.items()}
 
     def cells(self, name: str) -> dict[tuple, list]:
         """``{column labels: the values of the rows}``."""
@@ -100,7 +102,7 @@ def results(tmp_path_factory, db_url):
         if scenario not in done:
             work = tmp_path_factory.mktemp(f"{scenario}_w")
             steps = run_chain_from_db(db_url, scenario, work_folder=work, keep_solutions=True)
-            done[scenario] = Results(write_run_outputs(steps, work, scenario, tmp_path_factory.mktemp(f"{scenario}_o")))
+            done[scenario] = Results(write_run_outputs(steps, work, scenario, tmp_path_factory.mktemp(f"{scenario}_o")), steps)
         return done[scenario]
 
     return of
@@ -282,6 +284,14 @@ def test_the_dispatch_after_the_investment_is_secure_and_dearer_than_planned(res
     assert is_secure(r)
     assert r.costs() == {"investment": pytest.approx(mw * LINE_COST / 1e6, rel=1e-6), "other operational": a_year(196_000),
                          "starts": a_year(16_500)}
+
+
+def test_the_investment_solves_leave_out_what_the_how_to_says(results) -> None:
+    """Whole lines without whole start-ups, then the start-ups, with a yes or no for a generator of coal_west that fails only while one is online
+    (*full_subunit_when_online*); the linear one has no integers at all."""
+    lines, start_ups = {"v_invest_whole_p", "v_line_in_service"}, {"v_online_integer", "v_any_subunit_online"}
+    assert results("chain_whole").integers == {"invest": lines, "dispatch": start_ups}
+    assert results("chain_linear").integers == {"invest": set(), "dispatch": start_ups}
 
 
 # ---------------------------------------------------------------------------

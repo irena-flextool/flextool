@@ -182,6 +182,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "p_entity_previously_invested_capacity", "p_entity_invested", "p_entity_divested",
         "p_entity_carried_commission", "p_entity_carried_in_construction", "p_entity_retired_carried"),
     "set by reduce_unit_detail_method on the loaded FlexData": ("relax_integrality",),
+    "set by reduce_network_detail_method on the loaded FlexData": ("relax_whole_units",),
     "not set by the load: model/core/ computes it on the build": ("nodeState_dt",),
     "not set by the load: the N-1 rows and blocks chosen for one of several solves of the same data": ("n_1_rows", "n_1_blocks", "n_1_injection_blocks", "n_1_injection_rows"),
     "not set by the load: what N-1 security does not check in the network that a solution built": ("n_1_unchecked",),

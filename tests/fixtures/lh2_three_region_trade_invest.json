@@ -3665,7 +3665,7 @@
     [
       "reduce_network_detail_methods",
       [
-        "ImRjX3Bvd2VyX2Zsb3ci",
+        "Indob2xlX3VuaXRzIg==",
         "str"
       ]
     ],
@@ -3673,6 +3673,27 @@
       "reduce_network_detail_methods",
       [
         "Im5fMSI=",
+        "str"
+      ]
+    ],
+    [
+      "reduce_network_detail_methods",
+      [
+        "Indob2xlX3VuaXRzX25fMSI=",
+        "str"
+      ]
+    ],
+    [
+      "reduce_network_detail_methods",
+      [
+        "ImRjX3Bvd2VyX2Zsb3ci",
+        "str"
+      ]
+    ],
+    [
+      "reduce_network_detail_methods",
+      [
+        "Indob2xlX3VuaXRzX2RjX3Bvd2VyX2Zsb3ci",
         "str"
       ]
     ],
@@ -6294,7 +6315,7 @@
         "str"
       ],
       "reduce_network_detail_methods",
-      "[choice] Network detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `n_1`: the solve has **no N-1 security**, and keeps the DC power flow.\n- `dc_power_flow`: AC lines are **lossless transport** limited by their capacity, without angles or N-1 security.",
+      "[choice] Network detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `whole_units`: connections with `capacity_integrality_method` `integer` can get **any** capacity.\n- `n_1`: the solve has **no N-1 security**, and keeps the DC power flow.\n- `whole_units_n_1`: **both** of these are left out.\n- `dc_power_flow`: AC lines are **lossless transport** limited by their capacity, without angles or N-1 security.\n- `whole_units_dc_power_flow`: as `dc_power_flow`, and **any** capacity.",
       "solve_advanced"
     ],
     [

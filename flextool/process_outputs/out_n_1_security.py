@@ -78,7 +78,7 @@ def warn_not_secure(lines: "pl.DataFrame | None", uncovered: "pl.DataFrame | Non
             named = rows["connection"].unique().sort().to_list()
             names[solve] = list(named)
             unchecked[solve] = (f"{len(named)} line{'' if len(named) == 1 else 's'} not checked in {rows.select('period', 'time').n_unique()} steps, "
-                                "because relaxed integers built a line of the network in part")
+                                "because the solve leaves out whole units and built a line of the network in part")
     for report, value, what, text in (
             (lines, "overload", "connection", "{n} lines, {steps} steps, worst {worst:.4g} MW on {connection} after {overload_outage}"),
             (uncovered, "uncovered", "outage", "reserve does not cover {n} outage{s}, {steps} steps, worst {worst:.4g} MW after {outage}")):

@@ -18,7 +18,8 @@ REDUCE_UNIT_DETAIL_METHODS: tuple[str, ...] = (
 REDUCE_SYSTEM_DETAIL_METHODS: tuple[str, ...] = (
     "none", "reserves", "inertia", "non_synchronous", "inertia_non_synchronous",
     "reserves_inertia_non_synchronous")
-REDUCE_NETWORK_DETAIL_METHODS: tuple[str, ...] = ("none", "dc_power_flow", "n_1")
+REDUCE_NETWORK_DETAIL_METHODS: tuple[str, ...] = (
+    "none", "whole_units", "n_1", "whole_units_n_1", "dc_power_flow", "whole_units_dc_power_flow")
 #: The members of ``solve.n_1_solve_method`` (value list ``n_1_solve_methods``), the default first.
 N_1_SOLVE_METHODS: tuple[str, ...] = ("automatic", "all_constraints", "violated_constraints")
 
