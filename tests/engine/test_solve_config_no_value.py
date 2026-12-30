@@ -15,6 +15,7 @@ from flextool.engine.input._param_shapes import solve_years_represented
 from flextool.engine.input._solve_config import SolveConfig
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._spinedb_reader import SpineDbReader
+from flextool.engine.preprocess.params._derived._periods import _solve_periods
 from tests.db_utils import new_db
 from tests.engine import _tiny_model_db as T
 
@@ -50,6 +51,21 @@ def test_a_value_that_says_nothing_gives_the_solve_no_entry(tmp_path, parameter,
     assert cfg.model_solve == {"flextool": ["one"]}
     if parameter != "realized_periods":
         assert cfg.realized_periods == {"one": [("p1", "p1")]}
+
+
+@pytest.mark.parametrize("nothing", [api.Map([], [], index_type=str), EMPTY_MAP, api.Map(["p1"], [None]), EMPTY_ARRAY],
+                         ids=["unnamed empty map", "named empty map", "unnamed map of a null", "empty array"])
+def test_a_solve_without_a_value_leaves_the_others_their_periods(tmp_path, nothing) -> None:
+    """The engine reads the periods of a solve from the frame of all solves.  A value that says nothing, on the solve
+    that comes first, must not give that frame its columns: with ``x`` for the positions of an array, ``b`` would have
+    the period ``0``."""
+    url = T.build_db(tmp_path, {"a": T.dispatch_solve(invest_periods=nothing),
+                                "b": T.dispatch_solve(invest_periods=api.Array(["p1"]))}, model_solves=["a", "b"])
+    reader = SpineDbReader(url, T.SCENARIO)
+    frame = reader.parameter("solve", "invest_periods")
+    assert (frame.columns, frame.rows()) == (["name", "_array_index", "value"], [("b", 0, "p1")])
+    assert _solve_periods(reader, "b", "invest_periods") == ["p1"]
+    assert not _solve_periods(reader, "a", "invest_periods")
 
 
 def test_the_solver_parameters_without_a_value_leave_the_solver_defaults(tmp_path) -> None:

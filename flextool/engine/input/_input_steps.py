@@ -21,15 +21,22 @@ ByName = tuple[str, ...]
 STARTUP_ARC_PARAMETERS: tuple[str, ...] = ("startup_input_method", "startup_energy")
 
 
+#: The classes of the time structure: a null entry of a map is no entry in them, and a map or an array without another
+#: entry is no value, as ``SolveConfig`` and ``TimelineConfig`` read them (a null time step length stops the run there).
+TIME_STRUCTURE: frozenset[str] = frozenset(("model", "solve", "timeset"))
+
+
 def rows_of(data: InputData, cls: str, name: str) -> Iterator[tuple[ByName, Any, Any, int]]:
-    """``(entity, value, table, row)`` of each explicit value of a parameter.  The value is ``None`` for a null, and for
-    a map without a number of a parameter with a shape entry: it says nothing for its entity, and must not tell the
-    shape of the other entities' values."""
+    """``(entity, value, table, row)`` of each explicit value of a parameter.  The value is ``None`` for a null, for a map
+    without a number of a parameter with a shape entry, and for a map or an array of a :data:`TIME_STRUCTURE` class with
+    nothing but nulls in it: it says nothing for its entity, and must not tell the shape of the other entities'
+    values."""
     from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
 
     table, shaped = data.values(cls, name), (cls, name) in PARAM_ALLOWED_SHAPES
     for row, entity in enumerate(table.entity.tolist()):
-        value = None if shaped and table.holds_nothing(row) else table.held(row)
+        nothing = shaped and table.holds_nothing(row) or cls in TIME_STRUCTURE and table.says_nothing(row)
+        value = None if nothing else table.held(row)
         yield table.entity_names[entity], value, table, row
 
 

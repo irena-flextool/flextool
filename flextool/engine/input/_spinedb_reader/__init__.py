@@ -23,6 +23,7 @@ from typing import Any
 import polars as pl
 
 from flextool.engine.input._input_steps import (
+    TIME_STRUCTURE,
     DerivedSolve,
     rows_of,
     with_derived_solves,
@@ -47,9 +48,8 @@ from flextool.sqlite_url import sqlite_url_string
 
 
 def _without_null_entries(entity_class: str, frame: pl.DataFrame) -> pl.DataFrame:
-    """*frame* without the null entries of the maps of a ``model``, ``solve`` or ``timeset`` parameter: they are no
-    entries, as ``SolveConfig`` and ``TimelineConfig`` read them (a null time step length stops the run there)."""
-    return frame.drop_nulls("value") if entity_class in ("model", "solve", "timeset") else frame
+    """*frame* without the null entries of the maps of a parameter of the time structure: they are no entries."""
+    return frame.drop_nulls("value") if entity_class in TIME_STRUCTURE else frame
 
 
 class SpineDbReader(_ValueUnroll):

@@ -255,6 +255,16 @@ class ValueTable(_Values):
             self.kinds is not None and bool((self.kinds[start : start + keys.height] == EMPTY).all())
         )
 
+    def says_nothing(self, row: int) -> bool:
+        """Whether the row is a map or an array of which nothing is left without its nulls and empty maps."""
+        keys = self.keys_of(row)
+        if keys is None or keys.form == "scalar":
+            return False
+        start = int(self.start[row])
+        return keys.height == 0 or (
+            self.kinds is not None and bool(np.isin(self.kinds[start : start + keys.height], (EMPTY, NULL)).all())
+        )
+
     def row(self, row: int) -> StoredValue:
         return StoredValue(
             self.entity_names[self.entity[row]],
@@ -358,6 +368,11 @@ class SharedRows(_Values):
         """:meth:`ValueTable.holds_nothing`."""
         table, at = self.places[row]
         return table.holds_nothing(at)
+
+    def says_nothing(self, row: int) -> bool:
+        """:meth:`ValueTable.says_nothing`."""
+        table, at = self.places[row]
+        return table.says_nothing(at)
 
     def keys_of(self, row: int) -> KeyList | None:
         """:meth:`ValueTable.keys_of`."""

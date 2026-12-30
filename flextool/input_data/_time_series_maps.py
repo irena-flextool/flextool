@@ -131,8 +131,8 @@ def read_time_series_as_maps(db) -> None:
             db.override_parameter_value_sq_maker(partial(_converting_sq, original=sq, chunks=chunks))
 
 
-#: ``[file key, converted ids, chunks]`` of the database file converted last (:func:`_file_key`): a run opens its
-#: input database several times, and each open after the first reuses the conversion.
+#: ``[file key, converted ids, chunks]`` of the database file converted last (:func:`_file_key`): the
+#: representative-period tools open their database several times, and each open after the first reuses the conversion.
 _LAST_FILE: list = []
 
 
