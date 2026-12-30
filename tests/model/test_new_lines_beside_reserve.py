@@ -32,7 +32,7 @@ from flextool.engine.output._reserve_report import free_capacity, reserve_requir
 from tests.engine._unit_db import RunCache, b64, build, cstr_over, write_run_outputs
 from tests.model._n_1_db import SOLVE
 from tests.model.test_lines_in_service import _said
-from tests.model.test_lines_in_service_reserve import METHODS, chain, checked, decides, in_service, new, old, per_hour, solved
+from tests.model.test_lines_in_service_reserve import METHODS, chain, checked, decides, in_service, new, old, per_hour, secure, solved
 from tests.model.test_n_1_injection import LINK, Model
 from tests.model.test_n_1_results import _of
 from tests.model.test_n_1_split import _plant, _ratio
@@ -86,6 +86,17 @@ def test_the_next_solve_counts_it_too(tmp_path_factory, method, size, cost) -> N
         checked(step)
     if method == N_1:
         assert largest_overload(disp.flex_data, disp.solution) is None and _uncovered(disp) is None
+
+
+@pytest.mark.parametrize("ud", ["up", "down"])
+def test_what_is_free_counts_where_no_reserve_is_held(tmp_path_factory, ud) -> None:
+    """X = 500, q and a third area C, where gC may hold 2 MW of reserve: 40 of 40 are free: 1600 + 500 = 2100.  The outage of k gets no block, and q holds together what it splits for the model."""
+    more = {"cb": ("CB", {"existing": 30.0})} if ud == "up" else {"ca": ("CA", {"existing": 10.0})}
+    model = _plant(_model(new(80.0, 500.0), ud=ud, more=more, b=(30.0, 0.0)), "gC", 100.0, 55.0, 0.02)
+    step = solved(tmp_path_factory, model, ["solve", SOLVE, "n_1_solve_method", b64("violated_constraints")])
+    assert per_hour(step) == pytest.approx(2100.0, rel=1e-6) and in_service(step) == {"q": 1.0}
+    assert step.flex_data.n_1_injection_blocks.height == 0 and secure(step)
+    checked(step)
 
 
 def test_the_other_ways_round(tmp_path_factory) -> None:

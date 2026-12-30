@@ -158,9 +158,11 @@ def test_the_tolerance_goes_by_the_rating(tmp_path_factory, capsys) -> None:
 
 def test_the_tolerance_of_a_line_without_rating() -> None:
     """The largest rating of its network in the step takes the place of a rating of 0 (a line that the solve retires), not that of a line without a
-    limit; 1 MW in a network where no line may carry anything."""
-    rating = np.array([[0.0, 50.0], [100.0, 0.0], [np.inf, np.inf], [0.0, 7.0]])
-    assert rating_scale(rating, np.array([1, 1, 1, 2])).tolist() == [[100.0, 50.0], [100.0, 50.0], [np.inf, np.inf], [1.0, 7.0]]
+    limit, and no more than the largest flow there: 200 MW beside a line of 1e6; 1 MW in a network where no line may carry anything."""
+    rating = np.array([[0.0, 50.0], [100.0, 0.0], [np.inf, np.inf], [0.0, 7.0], [0.0, 1e6]])
+    before = np.array([[0.0, 50.0], [-100.0, 0.0], [300.0, 300.0], [0.0, 7.0], [0.0, -200.0]])
+    assert rating_scale(rating, before, np.array([1, 1, 1, 2, 3])).tolist() == [[100.0, 50.0], [100.0, 50.0], [np.inf, np.inf], [1.0, 7.0], [1.0, 1e6]]
+    assert rating_scale(np.array([[0.0], [1e6]]), np.array([[0.0], [-200.0]]), np.array([1, 1])).tolist() == [[200.0], [1e6]]
 
 
 def test_the_run_stops_when_the_rounds_do_not_end(tmp_path_factory, monkeypatch) -> None:

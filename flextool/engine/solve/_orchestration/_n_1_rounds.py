@@ -30,7 +30,8 @@ AUTOMATIC_ROWS = 100_000
 AUTOMATIC_ROWS_INTEGERS = 10_000
 #: At most this many rows are written from the first guess.
 FIRST_GUESS_ROWS = 100_000
-#: From this solve on every violated row is added, not only the worst outage of each line, direction and step.
+#: From this solve on every violated row is added, not only the worst outage of each line, direction and step, and where an outage that reserve replaces is broken all such
+#: outages of its network get their blocks and rows in the step.
 ADD_EVERY_FROM = 10
 #: From this solve on the block of an outage that reserve replaces gets the rows of all its lines when it is broken again: such are few then, and each line would take a solve.
 IN_FULL_FROM = 3

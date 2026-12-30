@@ -410,15 +410,17 @@ def flow_shift(b: "_Build", rows: pl.DataFrame) -> dict:
 
 def shift_of_switched(b: "_Build", column: str) -> dict:
     """The same for the lines of ``InjectionPlan.switched``: in the flow (*column* ``flow``), or in the susceptance · angle difference (``angle``)."""
-    factors = None if b.n_1_injection is None else b.n_1_injection.deployed.filter(pl.col(column) != 0.0)
-    if factors is None or factors.height == 0:
+    if b.v_n_1_deployed is None:       # no outage, or none with a block yet
+        return {}
+    factors = b.n_1_injection.deployed.filter(pl.col(column) != 0.0)
+    if factors.height == 0:
         return {}
     return {"deployed": Sum(_deployed(b) * coefficient(b, factors.rename({column: "value"}), ("p", "o", "n"), "n"), over=("n",))}
 
 
 def into_area(b: "_Build") -> dict:
     """What the deployments after outage o bring into the area ``n`` (its first node) less what they replace there, MW, open dims (n, o, d, t)."""
-    if b.n_1_injection is None or b.n_1_injection.to_area.height == 0:
+    if b.v_n_1_deployed is None or b.n_1_injection.to_area.height == 0:
         return {}
     at_node = coefficient(b, b.n_1_injection.to_area.rename({"n": "n_deployed", "a": "n"}), ("n", "o", "n_deployed"))
     return {"deployed": Sum(_var_view(b.v_n_1_deployed, "__by_area", {"n": "n_deployed"}) * Param(("o", "d"), _on_axes(b, b.n_1_injection.units)) * at_node, over=("n_deployed",))}
