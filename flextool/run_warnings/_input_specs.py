@@ -516,7 +516,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "are checked, whatever its `n_1_outage_method` says.\n\n"
        "**How to fix:** remove the `n_1_outage_method` of the group, or its members if the method should choose the outages.",
        severity=NOTE),
-    _w("W-0418", "nothing limits what the failure of this process takes from the network: {size}",
+    _w("W-0418", "nothing limits the power that the failure of this process takes: {size}",
        "Outage without a limit beside AC lines in whole units", _DC,
        "This plant or link can fail in a `dc_power_flow_n_1` network with AC lines in whole units that the solve can build or retire. The message says which size has no limit: "
        "its `existing` is 100 000 MW or more, a number that stands for \"enough\", or its investment has no limit. What its node can use or pass on has no limit either, for example because "
