@@ -85,6 +85,12 @@
   and runs with `--save-memory` do not change.
 
 ### Fixes
+- **A unit without an input and with several outputs runs.**  Since 4.0.0 or before the outputs of such a unit, for example wind or solar
+  power that feeds two nodes, had to add up to 0: it never produced anything.  Other plants or the balance penalties took its place, without a
+  message.  Where no unit of the scenario had an input the run stopped with *build_flextool: feature 'conversion_indirect' is active but data
+  fields are not populated (None): ['process_input_flows']*.
+  - Now its capacity, `availability` and profiles limit the outputs, as for a unit with one output.
+  - Affected: scenarios with a unit that has two or more `unit__outputNode` and no `unit__inputNode`.  Run them again.
 - **HiGHS no longer ends a problem with integers too early when the model has very large or small limits or costs.**  Autoscale then lets HiGHS
   scale the limits and costs (`user_bound_scale`, `user_objective_scale`), and HiGHS compares absolute amounts of cost with the scaled cost.  With an
   unscaled cost of 22 million and a scale of 2^-15, a solution 33 000 from the best could be called optimal, whatever `solver_mip_gap` was.
