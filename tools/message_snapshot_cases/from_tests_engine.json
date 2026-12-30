@@ -3844,12 +3844,12 @@
  {"name": "solver_option_validation.1",
   "from": "tests/engine/test_solver_option_validation.py::test_highs_database_paths_are_refused_and_no_precommand_runs[in_process]",
   "base": "tests.json", "chain": ["init", "item236_paths"], "rows": [
-   ["solve", "y2020_2day_dispatch", "solver_arguments", {"type": "map", "value": {"type": "map", "index_type": "str", "data": [["log_file", "/tmp/claude-1000/s/468565008210/scratchpad/task1/tmp/pytest-of-jkiviluo/pytest-0/popen-gw0/item236_paths0/log_file_target.log"], ["write_model_to_file", "true"], ["write_model_file", "/tmp/claude-1000/s/468565008210/scratchpad/task1/tmp/pytest-of-jkiviluo/pytest-0/popen-gw0/item236_paths0/model_target.mps"]]}}],
-   ["solve", "y2020_2day_dispatch", "solver_precommand", "/home/jkiviluo/venv-spi/bin/python -c \"open(r'/tmp/claude-1000/s/468565008210/scratchpad/task1/tmp/pytest-of-jkiviluo/pytest-0/popen-gw0/item236_paths0/precommand_ran', 'w').close()\""]]},
+   ["solve", "y2020_2day_dispatch", "solver_arguments", {"type": "map", "value": {"type": "map", "index_type": "str", "data": [["log_file", "/tmp/message_snapshot/item236_paths0/log_file_target.log"], ["write_model_to_file", "true"], ["write_model_file", "/tmp/message_snapshot/item236_paths0/model_target.mps"]]}}],
+   ["solve", "y2020_2day_dispatch", "solver_precommand", "python -c \"open(r'/tmp/message_snapshot/item236_paths0/precommand_ran', 'w').close()\""]]},
  {"name": "solver_options_wiring.1",
   "from": "tests/engine/test_solver_options_wiring.py::test_solver_precommand_is_never_run", "base": "tests.json",
   "chain": ["init", "west", "coal", "custom"], "rows": [
-   ["solve", "y2020_2day_dispatch", "solver_precommand", "touch /tmp/claude-1000/s/468565008210/scratchpad/task1/tmp/pytest-of-jkiviluo/pytest-6/popen-gw2/test_solver_precommand_is_neve0/precommand_ran"]]},
+   ["solve", "y2020_2day_dispatch", "solver_precommand", "touch /tmp/message_snapshot/test_solver_precommand_is_neve0/precommand_ran"]]},
  {"name": "solver_parameter_allow_list.1",
   "from": "tests/engine/test_solver_parameter_allow_list.py::test_a_refused_option_of_a_later_solve_stops_the_run_before_the_first_solve",
   "base": "tests.json", "chain": ["init", "west", "coal", "second_refused"], "rows": [
