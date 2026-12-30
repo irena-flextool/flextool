@@ -181,8 +181,13 @@ class SpineDbReader(_ValueUnroll):
             from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
             shaped = {pdef["id"] for (cls_id, name), pdef in self._pdef_by_class_name.items()
                       if (self._class_id_to_name.get(cls_id), name) in PARAM_ALLOWED_SHAPES}
+            # The null entries of the time-structure parameters are no entries, as ``SolveConfig`` and
+            # ``TimelineConfig`` read them (a null time step length stops the run there).
+            time_structure = {self._class_name_to_id.get(cls) for cls in ("model", "solve", "timeset")}
             for r in db.query(db.parameter_value_sq).all():
                 v = from_database(r.value, r.type)
+                if r.entity_class_id in time_structure:
+                    v = _db_reader.without_nulls(v)
                 if r.parameter_definition_id in shaped and holds_nothing(v):
                     v = None
                 self._param_rows[(r.entity_class_id, r.parameter_definition_id)] \

@@ -164,7 +164,8 @@ A few practical notes:
 - Two cell texts stand for values that have no cells of their own:
     - `(null)` is a null value, which clears the value of a lower-ranked alternative of the scenario. In a row
       with an index it is a null entry of that map; in a row without one (or whose index cell is `(null)` too,
-      as on the time-series sheets) it is the whole value.
+      as on the time-series sheets) it is the whole value. An array takes no null entry: the run stops with a
+      message that names it.
     - `(empty)` is an empty array or map (`solve.contains_solves` with no solves, `solve.fixes` that fixes
       nothing), in a row without an index or whose index cell is `(empty)`. In a column of texts it is an empty
       text: a blank cell is no value.

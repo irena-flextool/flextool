@@ -24,6 +24,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from flextool.engine.input._db_reader import without_nulls
+
 __all__ = [
     "SYNTHETIC_TIMESET",
     "TimeStructure",
@@ -115,13 +117,11 @@ def _byname(row: Any) -> str:
 
 
 def _array_rows(backend: Any, entity_class: str, parameter: str) -> dict[str, list[str]]:
-    """``{entity: [value, ...]}`` of a 1-D array parameter; other shapes (2-D maps) are left out."""
+    """``{entity: [value, ...]}`` of a 1-D array parameter; other shapes (2-D maps) and empty ones are left out."""
     out: dict[str, list[str]] = {}
     for row in backend.find_parameter_values(entity_class_name=entity_class, parameter_definition_name=parameter):
-        values = getattr(row.get("parsed_value"), "values", None)
-        if row.get("type") != "array" or values is None:
-            continue
-        out[_byname(row)] = [str(v) for v in values]
+        if row.get("type") == "array" and (value := without_nulls(row.get("parsed_value"))) is not None:
+            out[_byname(row)] = [str(v) for v in value.values]
     return out
 
 
@@ -129,18 +129,17 @@ def time_structure_from_backend(backend: Any) -> TimeStructure:
     """The :class:`TimeStructure` of the scenario *backend* is bound to."""
     period_timeset: dict[str, list[tuple[str, str]]] = {}
     for row in backend.find_parameter_values(entity_class_name="solve", parameter_definition_name="period_timeset"):
-        pv = row.get("parsed_value")
+        pv = without_nulls(row.get("parsed_value"))
         if row.get("type") != "map" or not hasattr(pv, "indexes"):
             continue
         period_timeset[_byname(row)] = [(str(i), str(v)) for i, v in zip(pv.indexes, pv.values)]
     model_solves = list(_array_rows(backend, "model", "solves").items())
     contained = frozenset(s for values in _array_rows(backend, "solve", "contains_solves").values() for s in values)
-    with_duration = frozenset(
-        _byname(row) for row in backend.find_parameter_values(
-            entity_class_name="timeset", parameter_definition_name="timeset_duration")
-        if row.get("type") is not None)
-    timelines = {_byname(row) for row in backend.find_parameter_values(
-        entity_class_name="timeline", parameter_definition_name="timestep_duration") if row.get("type") is not None}
+
+    def with_value(entity_class: str, parameter: str) -> frozenset[str]:
+        return frozenset(_byname(row) for row in backend.find_parameter_values(
+            entity_class_name=entity_class, parameter_definition_name=parameter)
+            if without_nulls(row.get("parsed_value")) is not None)
 
     def names(entity_class: str) -> list[str]:
         return [row["name"] for row in backend.find_entities(entity_class_name=entity_class)]
@@ -151,8 +150,8 @@ def time_structure_from_backend(backend: Any) -> TimeStructure:
         models=names("model"),
         solves=names("solve"),
         timesets=names("timeset"),
-        timesets_with_duration=with_duration,
-        n_timelines=len(timelines),
+        timesets_with_duration=with_value("timeset", "timeset_duration"),
+        n_timelines=len(with_value("timeline", "timestep_duration")),
         invest_periods=_array_rows(backend, "solve", "invest_periods"),
         realized_periods=_array_rows(backend, "solve", "realized_periods"),
         periods_available=_array_rows(backend, "model", "periods_available"),

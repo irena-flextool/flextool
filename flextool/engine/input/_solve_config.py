@@ -74,7 +74,7 @@ from flextool.engine.input._solve_copies import _SolveCopies, register_solve_cop
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._solver_settings import SolverConfig, SolverSettings
 from flextool.sqlite_url import sqlite_url_string
-from flextool.engine.input._db_reader import DictMode, get_single_entities, params_to_dict
+from flextool.engine.input._db_reader import DictMode, get_single_entities, params_to_dict, without_nulls
 
 if TYPE_CHECKING:
     from spinedb_api import DatabaseMapping
@@ -325,7 +325,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         for param in db.find_parameter_values(
             entity_class_name="solve", parameter_definition_name="solver_arguments"
         ):
-            pv = api.from_database(param["value"], param["type"])
+            pv = without_nulls(api.from_database(param["value"], param["type"]))
             if isinstance(pv, api.Map):
                 solver_arguments[param["entity_name"]] = {
                     str(k): str(v)
@@ -763,7 +763,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         return roll_counter_map
 
     def get_period_timesets(self, db: "DatabaseMapping") -> defaultdict:
-        """Read ``period_timeset`` (period -> timeset) for every solve of the model.
+        """Read ``period_timeset`` (period -> timeset) for every solve of the model that has a value.
 
         A 2-D ``period_timeset`` is refused: a solve is split into solves of their own by a 2-D map of the
         period parameters (:data:`SPLIT_PERIOD_PARAMS`), and each of those keeps the timesets of its periods.
@@ -788,7 +788,9 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             for param in params:
                 if param["entity_name"] != entity["name"]:
                     continue
-                param_value = api.from_database(param["value"], param["type"])
+                param_value = without_nulls(api.from_database(param["value"], param["type"]))
+                if param_value is None:
+                    continue
                 for i, _row in enumerate(param_value.indexes):
                     if isinstance(param_value.values[i], api.Map):
                         raise FlexToolConfigError(
@@ -971,7 +973,8 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         With *split* (the :data:`SPLIT_PERIOD_PARAMS`), a 2-D map ``{outer: {period: ...}}`` is recorded in
         ``_split_records`` (``{outer: [period, ...]}``; the inner values do not matter) for
         :meth:`_split_2d_period_maps`, which runs after every parameter is read; the database solve gets no
-        entry of its own.  Without it a map is refused.
+        entry of its own.  Without it a map is refused.  A null or empty value is no value, and an outer key with
+        an empty map is no row of the 2-D map.
         """
         entities = db.find_entities(entity_class_name=cl)
         params = db.find_parameter_values(
@@ -985,7 +988,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
                     continue
                 param_value = api.from_database(param["value"], param["type"])
                 if not isinstance(param_value, api.Map):
-                    for row in param_value.values:
+                    for row in getattr(without_nulls(param_value), "values", ()):
                         result_dict[param["entity_name"]].append((row, row))
                     continue
                 if not split:
@@ -1000,8 +1003,10 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
                             f"'{outer}'). It takes an array of periods, or a 2-D map whose first column names "
                             "the solve and whose second column lists its periods."
                         )
-                    entries[outer] = list(inner.indexes)
-                self._split_records.setdefault(param["entity_name"], {})[par] = entries
+                    if len(inner.indexes):
+                        entries[outer] = list(inner.indexes)
+                if entries:
+                    self._split_records.setdefault(param["entity_name"], {})[par] = entries
         return result_dict
 
 

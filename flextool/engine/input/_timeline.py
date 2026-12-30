@@ -69,7 +69,7 @@ from flextool.engine.input._active_time import (
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._market_config import stages_of_designs
 from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
-from flextool.engine.input._db_reader import DictMode, get_single_entities, params_to_dict
+from flextool.engine.input._db_reader import DictMode, get_single_entities, params_to_dict, without_nulls
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
 )
@@ -182,6 +182,7 @@ class TimelineConfig:
         * ``timeset.timeset_weights`` — flat ``time`` Map, shape-checked
           (:func:`_read_timeset_weights`).
         """
+        _check_timestep_durations(db)
         timelines: defaultdict = params_to_dict(
             db=db,
             cl="timeline",
@@ -422,6 +423,7 @@ class TimelineConfig:
           cut (the base-period mapping needs whole blocks) → error.
         - A block length that is not a whole number of time steps → warning W-0516 (the expansion uses the whole
           part, as before).
+        - A used timeset without blocks → error.
         - A used timeset with blocks whose timeline has no steps (not a timeline of the scenario) → error.
 
         All the errors go into one :class:`FlexToolConfigError` (up to 5 shown).
@@ -434,9 +436,12 @@ class TimelineConfig:
         warnings: list[tuple[tuple, str, tuple, str]] = []  # (dedupe key, code, (timeset, block start), detail)
         for ts, solve_name in solve_of.items():
             blocks = self.timeset_durations.get(ts)
-            if not blocks:
-                continue
             where = f"Timeset {ts!r} (solve {solve_name!r})"
+            if not blocks:
+                if ts in self.timesets:
+                    errors.append(f"{where}: it has no value for timeset_duration in the scenario. Give the first "
+                                  "time step and the length of each of its blocks.")
+                continue
             timeline_id = self.timesets__timeline.get(ts)
             steps = [s for s, _d in self.timelines.get(timeline_id, [])] if timeline_id else []
             if not steps:
@@ -570,6 +575,7 @@ class TimelineConfig:
                     )[0]
                 elif len(self.timelines) > 1:
                     message = (
+                        f"Timeset '{timeset_name}' has no 'timeline'. "
                         "More than one timeline available and FlexTool "
                         "does not know which ones to use. Please use "
                         "'timeline' parameter of 'timeset' class to "
@@ -687,6 +693,7 @@ class TimelineConfig:
                     raise FlexToolConfigError(message)
                 else:
                     message = (
+                        f"Solve '{solve}' has no 'period_timeset'. "
                         "More than one timeset available and FlexTool "
                         "does not know which ones to use. Please use "
                         "'period_timeset' parameter of 'solve' class to "
@@ -1290,6 +1297,23 @@ def _decode_rp_weights(rp_weights_raw: dict) -> dict:
     return rp_weights
 
 
+def _check_timestep_durations(db: "DatabaseMapping") -> None:
+    """Raise when a time step of a ``timeline.timestep_duration`` has a null duration: read as no entry, as in the
+    other maps, the step would be missing from the timeline."""
+    for param in db.find_parameter_values(
+        entity_class_name="timeline", parameter_definition_name="timestep_duration"
+    ):
+        value = api.from_database(param["value"], param["type"])
+        if not isinstance(value, api.Map):
+            continue
+        steps = [str(step) for step, hours in zip(value.indexes, value.values) if hours is None]
+        if steps:
+            more = f" (+{len(steps) - 5} more)" if len(steps) > 5 else ""
+            raise FlexToolConfigError(
+                f"timeline '{param['entity_name']}': timestep_duration has no value (null) for the time step(s) "
+                f"{', '.join(steps[:5])}{more}. Every time step needs its length in hours: give it, or remove the step.")
+
+
 def _read_timeset_weights(db: "DatabaseMapping") -> dict[str, dict[str, float]]:
     """``{timeset: {timestep: weight}}`` of ``timeset.timeset_weights``.
 
@@ -1308,7 +1332,7 @@ def _read_timeset_weights(db: "DatabaseMapping") -> dict[str, dict[str, float]]:
     for param in db.find_parameter_values(
         entity_class_name="timeset", parameter_definition_name="timeset_weights"
     ):
-        value = api.from_database(param["value"], param["type"])
+        value = without_nulls(api.from_database(param["value"], param["type"]))
         if value is None:
             continue
         name = param["entity_name"]

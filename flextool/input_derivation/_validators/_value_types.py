@@ -83,6 +83,13 @@ def _holds_time_series(raw: bytes) -> bool:
     return False
 
 
+def _has_null_entry(raw: bytes | str) -> bool:
+    """Whether the database JSON of an array has a null among its values (spinedb-api reads it as the text ``None``)."""
+    if isinstance(raw, str):
+        raw = raw.encode()
+    return b"null" in raw and None in json.loads(raw).get("data", ())
+
+
 def _given(kind: str, depths: set[int] | None) -> str:
     """The stored value's type in words."""
     if kind == "map":
@@ -110,7 +117,7 @@ def validate_value_types(db) -> None:
     ``TypeError``, a period map ``virtual_unitsize`` changed the model.  Checked: every explicit value of the
     scenario (``db``: the scenario-filtered mapping, the names as the user gave them) of a parameter the schema
     types: its type, a map's number of index levels (:func:`_map_depths`), and that every branch of a map has the
-    same depth.  A Spine time series is read as a time map before this check; one that cannot be (it repeats or
+    same depth.  An array with a null entry is refused too.  A Spine time series is read as a time map before this check; one that cannot be (it repeats or
     ignores the year) is refused here.  One :class:`FlexToolConfigError` lists every offender with the types the parameter takes.  Runs
     first among the input checks (``input_derivation.run``), because the others read the values by their schema
     types.  A parameter the shipped schema does not define is not checked."""
@@ -146,6 +153,10 @@ def validate_value_types(db) -> None:
             if len(depths) == 1 and ("map", next(iter(depths))) in allowed:
                 continue
         elif any(name == kind for name, _rank in allowed):
+            if kind == "array" and _has_null_entry(pv["value"]):
+                entity = ", ".join(str(b) for b in pv["entity_byname"])
+                errors.append(f"{cls} '{entity}', parameter '{par}' (alternative '{pv['alternative_name']}'): "
+                              "an array with a null entry; leave the entry out of the array.")
             continue
         entity = ", ".join(str(b) for b in pv["entity_byname"])
         errors.append(f"{cls} '{entity}', parameter '{par}' (alternative '{pv['alternative_name']}'): "

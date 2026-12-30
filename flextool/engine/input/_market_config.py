@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 import spinedb_api as api
 
+from flextool.engine.input._db_reader import without_nulls
 from flextool.engine.input._solve_state import FlexToolConfigError
 
 if TYPE_CHECKING:
@@ -74,7 +75,8 @@ class MarketDesign:
 def read_market_parameters(db: "DatabaseMapping") -> dict[str, dict]:
     """``{field: {solve: value}}`` of the authored market-stage parameters (:data:`MARKET_FIELDS`):
     ``market_stages`` a list of solve names, the timing floats as floats, ``fixes`` a dict decision type -> name
-    (an empty map gives ``{}``).  A value of the wrong shape stops the run."""
+    (an empty map gives ``{}``, a stage that fixes nothing).  A null entry of ``fixes`` is no entry.  A value of the wrong shape
+    stops the run."""
     out: dict[str, dict] = {name: {} for name in MARKET_FIELDS}
     problems: list[str] = []
     for name in MARKET_FIELDS:
@@ -96,7 +98,7 @@ def read_market_parameters(db: "DatabaseMapping") -> dict[str, dict]:
                     problems.append(f"solve '{solve}': fixes is not a 1-D map (decision type -> group name or "
                                     f"'{ALL}')")
                     continue
-                value = {str(k): str(v) for k, v in zip(value.indexes, value.values)}
+                value = {str(k): str(v) for k, v in zip(value.indexes, value.values) if v is not None}
             else:
                 if not isinstance(value, float):
                     problems.append(f"solve '{solve}': {name} is not a number of hours")
@@ -191,16 +193,11 @@ def is_planning_stage(cfg, solve: str) -> bool:
     return any(solve in cfg.market_stages.get(d, [])[:-1] for d in designs_in_run(cfg))
 
 
-def _authored(db: "DatabaseMapping", parameter: str) -> set[str]:
-    """The solves with a value of the ``solve`` parameter *parameter*."""
+def _authored(db: "DatabaseMapping", parameter: str, entity_class: str = "solve") -> set[str]:
+    """The entities of *entity_class* with a value of *parameter* (a null or empty one is no value)."""
     return {row["entity_name"] for row in db.find_parameter_values(
-        entity_class_name="solve", parameter_definition_name=parameter)
-        if api.from_database(row["value"], row["type"]) is not None}
-
-
-def _representative_timesets(db: "DatabaseMapping") -> set[str]:
-    return {row["entity_name"] for row in db.find_parameter_values(
-        entity_class_name="timeset", parameter_definition_name="representative_period_weights")}
+        entity_class_name=entity_class, parameter_definition_name=parameter)
+        if without_nulls(api.from_database(row["value"], row["type"])) is not None}
 
 
 def _stage_timesets(db: "DatabaseMapping") -> dict[str, set[str]]:
@@ -318,7 +315,7 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
     has_reserves = any(c["name"] == "reserve" for c in db.find_entity_classes())
     types = DECISION_TYPES if has_reserves else tuple(t for t in DECISION_TYPES if t != "reserve")
     invest = _authored(db, "invest_periods") | _authored(db, "realized_invest_periods")
-    rp_timesets = _representative_timesets(db)
+    rp_timesets = _authored(db, "representative_period_weights", "timeset")
     timesets = _stage_timesets(db)
     realized = _authored(db, "realized_periods")
     contained = {c for children in cfg.contains_solves.values()

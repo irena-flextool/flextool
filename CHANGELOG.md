@@ -135,6 +135,15 @@
   - Affected: models with `has_inertia` and such a unit in the group (no `startup_method` and no `minimum_time_method`, or a solve that
     leaves the online variables out with `reduce_unit_detail_method`).  Run them again.  Units with online variables, units with several inputs or
     outputs and an `inertia_constant` on `unit__outputNode` were right.
+- **A value of a solve or a timeset can be cleared in a higher alternative.**  A null, `(null)` in a workbook, or an empty map or array, `(empty)`,
+  clears the value of a lower alternative.  Since 4.0.0 or before some of them stopped the run with a Python error instead, such as
+  *'NoneType' object has no attribute 'values'* or *list index out of range*: `realized_periods`, `invest_periods`, `realized_invest_periods`,
+  `plans_to_lower_solve_periods`, `period_timeset`, `years_represented`, `stochastic_branches`, `representative_period_weights`, `timeset_duration` and
+  `timestep_duration`.  An empty `model.solves` stopped it with *No solves in model*.
+  - Now the run is that of the model without the value.  Where the model needs the value, the message names the solve, timeset or timeline
+    and the parameter, also when the value was never given.
+  - A null entry inside such a map is no entry, also in `timeset_weights`, `solver_arguments` and `fixes`.  A time step with a null length, and a null
+    entry in an array, are input errors that name the entity and the parameter.
 
 ## Release 4.8.4 (29.12.2026) — results, workbooks and the results database are written much faster; fixes in the import of FlexTool 3.x inputs, prices of integer solves, capacity factors and inertia; shorter Excel input workbooks (data version 90)
 
