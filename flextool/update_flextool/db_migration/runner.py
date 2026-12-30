@@ -278,7 +278,8 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
     from flextool.update_flextool.data_version import db_data_version, refuse_newer
     from flextool.update_flextool.frozen import set_frozen_version
 
-    with open_database_mapping(mapping_name, create=False, upgrade=True) as db:
+    # Without the filters of the address (Spine Toolbox): through them a step sees, and changes, only a part of the data.
+    with open_database_mapping(mapping_name, create=False, upgrade=True, apply_filters=False) as db:
         version = db_data_version(db, database_path)
         refuse_newer(version, database_path)
 

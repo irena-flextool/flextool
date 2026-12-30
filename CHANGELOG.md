@@ -91,6 +91,14 @@ own.  Both keep the results.  Where results change, the reason is under Fixes, w
   inputs, and compares two such snapshots.
 
 ### Fixes
+- **The upgrade of a database changes the data of all scenarios, also when its address has a scenario filter.**  Spine Toolbox gives such an address when
+  scenarios are ticked on the connection into *Migrate database*.  The upgrade then saw only the ticked scenarios.  Since 4.8.0, in upgrades
+  from data version 87 or older, values that only other scenarios use could be damaged without a message, or the upgrade stopped with a Python error.
+  - Not affected: the workflow that comes with FlexTool (it has no scenarios on that connection), the FlexTool window, and
+    `flextool-migrate-database` or `flextool-run --migrate` with a file.
+  - Signs of damage, in scenarios that were not ticked: a method has a choice that belongs to another parameter, for example `startup_method` *release*, or
+    a storage of an older database is still a node of type *balance*, without a `storage` of its own.
+  - If you upgraded a database this way, upgrade the original again (your own copy, or `<name>.v<version>.bak` beside the database).
 - **A unit without an input and with several outputs runs.**  Since 3.0.0 the outputs of such a unit, for example wind or solar
   power that feeds two nodes, had to add up to 0: it never produced anything.  Other plants or the balance penalties took its place, without a
   message.  Since 4.0.0 the run stopped where no unit of the scenario had an input, with *build_flextool: feature 'conversion_indirect' is active but data
