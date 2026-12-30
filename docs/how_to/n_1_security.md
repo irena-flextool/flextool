@@ -56,7 +56,8 @@ Set two parameters on the group *network*:
 
 **Read the results in this order:**
 
-1. The run log. Warning W-0411 says that the solve is not N-1 secure: *4 lines, 24 steps, worst 200 MW on north_east
+1. The run log. The line *N-1 outages of group 'network'* in `_run.log` says how many lines, plants, storages and links are checked, and where they
+   come from: the default or the members of the group. Warning W-0411 says that the solve is not N-1 secure: *4 lines, 24 steps, worst 200 MW on north_east
    after south_east*. A solve without this warning is N-1 secure.
 2. The table `n_1_loading_d_e`, for each line: *loading_max* is 2.0 on the lines of the ring. After its worst outage the
    line would carry twice its rating.
@@ -89,11 +90,11 @@ so one more MW from the west costs 4 × `penalty_n_1_overload`. The default is 5
 the `penalty_up` of 10 000 at the nodes: the model would leave 20 MW of demand unserved instead, and show no overload.
 The example uses 1000. So look at the unserved demand too.
 
-**Protect only some lines.** Put them in a group of its own (`group__connection`) with `n_1_monitored_lines` *yes*.
 Warning W-0419 says when demand is unserved where N-1 security holds the solution back: *N-1 limits may be the cause*. To find
 out, solve the scenario once with `reduce_network_detail_method` *n_1* in the `solve`. The demand that is served then was
 left unserved because of N-1 security. Or lower `penalty_n_1_overload`: the results then show the overload instead.
 
+**Protect only some lines.** Put them in a group of its own (`group__connection`) with `n_1_monitored_lines` *yes*.
 Without such a group all lines of the network are protected.
 
 ### Use the higher rating for a short time

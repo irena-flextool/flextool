@@ -36,6 +36,7 @@ from flextool.engine.preprocess._reserve_methods import EQUAL_SHARE_METHODS, RES
 from flextool.input_derivation._fixed_flow_share import PARAMETER, SIDES, shares_in_use
 from flextool.input_derivation._validators._common import by_name, linked
 from flextool.input_derivation._validators._time_facts import rows
+from flextool.run_record import write_log_only
 from flextool.safe_names import names_among_processes
 from flextool.update_flextool.extensions import shipped_definition_default
 
@@ -320,6 +321,14 @@ def _shown(value) -> str:
     return " + ".join(value) if all(isinstance(x, str) for x in value) else "another map"
 
 
+def _which_outages(group: str, by_members, lines_only: bool, **numbers: int) -> str:
+    """The run-log line of the outages of *group*: who says which they are, and the *numbers* of them ``{plural: number}``."""
+    source = ("the members of the group (group__connection, group__unit, group__storage)" if by_members
+              else "no members in the group, so its lines, by n_1_outage_method lines" if lines_only
+              else "no members in the group, so its lines and what a large_failure reserve covers, by n_1_outage_method lines_and_plants")
+    return f"N-1 outages of group '{group}': " + ", ".join(f"{n} {what if n != 1 else what[:-1]}" for what, n in numbers.items()) + f" ({source})"
+
+
 def derive_n_1_security(data: InputData, provider, net: DcNetworkInput) -> None:
     """The monitored lines and the outages of the *dc_power_flow_n_1* groups of *data*, the input with its storages and without the hidden
     start-up arcs; every input error of them in one
@@ -372,6 +381,7 @@ def derive_n_1_security(data: InputData, provider, net: DcNetworkInput) -> None:
     unlisted: list[tuple[str, str, bool]] = []
     listed_anyway: list[str] = []
     never_fails: set[str] = set()
+    said: list[str] = []
     for g in net.n_1_groups:
         nodes = net.group_nodes.get(g, set())
         ends_of = {c: {n for ends in net.endpoints.get(c, ()) for n in ends} for c in net.dc_links}
@@ -418,6 +428,9 @@ def derive_n_1_security(data: InputData, provider, net: DcNetworkInput) -> None:
             errors.append(f"Outages of the dc_power_flow_n_1 group '{g}': {', '.join(without_size)} {'has' if len(without_size) == 1 else 'have'} "
                           "large_failure_method equal_circuit_share, which needs the size of one circuit.  Give a virtual_unitsize above 0 (existing is then a "
                           "number of circuits), or use whole_flow.")
+        said.append(_which_outages(g, listed or units or held, outage_method.get(g) == LINES_ONLY, lines=len(failing & lines_of[g]),
+                                   plants=len(failing_units), storages=len({f.process for f in failures[STORAGE]}),
+                                   links=len(failing - lines_of[g] | {f.process for f in failures[LINK]})))
         for c in sorted(failing):
             outages += [(g, c, kind) for kind in ((CIRCUIT, ALL_CIRCUITS) if kind_of(c) == ALL_CIRCUITS else (kind_of(c),))]
 
@@ -426,6 +439,7 @@ def derive_n_1_security(data: InputData, provider, net: DcNetworkInput) -> None:
     errors += _same_name([*outage_names.values(), *{c for _g, c, _kind in outages}])
     if errors:
         raise FlexToolConfigError("\n\n".join(errors))
+    write_log_only("\n".join(said))
     if listed_anyway:
         run_warnings.note("W-0416", sorted(listed_anyway), per_run=True)
     if never_fails:

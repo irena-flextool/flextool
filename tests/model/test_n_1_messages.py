@@ -11,6 +11,7 @@ import pytest
 
 from flextool.engine.model._n_1_flows import Steps, uncovered_losses
 from flextool.engine.output._n_1_report import uncovered_report
+from flextool.run_record import set_log_only_sink
 from tests.engine._unit_db import RunCache, b64, write_run_outputs
 from tests.model._n_1_db import ROLLING, SOLVE, triangle
 from tests.model.test_n_1_injection import LINK, Model
@@ -103,6 +104,43 @@ def test_a_loss_that_the_units_could_cover_is_left_out(tmp_path_factory, known) 
     named, short = (_uncovered(tmp_path_factory, alt, model, report) for report in (uncovered_report, uncovered_losses))
     assert named["U (fast up)"] == {60.0}
     assert named.keys() == ({"U (fast up)"} if known else short.keys())
+
+
+# ─── the outages of a group ────────────────────────────────────────────────
+
+
+def _said_of_outages(tmp_path_factory, alt: str, model: tuple[list, list]) -> list[str]:
+    from flextool.engine import run_chain_from_db
+    from tests.engine._unit_db import make_db
+
+    url, scenario = make_db(tmp_path_factory, alt=alt, base_chain=["init"], entities=model[0], values=model[1])
+    lines: list[str] = []
+    set_log_only_sink(lines.append)
+    try:
+        run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp(alt))
+    finally:
+        set_log_only_sink(None)
+    return [line for line in lines if line.startswith("N-1 outages of group")]
+
+
+def _with_plant() -> Model:
+    """The triangle with the plant U, whose loss a reserve covers, and an is_DC link that leaves the network, whose loss none does."""
+    model = Model().unit("U", "A").node("far").link("k", "A", "far", existing=10.0, is_DC="yes")
+    return model.reserve("U", "A", 0.0, large_failure_ratio=1.0)
+
+
+@pytest.mark.parametrize("extra, said", [
+    ([], "3 lines, 1 plant, 0 storages, 0 links (no members in the group, so its lines and what a large_failure reserve covers, by n_1_outage_method lines_and_plants)"),
+    ([["group", "net", "n_1_outage_method", b64("lines")]], "3 lines, 0 plants, 0 storages, 0 links (no members in the group, so its lines, by n_1_outage_method lines)"),
+], ids=["lines_and_plants", "lines"])
+def test_the_run_log_says_where_the_outages_come_from(tmp_path_factory, extra, said) -> None:
+    assert _said_of_outages(tmp_path_factory, "n1m_method", _with_plant().rows(*extra)) == [f"N-1 outages of group 'net': {said}"]
+
+
+def test_the_run_log_says_that_the_members_are_the_outages(tmp_path_factory) -> None:
+    model = _with_plant().add("group__connection", ["net", "ab"]).add("group__unit", ["net", "U"])
+    assert _said_of_outages(tmp_path_factory, "n1m_members", model.rows()) == [
+        "N-1 outages of group 'net': 1 line, 1 plant, 0 storages, 0 links (the members of the group (group__connection, group__unit, group__storage))"]
 
 
 # ─── the overloads in the summary ──────────────────────────────────────────
