@@ -118,7 +118,7 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 
 - *automatic* (default): *all_constraints* up to 100 000 rows in the solve or roll (10 000 in a solve with integer variables), *violated_constraints* above that.
 - *all_constraints*: one solve with every row.
-- *violated_constraints*: the first solve has none of the rows of the line outages (those of units, storages and leaving links are always there). FlexTool then computes the flows after **every** outage, adds the rows that are violated, and solves again until none is. The day above takes 4 solves with at most 1 600 rows, and 4 seconds instead of 79.
+- *violated_constraints*: the first solve has none of these rows. FlexTool then computes the flows after **every** outage, adds the rows that are violated, and solves again until none is. The day above takes 4 solves with at most 1 600 rows, and 4 seconds instead of 79. After the outage of a unit, a storage, a leaving connection or a line with a `large_failure_ratio` that splits the network, it looks for a way to bring the reserve that the solution holds to where the power is lost, first in proportion to what each provider holds, then the best one that the lines can carry. Only where there is none the outage gets its variables, with the rows of the lines that are in the way. The same day with ten units as outages as well also takes 4 solves. The requirement for the reserve itself is there from the first solve.
 
 The cost of the result is the same. Where several dispatches cost the same, the two can choose different ones, and in a rolling solve the next roll then starts from another state. Node prices can also differ, even with the same dispatch, in a time step where more than one set of prices fits the optimum.
 

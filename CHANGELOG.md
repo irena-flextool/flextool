@@ -35,7 +35,8 @@
     overload has its own line in the costs, *N-1 overload penalty*.
   - The MATPOWER import reads rateB as `post_outage_rating_ratio`.
   - A large network is solved a few times with only the outages that matter, instead of once with all of them, at the same cost.  A day
-    of the IEEE 118-node network with 177 outages takes 4 seconds in the solves instead of 79, and 0.5 GB instead of 2.5 GB.  A solve chooses this
+    of the IEEE 118-node network with 177 outages takes 4 seconds in the solves instead of 79, and 0.5 GB instead of 2.5 GB.  The outages of units, storages, links and lines that split the network
+    are among them: a solve has only those whose reserve the lines could not bring otherwise.  A solve chooses this
     itself above 100 000 rows (10 000 with integers); `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
     With integers (start-ups, lines in whole units) most of the repeats are cheap solves that only look for the outages that matter: a day of the same network
     with integer start-ups takes under three minutes at a gap of 0.2 %.
