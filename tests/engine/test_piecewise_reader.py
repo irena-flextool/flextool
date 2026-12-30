@@ -118,7 +118,7 @@ def test_constant_curve_equals_its_period_map(built) -> None:
 
 
 def test_flags_and_methods(built) -> None:
-    """Flags: engine (SpineDbReader) = input derivation (the curves of the DatabaseMapping); the methods of the run's process
+    """Flags: engine (SpineDbReader) = input derivation (the curves of the input object); the methods of the run's process
     classification (``input/process_method``, which the engine reads)."""
     from flextool.engine.preprocess.params._derived._process_method import _piecewise_flags
     from flextool.input_data import load_input
@@ -126,8 +126,8 @@ def test_flags_and_methods(built) -> None:
     from flextool.input_derivation._process_method import derive_process_method
 
     url, reader, _enums = built
-    with open_database_mapping(url) as db:
-        parsed = parse_piecewise_curves(db)
+    data = load_input(url, alternatives="all")
+    parsed = parse_piecewise_curves(data)
     frames: dict[str, pl.DataFrame] = {}
 
     class _Provider:
@@ -140,9 +140,9 @@ def test_flags_and_methods(built) -> None:
         def put(self, key, frame):
             frames[key] = frame
 
-    derive_process_method(load_input(url, alternatives="all"), _Provider(), logging.getLogger("test_piecewise_reader"), ct_method_overrides={},
+    derive_process_method(data, _Provider(), logging.getLogger("test_piecewise_reader"), ct_method_overrides={},
                           curves=parsed.frame)
-    assert parsed.errors == {}
+    assert {unit: parsed.errors(unit, set(PERIODS)) for unit in parsed.by_unit} == dict.fromkeys(CURVES, [])
     assert _piecewise_flags(reader).equals(unit_flags_frame(parsed.frame))
     pm = frames["input/process_method"]
     methods = dict(zip(pm["process"].to_list(), pm["method"].to_list()))

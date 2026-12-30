@@ -242,6 +242,7 @@ def plan_minimum_time_method(units, values, scenarios, defaults, inactive=frozen
 def _v83_unit_inputs(db) -> tuple:
     """:func:`plan_minimum_time_method` arguments read from *db* (parsed values only, C rev 3 §6.1)."""
     from flextool.engine.input._piecewise_curve import piecewise_unit_flags
+    from flextool.input_data.spine import map_value
     from flextool.input_derivation._piecewise import curves_of_value
 
     units = sorted(e["name"] for e in db.get_items("entity", entity_class_name="unit"))
@@ -250,8 +251,9 @@ def _v83_unit_inputs(db) -> tuple:
         name = pv["parameter_definition_name"]
         value = pv["parsed_value"] if name in _V83_READ else True
         if name == "piecewise_linear_efficiency" and value is not None:
-            curves, problems = curves_of_value(value)
-            value = not problems and piecewise_unit_flags(points for _p, points in curves).auto_startup
+            curves = curves_of_value(map_value(value.to_dict()) if pv["type"] == "map" else value, pv["entity_byname"][0])
+            value = (all(curve.points is not None for curve in curves)
+                     and piecewise_unit_flags(curve.points for curve in curves).auto_startup)
         values.setdefault(name, {})[(pv["entity_byname"][0], pv["alternative_name"])] = value
     defaults = {}
     for name in _V83_READ:

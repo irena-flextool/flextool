@@ -438,18 +438,17 @@ def test_stochastic_two_period_solve_without_period_timeset_builds_the_twin_lp(t
 def test_commodity_ladder_periods_without_period_timeset(tmp_path_factory) -> None:
     """Without ``model.periods_available`` and ``period_timeset``, the periods a 2-D price ladder expands over
     are the Rule 5b periods of the solve, the same as the twin's authored mapping gives."""
-    from flextool.input_derivation._commodity_ladder import _collect_periods
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+    from flextool.input_data import load_input
+    from flextool.input_derivation._commodity_ladder import _model_periods
+    from flextool.input_derivation._validators import TimeFacts
 
     url = _build(tmp_path_factory, _rule5b_with_twin, "ladder_periods")
     periods = {}
     for scenario in ("rule5b", "rule5b_twin"):
-        backend = SpineDBBackend(url, scenario)
-        try:
-            periods[scenario], from_solves = _collect_periods(backend, None, backend.api)
-            assert from_solves is (scenario == "rule5b")
-        finally:
-            backend.close()
+        data = load_input(url, scenario)
+        periods[scenario], from_solves = _model_periods(data, TimeFacts(data), FlexDataProvider())
+        assert from_solves is (scenario == "rule5b")
     assert periods["rule5b_twin"] == ["p2020"]
     assert periods["rule5b"] == periods["rule5b_twin"]
 

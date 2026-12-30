@@ -47,7 +47,7 @@ class SpineDBBackend:
     """
 
     # Class-level defaults so ``__new__`` paths (``flextool.input_derivation.run`` bypasses ``__init__`` and
-    # attaches ``_db`` / ``_api`` itself) still have every attribute.  ``_scenario_name`` defaults to ``None``
+    # attaches ``_db`` itself) still have every attribute.  ``_scenario_name`` defaults to ``None``
     # (unfiltered backend); callers that want a scenario filter construct via ``__init__``.
     _scenario_name: str | None = None
     _db_url: str = ""
@@ -93,7 +93,6 @@ class SpineDBBackend:
         from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
         from flextool.update_flextool.db_handle import database_mapping
 
-        self._api = api
         db = database_mapping(self._db_url)
         # Enter the mapping's context so ``self._session`` is created.
         # Required by ``scenario_filter_from_dict`` (which calls
@@ -166,9 +165,8 @@ class SpineDBBackend:
 
         Thin passthrough over the underlying
         :meth:`spinedb_api.DatabaseMapping.find_entities`, exposed so
-        consumers in :mod:`flextool.input_derivation` (N-1 security,
-        commodity ladder) can perform DB-driven
-        derivations without reaching past the Backend boundary.  The
+        the N-1 security of :mod:`flextool.input_derivation` can read the
+        database without reaching past the Backend boundary.  The
         ``startup_only`` arcs of :data:`_HIDING_CLASSES` are left out.
         """
         if self._db is None:
@@ -220,23 +218,9 @@ class SpineDBBackend:
             parameter_definition_name=parameter_definition_name,
         )
 
-    @property
-    def api(self):
-        """Expose the underlying :mod:`spinedb_api` module.
-
-        Several derivations need ``api.convert_map_to_table`` /
-        ``api.parameter_value.from_database_to_dimension_count`` to
-        flatten nested Spine maps.  Re-exposing the same module the
-        Backend imported avoids a duplicate import in every derivation
-        site (and keeps that import path single-sourced).
-        """
-        if self._db is None:
-            raise RuntimeError("SpineDBBackend is closed")
-        return self._api
-
 
 # ---------------------------------------------------------------------------
-# The time structure, for the input checks and the axis names (``engine.input._timeline_rules``)
+# The time structure, for the axis names (``engine.input._timeline_rules``)
 # ---------------------------------------------------------------------------
 
 def _name(row: Any) -> str:

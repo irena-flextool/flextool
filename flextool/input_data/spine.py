@@ -386,7 +386,7 @@ class _Reader:
             as_map = _as_map_json(parsed, type_, self._series_stamps)
             if as_map is not None:
                 parsed, type_, origin = as_map, "map", TIME_SERIES
-        value = _map_value(parsed) if type_ == "map" else _array_value(parsed) if type_ == "array" else None
+        value = map_value(parsed) if type_ == "map" else _array_value(parsed) if type_ == "array" else None
         if value is None:  # (kept as stored, but for the time series in it that are maps)
             value = UnreadValue(stored if origin is None else json.dumps(parsed).encode())
         return value, type_, origin
@@ -395,7 +395,7 @@ class _Reader:
 # -- the stored forms ----------------------------------------------------------------------------------------
 
 
-def _map_value(node: dict) -> MapValue | None:
+def map_value(node: dict) -> MapValue | None:
     """The map of its stored form; ``None`` when it holds something that is neither a map, a number nor a text."""
     data = node["data"]
     keys, leaves = (
@@ -406,7 +406,7 @@ def _map_value(node: dict) -> MapValue | None:
     if any(type(leaf) is dict for leaf in leaves):
         for at, leaf in enumerate(leaves):
             if type(leaf) is dict:
-                branch = _map_value(leaf) if leaf["type"] == "map" else None
+                branch = map_value(leaf) if leaf["type"] == "map" else None
                 if branch is None:
                     return None
                 leaves[at] = branch

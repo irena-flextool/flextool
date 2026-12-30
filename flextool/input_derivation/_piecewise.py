@@ -1,19 +1,21 @@
-"""``unit.piecewise_linear_efficiency`` read from the scenario-filtered database values (input derivation).
+"""``unit.piecewise_linear_efficiency`` read from the run's input (input derivation).
 
-:func:`parse_piecewise_curves` turns each unit's raw value into curve points and collects what is wrong with them,
+:func:`parse_piecewise_curves` turns each unit's value into curve points and collects what is wrong with them,
 with the messages of the design (``specs/piecewise_efficiency_final.md`` §5): the value shape (E2, E10), the load
 keys (E3-E5), the efficiencies (E6), a falling fuel use (E7) and a falling incremental heat rate (E8, with the
 nearest accepted curve).  The valid curves go into the long frame ``(p, d, load, eff)`` that the classifier
 (``_process_method``) and the validator (``_validators.validate_piecewise_linear_inputs``) read, through the same
-functions the engine uses (:mod:`flextool.engine.input._piecewise_curve`).
+functions the engine uses (:mod:`flextool.engine.input._piecewise_curve`).  Whether the period of a curve is one of the
+input is no matter of the reading: the validator asks for the errors with the period names (E10), while the classifier,
+which comes before that error, counts the curves of every period.
 """
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, NamedTuple
 
 import polars as pl
-import spinedb_api as api
 
 from flextool.engine.input._piecewise_curve import (
     CONVEX_RTOL,
@@ -25,34 +27,69 @@ from flextool.engine.input._piecewise_curve import (
     normalise_load,
     segments,
 )
+from flextool.input_data import MapValue
+from flextool.input_derivation._validators._common import by_name
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
+
+    from flextool.input_data import InputData
 
 CLASS = "unit"
 PARAMETER = "piecewise_linear_efficiency"
 
 
-@dataclass
-class ParsedCurves:
-    """The scenario's curves: ``frame`` holds the valid ones (``(p, d, load, eff)``, ``d`` None for one curve for
-    every period), ``errors`` the messages of the others by unit, ``units`` every unit with a value."""
+class ParsedCurve(NamedTuple):
+    """One curve of a value.  ``period``: None for one curve for every period.  ``points``: sorted, None for a curve with
+    problems.  ``not_a_curve``: the message of a value, or of a period in it, that is not shaped as a curve;
+    ``problems``: those of the points (:func:`curve_problems`)."""
 
-    frame: pl.DataFrame
-    errors: dict[str, list[str]] = field(default_factory=dict)
-    units: set[str] = field(default_factory=set)
+    period: str | None
+    points: list[Point] | None = None
+    problems: tuple[str, ...] = ()
+    not_a_curve: str | None = None
+
+
+@dataclass(frozen=True)
+class ParsedCurves:
+    """The scenario's curves: ``{unit: its curves}`` of every unit with a value, the units by name and the curves in the
+    order of the value."""
+
+    by_unit: dict[str, list[ParsedCurve]]
+
+    @property
+    def frame(self) -> pl.DataFrame:
+        """The valid curves ``(p, d, load, eff)``, ``d`` None for one curve for every period; also those of a period that
+        the input does not have."""
+        return pl.DataFrame([(unit, curve.period, load, eff) for unit, curves in self.by_unit.items() for curve in curves
+                             for load, eff in curve.points or ()], schema=CURVE_SCHEMA, orient="row")
+
+    def errors(self, unit: str, periods: Collection[str]) -> list[str]:
+        """The messages of ``unit``'s value: its shape, with the period names that are not in *periods* (E2, E10), then the
+        problems of each curve but those of the unknown periods."""
+        shape: list[str] = []
+        problems: list[str] = []
+        for curve in self.by_unit.get(unit, ()):
+            if curve.not_a_curve is not None:
+                shape.append(curve.not_a_curve)
+            elif curve.period is not None and curve.period not in periods:
+                shape.append(f"unit '{unit}', parameter '{PARAMETER}': level 1 of the value is a period, but "
+                             f"'{curve.period}' is not a period of the database")
+            else:
+                where = f"unit '{unit}'" + (f" (period {curve.period})" if curve.period is not None else "")
+                problems.extend(f"{where}: {problem}" for problem in curve.problems)
+        return shape + problems
 
 
 def _label_path(value) -> tuple[str | None, ...]:
-    """The raw ``index_name`` per level of a parsed value (``()`` for a constant), the first entry of each level
-    giving the depth (as the engine reader's ``_index_name_path``)."""
+    """The ``index_name`` per level of a value (``()`` for a constant), the first entry of each level giving the depth
+    (as the engine reader's ``_index_name_path``)."""
     out: list[str | None] = []
-    cur = value
-    while True:
-        if isinstance(cur, api.Map):
-            out.append(cur.index_name or None)
-            if not cur.values:
-                break
-            cur = cur.values[0]
-            continue
-        break
+    while isinstance(value, MapValue):
+        out.append(value.index_name or None)
+        if not value.size:
+            break
+        value = value.at(0)
     return tuple(out)
 
 
@@ -130,64 +167,33 @@ def curve_problems(points: list[tuple[object, object]]) -> tuple[list[str], list
     return [], pts
 
 
-def _pairs(value) -> list[tuple[object, object]]:
-    return list(zip(value.indexes, value.values))
-
-
-def curves_of_value(value, unit: str = "", periods: set[str] | None = None,
-                    ) -> tuple[list[tuple[str | None, list[Point]]], list[str]]:
-    """The curves of one parsed ``piecewise_linear_efficiency`` value of ``unit``: the valid ones as ``(period,
-    sorted points)`` (``period`` None for one curve for every period) and the messages of the others (the value
-    shape, then each curve's :func:`curve_problems`).  ``periods``: the period names a curve per period may use
-    (level 1 keys outside it are an E10 error); ``None`` skips that check.  Pure: no database."""
+def curves_of_value(value, unit: str) -> list[ParsedCurve]:
+    """The curves of the ``piecewise_linear_efficiency`` *value* of ``unit``, in its order; a value whose shape is not
+    that of a curve or a curve per period gives one entry with the message."""
     from flextool.engine.input._param_shapes import entity_label_path_error
 
-    errors: list[str] = []
     path = _label_path(value)
     shape_error = entity_label_path_error(CLASS, PARAMETER, {(unit,): path})
     if shape_error is not None:
-        return [], [shape_error.rstrip(".")]
-    curves: list[tuple[str | None, list[tuple[object, object]]]] = []
+        return [ParsedCurve(None, not_a_curve=shape_error.rstrip("."))]
+
+    def curve(period: str | None, points: MapValue) -> ParsedCurve:
+        problems, valid = curve_problems(list(zip(points.indexes, points.values)))
+        return ParsedCurve(period, valid, tuple(problems))
+
     if len(path) == 1:
-        curves.append((None, _pairs(value)))
-    else:
-        for period, sub in _pairs(value):
-            period = str(period)
-            if not isinstance(sub, api.Map) or any(isinstance(v, api.Map) for v in sub.values):
-                errors.append(f"unit '{unit}', parameter '{PARAMETER}': the value for period {period} is not a curve "
-                              "(a map over load shares)")
-                continue
-            if periods is not None and period not in periods:
-                errors.append(f"unit '{unit}', parameter '{PARAMETER}': level 1 of the value is a period, but "
-                              f"'{period}' is not a period of the database")
-                continue
-            curves.append((period, _pairs(sub)))
-    valid: list[tuple[str | None, list[Point]]] = []
-    for period, pairs in curves:
-        problems, points = curve_problems(pairs)
-        where = f"unit '{unit}'" + (f" (period {period})" if period is not None else "")
-        errors.extend(f"{where}: {p}" for p in problems)
-        if points is not None:
-            valid.append((period, points))
-    return valid, errors
+        return [curve(None, value)]
+    out = []
+    for period, sub in zip(map(str, value.indexes), value.values):
+        if not isinstance(sub, MapValue) or any(isinstance(v, MapValue) for v in sub.values):
+            out.append(ParsedCurve(period, not_a_curve=f"unit '{unit}', parameter '{PARAMETER}': the value for period "
+                                                       f"{period} is not a curve (a map over load shares)"))
+        else:
+            out.append(curve(period, sub))
+    return out
 
 
-def parse_piecewise_curves(db, periods: set[str] | None = None) -> ParsedCurves:
-    """The scenario's ``unit.piecewise_linear_efficiency`` curves of ``db`` (a scenario-filtered DatabaseMapping
-    or a ``SpineDBBackend``).  ``periods``: the period names a curve per period may use (level 1 keys outside it are
-    an E10 error); ``None`` skips that check."""
-    rows: list[tuple[str, str | None, float, float]] = []
-    errors: dict[str, list[str]] = {}
-    values: dict[str, object] = {}
-    for pv in db.find_parameter_values(entity_class_name=CLASS, parameter_definition_name=PARAMETER):
-        if pv["type"] is not None:
-            values[pv["entity_byname"][0]] = pv["parsed_value"]
-    for unit in sorted(values):
-        curves, problems = curves_of_value(values[unit], unit, periods)
-        if problems:
-            errors[unit] = problems
-        for period, points in curves:
-            rows.extend((unit, period, load, eff) for load, eff in points)
-    frame = (pl.DataFrame(rows, schema=CURVE_SCHEMA, orient="row") if rows
-             else pl.DataFrame(schema=CURVE_SCHEMA))
-    return ParsedCurves(frame=frame, errors=errors, units=set(values))
+def parse_piecewise_curves(data: InputData) -> ParsedCurves:
+    """The ``unit.piecewise_linear_efficiency`` curves of *data*."""
+    return ParsedCurves({unit: curves_of_value(value, unit)
+                         for unit, value in sorted(by_name(data, CLASS, PARAMETER).items())})

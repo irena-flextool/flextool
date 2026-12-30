@@ -147,7 +147,7 @@ def _piecewise_w7_values(data: InputData, inputs: list[str]) -> list[tuple[str, 
 
 def validate_piecewise_linear_inputs(data: InputData, facts: TimeFacts, curves: ParsedCurves) -> None:
     """Check the inputs of ``piecewise_linear`` units (``specs/piecewise_efficiency_final.md`` §5).  *curves*: the
-    scenario's ``piecewise_linear_efficiency``, read with the periods of *facts*.
+    scenario's ``piecewise_linear_efficiency``.
 
     Errors (one :class:`FlexToolConfigError` with all of them): E1 a ``piecewise_linear`` unit without
     ``piecewise_linear_efficiency``; E2 / E10 a value that is not a curve or a curve per period (the shape
@@ -174,11 +174,11 @@ def validate_piecewise_linear_inputs(data: InputData, facts: TimeFacts, curves: 
         return
     errors: list[str] = []
     for unit in pw:
-        if unit not in curves.units:
+        if unit not in curves.by_unit:
             errors.append(f"unit '{unit}': conversion_method piecewise_linear needs piecewise_linear_efficiency (a "
                           "map from load share to efficiency)")
     for unit in pw:
-        errors.extend(curves.errors.get(unit, []))
+        errors.extend(curves.errors(unit, facts.period_names))
     for (unit,), _, value in rows(data.values("unit", "efficiency")):
         if unit in pw and _has_time_level(value, facts.timesteps):
             errors.append(f"unit '{unit}': a piecewise_linear unit cannot have a time-varying efficiency; its "

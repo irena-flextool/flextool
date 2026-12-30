@@ -13,11 +13,10 @@ Architecture
     SpineDB → InputData → input_derivation → FlexDataProvider → cascade
 
 The input checks, the frames of the spec lists
-(:mod:`._input_frames`), the DC power flow and the process method read the
-:class:`~flextool.input_data.InputData`.  N-1 security, the piecewise curves and
-the commodity ladders still read their raw inputs through the
-:class:`SpineDBBackend` (or, when they compose other derivation outputs,
-the Provider).  Each emits one or more canonical-
+(:mod:`._input_frames`), the DC power flow, the process method, the piecewise
+curves and the commodity ladders read the :class:`~flextool.input_data.InputData`
+(or, when they compose other derivation outputs, the Provider).  N-1 security
+still reads its raw inputs through the :class:`SpineDBBackend`.  Each emits one or more canonical-
 schema :class:`polars.DataFrame` objects to the Provider via
 ``provider.put(key, frame)``.
 
@@ -29,8 +28,7 @@ Hard rules
 ----------
 
 * No disk writes anywhere in this package.
-* No disk-fallback reads.  ``provider`` and ``backend`` are required
-  keyword arguments; the derivation fails loudly if either is missing.
+* No disk-fallback reads.  The derivation fails loudly without a ``provider``.
 * Each derivation populates the Provider via ``provider.put(...)``;
   return values are reserved for derivation-internal carriers (e.g.
   ``ct_method_overrides`` from DC power flow, consumed by process
@@ -186,8 +184,7 @@ def run(
     input_data
         The run's input as :func:`flextool.input_data.load_input` made it
         (the scenario of *scenario_name*); loaded here when ``None``.
-        N-1 security, the piecewise curves and the commodity ladders still
-        take the DB mapping.
+        N-1 security still takes the DB mapping.
     """
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.input_derivation._input_frames import InputFrames
@@ -271,7 +268,7 @@ def run(
         input_data = load_input(db_url, scenario_name, logger=logger)
 
     def _do(db) -> None:
-        # The storage view of the backend, which the derivations read.
+        # The storage view of the backend, which N-1 security reads.
         from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
         # Values of a type the parameter does not take, before the storage view or any check reads a value.
@@ -284,7 +281,6 @@ def run(
         frames = InputFrames(ordinary)
         backend = SpineDBBackend.__new__(SpineDBBackend)
         backend._db = db                              # type: ignore[attr-defined]
-        backend._api = api                            # type: ignore[attr-defined]
         backend._scenario_name = scenario_name        # type: ignore[attr-defined]
 
         # Step 1 — the frames of the spec lists.
@@ -339,12 +335,9 @@ def run(
 
         # Step 2 — DB-driven derivations.
         ct_method_overrides = derive_dc_power_flow(ordinary, facts, provider, logger, backend)
-        derive_process_method(
-            ordinary, provider, logger,
-            ct_method_overrides=ct_method_overrides,
-            # (A curve of an unknown period counts here: its error comes with the checks below.)
-            curves=parse_piecewise_curves(db).frame,
-        )
+        curves = parse_piecewise_curves(ordinary)
+        # (A curve of an unknown period counts here: its error comes with the checks below.)
+        derive_process_method(ordinary, provider, logger, ct_method_overrides=ct_method_overrides, curves=curves.frame)
         # The checks that read the process method or the DC power-flow lines (and the others that read the
         # database only), together: one FlexToolConfigError with the errors of all of them, before the ladder
         # derivations (which need validate_ladder_methods to have passed).
@@ -353,8 +346,7 @@ def run(
             lambda: validate_fixed_flow_shares(input_data),
             lambda: validate_startup_inputs(input_data, modelled, provider),
             lambda: validate_min_load_efficiency_inputs(input_data),
-            lambda: validate_piecewise_linear_inputs(
-                input_data, facts, parse_piecewise_curves(db, facts.period_names)),
+            lambda: validate_piecewise_linear_inputs(input_data, facts, curves),
             lambda: validate_min_share_of_min_load(input_data, provider),
             lambda: validate_ladder_methods(input_data),
             lambda: validate_connection_delay(input_data),
@@ -369,9 +361,9 @@ def run(
             lambda: warn_node_connections(modelled),
             lambda: validate_units_of_measure(input_data, modelled),
         ))
-        derive_commodity_ladder_cumulative(backend, provider, logger)
-        derive_commodity_ladder_annual(backend, provider, logger)
-        derive_commodity_ladder_sets(backend, provider)
+        derive_commodity_ladder_cumulative(ordinary, provider)
+        derive_commodity_ladder_annual(ordinary, facts, provider)
+        derive_commodity_ladder_sets(ordinary, provider)
         _mem("db_derivations_end", "DB-driven derivations done")
 
         # Step 3 — write_input-time native preprocessing emitters.

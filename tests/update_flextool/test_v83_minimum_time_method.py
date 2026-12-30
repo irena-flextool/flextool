@@ -270,7 +270,6 @@ def _input_startup_class(url: str, scenario: str, unit: str) -> str | None:
     from flextool.input_data import load_input
     from flextool.input_derivation._piecewise import parse_piecewise_curves
     from flextool.input_derivation._process_method import derive_process_method
-    from flextool.spinedb_backend import SpineDBBackend
 
     frames: dict = {}
 
@@ -284,9 +283,9 @@ def _input_startup_class(url: str, scenario: str, unit: str) -> str | None:
         def put(self, key, frame):
             frames[key] = frame
 
-    with SpineDBBackend(url, scenario) as backend:
-        curves = parse_piecewise_curves(backend).frame
-    derive_process_method(load_input(url, scenario), _Provider(), logging.getLogger("test_v83"), ct_method_overrides={}, curves=curves)
+    data = load_input(url, scenario)
+    derive_process_method(data, _Provider(), logging.getLogger("test_v83"), ct_method_overrides={},
+                          curves=parse_piecewise_curves(data).frame)
     pm = frames["input/process_method"]
     return next((st for p, st in pm.select("process", "startup").iter_rows() if p == unit), None)
 
