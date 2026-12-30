@@ -288,7 +288,7 @@ The times below are for the IEEE 118-node network with 177 lines, on one compute
 | The same with ten plants as outages | about 10 seconds |
 | A day with *integer* start-ups, gap 0.2 % | under three minutes |
 | A year in weekly rolls, all lines | about 7 minutes |
-| A year in weekly rolls, with ten plants | about 14 minutes |
+| A year in weekly rolls, with ten plants | about 14 minutes, without writing the results |
 
 - **Leave `n_1_solve_method` at *automatic*.** A large solve is then solved a few times with only the outages that matter. The
   cost is the same.
