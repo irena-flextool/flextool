@@ -1,7 +1,14 @@
-"""Row access and value readers the validators share: parameter-value rows (:func:`_pv_rows`), explicit
-values of a class or an arc, string values, a method's value or default (:func:`_effective_values`), the numeric
-screens (:func:`_first_bad`, :func:`_raw_numbers`, :func:`_bad_hit`, :func:`_has_hit`) and the message helpers
-:func:`_where` and :func:`value_label` (for the checks that read the run's ``InputData``).
+"""What the checks share to read values.
+
+Of the run's :class:`~flextool.input_data.InputData`: the values of a parameter under the name the user gave it
+(:func:`own_values`), the entities with a value (:func:`with_value`), texts (:func:`texts`), a method or its default
+(:func:`chosen`), the first bad number of each value (:func:`first_bad`) and the numbers of a period map
+(:func:`keyed_numbers`).
+
+Of a database mapping, for the checks that are not moved yet (``_processes``, ``_whole_units``, ``_network``): the names
+that begin with an underscore.
+
+The message helpers :func:`_where` and :func:`value_label` serve both.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -10,16 +17,113 @@ from __future__ import annotations
 import json
 import re
 import warnings
-from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
 from flextool.engine.input._db_reader import parameter_definition_default
+from flextool.engine.input._storage_view import NODE_PARAMETERS
+from flextool.input_data import NUMBER, SharedRows, ValueTable
+from flextool.input_derivation._validators._time_facts import rows
 from flextool.spinedb_backend._storage_view_mapping import is_projected
 
 if TYPE_CHECKING:
-    from flextool.input_data import StoredValue
+    from flextool.input_data import InputData, StoredValue
+
+    ByName = tuple[str, ...]
+
+
+# ---- of the input object -----------------------------------------------------------------------------------------
+
+#: ``{node parameter: storage parameter}``: the name that the class ``storage`` has for a parameter of the other classes.
+_STORAGE_NAME = {node_name: storage_name for storage_name, node_name in NODE_PARAMETERS.items()}
+
+
+def own_name(cls: str, parameter: str) -> str:
+    """The name of a parameter in its class: ``existing`` of a storage is ``number_of_existing_storages``."""
+    return _STORAGE_NAME.get(parameter, parameter) if cls == "storage" else parameter
+
+
+def own_values(data: InputData, cls: str, parameter: str) -> ValueTable | SharedRows:
+    """The values of a parameter, found by its :func:`own_name`."""
+    return data.values(cls, own_name(cls, parameter))
+
+
+def with_value(table: ValueTable | SharedRows) -> set[ByName]:
+    """The entities with a value that is no null; an empty map is one."""
+    return {table.entity_names[at] for at, kind in zip(table.entity.tolist(), table.types) if kind is not None}
+
+
+def texts(table: ValueTable | SharedRows) -> dict[ByName, str]:
+    """``{entity: value}`` of a parameter whose values are texts."""
+    return {entity: str(value) for entity, _, value in rows(table)}
+
+
+def chosen(data: InputData, cls: str, parameter: str) -> dict[str, tuple[str, bool]]:
+    """``{entity: (value, whether it is the default)}`` of a method or switch of a class without dimensions, as the
+    engine reads it: the value, else the default of the definition (without one the entity is left out)."""
+    out = {entity[0]: (value, False) for entity, value in texts(own_values(data, cls, parameter)).items()}
+    default = data.definition(cls, own_name(cls, parameter)).default
+    if default is not None:
+        for entity in data.entities(cls):
+            out.setdefault(entity[0], (str(default), True))
+    return out
+
+
+class BadNumber(NamedTuple):
+    """The first bad number of a value.  *key*: the keys that lead to it (``p2020, t01``; the position in an array);
+    ``None`` for a constant."""
+
+    entity: ByName
+    alternative: str | None
+    key: str | None
+    number: float
+
+
+def first_bad(table: ValueTable | SharedRows, bad: Callable[[np.ndarray], np.ndarray]) -> Iterator[BadNumber]:
+    """The first number of each value for which *bad* holds, in the order of the values.  *bad* takes an array: it looks at
+    the number column of the table once.  A text, a boolean, a null and an empty map are no number."""
+    places = table.places if isinstance(table, SharedRows) else [(table, row) for row in range(table.height)]
+    hits: dict[int, tuple[np.ndarray, list[int]]] = {}
+    for row, (source, at) in enumerate(places):
+        if id(source) not in hits:
+            is_bad = bad(source.numbers)
+            if source.kinds is not None:
+                is_bad = is_bad & (source.kinds == NUMBER)
+            found = np.flatnonzero(is_bad)
+            # (of each value, the first bad number at or after its first leaf)
+            hits[id(source)] = found, np.searchsorted(found, source.start).tolist()
+        found, nexts = hits[id(source)]
+        keys = source.keys_of(at)
+        if keys is None or nexts[at] == len(found):
+            continue
+        leaf = int(found[nexts[at]])
+        position = leaf - int(source.start[at])
+        if position < keys.height:
+            alternative = int(table.alternative[row])
+            yield BadNumber(
+                table.entity_names[table.entity[row]],
+                None if alternative < 0 else table.alternative_names[alternative],
+                None if keys.form == "scalar" else ", ".join(str(k) for k in keys.keys.row(position) if k is not None),
+                float(source.numbers[leaf]))
+
+
+def keyed_numbers(value: Any) -> dict[str, float] | None:
+    """``{key: number}`` of a map with one level (a period map), ``{"": number}`` of a constant; ``None`` for any other
+    value.  (A parsed value of a database mapping too.)"""
+    def is_number(v: Any) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    if is_number(value):
+        return {"": float(value)}
+    if not hasattr(value, "indexes"):
+        return None
+    entries = dict(zip(map(str, value.indexes), value.values))
+    return {key: float(v) for key, v in entries.items()} if all(map(is_number, entries.values())) else None
+
+
+# ---- of a database mapping ---------------------------------------------------------------------------------------
 
 
 def _pv_rows(src, entity_class: str, parameter: str) -> Iterable:
@@ -231,25 +335,23 @@ def _raw_numbers(raw, kind: str):
 _UNREAD = object()
 
 
-def _bad_hit(pv, bad, numbers=_UNREAD) -> tuple[str | None, float] | None:
-    """:func:`_first_bad` of ``pv``'s value: the numeric screen (``numbers``, :func:`_raw_numbers` of the value
-    unless given; ``bad`` on arrays) first; the value is parsed only to name the key of a hit (or when the screen
-    cannot read it)."""
-    if numbers is _UNREAD:
-        numbers = _raw_numbers(pv["value"], pv["type"])
-    if numbers is not None and not any(arr.size and np.any(bad(arr)) for arr in numbers):
-        return None
-    return _first_bad(_parsed_then_evict(pv), bad)
-
-
 def _has_hit(pv, bad, numbers=_UNREAD) -> bool:
-    """Whether ``bad`` holds for an element of ``pv``'s value (:func:`_bad_hit` without naming the key): the
+    """Whether ``bad`` holds for an element of ``pv``'s value: the
     numeric screen decides when it can read the value, and the value is parsed only when it cannot."""
     if numbers is _UNREAD:
         numbers = _raw_numbers(pv["value"], pv["type"])
     if numbers is not None:
         return any(arr.size and np.any(bad(arr)) for arr in numbers)
     return _first_bad(_parsed_then_evict(pv), bad) is not None
+
+
+def _with_number(src, entity_class: str, parameter: str) -> set[str]:
+    """The entities of a one-dimensional class whose value has a number in it."""
+    return {pv["entity_byname"][0] for pv in _pv_rows(src, entity_class, parameter)
+            if pv["type"] is not None and _has_hit(pv, lambda v: v == v)}
+
+
+# ---- the messages -------------------------------------------------------------------------------------------------
 
 
 def value_label(entity_class: str, parameter: str, value: StoredValue) -> str:

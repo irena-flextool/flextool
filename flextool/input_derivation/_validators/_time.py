@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import TIME_SERIES, KeyList
-from flextool.input_derivation._validators._common import _first_bad, _where
+from flextool.input_derivation._validators._common import _where, first_bad, with_value
 from flextool.input_derivation._validators._time_facts import TimeFacts, _period_axis_params, level_keys, rows
 
 if TYPE_CHECKING:
@@ -60,14 +60,14 @@ def validate_timeline_timestep_duration(data: InputData, facts: TimeFacts) -> No
         for timeline in timelines:
             if not named or timeline in named:
                 used.setdefault(timeline, None)
-    durations = {entity[0]: (alternative, value)
-                 for entity, alternative, value in rows(data.values("timeline", "timestep_duration")) if entity[0] in used}
+    durations = data.values("timeline", "timestep_duration")
+    given = {entity[0] for entity in with_value(durations)}
 
     def why(timeline: str) -> str:
         via = used[timeline]
         return f" (timeset '{via[0]}' of solve '{via[1]}')" if via else ""
 
-    missing = [t for t in timelines if t in used and t not in durations]
+    missing = [t for t in timelines if t in used and t not in given]
     errors: list[str] = []
     if missing:
         errors.append(
@@ -75,13 +75,11 @@ def validate_timeline_timestep_duration(data: InputData, facts: TimeFacts) -> No
             + ", ".join(f"{t}{why(t)}" for t in sorted(missing))
             + ".  Every timeline a solve uses needs a Map(timestep -> duration_in_hours); "
               "without it all time-weighted quantities collapse to zero.")
-    for timeline in sorted(durations):
-        alternative, value = durations[timeline]
-        hit = _first_bad(value, lambda v: not v > 0.0)
-        if hit is not None:
+    for (timeline,), alternative, key, number in sorted(first_bad(durations, lambda v: ~(v > 0.0)), key=lambda hit: hit.entity):
+        if timeline in used:
             errors.append(
-                f"timeline '{timeline}'{why(timeline)} timestep_duration = {hit[1]:g} "
-                f"{_where(alternative, hit[0])}: a time step must last more than 0 hours (a step "
+                f"timeline '{timeline}'{why(timeline)} timestep_duration = {number:g} "
+                f"{_where(alternative, key)}: a time step must last more than 0 hours (a step "
                 "of 0 h or less weighs its flows, costs and balances by 0 or less).")
     if errors:
         raise FlexToolConfigError("\n".join(errors))

@@ -101,9 +101,9 @@ def _check_scenarios(url: str) -> dict[str, str]:
     """``{scenario: its coded warnings}`` for every scenario of the database at *url*, through one mapping: the
     entities and values are read once, then each scenario is filtered in turn and read as ``input_derivation.run``
     reads it."""
+    from flextool.engine.input._storage_step import with_storages
     from flextool.input_data import load_input
     from flextool.input_derivation import _validators as v
-    from flextool.spinedb_backend import SpineDBBackend
     from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
     texts = {}
@@ -113,18 +113,15 @@ def _check_scenarios(url: str) -> dict[str, str]:
         db.fetch_all("parameter_value")
         for scenario in scenarios:
             data = load_input(url, scenario)
+            modelled, storages = with_storages(data)
             facts = v.TimeFacts(data)
             api.filters.scenario_filter.scenario_filter_from_dict(
                 db, api.filters.scenario_filter.scenario_filter_config(scenario))
             try:
                 view = StorageViewMapping(db)  # the storages as input_derivation.run reads them
-                backend = SpineDBBackend.__new__(SpineDBBackend)
-                backend._db = view
-                backend._api = api
-                backend._scenario_name = scenario
                 with capture_coded() as got:
-                    v.validate_profile_links(view, data.whole.profile_alternatives)
-                    v.validate_basic_sanity(backend, facts.solves)
+                    v.validate_profile_links(data, modelled, storages)
+                    v.validate_basic_sanity(data, modelled, facts.solves)
                     v.validate_zero_conversion_coeff(view)
                     v.validate_timeline_timestep_duration(data, facts)
                     v.validate_period_keys(data, facts)

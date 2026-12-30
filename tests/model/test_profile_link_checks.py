@@ -29,16 +29,13 @@ def _db(tmp_path_factory, alt: str, values: list, entities: list) -> tuple[str, 
 
 
 def _validate(url: str, scenario: str) -> None:
-    """The check as ``input_derivation.run`` calls it: on the storage view of the scenario, the profile
-    alternatives from the whole database."""
+    """The check as ``input_derivation.run`` calls it."""
+    from flextool.engine.input._storage_step import with_storages
     from flextool.input_data import load_input
     from flextool.input_derivation._validators import validate_profile_links
-    from flextool.spinedb_backend import SpineDBBackend
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
-    alternatives = load_input(url, scenario).whole.profile_alternatives
-    with SpineDBBackend(url, scenario) as backend:
-        validate_profile_links(StorageViewMapping(backend._db), alternatives)
+    data = load_input(url, scenario)
+    validate_profile_links(data, *with_storages(data))
 
 
 GHOST = [["profile", "ghost", None], ["unit__node__profile", ["coal_plant", "west", "ghost"], None]]

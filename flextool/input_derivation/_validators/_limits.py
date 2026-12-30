@@ -8,9 +8,8 @@ Part of :mod:`flextool.input_derivation._validators` (see the package docstring)
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._lifetime_roles import LIFE_EXTENSION_YEARS
 from flextool.engine.input._storage_view import GROUP_STORAGE_NODE, STORAGE_STATE_NODE
 from flextool.engine.preprocess.params._existing import (
@@ -19,8 +18,11 @@ from flextool.engine.preprocess.params._existing import (
     LIMIT_METHODS,
     REQUIRED_MAXIMA,
 )
-from flextool.input_derivation._validators._common import _effective_values, _has_hit, _pv_rows, _str_values
+from flextool.input_derivation._validators._common import chosen, first_bad, own_values, texts, with_value
 from flextool.input_derivation._validators._time_facts import SolveFacts
+
+if TYPE_CHECKING:
+    from flextool.input_data import InputData
 
 
 class GroupLimit(NamedTuple):
@@ -69,12 +71,12 @@ class GivenLimit(NamedTuple):
     stored: frozenset[str]
 
 
-def given_limit(src, cls: str, limit: str) -> GivenLimit:
+def given_limit(data: InputData, cls: str, limit: str) -> GivenLimit:
     """The entities of *cls* that have a value of *limit*.  An empty map, which cancels the value of a lower
     alternative, holds no number.  (None of these limits has a default.)"""
-    rows = [pv for pv in _pv_rows(src, cls, limit) if pv["type"] is not None]
-    return GivenLimit(frozenset(pv["entity_byname"][0] for pv in rows if _has_hit(pv, lambda v: v == v)),
-                      frozenset(pv["entity_byname"][0] for pv in rows))
+    table = own_values(data, cls, limit)
+    return GivenLimit(frozenset(hit.entity[0] for hit in first_bad(table, lambda v: v == v)),
+                      frozenset(entity[0] for entity in with_value(table)))
 
 
 def _not_given(what: str, name: str, value: str, limit: str, advice: str) -> str:
@@ -83,30 +85,25 @@ def _not_given(what: str, name: str, value: str, limit: str, advice: str) -> str
             f"{advice}.")
 
 
-def _names(db, entity_class: str) -> list[tuple[str, ...]]:
-    return [tuple(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=entity_class)]
-
-
-def _limited_groups(src) -> dict[str, set[str]]:
+def _limited_groups(data: InputData, modelled: InputData) -> dict[str, set[str]]:
     """``{first word of a maximum: the groups it limits}``: those with a member whose capacity the solves decide, one
     that may invest (``invest``), retire (``retire``), or either or be extended (``cumulative``)."""
-    db = src._db
-    state_node = dict(_names(db, STORAGE_STATE_NODE))
+    state_node = dict(modelled.entities(STORAGE_STATE_NODE))
     able: dict[str, set[tuple[str, str]]] = {"invest": set(), "retire": set(), "cumulative": set()}
     for cls in ("unit", "connection", "storage"):
-        extended = given_limit(src, cls, LIFE_EXTENSION_YEARS).own
-        for ent, (method, _default) in _effective_values(src, cls, "invest_method").items():
+        extended = given_limit(data, cls, LIFE_EXTENSION_YEARS).own
+        for ent, (method, _default) in chosen(data, cls, "invest_method").items():
             member = ("node", state_node.get(ent, ent)) if cls == "storage" else (cls, ent)
             invests, retires = method not in INVEST_NOT_ALLOWED, method not in DIVEST_NOT_ALLOWED
             for word, can in (("invest", invests), ("retire", retires),
                               ("cumulative", invests or retires or ent in extended)):
                 if can:
                     able[word].add(member)
-    members = [(group, (dim, member)) for cls, dim in _CAPACITY_MEMBERS for group, member in _names(db, cls)]
+    members = [(group, (dim, member)) for cls, dim in _CAPACITY_MEMBERS for group, member in modelled.entities(cls)]
     return {word: {group for group, member in members if member in can} for word, can in able.items()}
 
 
-def _missing_maxima(src, solves: SolveFacts) -> list[str]:
+def _missing_maxima(data: InputData, modelled: InputData, solves: SolveFacts) -> list[str]:
     """The units, connections, storages and groups whose ``invest_method`` reads a maximum
     (:data:`REQUIRED_MAXIMA`) that is not given (:func:`given_limit`).  A missing maximum has no
     meaning of its own: 0 forbids the investment, the retirement or all capacity in service, ``inf`` sets no limit.
@@ -114,12 +111,12 @@ def _missing_maxima(src, solves: SolveFacts) -> list[str]:
     It is an error where the maximum would act: a solve decides investments, and the group has a member they are about
     (:func:`_limited_groups`).  An entity's own method with nothing stored for the limit (for the cumulative one: nor
     a ``cumulative_min_capacity``) is an unfinished input, an error in every run."""
-    limited = _limited_groups(src) if solves.invests else {}
+    limited = _limited_groups(data, modelled) if solves.invests else {}
     errors: list[str] = []
     for cls in ("unit", "connection", "storage", "group"):  # a node has no invest_method of its own
-        given = {name: given_limit(src, cls, name) for name in REQUIRED_MAXIMA}
-        minimum = given_limit(src, cls, "cumulative_min_capacity").stored
-        for (ent,), method in sorted(_str_values(src, cls, "invest_method").items()):
+        given = {name: given_limit(data, cls, name) for name in REQUIRED_MAXIMA}
+        minimum = given_limit(data, cls, "cumulative_min_capacity").stored
+        for (ent,), method in sorted(texts(own_values(data, cls, "invest_method")).items()):
             for name in REQUIRED_MAXIMA:
                 if method not in LIMIT_METHODS[name] or ent in given[name].own:
                     continue
@@ -133,28 +130,26 @@ def _missing_maxima(src, solves: SolveFacts) -> list[str]:
     return errors
 
 
-def _missing_group_limits(src, solves: SolveFacts) -> list[str]:
+def _missing_group_limits(data: InputData, modelled: InputData, solves: SolveFacts) -> list[str]:
     """The groups whose method or flag switches on a limit
     (:data:`GROUP_LIMITS`) that is not given, where the limit would act: the group has a node with a balance (a CO2
     group of fuel nodes has none), and some solve has the limit."""
-    db = src._db
-    node_types = {names[0]: value for names, value in _str_values(db, "node", "node_type").items()}
-    default_type = str(parameter_definition_default(db, "node", "node_type"))
-    with_nodes = {group for group, node in _names(db, "group__node")
-                  if node_types.get(node, default_type) != "commodity"}
+    commodities = {node for node, (kind, _default) in chosen(modelled, "node", "node_type").items() if kind == "commodity"}
+    with_nodes = {group for group, node in modelled.entities("group__node") if node not in commodities}
     errors: list[str] = []
     for row in GROUP_LIMITS:
         if not (solves.invests if row.part == "" else row.part not in solves.left_out):
             continue
-        given = given_limit(src, "group", row.limit).own
+        given = given_limit(data, "group", row.limit).own
         errors.extend(_not_given(f"group '{group}'", row.switch, row.on, row.limit,
                                  f"0 {row.zero}" + (f", {row.no_limit}" if row.no_limit else ""))
-                      for (group,), value in sorted(_str_values(src, "group", row.switch).items())
+                      for (group,), value in sorted(texts(data.values("group", row.switch)).items())
                       if value == row.on and group in with_nodes and group not in given)
     return errors
 
 
-def missing_limits(src, solves: SolveFacts) -> list[str]:
+def missing_limits(data: InputData, modelled: InputData, solves: SolveFacts) -> list[str]:
     """The errors of ``validate_basic_sanity`` for limits that a method or switch needs and the scenario does not
-    give; *src* is its ``_UserRows``."""
-    return _missing_maxima(src, solves) + _missing_group_limits(src, solves)
+    give.  *data* is the input as the user gave it; the members of the groups are read from *modelled*, where a storage
+    is the node that holds its state."""
+    return _missing_maxima(data, modelled, solves) + _missing_group_limits(data, modelled, solves)

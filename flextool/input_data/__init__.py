@@ -14,6 +14,7 @@ from typing import Any
 from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder
 from flextool.input_data._change import InputChange
 from flextool.input_data._data import (
+    NUMBER,
     TIME_SERIES,
     ArrayValue,
     ClassInfo,
@@ -32,6 +33,7 @@ from flextool.input_data._data import (
 )
 
 __all__ = [
+    "NUMBER",
     "TIME_SERIES",
     "WHOLE_PARAMETERS",
     "ArrayValue",

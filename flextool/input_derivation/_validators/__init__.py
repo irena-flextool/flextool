@@ -1,8 +1,8 @@
 """SpineDB → Provider pipeline validators.
 
-Each validator consumes the run's :class:`~flextool.input_data.InputData` as the loader made it or, until it is
-moved there, a :class:`spinedb_api.DatabaseMapping` (or a :class:`SpineDBBackend` exposing one as ``._db``);
-never both.  It either:
+Each validator consumes the run's :class:`~flextool.input_data.InputData`, as the loader made it for the names and
+values that the user gave and after ``with_storages`` for what the engine makes of the storages, or, until it is moved there, a :class:`spinedb_api.DatabaseMapping` (or a :class:`SpineDBBackend` exposing one as ``._db``);
+never the object and the mapping.  It either:
 
 * raises :class:`FlexToolConfigError` for hard misconfigurations that
   would silently corrupt the solve (e.g. zero ``step_duration``), or
@@ -21,7 +21,7 @@ The validators live as their own package because:
 
 Modules, by topic:
 
-- ``_common``: parameter-value rows and the value readers and numeric screens the checks share.
+- ``_common``: the value readers the checks share: texts, methods or their defaults, the first bad number of a value.
 - ``_value_types``: values of a type the parameter does not take (the schema's type list).
 - ``_time_facts``: the periods and time steps of the scenario and of the whole database
   (:class:`TimeFacts`), the solves that run, the period-axis parameters.

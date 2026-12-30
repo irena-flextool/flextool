@@ -294,7 +294,7 @@ def run(
         # The checks of the input values report together: one FlexToolConfigError with the errors of all of them
         # (their warnings are printed as they go), so a database with several kinds of mistake needs one rerun.
         # The storage input errors and warnings are StorageViewMapping's, above: this one repeats none.
-        modelled, _view = with_storages(input_data)
+        modelled, view = with_storages(input_data)
         facts = TimeFacts(input_data)
         _raise_together((
             lambda: validate_timeline_timestep_duration(input_data, facts),
@@ -304,8 +304,8 @@ def run(
             lambda: validate_connection_nodes(stored_db),
             lambda: validate_constraint_keys(input_data),
             lambda: validate_period_keys(input_data, facts),
-            lambda: validate_profile_links(db, input_data.whole.profile_alternatives),
-            lambda: validate_basic_sanity(backend, facts.solves),
+            lambda: validate_profile_links(input_data, modelled, view),
+            lambda: validate_basic_sanity(input_data, modelled, facts.solves),
             lambda: validate_whole_units(backend, facts),
             lambda: validate_zero_conversion_coeff(db),
             lambda: warn_inactive_storages(input_data),
@@ -331,7 +331,7 @@ def run(
             schema={"process": pl.Utf8}))
         # The startup classes (no_startup / linear / binary) in place of the startup_method members.
         write_startup_classes(provider)
-        warn_profiles_as_percent(backend)
+        warn_profiles_as_percent(input_data)
         _mem("spine_db_read_end", "Spine DB loaded")
 
         # Step 2 — DB-driven derivations.

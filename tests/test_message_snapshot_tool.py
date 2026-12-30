@@ -160,9 +160,9 @@ def test_a_swapped_order_is_seen(tool, run_of, unchanged: str, tmp_path: Path, m
     from flextool.input_derivation import _validators
 
     sanity, connections = _validators.validate_basic_sanity, _validators.warn_node_connections
-    monkeypatch.setattr(_validators, "validate_basic_sanity",
-                        lambda backend, solves: (connections(backend._db), sanity(backend, solves)))
-    monkeypatch.setattr(_validators, "warn_node_connections", lambda db: None)
+    given: list = []
+    monkeypatch.setattr(_validators, "validate_basic_sanity", lambda *facts: given.extend(facts))
+    monkeypatch.setattr(_validators, "warn_node_connections", lambda db: (connections(db), sanity(*given)))
     new = run_of()
     assert _codes(new) == ["W-0301", "W-0223"]
     assert sorted(new.splitlines()) == sorted(unchanged.splitlines())
