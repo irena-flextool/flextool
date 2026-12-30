@@ -1,5 +1,5 @@
 """N-1 security solved with only the rows that matter (``solve.n_1_solve_method``): the :class:`._repeated_solves.Problem` whose left-out rows are those
-of the outages of lines and links.
+of the outages of lines and links, and the blocks and rows of those that reserve replaces.
 
 It starts with the rows of a first guess or none, and :mod:`flextool.engine.model._n_1_check` finds the rows that a solution breaks, in all outages, each time anew."""
 from __future__ import annotations
@@ -7,12 +7,12 @@ from __future__ import annotations
 import copy
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._common import _has_rows
-from flextool.engine.model._n_1_check import CheckResult, N1Check
+from flextool.engine.model._n_1_check import CheckResult, Chosen, N1Check
+from flextool.engine.model._n_1_injection import has_outages
 from flextool.engine.model._n_1_security import has_feature, has_pairs
 from flextool.engine.model._n_1_switched import has_feature as decides_lines
 from flextool.engine.model._whole_units import FAMILIES, deciding
@@ -32,6 +32,8 @@ AUTOMATIC_ROWS_INTEGERS = 10_000
 FIRST_GUESS_ROWS = 100_000
 #: From this solve on every violated row is added, not only the worst outage of each line, direction and step.
 ADD_EVERY_FROM = 10
+#: From this solve on the block of an outage that reserve replaces gets the rows of all its lines when it is broken again: such are few then, and each line would take a solve.
+IN_FULL_FROM = 3
 
 
 class N1Rounds:
@@ -42,8 +44,7 @@ class N1Rounds:
         self.title = f"N-1 security of solve {label}"
         #: A line that is built in part is no network, so its flows say little of those after an outage.
         self.keep_integers = ("v_line_in_service", *(whole for whole, _row in FAMILIES.values())) if decides_lines(data) else ()
-        self._written = np.empty(0, dtype=np.int64) if guess is None else check.rows_of_pairs(guess, FIRST_GUESS_ROWS)
-        self._blocks = np.empty(0, dtype=np.int64)
+        self._written = Chosen() if guess is None else check.first_guess(guess, FIRST_GUESS_ROWS)
         self._checked = 0
         self._last: "CheckResult | None" = None
         #: ``(p, o, steps)``: the pairs whose row was at its limit in the last solution, the first guess of a later solve.
@@ -55,7 +56,8 @@ class N1Rounds:
     def data(self) -> "FlexData":
         # Not dataclasses.replace: it loses the attributes for the outputs that are no fields.
         data = copy.copy(self._data)
-        data.n_1_rows, data.n_1_blocks = self._check.rows(self._written), self._check.blocks(self._blocks)
+        for name, chosen in self._check.fields(self._written).items():
+            setattr(data, name, chosen)
         return data
 
     def size(self) -> str:
@@ -63,10 +65,10 @@ class N1Rounds:
 
     def add_broken(self, outcome: "SolveOutcome") -> Broken:
         self._checked += 1
-        every = self._checked >= ADD_EVERY_FROM and not outcome.partial
-        found = self._last = self._check.of(outcome.data, outcome.solution, self._written, self._blocks, every=every)
-        self._written, self._blocks = np.union1d(self._written, found.to_add), np.union1d(self._blocks, found.blocks_to_add)
-        return Broken(found.violated, f"{found.violated} rows left out are violated, by up to {found.worst:.4g} MW on {found.line} after {found.outage}"
+        every, in_full = (self._checked >= first and not outcome.partial for first in (ADD_EVERY_FROM, IN_FULL_FROM))
+        found = self._last = self._check.of(outcome.data, outcome.solution, self._written, every=every, in_full=in_full)
+        self._written |= found.to_add
+        return Broken(found.violated, f"{found.violated} rows left out are violated, by up to {found.worst:.4g} MW {found.where} after {found.outage}"
                       if found.violated else "no row left out is violated")
 
     def end(self, outcome: "SolveOutcome", ending: Ending) -> None:
@@ -85,7 +87,7 @@ class N1Rounds:
 
     def not_done(self, solves: int, stopped: str = "") -> Exception:
         found = self._last
-        largest = f"The largest violation is {found.worst:.4g} MW on {found.line} after the outage of {found.outage}" if found.violated else "The last solve had no solution"
+        largest = f"The largest violation is {found.worst:.4g} MW {found.where} after the outage of {found.outage}" if found.violated else "The last solve had no solution"
         if stopped:
             return FlexToolConfigError(
                 f"{self.title}: no secure solution after {solves} solves with the violated outages.  A limit stopped the solve with integers: {stopped}  With the integers that it "
@@ -97,13 +99,13 @@ class N1Rounds:
 
 
 def n_1_rounds(data: "FlexData", method: str, label: str, guess: "pl.DataFrame | None") -> "N1Rounds | None":
-    """The rounds of the sub-solve *label* with *data*, or None for one solve with all rows: without outages of lines or links, with
+    """The rounds of the sub-solve *label* with *data*, or None for one solve with all rows: without outages, with
     ``n_1_solve_method`` *all_constraints*, and with *automatic* up to :data:`AUTOMATIC_ROWS` rows (:data:`AUTOMATIC_ROWS_INTEGERS` with integers).  *guess* ``(p, o, steps)``: the
     pairs at their limit in an earlier solve, whose rows the first solve gets; which they are has no effect on the result.
 
     Always all rows where relaxed integers can build a line in whole units in part: such a line has no power flow after an outage, so nothing could
     say that a row that was left out holds."""
-    if method == "all_constraints" or not has_pairs(data):
+    if method == "all_constraints" or not (has_pairs(data) or has_outages(data)):
         return None
     if data.relax_integrality and decides_lines(data):
         write_log_only(f"N-1 security of solve {label}: one solve with every outage, because relaxed integers can build a line in part, which has no "

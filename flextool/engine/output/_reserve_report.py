@@ -344,8 +344,6 @@ def free_capacity(d, sol) -> "pl.DataFrame | None":
     """``(r, ud, g, f, d, t, value)`` MW, Utf8 keys: what new lines in whole units beside the failing line f can take over of its flow, which counts beside the reserve in
     the requirement row of f: the right side of the row reserve_free_capacity (``model._free_capacity``), the smaller one of a line with a ratio at both ends in the
     group.  None without such lines."""
-    from flextool.process_outputs._derived_params import entity_capacity_long
-
     lines = getattr(d, "reserve_free_line", None)
     parts = _n_1_failing(d, _group_nodes(d)) if _has_rows(lines) else {}
     if not parts:
@@ -355,16 +353,11 @@ def free_capacity(d, sol) -> "pl.DataFrame | None":
     cells = lines.rename({"p_fail": "f"}).join(lfr.drop("__ratio"), on=["f", "n"])
     if cells.height == 0:
         return None
-    flows = _flows_at_nodes(d, sol, pl.concat([cells["p"], cells["f"]]).unique().to_list())
-    signed = flows.with_columns(pl.when(pl.col("kind") == "into").then(pl.col("value")).otherwise(-pl.col("value")))
-    into = signed.group_by("p", "n", "d", "t").agg(__into=pl.col("value").sum())
-    capacity = entity_capacity_long(d, sol).select("d", p="e", __mw="total")
+    flows = _flows_at_nodes(d, sol, cells["f"].unique().to_list())
     down = pl.col("ud") == "down"
     held = held_reserve(d, sol).select("r", "ud", "g", "p", "d", "t", node="n", __held="value")
-    of_line = (cells.join(_frame_u8(d.p_reserve_free_rate.frame).rename({"value": "__rate"}), on=["p", "d", "t"]).join(capacity, on=["p", "d"], how="left")
-               .join(into.rename({"n": "node"}), on=["p", "node", "d", "t"], how="left").join(held, on=["r", "ud", "g", "p", "node", "d", "t"], how="left")
-               .with_columns(pl.col("__mw", "__into", "__held").fill_null(0.0))
-               .with_columns(value=pl.col("__rate") * pl.col("__mw") - pl.when(down).then(-pl.col("__into")).otherwise(pl.col("__into")) - pl.col("__held")))
+    of_line = (free_of_lines(d, sol, cells).join(held, on=["r", "ud", "g", "p", "node", "d", "t"], how="left")
+               .with_columns(pl.col("value") - pl.col("__held").fill_null(0.0)))
     free = of_line.sort(*_GROUP_STEP, "f", "n", "p").group_by(*_GROUP_STEP, "f", "n", maintain_order=True).agg(pl.col("value").sum())
     lost = (lfr.join(flows.rename({"p": "f"}), on=["f", "n"]).filter(pl.col("kind") == pl.when(down).then(pl.lit("drawn")).otherwise(pl.lit("into")))
             .select(*_GROUP_STEP, "f", "__ratio", "value", __other="n"))
@@ -372,6 +365,20 @@ def free_capacity(d, sol) -> "pl.DataFrame | None":
                  .group_by(*_GROUP_STEP, "f", "n").agg(__away=(pl.col("value") * pl.col("__ratio")).sum()))
     return (free.join(elsewhere, on=[*_GROUP_STEP, "f", "n"], how="left").with_columns(pl.col("value") + pl.col("__away").fill_null(0.0))
             .group_by(*_GROUP_STEP, "f").agg(pl.col("value").min().clip(lower_bound=0.0)).sort(*_GROUP_STEP, "f"))
+
+
+def free_of_lines(d, sol, cells: pl.DataFrame) -> pl.DataFrame:
+    """*cells* ``(p, node, ud, d, t, …)`` of ``reserve_free_line`` with ``value``, MW: what the new line p has free into its node (upward) or out of it, the reserve that it holds itself
+    included."""
+    from flextool.process_outputs._derived_params import entity_capacity_long
+
+    signed = _flows_at_nodes(d, sol, cells["p"].unique().to_list()).with_columns(pl.when(pl.col("kind") == "into").then(pl.col("value")).otherwise(-pl.col("value")))
+    into = signed.group_by("p", "d", "t", node="n").agg(__into=pl.col("value").sum())
+    capacity = entity_capacity_long(d, sol).select("d", p="e", __mw="total")
+    return (cells.join(_frame_u8(d.p_reserve_free_rate.frame).rename({"value": "__rate"}), on=["p", "d", "t"]).join(capacity, on=["p", "d"], how="left")
+            .join(into, on=["p", "node", "d", "t"], how="left").with_columns(pl.col("__mw", "__into").fill_null(0.0))
+            .with_columns(value=pl.col("__rate") * pl.col("__mw") - pl.when(pl.col("ud") == "down").then(-pl.col("__into")).otherwise(pl.col("__into")))
+            .drop("__rate", "__mw", "__into"))
 
 
 def _with_free_capacity(req: pl.DataFrame, d, sol) -> pl.DataFrame:

@@ -261,15 +261,16 @@ INTEGER_CASES = {
 }
 
 
+@pytest.mark.parametrize("rounds", ["all_constraints", "violated_constraints"])
 @pytest.mark.parametrize("cases", [CASES, INTEGER_CASES], ids=["linear", "integer"])
-def test_the_reserve_must_come_through_the_lines(tmp_path_factory, cases) -> None:
+def test_the_reserve_must_come_through_the_lines(tmp_path_factory, cases, rounds) -> None:
     """The cases side by side in one model: every name of case c ends with _c."""
     entities, values = [], []
     for case, (model, *_expected) in cases.items():
         named = named_apart(f"_{case}", *model.rows())
         entities += named[0]
         values += [v for v in named[1] if v not in values]
-    values.append(["solve", SOLVE, "solver_mip_gap", b64(0.0)])
+    values += [["solve", SOLVE, "solver_mip_gap", b64(0.0)], ["solve", SOLVE, "n_1_solve_method", b64(rounds)]]
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=f"inj_{'_'.join(cases)[:20]}", base_chain=["init"], entities=entities, values=values)
     [step] = steps.values()
     found = _outages(step)
@@ -278,7 +279,10 @@ def test_the_reserve_must_come_through_the_lines(tmp_path_factory, cases) -> Non
             name: {t: pytest.approx(mw, abs=1e-4) for t in STEPS} for name, mw in output.items()}, case
         assert [(o.replace(f"_{case} ", " ").replace(f"_{case})", ")"), kind) for o, kind in found
                 if o.split(" ")[0].partition("_")[2] == case] == outages, case
-
+    blocks = step.flex_data.n_1_injection_blocks
+    assert (blocks is None) == (rounds == "all_constraints")
+    # None where all can come.
+    assert blocks is None or not {o for o in blocks["o"] if "rated_1_7" in o or "charging" in o}
 
 
 def test_a_small_share_of_a_large_loss_counts(tmp_path_factory) -> None:
@@ -571,12 +575,13 @@ def test_a_solve_with_a_loss_that_reserve_does_not_cover_is_not_secure(tmp_path_
 
 
 @pytest.mark.parametrize("case, model, said", [
-    ("fits", _town(), "N-1 secure after 1 solve (0 of 24 rows)"),
-    ("over", _town(last_resort=False), "not N-1 secure after 1 solve (0 of 24 rows): up to 10 MW above the rating on ab after U (fast up)"),
-    ("short", _town(last_resort=False), "not N-1 secure after 1 solve (0 of 24 rows): up to 15 MW not covered by reserve after U (fast up)"),
-    ("another_requirement", _asks_for_more(50.0), "N-1 secure after 1 solve (0 of 24 rows)")])
+    ("fits", _town(), "N-1 secure after 2 solves (4 of 36 rows)"),
+    ("over", _town(last_resort=False), "not N-1 secure after 2 solves (4 of 36 rows): up to 10 MW above the rating on ab after U (fast up)"),
+    ("short", _town(last_resort=False), "not N-1 secure after 2 solves (4 of 36 rows): up to 15 MW not covered by reserve after U (fast up)"),
+    ("another_requirement", _asks_for_more(50.0), "N-1 secure after 1 solve (0 of 36 rows)")])
 def test_repeated_solves_say_whether_the_reserve_fits(tmp_path_factory, capsys, case, model, said) -> None:
-    """No line has a flow before an outage, so no outage of a line does anything; the reserve that replaces U is in the first solve.
+    """No line has a flow before an outage, so no outage of a line does anything (24 rows of 36); that the reserve for U must come over ab (4 rows: 2 steps, 2
+    directions) is in the second solve.
     *another requirement*: a shortfall of the reservation, but all of the 50 MW of U can come."""
     extra = [["solve", SOLVE, "n_1_solve_method", b64("violated_constraints")]] + ([OVERLOAD_10000] if case == "short" else [])
     url, scenario = make_db(tmp_path_factory, alt=f"inj_said_{case}", base_chain=["init"], **dict(zip(("entities", "values"), model.rows(*extra))))

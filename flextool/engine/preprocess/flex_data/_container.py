@@ -847,6 +847,9 @@ class FlexData:
     n_1_rows: pl.DataFrame | None = None                         # (p, o, d, t)
     # With n_1_rows: the outages and steps of n_1_switched_block whose unknowns and rows are written for their own sake, instead of all.
     n_1_blocks: pl.DataFrame | None = None                       # (o, d, t)
+    # With n_1_rows: of the outages that take power from the network (n_1_injection) the steps with a block, and the rows of lines in them, instead of all.
+    n_1_injection_blocks: pl.DataFrame | None = None             # (o, d, t)
+    n_1_injection_rows: pl.DataFrame | None = None               # (p, o, d, t)
     # Outages that take power from the network at a node n (a unit, a storage, a link that leaves it, a line whose outage splits it), replaced
     # by the reserve of (r, ud, g); their monitored lines p, the connected part of the network of each node, Φ, the share of an injection
     # at n on line p, and of the lines the nodes on the side of the node after the split.

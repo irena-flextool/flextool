@@ -8,7 +8,7 @@ n_1_area_balance.  The rows n_1_rating_* of the protected lines read the change 
 
 An outage and step gets its block of variables and rows (:func:`_cells`) when the model has a row n_1_rating_* of it that depends on them: with
 ``n_1_rows`` the first chosen one; with the outage of a unit, a storage, a link that leaves the network or a line with a ``large_failure_ratio`` that splits it
-where a line has a row or the solve can cut the reserve off (:mod:`._n_1_injection`); and for its own sake when a retirement can leave what fails as the only way between two parts of the network
+where a line has a row or the solve can cut the reserve off, if the block of the outage is written (:mod:`._n_1_injection`); and for its own sake when a retirement can leave what fails as the only way between two parts of the network
 (``n_1_switched_block``; with ``n_1_rows`` those of ``n_1_blocks``): the power flow after the outage then has no solution but with nothing on
 it, and no rating says so.  A solve without such lines has none of this.
 """
@@ -59,7 +59,7 @@ def _cells(b: "_Build") -> pl.DataFrame:
     if _has_rows(d.n_1_switched_block) and (d.n_1_rows is None or _has_rows(d.n_1_blocks)):
         blocks.append(_own_blocks(d))
     if b.n_1_injection is not None and b.n_1_injection.switched.height > 0:
-        replaced = b.n_1_injection.switched.select("o", "d", "c").unique().join(b.n_1_injection.steps, on=["o", "d", "c"]).select("o", "d", "t", "c")
+        replaced = b.n_1_injection.switched.select("o", "d", "c").unique().join(b.n_1_injection.written, on=["o", "d", "c"]).select("o", "d", "t", "c")
         blocks.append(replaced)
     if not blocks:
         return pl.DataFrame(schema=dict.fromkeys(("p", "o", "d", "t"), pl.Utf8) | {"c": pl.Int64})
