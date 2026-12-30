@@ -398,8 +398,8 @@ def add_constraints(b: "_Build") -> None:
                 coarse_red, row2, over2, over3, row3 = _reduction_terms(
                     red_c, kappa, _coarse_flows.at_step(b, v_startup), v_shutdown, f"_coarse{sfx}", tcol="b_first")
                 coarse_shutdown, coarse_branch = (over2, row2), (over3, row3)
-            _add_online_limits(b, "maxFlow_online", sfx, over_pss_online, online_lhs, online_rhs_terms, (fine_red, coarse_red),
-                               shutdown=(shutdown_rows, coarse_shutdown), branch=(branch_rows, coarse_branch))
+            _add_online_limits(b, (f"maxFlow_online{sfx}", f"maxFlow_online_shutdown{sfx}", f"maxFlow_online_shutdown_branch{sfx}"),
+                               over_pss_online, online_lhs, online_rhs_terms, (fine_red, coarse_red), shutdown=(shutdown_rows, coarse_shutdown), branch=(branch_rows, coarse_branch))
 
         # ─── EQ. ─── maxFlow_back_online_{linear,integer} ────────────────────
         # ─────────────────────────────────────────────────────────────────────
@@ -714,17 +714,17 @@ def _add_max_input_flow_online(b: "_Build", sfx: str, online_set: "pl.DataFrame"
         cap_c = _coarse_flows.average(b, Param(("p", "source", "sink", "d", "t"), cap)).frame
         c1, c2, c_over2, c_over3, c3 = _reduction_terms(red_c, cap_c, _coarse_flows.at_step(b, v_startup),
                                                         v_shutdown, f"_in_coarse{sfx}", tcol="b_first")
-    _add_online_limits(b, "maxInputFlow_online", sfx, over, lhs, rhs_terms, (row1, c1), shutdown=((over2, row2), (c_over2, c2)),
-                       branch=((over3, row3), (c_over3, c3)))
+    _add_online_limits(b, (f"maxInputFlow_online{sfx}", f"maxInputFlow_online_shutdown{sfx}", f"maxInputFlow_online_shutdown_branch{sfx}"),
+                       over, lhs, rhs_terms, (row1, c1), shutdown=((over2, row2), (c_over2, c2)), branch=((over3, row3), (c_over3, c3)))
 
 
-def _add_online_limits(b: "_Build", name: str, sfx: str, over: "pl.DataFrame", lhs: dict, rhs: dict, events: "tuple[dict, dict]", *,
+def _add_online_limits(b: "_Build", names: "tuple[str, str, str]", over: "pl.DataFrame", lhs: dict, rhs: dict, events: "tuple[dict, dict]", *,
                        shutdown: tuple, branch: tuple) -> None:
-    """The rows *name* over *over*, *name*_shutdown and *name*_shutdown_branch, with the capacity in service *rhs*, and the start-up and shut-down terms *events*
+    """The rows *names* (of every step over *over*, of a shut-down, of a shut-down at a branch point), with the capacity in service *rhs*, and the start-up and shut-down terms *events*
     of the fine and the coarse rows.  *shutdown* and *branch*: ``((rows, events) of the fine, … of the coarse processes)``, None or without rows where there are none."""
     rows, flow, online, fine, coarse = _fixed_shares.limits_at_one_node(b, over, lhs, rhs, *events)
-    _coarse_flows.add_cstr(b, f"{name}{sfx}", over=rows, sense="<=", lhs_terms=flow, rhs_terms=online, fine_rhs=fine, coarse_rhs=coarse)
-    for label, (of_fine, of_coarse) in ((f"{name}_shutdown{sfx}", shutdown), (f"{name}_shutdown_branch{sfx}", branch)):
+    _coarse_flows.add_cstr(b, names[0], over=rows, sense="<=", lhs_terms=flow, rhs_terms=online, fine_rhs=fine, coarse_rhs=coarse)
+    for label, (of_fine, of_coarse) in zip(names[1:], (shutdown, branch), strict=True):
         if of_fine is not None and _has_rows(of_fine[0]):
             rows, flow, terms = _fixed_shares.limits_at_one_node(b, of_fine[0], lhs, {**rhs, **of_fine[1]})
             b.m.add_cstr(label, over=rows, sense="<=", lhs_terms=flow, rhs_terms=terms)
