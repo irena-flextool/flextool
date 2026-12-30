@@ -90,6 +90,10 @@ the `penalty_up` of 10 000 at the nodes: the model would leave 20 MW of demand u
 The example uses 1000. So look at the unserved demand too.
 
 **Protect only some lines.** Put them in a group of its own (`group__connection`) with `n_1_monitored_lines` *yes*.
+Warning W-0419 says when demand is unserved where N-1 security holds the solution back: *N-1 limits may be the cause*. To find
+out, solve the scenario once with `reduce_network_detail_method` *n_1* in the `solve`. The demand that is served then was
+left unserved because of N-1 security. Or lower `penalty_n_1_overload`: the results then show the overload instead.
+
 Without such a group all lines of the network are protected.
 
 ### Use the higher rating for a short time

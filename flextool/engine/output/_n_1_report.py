@@ -2,13 +2,14 @@
 the outages that split the network lose.
 
 At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_for_solve`), while the solution is live,
-:func:`write_n_1_report` writes three reports over the steps that the solve realizes:
+:func:`write_n_1_report` writes four reports over the steps that the solve realizes:
 
 * ``n_1_line``: per protected line and step the outage after which it is fullest, with the flow and the rating after it; the largest
   overload in MW, with the outage that causes it, which can be another one; and what the model priced;
 * ``n_1_uncovered``: per step and outage that reserve has to replace (of a unit, a storage, a link that leaves the network, a line that splits it
   and has a ``large_failure_ratio``) the part of its loss that no reserve covers;
-* ``n_1_lost``: per step and outage that splits the network the power that is lost and not replaced.
+* ``n_1_lost``: per step and outage that splits the network the power that is lost and not replaced;
+* ``n_1_unserved``: per step and node the demand that is not served where N-1 security can be the cause.
 
 A solve is N-1 secure when it has no overload and no uncovered loss (:func:`largest_overload`, :func:`largest_uncovered`).  The lost
 power of an outage that splits the network does not count where nothing has to replace it.
@@ -33,6 +34,8 @@ from flextool.engine.model._n_1_flows import (
     ARC, SHORTFALL, TOLERANCE, OutageFlows, Steps, arc_flows, as_built, checked_pairs, flows_after_outages, named, replaced_after_split,
     unchecked_steps, uncovered_losses)
 from flextool.engine.output._coarse_flows import var_values
+from flextool.engine.output._horizon_dump import _duals_valid
+from flextool.engine.output._prices import solution_node_prices
 from flextool.engine.output._reserve_report import _realized_steps
 from flextool.engine.output._solution_frames import step_hours
 
@@ -42,9 +45,15 @@ if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data import FlexData
     from flextool.process_outputs.roll_store import RollBlock
 
+#: A line is full after an outage when its flow is less than this share of the rating below it.
+FULL = 1e-4
+#: Two prices are equal when they differ by less than this share.
+EQUAL_PRICES = 1e-6
+
 LINE_PREFIX = "n_1_line"
 LOST_PREFIX = "n_1_lost"
 UNCOVERED_PREFIX = "n_1_uncovered"
+UNSERVED_PREFIX = "n_1_unserved"
 
 
 class _Overloads:
@@ -109,6 +118,35 @@ def uncovered_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFr
         largest = pl.col("uncovered") >= (1.0 - SHORTFALL) * pl.col("uncovered").max().over(step)
         missing = missing.filter(pl.col("__itself") | largest & (~pl.col("__itself").any().over(step) | (largest.sum().over(step) == 1)))
     return missing.select(period="d", time="t", outage="o", uncovered="uncovered")
+
+
+def unserved_report(d: "FlexData", sol: "Solution", steps: Steps, lines: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """The rows of ``n_1_unserved`` ``(period, time, node, unserved)`` [MW]: the ``vq_state_up`` of the nodes of N-1 security in the steps where it can be the cause:
+
+    * a protected line of the group of the node is at its rating after an outage or above it, or not checked (*lines*, :func:`line_report`);
+    * the node is on the side of a line whose outage splits the network and that has a ``large_failure_ratio``: less demand there needs less reserve.
+
+    In the other steps no row of N-1 security holds the solution back, so the energy is missing for another reason.  So it is where the solve has prices and no node of a DC power-flow
+    network has a lower one than the node: then there is no more power anywhere in the network, whatever the lines could carry."""
+    if (unserved := var_values(sol, d, "vq_state_up")) is None or steps.frame.height == 0:
+        return None
+    unserved = named(unserved, "n", "d", "t", "value").filter(pl.col("value") > 0.0).join(steps.frame.select("d", "t", "c"), on=["d", "t"])
+    held_back = []
+    if lines is not None and d.n_1_line_group is not None:
+        full = pl.col("overload").is_null() | (pl.col("flow_after").abs() >= (1.0 - FULL) * pl.col("rating_after"))
+        groups = lines.filter(full).select("period", "time", p="connection").join(named(d.n_1_line_group, "p", "g"), on="p")
+        held_back.append(groups.join(named(d.group_node, "g", "n"), on="g").select("n", d="period", t="time"))
+    if d.n_1_side is not None:
+        held_back.append(named(d.n_1_side, "n", "d", "c").join(steps.frame.select("d", "t", "c"), on=["d", "c"]).select("n", "d", "t"))
+    if not held_back:
+        return None
+    unserved = unserved.join(pl.concat(held_back).unique(), on=["n", "d", "t"], how="semi").sort("d", "t", "n")
+    if unserved.height > 0 and _duals_valid(sol):
+        prices = solution_node_prices(sol, d, inv_scale=1.0).join(named(d.node_dc_power_flow, "n"), on="n", how="semi")
+        cheapest = prices.group_by("d", "t").agg(__least=pl.col("price").min())
+        unserved = (unserved.join(prices, on=["n", "d", "t"], how="left", maintain_order="left").join(cheapest, on=["d", "t"], how="left", maintain_order="left")
+                    .filter(pl.col("price").is_null() | (pl.col("__least") < (1.0 - EQUAL_PRICES) * pl.col("price"))))
+    return unserved.select(period="d", time="t", node="n", unserved="value") if unserved.height > 0 else None
 
 
 def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
@@ -234,7 +272,8 @@ def write_n_1_report(sol: "Solution", d: "FlexData", *, block: "RollBlock", solv
         return
     d = as_built(d, sol)
     steps = Steps(d, _realized_steps(d, provider))
-    for prefix, report in ((LINE_PREFIX, line_report(d, sol, steps)), (UNCOVERED_PREFIX, uncovered_report(d, sol, steps)),
-                           (LOST_PREFIX, lost_report(d, sol, steps))):
+    lines = line_report(d, sol, steps)
+    for prefix, report in ((LINE_PREFIX, lines), (UNCOVERED_PREFIX, uncovered_report(d, sol, steps)), (LOST_PREFIX, lost_report(d, sol, steps)),
+                           (UNSERVED_PREFIX, unserved_report(d, sol, steps, lines))):
         if report is not None:
             block.report(prefix, report.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), pl.all()))

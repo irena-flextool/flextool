@@ -537,6 +537,17 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The outage of a unit, a storage or a line that splits the network has the reserve in its name: there the lines are too full with the reserve that replaces its power.\n\n"
        "**How to fix:** give the model more to choose from (units that can run elsewhere, reserve at other nodes, investments in the lines), correct a "
        "`post_outage_rating_ratio` that is too low, or raise `penalty_n_1_overload` or `penalty_reserve` if the overload or the shortfall was only cheaper."),
+    _w("W-0419", "solve '{solve}' has unserved energy; N-1 limits may be the cause: {found}",
+       "Unserved energy in a network with N-1 security", _DC,
+       "Demand is not served at these nodes of a `dc_power_flow_n_1` group in some realized time steps, and N-1 security holds the solution back there: a protected line is "
+       "full after an outage, or the nodes must replace the power of a line whose outage splits the network. To leave demand unserved can then be cheaper than an overload: every "
+       "protected line pays `penalty_n_1_overload` for its own worst outage, so four lines at 5000 CUR/MWh cost more than one MWh at a `penalty_up` of 10 000. "
+       "The rating of a line before any outage can be the reason as well. There is no warning where no line is full after an outage or where power is as scarce in the whole network, "
+       "because the energy is then missing for another reason.\n\n"
+       "**How to find out:** solve the scenario once with `reduce_network_detail_method` *n_1* in the solve. What is served then was left unserved because of N-1 security. Or lower "
+       "`penalty_n_1_overload` below `penalty_up` divided by the number of lines: the demand is served, and the results show the overload instead (W-0411).\n\n"
+       "**How to fix:** give the network what it lacks: units or reserve behind the full lines, more line capacity, a `post_outage_rating_ratio` above 1. Nothing, when unserved "
+       "demand is meant to be cheaper than an overload."),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
        "Plot of a result table removed in 4.8.0", _PLOTS,
        "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "

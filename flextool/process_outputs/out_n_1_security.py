@@ -100,6 +100,19 @@ def warn_not_secure(lines: "pl.DataFrame | None", uncovered: "pl.DataFrame | Non
             run_warnings.warn_grouped("W-0411", names[solve], solve=solve, found=f"is not known to be N-1 secure: {text}")
 
 
+def warn_unserved(unserved: "pl.DataFrame | None") -> None:
+    """One warning per solve (the rolls of a rolling solve are one) with unserved energy in its realized steps that N-1 security can be the cause of (the report
+    ``n_1_unserved``).  It names the nodes, the largest one in a step, and how to find out."""
+    if unserved is None or unserved.height == 0:
+        return
+    of_solve = unserved.with_columns(pl.col("solve").map_elements(run_warnings.complete_solve, return_dtype=pl.Utf8))
+    for (solve,), rows in of_solve.group_by("solve", maintain_order=True):
+        worst = rows.sort("unserved", descending=True, maintain_order=True).row(0, named=True)
+        run_warnings.warn_grouped("W-0419", rows["node"].unique().sort().to_list(), solve=solve,
+                                  found="{steps} steps, worst {unserved:.4g} MW at {node} in {period}, {time}; to find out, solve with reduce_network_detail_method n_1 "
+                                        "or a lower penalty_n_1_overload".format(steps=rows.select("period", "time").n_unique(), **worst))
+
+
 def overload_sample(v) -> ResultTable:
     """The overloads that the model paid for, MWh by period and line: Σ_t priced · step_duration · timestep_weight, on the scale of the other slacks of
     ``summary_solve.csv``.  Without a column in a run without one."""
@@ -138,6 +151,7 @@ def n_1_security(par, s, v, r, debug):
     periods = steps.select("period").unique(maintain_order=True)
     lines = getattr(v, "n_1_line", None)
     warn_not_secure(lines, getattr(v, "n_1_uncovered", None))
+    warn_unserved(getattr(v, "n_1_unserved", None))
     if lines is not None and lines.height > 0:
         lines = _with_loading(steps.join(lines, on=["period", "time"], how="inner", maintain_order="left_right"))
         period = by_period(lines, par.complete_period_share_of_year)

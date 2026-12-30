@@ -12,8 +12,8 @@ import pytest
 from flextool.engine.model._n_1_flows import Steps, uncovered_losses
 from flextool.engine.output._n_1_report import uncovered_report
 from tests.engine._unit_db import RunCache, b64, write_run_outputs
-from tests.model._n_1_db import ROLLING, triangle
-from tests.model.test_n_1_injection import Model
+from tests.model._n_1_db import ROLLING, SOLVE, triangle
+from tests.model.test_n_1_injection import LINK, Model
 
 pytestmark = pytest.mark.solver
 
@@ -27,6 +27,45 @@ def _write(tmp_path_factory, alt: str, model: tuple[list, list]):
     out = tmp_path_factory.mktemp(f"{alt}_out")
     write_run_outputs(steps, work, scenario, out, write_methods=("parquet", "csv"))
     return out
+
+
+def _unserved(log: str) -> list[str]:
+    """What W-0419 says."""
+    return [line.partition("Warning: ")[2] for line in log.splitlines() if "unserved energy" in line]
+
+
+# ─── unserved energy ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("extra", [[], ROLLING], ids=["one solve", "rolls"])
+def test_unserved_energy_behind_lines_that_are_full_after_an_outage(tmp_path_factory, coded_log, extra) -> None:
+    """One warning for the solve, also for its two rolls."""
+    _write(tmp_path_factory, "n1m_full", triangle(140.0, units=GA, extra=extra))
+    [said] = _unserved(coded_log())
+    assert said.startswith(f"solve '{SOLVE}' has unserved energy; N-1 limits may be the cause: 2 steps, worst 40 MW at B in p2020, t0001; to find out, solve with "
+                           "reduce_network_detail_method n_1 or a lower penalty_n_1_overload")
+
+
+@pytest.mark.parametrize("demand, extra", [
+    # 50 of 400 MW are there, 90 are missing.  Unserved energy costs the same at A and may then fill the lines, but the price is 10 000 at every node.
+    (140.0, [["unit", "gA", "availability", b64(0.125)]]),
+    (180.0, [["solve", SOLVE, "reduce_network_detail_method", b64("n_1")]]),        # 150 fit without N-1 security, 30 are missing
+    (140.0, [["group", "net", "penalty_n_1_overload", b64(1000.0)]]),               # all is served
+], ids=["too little capacity", "without N-1", "overload"])
+def test_no_warning_where_n_1_is_not_the_cause(tmp_path_factory, coded_log, demand, extra) -> None:
+    _write(tmp_path_factory, "n1m_other", triangle(demand, units=GA, extra=extra))
+    assert _unserved(coded_log()) == []
+
+
+def test_unserved_energy_where_a_line_that_splits_the_network_must_be_replaced(tmp_path_factory, coded_log) -> None:
+    """Demand 80 at B over the only line ab, of 100 MW.  B must replace all that the line brings and has nothing for it, and a shortfall of reserve costs more than unserved
+    energy.  So no line is full, but nothing is served."""
+    model = Model(lines={"ab": ("AB", {"existing": 100.0})}, demand={"B": 80.0}).unit("gA", "A").reserve("ab", "B", 0.0, cls=LINK, large_failure_ratio=1.0)
+    [penalty] = [row for row in model.values if row[2] == "penalty_reserve"]
+    penalty[3] = b64(50000.0)
+    _write(tmp_path_factory, "n1m_behind", model.rows())
+    [said] = _unserved(coded_log())
+    assert ": 2 steps, worst 80 MW at B in p2020, t0001;" in said
 
 
 # ─── reserve that is short ─────────────────────────────────────────────────
