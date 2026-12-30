@@ -389,7 +389,9 @@ class _Reader:
             if as_map is not None:
                 parsed, type_, origin = as_map, "map", TIME_SERIES
         value = _map_value(parsed) if type_ == "map" else _array_value(parsed) if type_ == "array" else None
-        return UnreadValue(stored) if value is None else value, type_, origin
+        if value is None:  # (kept as stored, but for the time series in it that are maps)
+            value = UnreadValue(stored if origin is None else json.dumps(parsed).encode())
+        return value, type_, origin
 
 
 # -- the stored forms ----------------------------------------------------------------------------------------
@@ -419,7 +421,9 @@ def _array_value(node: dict) -> ArrayValue | None:
     if value_type not in ("float", "str"):
         return None
     convert = float if value_type == "float" else str
-    return ArrayValue(node.get("index_name", "i"), value_type, [convert(value) for value in node["data"]])
+    return ArrayValue(
+        node.get("index_name", "i"), value_type, [value if value is None else convert(value) for value in node["data"]]
+    )
 
 
 def _keys(key_type: str, keys: list) -> list:

@@ -10,32 +10,32 @@ Part of :mod:`flextool.input_derivation._validators` (see the package docstring)
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.safe_names import describe_name, lp_name_problem, period_name_problem, solve_name_problem
+
+if TYPE_CHECKING:
+    from flextool.input_data import InputData
 
 #: The classes whose entities are the model's processes (one index ``p``): a name may be used by only one of them.
 _PROCESS_CLASSES = frozenset(("unit", "connection"))
 
 
-def validate_names(db, periods: Iterable[str] = (), timesteps: Iterable[str] = ()) -> None:
-    """:class:`FlexToolConfigError` listing every one-dimensional entity of the scenario (``db``, the database
-    mapping as stored, not the storage view) whose name :func:`lp_name_problem` refuses, every solve whose name
+def validate_names(data: InputData, periods: Iterable[str] = (), timesteps: Iterable[str] = ()) -> None:
+    """:class:`FlexToolConfigError` listing every one-dimensional entity of the scenario (``data``, the input
+    as the loader made it, not the storage view) whose name :func:`lp_name_problem` refuses, every solve whose name
     :func:`solve_name_problem` refuses, every period of ``periods`` :func:`period_name_problem` refuses and every
     time step of ``timesteps`` :func:`lp_name_problem` refuses, with the reason, and every name that is both a
     ``unit`` and a ``connection`` (the two are processes of the model, keyed by name: the connection's data would
     overwrite the unit's) or one of these and a ``node`` (the tables of the entities' capacities would have two rows for
     the name, which multiply in the joins on it, without end where one of the two can invest and the other retire).
-    Only entities active in the scenario are in ``db``, so an inactive one does not count.  A storage may have the name
+    Only the entities active in the scenario count.  A storage may have the name
     of a node, unit or connection: the model keys it by its node or by its internal parts."""
     errors: list[str] = []
     processes: dict[str, set[str]] = {}
     nodes: set[str] = set()
-    for ent in db.find_entities():
-        byname = tuple(ent["entity_byname"])
-        if len(byname) != 1:
-            continue
-        cls, name = ent["entity_class_name"], byname[0]
+    for cls, name in ((cls, byname[0]) for cls in data.classes for byname in data.entities(cls) if len(byname) == 1):
         reason = solve_name_problem(name) if cls == "solve" else lp_name_problem(name)
         if reason is not None:
             errors.append(f"{cls} {describe_name(name)} {reason}")

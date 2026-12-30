@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+    from flextool.input_data import InputData
 
 
 __all__ = ["write_workdir_inputs"]
@@ -44,6 +45,7 @@ def write_workdir_inputs(
     provider: "FlexDataProvider",
     logger: logging.Logger | None = None,
     memory_recorder=None,
+    input_data: "InputData | None" = None,
 ) -> None:
     """Populate *provider* with every cascade-input frame derived from
     the Spine database.
@@ -59,8 +61,7 @@ def write_workdir_inputs(
         Spine SQLite / postgres URL.  Already canonicalised to
         ``sqlite:///<path>`` / ``postgresql://...`` form.
     scenario_name : str | None
-        Scenario filter; ``None`` triggers an auto-pick of the first
-        scenario in the DB.
+        Scenario filter; ``None``: the scenario of the filter in *db_url*.
     work_folder : Path
         Workdir.  Created if absent.  Forwarded to
         :func:`flextool.input_derivation.run` for the not-yet-Provider-
@@ -75,6 +76,9 @@ def write_workdir_inputs(
     logger : logging.Logger, optional
         Logger to use during emission.  ``None`` builds a default
         named logger.
+    input_data : InputData, optional
+        The run's input (:func:`flextool.input_data.load_input`), for the
+        input checks; ``None`` loads it.
     """
     if logger is None:
         logger = logging.getLogger(__name__)
@@ -91,6 +95,7 @@ def write_workdir_inputs(
         scenario_name=scenario_name,
         work_folder=work_folder,
         memory_recorder=memory_recorder,
+        input_data=input_data,
     )
 
 

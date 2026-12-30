@@ -1,7 +1,7 @@
 """Row access and value readers the validators share: parameter-value rows (:func:`_pv_rows`), explicit
 values of a class or an arc, string values, a method's value or default (:func:`_effective_values`), the numeric
-screens (:func:`_first_bad`, :func:`_raw_numbers`, :func:`_bad_hit`, :func:`_has_hit`) and the message helper
-:func:`_where`.
+screens (:func:`_first_bad`, :func:`_raw_numbers`, :func:`_bad_hit`, :func:`_has_hit`) and the message helpers
+:func:`_where` and :func:`value_label` (for the checks that read the run's ``InputData``).
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -11,11 +11,15 @@ import json
 import re
 import warnings
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.spinedb_backend._storage_view_mapping import is_projected
+
+if TYPE_CHECKING:
+    from flextool.input_data import StoredValue
 
 
 class _RowsView:
@@ -261,6 +265,11 @@ def _has_hit(pv, bad, numbers=_UNREAD) -> bool:
     if numbers is not None:
         return any(arr.size and np.any(bad(arr)) for arr in numbers)
     return _first_bad(_parsed_then_evict(pv), bad) is not None
+
+
+def value_label(entity_class: str, parameter: str, value: StoredValue) -> str:
+    """The value's class, entity, parameter and alternative, as the messages name them."""
+    return f"{entity_class} '{', '.join(value.entity)}', parameter '{parameter}' (alternative '{value.alternative}')"
 
 
 def _where(alt: str, key: str | None) -> str:

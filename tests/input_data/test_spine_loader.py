@@ -196,6 +196,7 @@ STORED = {
         ArrayValue("solve", "str", ["a"]),
         "array",
     ),
+    "array with a null": ({"value_type": "str", "data": ["a", None]}, "array", ArrayValue("i", "str", ["a", None]), "array"),
     "time series": (
         {"index": HOURS, "data": [1.0, 2.0]},
         "time_series",
@@ -214,6 +215,23 @@ STORED = {
     ),
     "series that repeats": (REPEATING, "time_series", UnreadValue(json.dumps(REPEATING).encode()), "time_series"),
     "array in a map": (ARRAY_IN_A_MAP, "map", UnreadValue(json.dumps(ARRAY_IN_A_MAP).encode()), "map"),
+    "time series and an array in a map": (
+        {"index_type": "str", "data": [["up", {"type": "time_series", "index": HOURS, "data": [3.0]}], *ARRAY_IN_A_MAP["data"]]},
+        "map",
+        UnreadValue(
+            json.dumps(
+                {
+                    "index_type": "str",
+                    "data": [
+                        ["up", {"type": "map", "index_type": "str", "rank": 1, "index_name": "time", "data": [[STAMPS[0], 3.0]]}],
+                        *ARRAY_IN_A_MAP["data"],
+                    ],
+                    "type": "map",
+                }
+            ).encode()
+        ),
+        "map",
+    ),
     "time pattern": ({"data": {"D1-7": 1.0}}, "time_pattern", UnreadValue(b'{"data": {"D1-7": 1.0}}'), "time_pattern"),
     "text date": (
         {"data": "2020-01-01T00:00:00"},
@@ -246,7 +264,11 @@ def test_every_stored_form_is_read(tmp_path):
     assert {form: (v.value, v.type) for form, v in stored.items()} == {
         form: (value, type_) for form, (_, _, value, type_) in STORED.items()
     }
-    assert {form for form, v in stored.items() if v.origin == TIME_SERIES} == {"time series", "time series in a map"}
+    assert {form for form, v in stored.items() if v.origin == TIME_SERIES} == {
+        "time series",
+        "time series in a map",
+        "time series and an array in a map",
+    }
 
 
 def test_definitions_have_the_defaults_and_value_lists_of_the_database(tmp_path):

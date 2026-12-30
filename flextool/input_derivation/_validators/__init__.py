@@ -1,7 +1,8 @@
 """SpineDB → Provider pipeline validators.
 
-Each validator consumes a :class:`spinedb_api.DatabaseMapping` (or a
-:class:`SpineDBBackend` exposing one as ``._db``) and either:
+Each validator consumes the run's :class:`~flextool.input_data.InputData` as the loader made it or, until it is
+moved there, a :class:`spinedb_api.DatabaseMapping` (or a :class:`SpineDBBackend` exposing one as ``._db``);
+never both.  It either:
 
 * raises :class:`FlexToolConfigError` for hard misconfigurations that
   would silently corrupt the solve (e.g. zero ``step_duration``), or
@@ -37,7 +38,7 @@ Modules, by topic:
 - ``_limits``: limits that a method or switch needs and the scenario does not give, and the group limits with their
   switches (:data:`GROUP_LIMITS`).
 - ``_whole_units``: capacity decided in whole units (``capacity_integrality_method``): the unit size and the limits.
-- ``_sanity``: storages with values, profile links, the basic value checks and profiles entered as percent.
+- ``_sanity``: inactive storages with values, profile links, the basic value checks and profiles entered as percent.
 
 The validators keep no module state.  ``input_derivation.run`` calls them in its own order, in stages whose errors
 come in one message (``_raise_together``).
@@ -89,10 +90,8 @@ from flextool.input_derivation._validators._processes import (
 from flextool.input_derivation._validators._whole_units import WHOLE_UNIT_CLASSES as WHOLE_UNIT_CLASSES
 from flextool.input_derivation._validators._whole_units import validate_whole_units, whole_unit_entities
 from flextool.input_derivation._validators._sanity import (
-    storages_with_values as storages_with_values,
     validate_basic_sanity,
     validate_profile_links,
-    value_alternatives,
     warn_inactive_storages as warn_inactive_storages,
     warn_profiles_as_percent,
 )
@@ -128,5 +127,4 @@ __all__ = [
     "validate_zero_conversion_coeff",
     "validate_basic_sanity",
     "warn_profiles_as_percent",
-    "value_alternatives",
 ]

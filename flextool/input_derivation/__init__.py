@@ -45,11 +45,12 @@ import spinedb_api as api
 from flextool import run_warnings
 from flextool.update_flextool.db_handle import apply_selection_filters, open_database_mapping
 from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
-from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.input_data import load_input
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+    from flextool.input_data import InputData
 
 
 __all__ = ["run"]
@@ -133,6 +134,7 @@ def run(
     scenario_name: "str | None" = None,
     work_folder: "Path | None" = None,
     memory_recorder=None,
+    input_data: "InputData | None" = None,
 ) -> None:
     """Populate *provider* with the canonical ``input/`` + derivation
     frames produced from the Spine database.
@@ -171,12 +173,16 @@ def run(
     logger
         Optional logger.  Defaults to ``logging.getLogger(__name__)``.
     scenario_name
-        Scenario filter applied to the DB mapping.  ``None`` runs
-        without a filter.
+        Scenario filter applied to the DB mapping.  ``None``: the
+        scenario is that of the filter in *db_url*.
     work_folder
         The run's work folder (the emitters' ``input`` and ``solve_data``
         folders are under it).  When ``None`` defaults to
         :func:`pathlib.Path.cwd`.
+    input_data
+        The run's input as :func:`flextool.input_data.load_input` made it
+        (the scenario of *scenario_name*); loaded here when ``None``.
+        The checks that do not read it yet take the DB mapping.
     """
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.input_derivation._specs import (
@@ -195,7 +201,6 @@ def run(
         validate_connection_nodes,
         validate_constraint_keys,
         database_time_facts,
-        storages_with_values,
         warn_inactive_storages,
         _scenario_time_vocab,
         validate_ladder_methods,
@@ -223,7 +228,6 @@ def run(
         whole_unit_entities,
         WHOLE_UNIT_CLASSES,
         warn_profiles_as_percent,
-        value_alternatives,
     )
     from flextool.engine.preprocess._provider_keys import INPUT_PROCESS_WHOLE_UNITS
     from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
@@ -255,15 +259,15 @@ def run(
             memory_recorder.checkpoint(label, logger, user_label=user_label)
 
     wf = work_folder if work_folder is not None else Path.cwd()
-    # Facts read from the whole database before the scenario filter.
-    whole_db: dict = {}
+    if input_data is None:
+        input_data = load_input(db_url, scenario_name, logger=logger)
 
-    def _do(db) -> None:
+    def _do(db, whole_time) -> None:
         # The storage view: the backend and the validators read the storages as the engine models them.
         from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
         # Values of a type the parameter does not take, before the storage view or any check reads a value.
-        validate_value_types(db)
+        validate_value_types(input_data)
         stored_db = db  # the names as the user gave them (the storage view adds the internal parts of storages)
         db = StorageViewMapping(db)
         # Step 1 — SpineDBBackend spec loops.
@@ -296,16 +300,16 @@ def run(
         _raise_together((
             lambda: validate_timeline_timestep_duration(backend),
             lambda: validate_node_inflow_not_period(backend, time_vocab),
-            lambda: validate_time_series_keys(backend, time_vocab, whole_db.get("time")),
-            lambda: validate_names(stored_db, name_periods, name_steps),
+            lambda: validate_time_series_keys(backend, time_vocab, whole_time),
+            lambda: validate_names(input_data, name_periods, name_steps),
             lambda: validate_connection_nodes(stored_db),
-            lambda: validate_constraint_keys(stored_db, whole_db.get("constraints")),
-            lambda: validate_period_keys(backend, whole_db.get("time"), time_vocab),
-            lambda: validate_profile_links(db, whole_db.get("profile_alternatives")),
+            lambda: validate_constraint_keys(input_data),
+            lambda: validate_period_keys(backend, whole_time, time_vocab),
+            lambda: validate_profile_links(db, input_data.whole.profile_alternatives),
             lambda: validate_basic_sanity(backend),
             lambda: validate_whole_units(backend),
             lambda: validate_zero_conversion_coeff(db),
-            lambda: warn_inactive_storages(db, whole_db.get("storages")),
+            lambda: warn_inactive_storages(input_data),
         ))
 
         # Every time step of the scenario's timelines (``_scenario_time_vocab``, the steps ``input/timeline.csv``
@@ -392,23 +396,19 @@ def run(
         api.filters.scenario_filter.scenario_filter_config(scenario_name)
         if scenario_name else None
     )
-    # The facts of the whole database are read first: a filter in the URL (Spine Toolbox) is applied after them, like
-    # the scenario's own.
+    # The time facts of the whole database are read first: a filter in the URL (Spine Toolbox) is applied after them,
+    # like the scenario's own.
     with open_database_mapping(db_url, selection_filters=False) as db:
-        _db_reader.check_defaults(db)
         read_time_series_as_maps(db)   # Spine time series are read as time maps
         # Hot-load the DB: fetching upfront is faster than repeated
         # parameter_value lookups.
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
-        whole_db["profile_alternatives"] = value_alternatives(db, "profile", "profile")
-        whole_db["time"] = database_time_facts(db)
-        whole_db["storages"] = storages_with_values(db, scenario_name)
-        whole_db["constraints"] = {e["entity_byname"][0] for e in db.find_entities(entity_class_name="constraint")}
+        whole_time = database_time_facts(db)
         apply_selection_filters(db, db_url)
         if scen_config is not None:
             api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
         os.makedirs(wf / "input", exist_ok=True)
         # The coded warnings of the pass (flextool.run_warnings) print one line per code when it ends.
         with run_warnings.collecting():
-            _do(db)
+            _do(db, whole_time)

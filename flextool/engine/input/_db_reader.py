@@ -54,8 +54,8 @@ def check_defaults(db: api.DatabaseMapping) -> None:
     """Refuse (:class:`FlexToolConfigError`) a database whose parameter defaults or ``active_by_default`` flags are not
     FlexTool's; the message names them.
 
-    Called where a database is read for a model, on the open mapping before the scenario filter: the load of a scenario
-    (:func:`flextool.input_data.load_input`, every run's first read) and the input derivation.  Silent for a database that is not at this
+    Called by the load of a scenario (:func:`flextool.input_data.load_input`, every run's first read) on the open
+    mapping.  Silent for a database that is not at this
     FlexTool's data version: :func:`check_version` reports it."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.data_version import DataVersionError, db_data_version

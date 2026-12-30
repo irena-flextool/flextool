@@ -101,7 +101,9 @@ def _check_scenarios(url: str) -> dict[str, str]:
     """``{scenario: its coded warnings}`` for every scenario of the database at *url*, through one mapping: the
     whole-database facts are read once, then each scenario is filtered in turn and read as ``input_derivation.run``
     reads it."""
+    from flextool.input_data import load_input
     from flextool.input_derivation import _validators as v
+    from flextool.input_derivation._validators._constraint_keys import constraint_keyed_parameters
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
@@ -110,10 +112,9 @@ def _check_scenarios(url: str) -> dict[str, str]:
         scenarios = sorted(s["name"] for s in db.find_scenarios())
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
-        alternatives = v.value_alternatives(db, "profile", "profile")
         whole = v.database_time_facts(db)
-        constraints = {e["entity_byname"][0] for e in db.find_entities(entity_class_name="constraint")}
         for scenario in scenarios:
+            data = load_input(url, scenario, parameters=constraint_keyed_parameters())
             api.filters.scenario_filter.scenario_filter_from_dict(
                 db, api.filters.scenario_filter.scenario_filter_config(scenario))
             try:
@@ -123,15 +124,15 @@ def _check_scenarios(url: str) -> dict[str, str]:
                 backend._api = api
                 backend._scenario_name = scenario
                 with capture_coded() as got:
-                    v.validate_profile_links(view, alternatives)
+                    v.validate_profile_links(view, data.whole.profile_alternatives)
                     v.validate_basic_sanity(backend)
                     v.validate_zero_conversion_coeff(view)
                     v.validate_timeline_timestep_duration(view)
                     v.validate_period_keys(backend, whole)
                     v.warn_node_connections(view)
-                    v.validate_names(db)
+                    v.validate_names(data)
                     v.validate_connection_nodes(db)
-                    v.validate_constraint_keys(db, constraints)
+                    v.validate_constraint_keys(data)
             finally:
                 _clear_scenario_filter(db)
             texts[scenario] = "".join(f"{call.code} {name}: {call.details.get(name, '')}\n"

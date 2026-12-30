@@ -5,6 +5,9 @@ Part of :mod:`flextool.input_derivation._validators` (see the package docstring)
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
+
 import spinedb_api as api
 
 from flextool.engine.input._lifetime_roles import (
@@ -44,6 +47,10 @@ from flextool.input_derivation._validators._common import (
 )
 from flextool.input_derivation._validators._limits import missing_limits
 
+if TYPE_CHECKING:
+    from flextool.input_data import InputData
+    from flextool.input_data._data import ByName
+
 
 # ---------------------------------------------------------------------------
 # Profile links, zero conversion coefficients and basic value checks (#104, #213, #170).  Called once per run from
@@ -52,43 +59,14 @@ from flextool.input_derivation._validators._limits import missing_limits
 # code for the pass.
 
 
-def value_alternatives(db, entity_class: str, parameter: str) -> dict[str, list[str]]:
-    """``{entity: [alternative, ...]}`` of the values of a one-dimensional class's ``parameter`` in ``db``.
-
-    ``input_derivation.run`` calls it on the whole database (before the scenario filter), so the profile-link
-    check can name the alternatives that hold a profile the scenario does not see."""
-    out: dict[str, list[str]] = {}
-    for pv in db.find_parameter_values(entity_class_name=entity_class, parameter_definition_name=parameter):
-        if pv["type"] is None:
-            continue
-        alts = out.setdefault(pv["entity_byname"][0], [])
-        if pv["alternative_name"] not in alts:
-            alts.append(pv["alternative_name"])
-    return out
-
-
-def storages_with_values(db, scenario_name: str | None) -> dict[str, str]:
-    """``{storage: its node}`` of the storages that have a value in an alternative of *scenario_name*, with their
-    ``storage__node`` link, read from the whole database (before the scenario filter); empty without a scenario.
-    :func:`warn_inactive_storages` compares them with the filtered database."""
-    if scenario_name is None or not db.find_entity_classes(name="storage"):
-        return {}
-    alternatives = {sa["alternative_name"] for sa in db.get_items("scenario_alternative")
-                    if sa["scenario_name"] == scenario_name}
-    with_values = {pv["entity_byname"][0] for pv in db.find_parameter_values(entity_class_name="storage")
-                   if pv["alternative_name"] in alternatives}
-    return {byname[0]: byname[1] for e in db.find_entities(entity_class_name="storage__node")
-            if (byname := tuple(e["entity_byname"]))[0] in with_values}
-
-
-def warn_inactive_storages(db, linked: dict[str, str] | None) -> None:
-    """Warning W-0318 for each storage of *linked* (:func:`storages_with_values`) that the scenario leaves out while
-    its node is in the scenario: data the user gave is silently absent from the model."""
-    if not linked:
-        return
-    active = {e["name"] for e in db.find_entities(entity_class_name="storage")}
-    nodes = {e["name"] for e in db.find_entities(entity_class_name="node")}
-    off = sorted(storage for storage, node in linked.items() if storage not in active and node in nodes)
+def warn_inactive_storages(data: InputData) -> None:
+    """Warning W-0318 for each storage with a value in an alternative of the scenario that the scenario leaves out
+    while its node is in the scenario: data the user gave is silently absent from the model."""
+    whole, used = data.whole, set(data.alternatives)
+    storages, nodes = set(data.entities("storage")), set(data.entities("node"))
+    linked = {storage: node for storage, node in whole.entities["storage__node"]
+              if not used.isdisjoint(whole.storage_alternatives.get((storage,), ()))}
+    off = sorted(storage for storage, node in linked.items() if (storage,) not in storages and (node,) in nodes)
     run_warnings.warn_grouped("W-0318", off, details={s: f"node {linked[s]} is active" for s in off})
 
 
@@ -100,7 +78,7 @@ _PROFILE_LINKS = (
 )
 
 
-def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None = None) -> None:
+def validate_profile_links(db, profile_alternatives: Mapping[ByName, Sequence[str]] | None = None) -> None:
     """Check the links that apply a profile to a flow or a storage state (#104).
 
     An error: a ``unit__node__profile`` / ``connection__profile`` / ``node__profile`` link whose ``profile_method``
@@ -113,7 +91,7 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
     node, unit or connection) is named and judged as the user entered it: ``storage__profile (S, p)`` with that
     link's own ``profile_method``.
 
-    ``profile_alternatives`` (:func:`value_alternatives` of ``profile.profile`` over the whole database) lets the
+    ``profile_alternatives`` (the input's :attr:`WholeDatabase.profile_alternatives`) lets the
     error name the alternatives that hold the profile's value; without it the message says to check the
     scenario's alternatives.  Only the links whose entities are in the scenario are checked.
     """
@@ -148,7 +126,7 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                 method, explicit = entered_method.get(key, entered_default), key in entered_method
             name = f"{shown_class} ({', '.join(shown)})"
             if method in ("upper_limit", "fixed") and profile not in with_data:
-                elsewhere = (profile_alternatives or {}).get(profile)
+                elsewhere = (profile_alternatives or {}).get((profile,))
                 if elsewhere:
                     alts = ", ".join(f"'{a}'" for a in elsewhere)
                     where = (f"profile '{profile}' has no value in this scenario: its value is only in alternative "

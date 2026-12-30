@@ -182,7 +182,7 @@ an extension therefore reads as a full one in which that extension's parameters 
 
 **The defaults.**  There is no single place where a parameter's default is applied, and the engine runs only a database
 with FlexTool's defaults.  `_db_reader.check_defaults` refuses another one where a scenario is loaded
-(`input_data.load_input`) and where the input is derived; `InMemoryReader` gives the shipped defaults.  The readers rely on it:
+(`input_data.load_input`); `InMemoryReader` gives the shipped defaults.  The readers rely on it:
 - `SpineDbReader.parameter` fills the database's default in for a parameter whose stored values are all scalars;
 - `_param_shapes/_source.py::_try_parameter_frame` drops the default once one entity of the class has a value, for the
   shape-resolved parameters that ship with one, and each reader fills it in itself;
@@ -204,7 +204,8 @@ start-up parameters stay readable, `startup_arcs()` lists them), and the solves 
 solves of a 2-D period map, the realization solve) are added with their parent's values.  The reader swaps its
 object for the new one and drops its `solve` frames only.  `input_derivation.run` wraps its scenario-filtered
 mapping in `spinedb_backend/_storage_view_mapping.StorageViewMapping`, so the backend and the validators see the
-same.  `InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
+same; a check that reads the run's `InputData` gets it as the loader made it, with the names the user gave.
+`InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
 `balance` node, two storages on a node, no `unit_size_energy`) are raised there; W-0313 names a storage without
 an active node.
 The view also projects two internal classes that only the outputs read: `storage__state_node(S, n)` (the node that

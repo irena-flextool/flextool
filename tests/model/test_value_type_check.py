@@ -48,15 +48,10 @@ def _nested(data: list) -> dict:
 
 
 def _type_check(url: str, scenario: str) -> None:
+    from flextool.input_data import load_input
     from flextool.input_derivation._validators import validate_value_types
 
-    with open_database_mapping(url) as db:
-        read_time_series_as_maps(db)   # as every run reads the database
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scenario))
-        validate_value_types(db)
+    validate_value_types(load_input(url, scenario))
 
 
 def _period_check(url: str, scenario: str) -> None:
@@ -138,6 +133,37 @@ def test_time_series_read_as_a_map_and_an_empty_map_off_the_list(tmp_path_factor
         "per value); existing takes a constant, or a map with 1 index level.",
         "unit 'coal_plant', parameter 'virtual_unitsize' (alternative 'vt_ts'): an empty map; virtual_unitsize "
         "takes a constant.",
+    ])
+
+
+def test_values_inside_a_map_count_as_levels(tmp_path_factory) -> None:
+    """An empty map inside a map ends one level below it, an array and a time series inside a map are one level of
+    their own.  Only a time series that repeats has no single stamp per value and is named as a time series."""
+    index = {"start": "2020-01-01T00:00:00", "resolution": "1h"}
+    array = {"type": "array", "value_type": "float", "data": [1.0, 2.0]}
+    series = {"type": "time_series", "index": index, "data": [1.0, 2.0]}
+    repeating = {"type": "time_series", "index": {**index, "repeat": True}, "data": [1.0, 2.0]}
+    values = [
+        ["unit", "coal_plant", "existing", b64(_map([["p2020", _nested([])], ["p2025", 5.0]]), "map")],
+        ["node", "west", "penalty_up", b64(_map([["p2020", array]]), "map")],
+        ["connection", "dc_line", "reactance", b64(_map([["p2020", array]]), "map")],
+        ["unit", "coal_plant", "virtual_unitsize", b64(_map([["a", series], ["b", array]]), "map")],
+        ["node", "west", "inflow", b64(_map([["a", repeating]]), "map")],
+    ]
+    url, scen = make_db(tmp_path_factory, alt="vt_in", values=values, base_chain=PLANT_CHAIN, entities=DC_LINE)
+    with pytest.raises(FlexToolConfigError) as err:
+        _type_check(url, scen)
+    assert sorted(str(err.value).removeprefix(TYPE_HEADER).split("\n  ")) == sorted([
+        "unit 'coal_plant', parameter 'existing' (alternative 'vt_in'): a map whose branches have 1 and 2 index "
+        "levels; every branch of a map needs the same number of levels; existing takes a constant, or a map with 1 "
+        "index level.",
+        "connection 'dc_line', parameter 'reactance' (alternative 'vt_in'): a map with 2 index levels; reactance "
+        "takes a constant.",
+        "unit 'coal_plant', parameter 'virtual_unitsize' (alternative 'vt_in'): a map with 2 index levels; "
+        "virtual_unitsize takes a constant.",
+        "node 'west', parameter 'inflow' (alternative 'vt_in'): a map holding a time series that repeats or ignores "
+        "the year (FlexTool reads a time series as a map of its time stamps, and such a series has no single time "
+        "stamp per value); inflow takes a constant, or a map with 1 or 3 index levels.",
     ])
 
 

@@ -36,9 +36,12 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable
 
 import polars as pl
+
+if TYPE_CHECKING:
+    from flextool.input_data import InputData
 
 
 _DTYPE_BY_NAME: dict[str, pl.DataType] = {
@@ -753,7 +756,9 @@ def build_axis_enums(
     return {name: pl.Enum(sorted(set(vocab))) for name, vocab in out.items()}
 
 
-def build_scenario_axis_enums(db_url: str, scenario: str) -> tuple[dict[str, pl.Enum], AxisContract]:
+def build_scenario_axis_enums(
+    db_url: str, scenario: str, input_data: InputData | None = None
+) -> tuple[dict[str, pl.Enum], AxisContract]:
     """Return the scenario-filtered axis Enum vocabulary of *db_url* and the contract it was built from.
 
     The vocabulary covers the entities and parameter keys active in *scenario* (a ``SpineDBBackend`` opened
@@ -761,17 +766,19 @@ def build_scenario_axis_enums(db_url: str, scenario: str) -> tuple[dict[str, pl.
     (:class:`~flextool.spinedb_backend._storage_view_mapping.StorageViewMapping`, as ``input_derivation.run`` reads
     the database) adds a built-in storage's internal state node and flow connection.  A run in axis-Enum mode
     sets both on its ``FlexDataProvider`` (``provider.axis_enums`` / ``provider.contract``); ``load_flextool`` and
-    the cascade reader then cast every axis column to these Enums.
+    the cascade reader then cast every axis column to these Enums.  *input_data* is the run's input, whose value types
+    are checked first; loaded here when ``None``.
     """
+    from flextool.input_data import load_input
     from flextool.input_derivation._validators._value_types import validate_value_types
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
     contract = load_axis_contract()
+    # As input_derivation.run: the value types first (a wrong type is its own input error, not a storage view one).
+    validate_value_types(load_input(db_url, scenario) if input_data is None else input_data)
     with SpineDBBackend(db_url, scenario) as backend:
-        # As input_derivation.run: the value types first (a wrong type is its own input error, not a storage view
-        # one); the input derivation that follows gives the storage view's warnings, so they are not given here.
-        validate_value_types(backend._db)
+        # (the input derivation that follows gives the storage view's warnings)
         backend._db = StorageViewMapping(backend._db, warn=False)
         enums = build_axis_enums(backend, contract)
     return enums, contract

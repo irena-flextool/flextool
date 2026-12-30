@@ -66,7 +66,8 @@ class MapValue:
 
 @dataclass(frozen=True)
 class ArrayValue:
-    """An array of numbers (*value_type* ``float``) or texts (``str``)."""
+    """An array of numbers (*value_type* ``float``) or texts (``str``), with ``None`` for a null entry (which the check
+    of the value types refuses)."""
 
     index_name: str
     value_type: str
@@ -80,7 +81,7 @@ class ArrayValue:
 @dataclass(frozen=True)
 class UnreadValue:
     """A value of a type that no FlexTool parameter takes (a time pattern, a series that repeats, an array inside a
-    map): only its stored form."""
+    map): only its stored form, a time series in it that is read as a map already as that map."""
 
     stored: bytes
 

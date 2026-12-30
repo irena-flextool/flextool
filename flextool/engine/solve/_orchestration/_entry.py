@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     import polars as pl
     from flextool._solver_config_source import SolverConfigSource
+    from flextool.input_data import InputData
 
 from flextool.engine.solve._orchestration._cascade import _drive_cascade
 from flextool.engine.solve._orchestration._highs_options import _reset_solver_args_echo, _run_options_or_env
@@ -265,7 +266,7 @@ AXIS_ENUMS_WARNING = (
 
 
 def _activate_axis_enums_from_env(
-    provider: "object", db_url: str, scenario_name: str, logger: logging.Logger,
+    provider: "object", db_url: str, scenario_name: str, logger: logging.Logger, input_data: "InputData",
 ) -> None:
     """Turn on axis-Enum mode for the whole run when ``FLEXTOOL_AXIS_ENUMS=1``.
 
@@ -277,7 +278,7 @@ def _activate_axis_enums_from_env(
         return
     from flextool.spinedb_backend._axis_enums import build_scenario_axis_enums
 
-    provider.axis_enums, provider.contract = build_scenario_axis_enums(db_url, scenario_name)
+    provider.axis_enums, provider.contract = build_scenario_axis_enums(db_url, scenario_name, input_data)
     logger.warning(AXIS_ENUMS_WARNING)
 
 
@@ -546,19 +547,19 @@ def _run_chain_from_db(
     # provider seed time.
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     cascade_input_provider = FlexDataProvider()
-    _activate_axis_enums_from_env(cascade_input_provider, db_url, scenario_name, logger)
+    # Start of the ``read_input`` timing row (recorded once the run's database reader exists).
+    _t_read_input_start = time.perf_counter()
+    # The scenario's input, read once: a database of another version, a value that cannot be read or a key that
+    # stands twice in one map stops the run here, before the input checks.
+    input_data = load_input(db_url, scenario_name, logger=logger)
+    _memrec.checkpoint("input_data_loaded", logger, user_label="Input data read")
+    _activate_axis_enums_from_env(cascade_input_provider, db_url, scenario_name, logger, input_data)
     # The run's axis vocabulary (None: Utf8, production) is the live one from here to the end of the run, also
     # for the steps before the first load_flextool; restored on exit, so an earlier axis-Enum run in this
     # process (load_flextool leaves its vocabulary live for the model build) does not type this run's frames.
     from flextool.engine.input._axis_enums import reset_global_axis_enums, set_global_axis_enums
     _axis_enums_token = set_global_axis_enums(cascade_input_provider.axis_enums)
     try:
-        # Start of the ``read_input`` timing row (recorded once the run's database reader exists).
-        _t_read_input_start = time.perf_counter()
-        # The scenario's input, read once: a database of another version, a value that cannot be read or a key that
-        # stands twice in one map stops the run here, before the input checks.
-        input_data = load_input(db_url, scenario_name, logger=logger)
-        _memrec.checkpoint("input_data_loaded", logger, user_label="Input data read")
         write_workdir_inputs(
             db_url,
             scenario_name,
@@ -566,6 +567,7 @@ def _run_chain_from_db(
             logger=logger,
             provider=cascade_input_provider,
             memory_recorder=_memrec,
+            input_data=input_data,
         )
         # input_derivation allocates and frees a lot of polars scratch
         # state; glibc's heap retains the freed pages.  Release them
