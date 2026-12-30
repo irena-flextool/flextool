@@ -24,8 +24,6 @@ from contextlib import contextmanager
 from urllib.parse import urlencode
 
 from spinedb_api import DatabaseMapping, SpineDBAPIError
-from spinedb_api.filters.alternative_filter import ALTERNATIVE_FILTER_TYPE
-from spinedb_api.filters.scenario_filter import SCENARIO_FILTER_TYPE
 from spinedb_api.filters.tools import FILTER_IDENTIFIER, apply_filter_stack, load_filters, pop_filter_configs
 from sqlalchemy.engine import URL, Engine
 
@@ -36,10 +34,6 @@ from flextool.sqlite_url import (
     sqlite_url,
     to_sqlalchemy_url,
 )
-
-
-#: The Spine filters that choose the data of a scenario or of some alternatives; the others rename or change values.
-_SELECTION_FILTERS = frozenset((SCENARIO_FILTER_TYPE, ALTERNATIVE_FILTER_TYPE))
 
 
 def _split_filter_query(url: str | os.PathLike[str] | URL) -> tuple[str | URL, list]:
@@ -55,21 +49,13 @@ def _split_filter_query(url: str | os.PathLike[str] | URL) -> tuple[str | URL, l
     return target.difference_update_query([FILTER_IDENTIFIER]), configs
 
 
-def apply_selection_filters(db: DatabaseMapping, url: str | os.PathLike[str] | URL) -> None:
-    """Apply the scenario and alternative filters in the query of *url* to *db*, opened from it with
-    ``selection_filters=False``."""
-    _, configs = _split_filter_query(url)
-    apply_filter_stack(db, [f for f in load_filters(configs) if f["type"] in _SELECTION_FILTERS])
-
-
-def database_mapping(url: str | os.PathLike[str] | URL, *, selection_filters: bool = True, **kwargs) -> DatabaseMapping:
+def database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> DatabaseMapping:
     """``DatabaseMapping(url, **kwargs)`` with a ``sqlite:///`` string *url* read as a file path as it is
     (:func:`~flextool.sqlite_url.to_sqlalchemy_url`).
 
     A Spine filter query of such a string (``?spinedbfilter=...``, e.g. from Spine Toolbox) is taken off the
     URL and its filters applied to the opened mapping, as ``DatabaseMapping`` does for a string
-    (``apply_filters=False`` skips them).  With *selection_filters* False its scenario and alternative filters are
-    left out: the mapping holds the whole database until :func:`apply_selection_filters`."""
+    (``apply_filters=False`` skips them)."""
     target, configs = _split_filter_query(url)
     apply_filters = kwargs.get("apply_filters", True)
     _refuse_missing_or_empty_sqlite_file(target, create=bool(kwargs.get("create", False)))
@@ -80,8 +66,7 @@ def database_mapping(url: str | os.PathLike[str] | URL, *, selection_filters: bo
         raise
     if configs and apply_filters:
         try:
-            apply_filter_stack(db, [f for f in load_filters(configs)
-                                    if selection_filters or f["type"] not in _SELECTION_FILTERS])
+            apply_filter_stack(db, load_filters(configs))
         except BaseException:
             db.close()
             raise

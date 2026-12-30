@@ -29,11 +29,12 @@ def _map(data: list) -> list:
 
 
 def _validate(url: str, scenario: str) -> None:
-    from flextool.input_derivation._validators import validate_basic_sanity
+    from flextool.input_data import load_input
+    from flextool.input_derivation._validators import TimeFacts, validate_basic_sanity
     from flextool.spinedb_backend import SpineDBBackend
 
     with SpineDBBackend(url, scenario) as backend:
-        validate_basic_sanity(backend)
+        validate_basic_sanity(backend, TimeFacts(load_input(url, scenario)).solves)
 
 
 def _error(tmp_path_factory, alt: str, values: list) -> str:

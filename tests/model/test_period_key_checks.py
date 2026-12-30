@@ -16,13 +16,11 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
 from tests.db_utils import scenario_chain
 from tests.engine._unit_db import PLANT_CHAIN, b64, last_stochastic, make_db, run, utf8
-from flextool.update_flextool.db_handle import open_database_mapping
 
 PREFIX = "Map keys that are not periods of any solve in the database:\n  "
 ESCAPE = "\nIf a key is a period of data you keep for other models, add it to model.periods_available."
@@ -37,24 +35,15 @@ def _map(data: list, index_name: str | None = None, index_type: str = "str") -> 
 
 
 def _check(url: str, scenario: str) -> str:
-    """Run the two checks as ``input_derivation.run`` does (whole-database facts, then the scenario filter);
-    return their coded warnings, one ``<code> <name>: <details>`` line each."""
+    """Run the two checks as ``input_derivation.run`` does; return their coded warnings, one ``<code> <name>: <details>`` line each."""
+    from flextool.input_data import load_input
     from flextool.input_derivation import _validators as v
-    from flextool.spinedb_backend import SpineDBBackend
 
-    with open_database_mapping(url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        whole = v.database_time_facts(db)
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scenario))
-        backend = SpineDBBackend.__new__(SpineDBBackend)
-        backend._db = db
-        backend._api = api
-        backend._scenario_name = scenario
-        with capture_coded() as got:
-            v.validate_timeline_timestep_duration(db)
-            v.validate_period_keys(backend, whole)
+    data = load_input(url, scenario)
+    facts = v.TimeFacts(data)
+    with capture_coded() as got:
+        v.validate_timeline_timestep_duration(data, facts)
+        v.validate_period_keys(data, facts)
     return "".join(f"{call.code} {name}: {call.details.get(name, '')}\n" for call in got.calls for name in call.names)
 
 
@@ -267,41 +256,6 @@ def test_nan_step_duration_is_an_error(tmp_path_factory) -> None:
         "timeline 'y2020' (timeset '2day' of solve 'y2020_2day_dispatch') timestep_duration = nan (alternative "
         "'b8_nan', at t0005): a time step must last more than 0 hours (a step of 0 h or less weighs its flows, "
         "costs and balances by 0 or less).")
-
-
-def test_rule_5b_solve_timeline_is_checked(tmp_path) -> None:
-    """Solve s1 authors ``period_timeset`` (ts1 on tl1); s2 has none and takes ts2, the only timeset with a block
-    (Rule 5b), on tl2.  tl2 has no durations: an error naming ts2 and s2 (before, only tl1 was checked)."""
-    from flextool.input_derivation import _validators as v
-
-    url = f"sqlite:///{tmp_path / 'rule5b.sqlite'}"
-    with open_database_mapping(url, create=True) as db:
-        api.import_data(
-            db,
-            entity_classes=[(c,) for c in ("model", "solve", "timeset", "timeline")],
-            parameter_definitions=[("model", "solves"), ("model", "periods_available"), ("solve", "period_timeset"),
-                                   ("solve", "realized_periods"), ("solve", "invest_periods"),
-                                   ("solve", "contains_solves"), ("timeset", "timeline"),
-                                   ("timeset", "timeset_duration"), ("timeline", "timestep_duration")],
-            entities=[("model", "m"), ("solve", "s1"), ("solve", "s2"), ("timeset", "ts1"), ("timeset", "ts2"),
-                      ("timeline", "tl1"), ("timeline", "tl2")],
-            parameter_values=[
-                ("model", "m", "solves", api.Array(["s1", "s2"])),
-                ("solve", "s1", "period_timeset", api.Map(["p1"], ["ts1"])),
-                ("solve", "s1", "realized_periods", api.Array(["p1"])),
-                ("solve", "s2", "realized_periods", api.Array(["p2"])),
-                ("timeset", "ts1", "timeline", "tl1"),
-                ("timeset", "ts2", "timeline", "tl2"),
-                ("timeset", "ts2", "timeset_duration", api.Map(["t1"], [2.0])),
-                ("timeline", "tl1", "timestep_duration", api.Map(["t1", "t2"], [1.0, 1.0]))],
-            alternatives=[("Base",)])
-        db.commit_session("rule 5b")
-    with open_database_mapping(url) as db:
-        with pytest.raises(FlexToolConfigError) as err:
-            v.validate_timeline_timestep_duration(db)
-    assert str(err.value) == (
-        "timeline 'timestep_duration' is not set for: tl2 (timeset 'ts2' of solve 's2').  Every timeline a solve "
-        "uses needs a Map(timestep -> duration_in_hours); without it all time-weighted quantities collapse to zero.")
 
 
 # ---------------------------------------------------------------------------

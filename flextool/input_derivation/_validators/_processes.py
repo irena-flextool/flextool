@@ -14,7 +14,6 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool import run_warnings
 from flextool.input_derivation._method_constants import METHOD_LP, METHOD_MIP
 from flextool.input_derivation._validators._common import (
-    _RowsView,
     _arc_values,
     _arcs,
     _entities_with_value,
@@ -25,12 +24,7 @@ from flextool.input_derivation._validators._common import (
     _str_values,
     delayed_units,
 )
-from flextool.input_derivation._validators._time_facts import (
-    _branch_periods,
-    _period_and_timestep_names,
-    _period_universe,
-    _used_solves,
-)
+from flextool.input_derivation._validators._time_facts import TimeFacts
 
 
 def validate_min_load_efficiency_inputs(db, logger: logging.Logger) -> None:
@@ -158,7 +152,7 @@ def _piecewise_w7_values(db, inputs: list[str]) -> list[tuple[str, str, str]]:
     return out
 
 
-def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
+def validate_piecewise_linear_inputs(db, facts: TimeFacts, logger: logging.Logger) -> None:
     """Check the inputs of ``piecewise_linear`` units (``specs/piecewise_efficiency_final.md`` §5; ``db`` is
     scenario-filtered).
 
@@ -186,7 +180,7 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     cts = {k[0]: v for k, v in _str_values(db, "unit", "conversion_method").items()}
     units = _entity_names(db, "unit")
     pw = sorted(u for u in units if cts.get(u, default_ct) == "piecewise_linear")
-    curves = parse_piecewise_curves(db, _period_universe(db) | _branch_periods(db))
+    curves = parse_piecewise_curves(db, facts.period_names)
     if not pw:
         return
     errors: list[str] = []
@@ -196,13 +190,12 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
                           "map from load share to efficiency)")
     for unit in pw:
         errors.extend(curves.errors.get(unit, []))
-    _periods, timesteps = _period_and_timestep_names(db)
     for par in ("efficiency", "efficiency_at_min_load"):
         for pv in db.find_parameter_values(entity_class_name="unit", parameter_definition_name=par):
             unit = pv["entity_byname"][0]
             if pv["type"] is None or unit not in pw:
                 continue
-            if par == "efficiency" and _has_time_level(pv["parsed_value"], timesteps):
+            if par == "efficiency" and _has_time_level(pv["parsed_value"], facts.timesteps):
                 errors.append(f"unit '{unit}': a piecewise_linear unit cannot have a time-varying efficiency; its "
                               "curve is piecewise_linear_efficiency (efficiency is not used)")
     only = startup_only_arcs(db)
@@ -215,8 +208,7 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
         raise FlexToolConfigError("piecewise_linear inputs: " + "; ".join(errors) + ".")
 
     by_unit = curves_by_unit(curves.frame)
-    all_periods = _period_universe(db) | _branch_periods(db)
-    floors = {pv["entity_byname"][0]: _min_load_floors(pv["parsed_value"], all_periods)
+    floors = {pv["entity_byname"][0]: _min_load_floors(pv["parsed_value"], facts.period_names)
               for pv in db.find_parameter_values(entity_class_name="unit", parameter_definition_name="min_load")
               if pv["type"] is not None}
     n_inputs = _arcs(db, "unit__inputNode")
@@ -227,8 +219,7 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     default_startup = str(parameter_definition_default(db, "unit", "startup_method"))
     default_min_time = str(parameter_definition_default(db, "unit", "minimum_time_method") or "none")
     # Only the solves the scenario runs (a solve that no model runs leaves nothing out).
-    from flextool.spinedb_backend import time_structure_from_backend
-    run = set(_used_solves(time_structure_from_backend(_RowsView(db))))
+    run = set(facts.used_solves)
     online_left_out = any(v in ("online", "online_ramps")
                           for k, v in _str_values(db, "solve", "reduce_unit_detail_method").items() if k[0] in run)
     for unit in pw:

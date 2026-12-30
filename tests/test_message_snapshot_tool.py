@@ -161,7 +161,7 @@ def test_a_swapped_order_is_seen(tool, run_of, unchanged: str, tmp_path: Path, m
 
     sanity, connections = _validators.validate_basic_sanity, _validators.warn_node_connections
     monkeypatch.setattr(_validators, "validate_basic_sanity",
-                        lambda backend: (connections(backend._db), sanity(backend)))
+                        lambda backend, solves: (connections(backend._db), sanity(backend, solves)))
     monkeypatch.setattr(_validators, "warn_node_connections", lambda db: None)
     new = run_of()
     assert _codes(new) == ["W-0301", "W-0223"]

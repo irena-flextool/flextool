@@ -24,7 +24,7 @@ Modules, by topic:
 - ``_common``: parameter-value rows and the value readers and numeric screens the checks share.
 - ``_value_types``: values of a type the parameter does not take (the schema's type list).
 - ``_time_facts``: the periods and time steps of the scenario and of the whole database
-  (:class:`DatabaseTimeFacts`, :func:`database_time_facts`), the solves that run, the period-axis parameters.
+  (:class:`TimeFacts`), the solves that run, the period-axis parameters.
 - ``_time``: timelines without durations, ``inflow`` keyed by period, time-series keys off every timeline.
 - ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps, per-period price
   ladders without a period of the solves that run.
@@ -46,11 +46,7 @@ come in one message (``_raise_together``).
 
 from __future__ import annotations
 
-from flextool.input_derivation._validators._time_facts import (
-    _scenario_time_vocab as _scenario_time_vocab,
-    database_time_facts,
-    DatabaseTimeFacts,
-)
+from flextool.input_derivation._validators._time_facts import TimeFacts
 from flextool.input_derivation._validators._time import (
     validate_node_inflow_not_period,
     validate_time_series_keys,
@@ -119,8 +115,7 @@ __all__ = [
     "validate_period_keys",
     "validate_names",
     "validate_value_types",
-    "database_time_facts",
-    "DatabaseTimeFacts",
+    "TimeFacts",
     "validate_profile_links",
     "validate_whole_units",
     "whole_unit_entities",

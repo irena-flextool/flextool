@@ -17,8 +17,9 @@ import pytest
 from spinedb_api import Array, Map, TimeSeriesVariableResolution, to_database
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.input_data import load_input
 from flextool.input_derivation._process_method import derive_process_method
-from flextool.input_derivation._validators import validate_piecewise_linear_inputs, validate_startup_inputs
+from flextool.input_derivation._validators import TimeFacts, validate_piecewise_linear_inputs, validate_startup_inputs
 from tests._support.coded_warnings import capture_coded
 from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -64,6 +65,10 @@ def _db(tmp_path: Path, schema_db_url: str, entities: list, values: list) -> str
     return url
 
 
+def _facts(url: str) -> TimeFacts:
+    return TimeFacts(load_input(url, alternatives="all"))
+
+
 def _check(tmp_path, schema_db_url, caplog, units: list[tuple[list, list]], extra_values=(), extra_entities=()):
     """``(error text or None, coded warnings)`` of ``validate_piecewise_linear_inputs``: one ``<code> <name>:
     <details>`` text per case."""
@@ -75,7 +80,7 @@ def _check(tmp_path, schema_db_url, caplog, units: list[tuple[list, list]], extr
     with capture_coded() as got, open_database_mapping(url) as db:
         read_time_series_as_maps(db)   # as every run reads the database
         try:
-            validate_piecewise_linear_inputs(db, logger)
+            validate_piecewise_linear_inputs(db, _facts(url), logger)
         except FlexToolConfigError as err:
             error = str(err)
     return error, _cases(got)
@@ -355,7 +360,7 @@ def test_W4_only_startup_only_inputs(tmp_path, schema_db_url, caplog) -> None:
     with capture_coded() as got, open_database_mapping(url) as db:
         validate_startup_inputs(db, provider, logger)
         with pytest.raises(FlexToolConfigError, match="unit 'U': a piecewise_linear unit needs at least one input"):
-            validate_piecewise_linear_inputs(db, logger)
+            validate_piecewise_linear_inputs(db, _facts(url), logger)
     assert "W-0210 U: piecewise_linear" in _cases(got)
 
 
@@ -424,7 +429,7 @@ def test_a_clean_model_prints_nothing(tmp_path, schema_db_url):
     try:
         with capture_coded() as got, open_database_mapping(url) as db:
             validate_min_load_efficiency_inputs(db, logging.getLogger("test"))
-            validate_piecewise_linear_inputs(db, logging.getLogger("test"))
+            validate_piecewise_linear_inputs(db, _facts(url), logging.getLogger("test"))
         assert got.lines() == [] and got.codes() == []
         assert run_warnings.tally() == {} and run_warnings.tally_lines() == []
     finally:

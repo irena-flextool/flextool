@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 import spinedb_api as api
 from flextool import run_warnings
-from flextool.update_flextool.db_handle import apply_selection_filters, open_database_mapping
+from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import load_input
@@ -190,7 +190,7 @@ def run(
         _PARAMETER_SPECS,
         _DEFAULT_VALUES_SPECS,
     )
-    from flextool.input_derivation._validators._time_facts import _branch_periods, _period_universe
+    from flextool.engine.input._storage_step import with_storages
     from flextool.input_derivation._validators import (
         validate_timeline_timestep_duration,
         validate_node_inflow_not_period,
@@ -200,9 +200,8 @@ def run(
         validate_value_types,
         validate_connection_nodes,
         validate_constraint_keys,
-        database_time_facts,
+        TimeFacts,
         warn_inactive_storages,
-        _scenario_time_vocab,
         validate_ladder_methods,
         validate_large_failure_methods,
         validate_group_output_memberships,
@@ -262,7 +261,7 @@ def run(
     if input_data is None:
         input_data = load_input(db_url, scenario_name, logger=logger)
 
-    def _do(db, whole_time) -> None:
+    def _do(db) -> None:
         # The storage view: the backend and the validators read the storages as the engine models them.
         from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
@@ -294,30 +293,27 @@ def run(
 
         # The checks of the input values report together: one FlexToolConfigError with the errors of all of them
         # (their warnings are printed as they go), so a database with several kinds of mistake needs one rerun.
-        time_vocab = _scenario_time_vocab(backend)
-        name_periods = _period_universe(backend, time_vocab[0]) | _branch_periods(backend)
-        name_steps = set().union(*time_vocab[1].values())
+        # The storage input errors and warnings are StorageViewMapping's, above: this one repeats none.
+        modelled, _view = with_storages(input_data)
+        facts = TimeFacts(input_data)
         _raise_together((
-            lambda: validate_timeline_timestep_duration(backend),
-            lambda: validate_node_inflow_not_period(backend, time_vocab),
-            lambda: validate_time_series_keys(backend, time_vocab, whole_time),
-            lambda: validate_names(input_data, name_periods, name_steps),
+            lambda: validate_timeline_timestep_duration(input_data, facts),
+            lambda: validate_node_inflow_not_period(modelled, facts),
+            lambda: validate_time_series_keys(modelled, facts),
+            lambda: validate_names(input_data, facts.period_names, facts.timesteps),
             lambda: validate_connection_nodes(stored_db),
             lambda: validate_constraint_keys(input_data),
-            lambda: validate_period_keys(backend, whole_time, time_vocab),
+            lambda: validate_period_keys(input_data, facts),
             lambda: validate_profile_links(db, input_data.whole.profile_alternatives),
-            lambda: validate_basic_sanity(backend),
-            lambda: validate_whole_units(backend),
+            lambda: validate_basic_sanity(backend, facts.solves),
+            lambda: validate_whole_units(backend, facts),
             lambda: validate_zero_conversion_coeff(db),
             lambda: warn_inactive_storages(input_data),
         ))
 
-        # Every time step of the scenario's timelines (``_scenario_time_vocab``, the steps ``input/timeline.csv``
-        # holds); read before the parameter specs because ``pd_node`` precedes ``timeline.csv`` among them.
-        # The steps are ``str(key)`` of the timeline map keys, the form the spec frames carry.  A
-        # ``timestep_duration`` stored as a Spine time series is read as a map keyed by its stamps
-        # (``spinedb_backend._time_series_maps``): its steps are those stamps.
-        timesteps = sorted(set().union(*time_vocab[1].values()))
+        # Every time step of the scenario's timelines (the steps ``input/timeline.csv`` holds, in the form the spec
+        # frames carry).
+        timesteps = sorted(facts.timesteps)
         timestep_keyed_drops = _timestep_keyed_drops()
         spec_kwargs = [{k: v for k, v in spec.items() if k != "filename"} for spec in _PARAMETER_SPECS]
         # One pass per (class, parameter) for all the specs that read it.
@@ -339,7 +335,7 @@ def run(
         _mem("spine_db_read_end", "Spine DB loaded")
 
         # Step 2 — DB-driven derivations.
-        ct_method_overrides = derive_dc_power_flow(backend, provider, logger)
+        ct_method_overrides = derive_dc_power_flow(backend, provider, logger, facts)
         derive_process_method(
             backend, provider, logger,
             ct_method_overrides=ct_method_overrides,
@@ -351,7 +347,7 @@ def run(
             lambda: validate_unit_input_shares(db, provider, logger),
             lambda: validate_startup_inputs(db, provider, logger),
             lambda: validate_min_load_efficiency_inputs(db, logger),
-            lambda: validate_piecewise_linear_inputs(db, logger),
+            lambda: validate_piecewise_linear_inputs(db, facts, logger),
             lambda: validate_min_share_of_min_load(db, provider, logger),
             lambda: validate_ladder_methods(db, logger),
             lambda: validate_connection_delay(db, logger),
@@ -396,19 +392,15 @@ def run(
         api.filters.scenario_filter.scenario_filter_config(scenario_name)
         if scenario_name else None
     )
-    # The time facts of the whole database are read first: a filter in the URL (Spine Toolbox) is applied after them,
-    # like the scenario's own.
-    with open_database_mapping(db_url, selection_filters=False) as db:
+    with open_database_mapping(db_url) as db:
+        if scen_config is not None:
+            api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
         read_time_series_as_maps(db)   # Spine time series are read as time maps
         # Hot-load the DB: fetching upfront is faster than repeated
         # parameter_value lookups.
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
-        whole_time = database_time_facts(db)
-        apply_selection_filters(db, db_url)
-        if scen_config is not None:
-            api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
         os.makedirs(wf / "input", exist_ok=True)
         # The coded warnings of the pass (flextool.run_warnings) print one line per code when it ends.
         with run_warnings.collecting():
-            _do(db, whole_time)
+            _do(db)

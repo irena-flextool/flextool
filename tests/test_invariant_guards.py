@@ -573,8 +573,6 @@ STILL_ON_THE_DATABASE: frozenset[str] = frozenset({
     "flextool/input_derivation/_validators/_network.py",
     "flextool/input_derivation/_validators/_processes.py",
     "flextool/input_derivation/_validators/_sanity.py",
-    "flextool/input_derivation/_validators/_time.py",
-    "flextool/input_derivation/_validators/_time_facts.py",
     "flextool/spinedb_backend/_axis_enums.py",
     "flextool/spinedb_backend/_backend.py",
     "flextool/spinedb_backend/_storage_view_mapping.py",

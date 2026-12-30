@@ -63,14 +63,11 @@ def test_period_time_inflow_is_refused_by_its_type(tmp_path_factory) -> None:
 
 
 def _validate(url: str, scenario: str) -> None:
-    from flextool.input_derivation._validators import validate_node_inflow_not_period
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.input_data import load_input
+    from flextool.input_derivation._validators import TimeFacts, validate_node_inflow_not_period
 
-    with SpineDBBackend(url, scenario) as backend:
-        validate_node_inflow_not_period(backend)
-        # the validator leaves no parse cached on the items (the memory contract for large series)
-        for pv in backend.parameter_value_items("node", "inflow"):
-            assert pv.mapped_item._parsed_value is None
+    data = load_input(url, scenario)
+    validate_node_inflow_not_period(data, TimeFacts(data))
 
 
 @pytest.mark.parametrize("alt, inflow", [

@@ -37,6 +37,7 @@ from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess.params._existing import INVEST_NOT_ALLOWED
 from flextool.input_derivation._n_1_security import DcNetworkInput, derive_n_1_security
 from flextool.input_derivation._validators._whole_units import validate_one_new_unit, whole_unit_entities
+from flextool.input_derivation._validators._time_facts import TimeFacts
 
 
 #: The ``group.transfer_method`` choices with the DC power flow.
@@ -61,6 +62,7 @@ def derive_dc_power_flow(
     backend,
     provider,
     logger: logging.Logger,
+    facts: TimeFacts,
 ) -> dict[str, str]:
     """Run the DC power flow derivation.
 
@@ -76,6 +78,8 @@ def derive_dc_power_flow(
         Routed to the same logger as the legacy helper (DC PF warnings
         about missing reactance, zero existing capacity, and the
         auto-selected reference-node info messages).
+    facts : TimeFacts
+        The time facts of the run's input (the periods in which a solve invests).
 
     Returns
     -------
@@ -260,7 +264,7 @@ def derive_dc_power_flow(
     # A line that has no capacity and that no solve can build is in no network; one that a solve can build is in it.
     with_existing, buildable = _lines_with_capacity(backend, dc_pf_connections)
     whole = dc_pf_connections.intersection(whole_unit_entities(backend, "connection"))
-    validate_one_new_unit(backend, "connection", (whole & buildable) - with_existing)
+    validate_one_new_unit(backend, facts, "connection", (whole & buildable) - with_existing)
     # In whole units a line that is not built is not in the network either (preprocess/flex_data/_dc_network.py).
     for conn_name in sorted(dc_pf_connections - with_existing - (whole & buildable)):
         run_warnings.warn("W-0405", conn_name, details={

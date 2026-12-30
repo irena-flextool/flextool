@@ -99,11 +99,10 @@ def _clear_scenario_filter(db) -> None:
 
 def _check_scenarios(url: str) -> dict[str, str]:
     """``{scenario: its coded warnings}`` for every scenario of the database at *url*, through one mapping: the
-    whole-database facts are read once, then each scenario is filtered in turn and read as ``input_derivation.run``
+    entities and values are read once, then each scenario is filtered in turn and read as ``input_derivation.run``
     reads it."""
     from flextool.input_data import load_input
     from flextool.input_derivation import _validators as v
-    from flextool.input_derivation._validators._constraint_keys import constraint_keyed_parameters
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
@@ -112,9 +111,9 @@ def _check_scenarios(url: str) -> dict[str, str]:
         scenarios = sorted(s["name"] for s in db.find_scenarios())
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
-        whole = v.database_time_facts(db)
         for scenario in scenarios:
-            data = load_input(url, scenario, parameters=constraint_keyed_parameters())
+            data = load_input(url, scenario)
+            facts = v.TimeFacts(data)
             api.filters.scenario_filter.scenario_filter_from_dict(
                 db, api.filters.scenario_filter.scenario_filter_config(scenario))
             try:
@@ -125,10 +124,10 @@ def _check_scenarios(url: str) -> dict[str, str]:
                 backend._scenario_name = scenario
                 with capture_coded() as got:
                     v.validate_profile_links(view, data.whole.profile_alternatives)
-                    v.validate_basic_sanity(backend)
+                    v.validate_basic_sanity(backend, facts.solves)
                     v.validate_zero_conversion_coeff(view)
-                    v.validate_timeline_timestep_duration(view)
-                    v.validate_period_keys(backend, whole)
+                    v.validate_timeline_timestep_duration(data, facts)
+                    v.validate_period_keys(data, facts)
                     v.warn_node_connections(view)
                     v.validate_names(data)
                     v.validate_connection_nodes(db)

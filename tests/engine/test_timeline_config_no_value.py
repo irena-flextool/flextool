@@ -71,6 +71,8 @@ def test_the_input_checks_see_the_same_time_structure(tmp_path_factory, cleared)
     and no timeline has one.  The null inside ``period_timeset`` is no period."""
     from flextool.engine.input._spinedb_reader import SpineDbReader
     from flextool.engine.preprocess.params._per_solve_sets import time_structure_from_source
+    from flextool.input_data import load_input
+    from flextool.input_derivation._validators._time_facts import time_structure
     from flextool.spinedb_backend import SpineDBBackend, time_structure_from_backend
 
     solve = "y2020_2day_dispatch"
@@ -84,7 +86,8 @@ def test_the_input_checks_see_the_same_time_structure(tmp_path_factory, cleared)
         checks = time_structure_from_backend(backend)
     finally:
         backend.close()
-    for structure in (checks, time_structure_from_source(SpineDbReader(url, scenario))):
+    for structure in (checks, time_structure(load_input(url, scenario)),
+                      time_structure_from_source(SpineDbReader(url, scenario))):
         assert structure.period_timeset[solve] == [("p2020", "2day")]
         assert "2day" not in structure.timesets_with_duration and "5weeks" in structure.timesets_with_duration
         assert structure.n_timelines == 0

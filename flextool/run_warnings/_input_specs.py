@@ -360,18 +360,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The profile is a period map without a value for some periods of the solves that run, so the profile is "
        "0 in those periods. The debug log names the periods.\n\n"
        "**How to fix:** add the periods to the map, or give the profile a constant value."),
-    _w("W-0311", "map keys are neither periods nor time steps; value not used",
-       "Map keys that are neither periods nor time steps", _KEYS,
-       "The map keys of the value look like time steps but are neither periods nor time steps of the model, so "
-       "the value is not used. The debug log gives the alternative and the keys.\n\n"
-       "**How to fix:** key the map by period (p2020, ...) or by the time steps of a timeline."),
-    _w("W-0312", "map keys are not periods of this scenario; values dropped",
-       "Map keys that are not periods", _KEYS,
-       "Keys of a period map are not periods. This is an error when the whole database is read; here only the "
-       "scenario's periods were known, so it is a warning and the values with those keys are dropped. The debug "
-       "log lists the values and the closest periods.\n\n"
-       "**How to fix:** rename the keys to periods of the model (or add the periods to "
-       "`model.periods_available`)."),
     _w("W-0313", "storage has no active node; it is left out",
        "Storage without a node", _NODES,
        "The storage is active in the scenario, but no `storage__node` links it to an active node (the link is "

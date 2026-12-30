@@ -27,9 +27,11 @@ from spinedb_api import import_data
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+from flextool.input_data import InputBuilder
 from flextool.input_derivation._specs import METHODS_MAPPING
 from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
 from flextool.input_derivation._process_method import derive_process_method
+from flextool.input_derivation._validators import TimeFacts
 from flextool.spinedb_backend import SpineDBBackend
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -54,7 +56,7 @@ def _run_dc_pf(db) -> tuple[FlexDataProvider, dict[str, str]]:
     import spinedb_api as _api
     backend._api = _api  # type: ignore[attr-defined]
     provider = FlexDataProvider()
-    overrides = derive_dc_power_flow(backend, provider, logger)
+    overrides = derive_dc_power_flow(backend, provider, logger, TimeFacts(InputBuilder([], {}).build()))  # no solve
     return provider, overrides
 
 

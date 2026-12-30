@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import polars as pl
 import pytest
-import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._lp_rows import assert_same_lp
@@ -280,9 +279,12 @@ def test_limits_of_a_solve_that_relaxes_the_integers_are_not_checked(tmp_path_fa
 
 def test_the_periods_of_a_two_dimensional_map() -> None:
     """The outer names of a 2-D period map are those of the solves that it makes."""
+    from flextool.input_data import ArrayValue, MapValue
     from flextool.input_derivation._validators._time_facts import _leaves
 
-    assert _leaves(api.Map(["first", "second"], [api.Array(["p2020"]), api.Array(["p2025", "p2030"])])) == ["p2020", "p2025", "p2030"]
+    solves = [MapValue("x", "str", ["p2020"], ["a"]), MapValue("x", "str", ["p2025", "p2030"], ["b", "c"])]
+    assert _leaves(MapValue("solve", "str", ["first", "second"], solves)) == ["a", "b", "c"]
+    assert _leaves(ArrayValue("i", "str", ["p2025", "p2030"])) == ["p2025", "p2030"]
 
 
 @pytest.mark.parametrize("shape", ["constant", "map"])

@@ -20,7 +20,7 @@ from flextool.engine.preprocess.params._existing import (
     REQUIRED_MAXIMA,
 )
 from flextool.input_derivation._validators._common import _effective_values, _has_hit, _pv_rows, _str_values
-from flextool.input_derivation._validators._time_facts import SolveFacts, solve_facts
+from flextool.input_derivation._validators._time_facts import SolveFacts
 
 
 class GroupLimit(NamedTuple):
@@ -154,8 +154,7 @@ def _missing_group_limits(src, solves: SolveFacts) -> list[str]:
     return errors
 
 
-def missing_limits(src) -> list[str]:
+def missing_limits(src, solves: SolveFacts) -> list[str]:
     """The errors of ``validate_basic_sanity`` for limits that a method or switch needs and the scenario does not
     give; *src* is its ``_UserRows``."""
-    solves = solve_facts(src)
     return _missing_maxima(src, solves) + _missing_group_limits(src, solves)

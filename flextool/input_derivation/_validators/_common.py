@@ -22,21 +22,6 @@ if TYPE_CHECKING:
     from flextool.input_data import StoredValue
 
 
-class _RowsView:
-    """``find_parameter_values`` / ``find_entities`` over :func:`_pv_rows` (a backend's bulk index), for the
-    readers that take a backend-like object (``spinedb_backend.time_structure_from_backend``): a
-    ``DatabaseMapping.find_parameter_values`` per parameter scans the whole value table each time."""
-
-    def __init__(self, src) -> None:
-        self._src = src
-
-    def find_parameter_values(self, *, entity_class_name: str, parameter_definition_name: str) -> list:
-        return list(_pv_rows(self._src, entity_class_name, parameter_definition_name))
-
-    def find_entities(self, *, entity_class_name: str) -> list:
-        return self._src.find_entities(entity_class_name=entity_class_name)
-
-
 def _pv_rows(src, entity_class: str, parameter: str) -> Iterable:
     """Parameter-value items of ``(entity_class, parameter)``.  ``src`` is a ``SpineDBBackend`` (its bulk
     ``(class, param)`` index, built once per backend, through ``parameter_value_items``) or a ``DatabaseMapping``."""

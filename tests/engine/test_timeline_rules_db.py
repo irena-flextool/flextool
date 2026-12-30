@@ -220,12 +220,14 @@ def _reader(url: str, scenario: str):
 
 @pytest.mark.parametrize("patch, scenario", PIN_CASES, ids=[c[1] for c in PIN_CASES])
 def test_db_side_mapping_equals_create_assumptive_parts(tmp_path_factory, patch, scenario) -> None:
-    """For every solve of the model and every contained solve, the DB-side mapping (through the InputSource
-    and through the SpineDB backend) equals ``timesets_used_by_solves`` after ``create_assumptive_parts``, in
+    """For every solve of the model and every contained solve, the DB-side mapping (through the InputSource,
+    the SpineDB backend and the input object) equals ``timesets_used_by_solves`` after ``create_assumptive_parts``, in
     order (repeats dropped); a solve the CSV path gives no mapping gets ``None``."""
     from flextool.engine.input._solve_config import SolveConfig
     from flextool.engine.input._timeline_rules import solve_period_timesets
     from flextool.engine.preprocess.params._per_solve_sets import solve_period_timeset_frame
+    from flextool.input_data import load_input
+    from flextool.input_derivation._validators._time_facts import time_structure
     from flextool.spinedb_backend import SpineDBBackend, time_structure_from_backend
 
     url = _build(tmp_path_factory, patch, scenario)
@@ -241,12 +243,14 @@ def test_db_side_mapping_equals_create_assumptive_parts(tmp_path_factory, patch,
         structure = time_structure_from_backend(backend)
     finally:
         backend.close()
+    of_input = time_structure(load_input(url, scenario))
     for solve in solves:
         csv = list(dict.fromkeys(tuple(x) for x in sc.timesets_used_by_solves.get(solve, []))) or None
         frame = solve_period_timeset_frame(src, solve)
         db = None if frame is None else [(str(d), str(ts)) for d, ts in frame.iter_rows()]
         assert db == csv, (solve, db, csv)
         assert solve_period_timesets(solve, structure) == csv, solve
+        assert solve_period_timesets(solve, of_input) == csv, solve
     if scenario == "contained_child":
         assert sc.timesets_used_by_solves.get("child_solve") is None
 

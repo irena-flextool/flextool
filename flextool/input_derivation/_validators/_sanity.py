@@ -46,6 +46,7 @@ from flextool.input_derivation._validators._common import (
     _where,
 )
 from flextool.input_derivation._validators._limits import missing_limits
+from flextool.input_derivation._validators._time_facts import SolveFacts
 
 if TYPE_CHECKING:
     from flextool.input_data import InputData
@@ -333,7 +334,7 @@ def _life_extension_pairs(src, cls: str, errors: list[str]) -> None:
         run_warnings.warn_grouped("W-0225", lifeless, cls=cls)
 
 
-def validate_basic_sanity(src) -> None:
+def validate_basic_sanity(src, solves: SolveFacts) -> None:
     """Values that make no sense, or are almost surely a typing mistake (#170).
 
     ``src``: the scenario-filtered ``SpineDBBackend`` (its bulk ``(class, param)`` index, shared with
@@ -473,7 +474,7 @@ def validate_basic_sanity(src) -> None:
                             f"{lo} or raise {hi}.")
                         break
 
-    errors.extend(missing_limits(src))
+    errors.extend(missing_limits(src, solves))
     for cls in _CAPACITY_CLASSES:
         investing = {e for e, m in methods[cls].items() if m != "not_allowed"}
         for name in (LIFETIME_TECHNICAL, PAYBACK_TIME):

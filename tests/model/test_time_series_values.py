@@ -24,7 +24,7 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps, stored_as_time_series
+from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests.engine._unit_db import PLANT_CHAIN, b64, build, make_db, run
 from tests.model.test_time_series_off_timeline import HOURLY
@@ -93,8 +93,6 @@ def test_series_read_as_maps(tmp_path_factory) -> None:
         inner = nested["data"][0][1]
         assert inner["data"] == first["data"] and inner["index_name"] == "time"
         assert raw_rows[got["west"]["id"].db_id] == ("map", got["west"]["value"])   # the engine's raw read: the same
-        assert [stored_as_time_series(db, got[n]["id"]) for n in ("west", "heat", "coal_market", "coal_plant")] == [
-            True, True, True, False]
     with open_database_mapping(url) as db:   # without the conversion: the stored time series
         assert db.find_parameter_values(entity_class_name="node", parameter_definition_name="inflow",
                                         alternative_name="ts_read")[0]["type"] == "time_series"

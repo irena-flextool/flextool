@@ -1,23 +1,131 @@
 """The periods and time steps of a scenario and of the whole database: the solves that run and their periods,
-the scenario's periods and timelines, the stochastic branch periods, :class:`DatabaseTimeFacts` and the
-parameters with a period axis.
+the scenario's periods and timelines, the stochastic branch periods and the parameters with a period axis.  The checks
+get them as one object, :class:`TimeFacts`, made from the run's :class:`~flextool.input_data.InputData`.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
 from __future__ import annotations
 
 import functools
-from collections.abc import Iterable
+import json
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import cached_property
+from typing import TYPE_CHECKING, Any
 
-import spinedb_api as api
+from flextool.input_data import ArrayValue, KeyList, MapValue, UnreadValue
 
-from flextool.input_derivation._validators._common import (
-    _effective_values,
-    _parsed_then_evict,
-    _pv_rows,
-    _RowsView,
-)
+if TYPE_CHECKING:
+    from flextool.engine.input._timeline_rules import TimeStructure
+    from flextool.input_data import InputData, SharedRows, ValueTable
+
+    #: The values of a parameter: those of the scenario, or of every alternative.
+    Tables = Callable[[str, str], ValueTable | SharedRows | None]
+
+
+# ---- reading ----------------------------------------------------------------------------------------------------
+
+
+def rows(table: ValueTable | SharedRows | None) -> Iterator[tuple[tuple[str, ...], str | None, Any]]:
+    """``(entity, alternative, value)`` of each value that is no null, a map as a view.  A map or an array that the
+    loader keeps unread is read as far as its stored form goes (:func:`_as_far_as_read`)."""
+    for row, kind in enumerate(() if table is None else table.types):
+        if kind is not None:
+            at, value = table.alternative[row], table.held(row)
+            yield (table.entity_names[table.entity[row]], None if at < 0 else table.alternative_names[at],
+                   _as_far_as_read(value, kind) if isinstance(value, UnreadValue) else value)
+
+
+def _as_far_as_read(value: UnreadValue, kind: str) -> MapValue | ArrayValue | UnreadValue:
+    """The names in an unread map or array (it holds something that no parameter takes, or belongs to another scenario
+    and does not decode): its keys and texts as they are stored."""
+    def read(node: Any, kind: str | None) -> Any:
+        if kind == "array":
+            return ArrayValue("i", "str", [str(entry) for entry in node["data"]])
+        if kind != "map":
+            return None
+        data = node["data"]
+        entries = list(data.items() if isinstance(data, dict) else data)
+        return MapValue(node.get("index_name") or "x", node.get("index_type", "str"), [str(key) for key, _ in entries], [
+            read(under, under.get("type")) if isinstance(under, dict) else under for _, under in entries])
+
+    try:
+        return read(json.loads(value.stored), kind) or value
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return value
+
+
+def level_keys(keys: KeyList, level: int) -> list[str]:
+    """The distinct keys of one level of a map, of all its branches, as texts in the map's order."""
+    column = keys.keys.get_column(f"k{level}")
+    return [str(key) for key in column.drop_nulls().unique(maintain_order=True).to_list()]
+
+
+def _maps(table) -> Iterator[tuple[str, MapValue]]:
+    return ((entity[0], value) for entity, _, value in rows(table) if isinstance(value, MapValue))
+
+
+def _arrays(table) -> Iterator[tuple[str, list[str]]]:
+    return ((entity[0], [str(v) for v in value.values]) for entity, _, value in rows(table)
+            if isinstance(value, ArrayValue))
+
+
+def _keys(value: MapValue) -> list[str]:
+    return [str(key) for key in value.indexes]
+
+
+def _keys_all_levels(value: MapValue) -> set[str]:
+    """Every key of a (nested) map; not its values."""
+    return set(_keys(value)).union(*(_keys_all_levels(sub) for sub in value.values if isinstance(sub, MapValue)))
+
+
+def _leaves(value) -> list[str]:
+    """The values of a text, an array or a map of any depth (a 2-D period map: its periods, not the solves it makes)."""
+    if isinstance(value, (MapValue, ArrayValue)):
+        return [leaf for item in value.values for leaf in _leaves(item)]
+    return [str(value)]
+
+
+def _says_something(value) -> bool:
+    """Whether a value is more than nulls and empty maps (``_db_reader.without_nulls``)."""
+    if isinstance(value, (MapValue, ArrayValue)):
+        return any(map(_says_something, value.values))
+    return value is not None
+
+
+# ---- the solves -------------------------------------------------------------------------------------------------
+
+
+def time_structure(data: InputData) -> TimeStructure:
+    """The :class:`~flextool.engine.input._timeline_rules.TimeStructure` of the scenario.  A null or empty value and a
+    null entry of a map are no value."""
+    from flextool.engine.input._timeline_rules import TimeStructure
+
+    def arrays(cls: str, name: str) -> dict[str, list[str]]:
+        """``{entity: [value, ...]}`` of a 1-D array parameter; other shapes (2-D maps) are left out."""
+        return {entity: values for entity, values in _arrays(data.values(cls, name)) if values}
+
+    def names(cls: str) -> list[str]:
+        return [entity[0] for entity in data.entities(cls)]
+
+    def given(cls: str, name: str) -> frozenset[str]:
+        return frozenset(entity[0] for entity, _, value in rows(data.values(cls, name)) if _says_something(value))
+
+    return TimeStructure(
+        period_timeset={solve: [(str(period), str(timeset)) for period, timeset in zip(value.indexes, value.values)
+                                if _says_something(timeset)]
+                        for solve, value in _maps(data.values("solve", "period_timeset")) if _says_something(value)},
+        model_solves=list(arrays("model", "solves").items()),
+        models=names("model"),
+        solves=names("solve"),
+        timesets=names("timeset"),
+        timesets_with_duration=given("timeset", "timeset_duration"),
+        n_timelines=len(given("timeline", "timestep_duration")),
+        invest_periods=arrays("solve", "invest_periods"),
+        realized_periods=arrays("solve", "realized_periods"),
+        periods_available=arrays("model", "periods_available"),
+        contained_solves=frozenset(s for solves in arrays("solve", "contains_solves").values() for s in solves),
+    )
 
 
 def _used_solves(structure) -> list[str]:
@@ -33,15 +141,13 @@ def _used_solves(structure) -> list[str]:
     return solves
 
 
-def _used_solve_periods(src) -> set[str]:
+def _used_solve_periods(structure: TimeStructure) -> set[str]:
     """The periods of the solves that run (:func:`_used_solves`): each one's ``period_timeset`` as the engine
     resolves it (``_timeline_rules.solve_period_timesets``, the Rule 1 / 2 / 5b default included) plus its
     ``realized_periods`` and ``invest_periods``.  A solve defined in the alternatives that no model runs brings
-    no period (unlike :func:`_scenario_periods`)."""
+    no period (unlike :func:`_solve_periods`)."""
     from flextool.engine.input._timeline_rules import solve_period_timesets
-    from flextool.spinedb_backend import time_structure_from_backend
 
-    structure = time_structure_from_backend(_RowsView(src))
     periods: set[str] = set()
     for solve in _used_solves(structure):
         periods.update(period for period, _timeset in solve_period_timesets(solve, structure) or [])
@@ -65,7 +171,7 @@ class SolveFacts:
         return bool(self.invest_periods)
 
 
-def solve_facts(src) -> SolveFacts:
+def solve_facts(data: InputData, structure: TimeStructure) -> SolveFacts:
     """The facts of the solves that are solved: ``model.solves`` (else the choice of :func:`_used_solves`) and the
     solves they contain at any depth, a market design by its stages.
 
@@ -73,21 +179,20 @@ def solve_facts(src) -> SolveFacts:
     capacity margin (``_recursive_solve._warn_if_rolling_carries_invest``)."""
     from flextool.engine.input._market_config import MARKET_DESIGN
     from flextool.engine.input._timeline_rules import rule5_model_solves
-    from flextool.spinedb_backend import time_structure_from_backend
     from flextool.engine.preprocess._reduce_detail import system_parts
 
     def listed(parameter: str) -> dict[str, list[str]]:
         """``{solve: names}`` of a parameter given as one text, an array or a map (its outer keys)."""
-        out: dict[str, list[str]] = {}
-        for pv in _pv_rows(src, "solve", parameter):
-            if pv["type"] is not None:
-                value = _parsed_then_evict(pv)
-                items = value.indexes if isinstance(value, api.Map) else getattr(value, "values", [value])
-                out[pv["entity_byname"][0]] = [str(item) for item in items]
-        return out
+        return {entity[0]: _keys(value) if isinstance(value, MapValue) else _leaves(value)
+                for entity, _, value in rows(data.values("solve", parameter))}
 
-    structure = time_structure_from_backend(_RowsView(src))
-    modes = {solve: mode for solve, (mode, _default) in _effective_values(src, "solve", "solve_mode").items()}
+    def methods(parameter: str) -> dict[str, str]:
+        """``{solve: method}``, the default where the solve has none."""
+        default = data.definition("solve", parameter).default
+        out = {} if default is None else {entity[0]: str(default) for entity in data.entities("solve")}
+        return out | {entity[0]: str(value) for entity, _, value in rows(data.values("solve", parameter))}
+
+    modes = methods("solve_mode")
     contained, stages = listed("contains_solves"), listed("market_stages")
     todo = ([s for _model, solves in structure.model_solves for s in solves]
             or rule5_model_solves(structure)[1] or list(structure.solves))
@@ -100,91 +205,52 @@ def solve_facts(src) -> SolveFacts:
             if modes.get(solve) == MARKET_DESIGN:
                 todo += stages.get(solve, [])
     solved = [s for s in seen if modes.get(s) != MARKET_DESIGN]
-    reduced = _effective_values(src, "solve", "reduce_system_detail_method")
-    parts = [system_parts(reduced[s][0]) if s in reduced else frozenset() for s in solved]
+    reduced = methods("reduce_system_detail_method")
+    parts = [system_parts(reduced[s]) if s in reduced else frozenset() for s in solved]
     investing = {s for s in solved if modes.get(s) != "rolling_window"}
-    invest_periods = {pv["entity_byname"][0]: frozenset(_leaves(_parsed_then_evict(pv)))
-                      for pv in _pv_rows(src, "solve", "invest_periods")
-                      if pv["type"] is not None and pv["entity_byname"][0] in investing}
+    invest_periods = {entity[0]: frozenset(_leaves(value))
+                      for entity, _, value in rows(data.values("solve", "invest_periods")) if entity[0] in investing}
     return SolveFacts({solve: periods for solve, periods in invest_periods.items() if periods},
                       frozenset.intersection(*parts) if parts else frozenset())
 
 
-def _leaves(value) -> list[str]:
-    """The values of a text, an array or a map of any depth (a 2-D period map: its periods, not the solves it makes)."""
-    if hasattr(value, "values"):
-        return [leaf for item in value.values for leaf in _leaves(item)]
-    return [str(value)]
-
-
-def _map_keys_all_levels(value, out: set[str]) -> None:
-    """Add every index key of a (nested) Map to ``out``; Map values that are not Maps are not collected."""
-    if not isinstance(value, api.Map):
-        return
-    for key, sub in zip(value.indexes, value.values):
-        out.add(str(key))
-        _map_keys_all_levels(sub, out)
+# ---- the periods and time steps ---------------------------------------------------------------------------------
 
 
 _SOLVE_PERIOD_PARAMS = ("realized_periods", "invest_periods", "realized_invest_periods", "plans_to_lower_solve_periods")
 
 
-def _period_and_timestep_names(src) -> tuple[set[str], set[str]]:
-    """``(periods, timesteps)`` of the scenario: see ``validate_node_inflow_not_period``."""
-    periods, timelines = _scenario_time_vocab(src)
-    timesteps: set[str] = set()
-    for steps in timelines.values():
-        timesteps.update(steps)
-    return periods, timesteps
-
-
-def _scenario_periods(src) -> set[str]:
-    """The period names of the scenario: see ``validate_node_inflow_not_period``."""
+def _solve_periods(tables: Tables) -> set[str]:
+    """The period names of the solves: the keys at every level of ``solve.period_timeset`` and of the map forms of the
+    period lists of a solve, and the entries of their 1-D arrays (never map values: a nested investment's map gives a
+    map per period)."""
     periods: set[str] = set()
-    for pv in _pv_rows(src, "solve", "period_timeset"):
-        if pv["type"] == "map":
-            _map_keys_all_levels(_parsed_then_evict(pv), periods)
+    for _, value in _maps(tables("solve", "period_timeset")):
+        periods |= _keys_all_levels(value)
     for par in _SOLVE_PERIOD_PARAMS:
-        for pv in _pv_rows(src, "solve", par):
-            if pv["type"] == "array":
-                periods.update(str(v) for v in _parsed_then_evict(pv).values)
-            elif pv["type"] == "map":
-                _map_keys_all_levels(_parsed_then_evict(pv), periods)
+        for _, value in _maps(tables("solve", par)):
+            periods |= _keys_all_levels(value)
+        for _, names in _arrays(tables("solve", par)):
+            periods.update(names)
     return periods
 
 
-def _scenario_time_vocab(src) -> tuple[set[str], dict[str, list[str]]]:
-    """``(periods, {timeline: [step, ...]})`` of the scenario: the period names of
-    ``validate_node_inflow_not_period`` and the steps of every ``timeline.timestep_duration``, in timeline order
-    (keys stringified as ``str(key)``, the timeline reader's form)."""
-    periods = _scenario_periods(src)
-    timelines: dict[str, list[str]] = {}
-    for pv in _pv_rows(src, "timeline", "timestep_duration"):
-        if pv["type"] == "map":
-            timelines[pv["entity_byname"][0]] = [str(k) for k in _parsed_then_evict(pv).indexes]
-    return periods, timelines
+def _defined_periods(tables: Tables) -> set[str]:
+    """Every period name of these values, the stochastic branch periods (:func:`_branch_periods`) not included:
+    those of :func:`_solve_periods`, the keys of ``solve.years_represented``, the first-level keys of
+    ``solve.stochastic_branches`` (the branch-anchor periods) and ``model.periods_available`` (periods kept in the data
+    that no solve names)."""
+    periods = _solve_periods(tables)
+    for cls, par in (("solve", "years_represented"), ("solve", "stochastic_branches"), ("model", "periods_available")):
+        for _, value in _maps(tables(cls, par)):
+            periods.update(_keys(value))
+    for _, names in _arrays(tables("model", "periods_available")):
+        periods.update(names)
+    return periods
 
 
-
-
-@dataclass(frozen=True)
-class DatabaseTimeFacts:
-    """The period and time-step names of the **whole** database (every alternative, so every scenario), read by
-    ``input_derivation.run`` from the mapping it already fetched, before the scenario filter (no second open).
-
-    ``periods``: :func:`_period_universe` of the whole database, its stochastic branch periods included;
-    ``branch_periods``: those branch periods (``p2035_high``; left out of the "did you mean" suggestions);
-    ``timesteps``: every key of every ``timeline.timestep_duration``; ``timelines``: ``(timeline, alternative,
-    steps)`` per ``timestep_duration`` value (for :class:`_DatabaseTimeVocab`)."""
-
-    periods: frozenset[str]
-    timesteps: frozenset[str]
-    timelines: tuple[tuple[str, str, frozenset[str]], ...]
-    branch_periods: frozenset[str] = frozenset()
-
-
-def _branch_periods(src) -> set[str]:
-    """The stochastic branch periods of ``src``, named as the engine names them (``period + "_" + branch``,
+def _branch_periods(tables: Tables) -> set[str]:
+    """The stochastic branch periods, named as the engine names them (``period + "_" + branch``,
     ``spinedb_backend._axis_enums._collect_stochastic_branch_period_tokens``): each level-1 (period) x level-2
     (branch) key pair of ``solve.stochastic_branches``, and each period of the declaring solve x each of its
     branch names (the continuation after the branching period).  The periods of a solve are its
@@ -193,94 +259,102 @@ def _branch_periods(src) -> set[str]:
     (``_param_shapes._broadcast._with_branch_periods``), so these names are period keys too."""
     branches: dict[str, set[str]] = {}
     out: set[str] = set()
-    for pv in _pv_rows(src, "solve", "stochastic_branches"):
-        if pv["type"] != "map":
-            continue
-        names = branches.setdefault(pv["entity_byname"][0], set())
-        value = _parsed_then_evict(pv)
+    for solve, value in _maps(tables("solve", "stochastic_branches")):
+        names = branches.setdefault(solve, set())
         for period, sub in zip(value.indexes, value.values):
-            if isinstance(sub, api.Map):
-                for branch in sub.indexes:
-                    out.add(f"{period}_{branch}")
-                    names.add(str(branch))
+            if isinstance(sub, MapValue):
+                out.update(f"{period}_{branch}" for branch in sub.indexes)
+                names.update(_keys(sub))
     if not branches:
         return out
-    timeset_periods: dict[str, set[str]] = {}
-    for pv in _pv_rows(src, "solve", "period_timeset"):
-        if pv["type"] == "map" and pv["entity_byname"][0] in branches:
-            timeset_periods.setdefault(pv["entity_byname"][0], set()).update(
-                str(k) for k in _parsed_then_evict(pv).indexes)
+    of_timesets: dict[str, set[str]] = {}
+    for solve, value in _maps(tables("solve", "period_timeset")):
+        of_timesets.setdefault(solve, set()).update(_keys(value))
     listed: dict[str, set[str]] = {}
     for par in ("invest_periods", "realized_periods"):
-        for pv in _pv_rows(src, "solve", par):
-            if pv["type"] == "array" and pv["entity_byname"][0] in branches:
-                listed.setdefault(pv["entity_byname"][0], set()).update(
-                    str(v) for v in _parsed_then_evict(pv).values)
-    available: set[str] = set()
-    for pv in _pv_rows(src, "model", "periods_available"):
-        if pv["type"] == "array":
-            available.update(str(v) for v in _parsed_then_evict(pv).values)
+        for solve, periods in _arrays(tables("solve", par)):
+            listed.setdefault(solve, set()).update(periods)
+    available = {period for _, periods in _arrays(tables("model", "periods_available")) for period in periods}
     for solve, names in branches.items():
-        periods = timeset_periods.get(solve) or listed.get(solve) or available
+        periods = of_timesets.get(solve) or listed.get(solve) or available
         out.update(f"{period}_{branch}" for period in periods for branch in names)
     return out
 
 
-def _period_universe(src, scenario_periods: set[str] | None = None) -> set[str]:
-    """Every period name ``src`` defines, the stochastic branch periods (:func:`_branch_periods`) not included:
-    the periods of :func:`_scenario_periods` (``solve.period_timeset`` keys, the solve period arrays / maps;
-    ``scenario_periods`` when the caller has them already), the keys of ``solve.years_represented``, the
-    first-level keys of ``solve.stochastic_branches`` (the branch-anchor periods) and ``model.periods_available``
-    (periods kept in the data that no solve names)."""
-    periods = set(scenario_periods) if scenario_periods is not None else _scenario_periods(src)
-    for par in ("years_represented", "stochastic_branches"):
-        for pv in _pv_rows(src, "solve", par):
-            if pv["type"] == "map":
-                periods.update(str(k) for k in _parsed_then_evict(pv).indexes)
-    for pv in _pv_rows(src, "model", "periods_available"):
-        if pv["type"] == "array":
-            periods.update(str(v) for v in _parsed_then_evict(pv).values)
-        elif pv["type"] == "map":
-            periods.update(str(k) for k in _parsed_then_evict(pv).indexes)
-    return periods
+class TimeFacts:
+    """The time facts of the run's input *data*, each worked out at its first use.  Those named ``database_...`` are of
+    every alternative, so of every scenario (``data.whole``)."""
 
+    def __init__(self, data: InputData) -> None:
+        self._data = data
+        self._scenario: Tables = data.values
+        self._database: Tables = lambda cls, par: data.whole.values.get((cls, par))
 
-class _RowsOf:
-    """The parameter values of a few ``(class, parameter)`` keys of a DatabaseMapping, gathered in one pass (one
-    ``find_parameter_values`` per key would scan the whole value table each time); :func:`_pv_rows` reads it."""
+    @cached_property
+    def structure(self) -> TimeStructure:
+        return time_structure(self._data)
 
-    def __init__(self, db, keys: Iterable[tuple[str, str]]) -> None:
-        wanted = {}
-        for cls, par in keys:
-            for item in db.find_parameter_definitions(entity_class_name=cls, name=par):
-                wanted[item["id"]] = (cls, par)
-        self._rows: dict[tuple[str, str], list] = {key: [] for key in wanted.values()}
-        if wanted:
-            for pv in db.find_parameter_values():
-                key = wanted.get(pv["parameter_definition_id"])
-                if key is not None:
-                    self._rows[key].append(pv)
+    @cached_property
+    def used_solves(self) -> list[str]:
+        """The solves that run (:func:`_used_solves`)."""
+        return _used_solves(self.structure)
 
-    def parameter_value_items(self, entity_class: str, parameter: str) -> list:
-        return self._rows.get((entity_class, parameter), [])
+    @cached_property
+    def used_solve_periods(self) -> set[str]:
+        """The periods of the solves that run (:func:`_used_solve_periods`)."""
+        return _used_solve_periods(self.structure)
 
+    @cached_property
+    def solves(self) -> SolveFacts:
+        return solve_facts(self._data, self.structure)
 
-def database_time_facts(db) -> DatabaseTimeFacts:
-    """:class:`DatabaseTimeFacts` of ``db`` (an unfiltered DatabaseMapping whose values are fetched)."""
-    db = _RowsOf(db, [("timeline", "timestep_duration"), ("model", "periods_available")]
-                 + [("solve", par) for par in ("period_timeset", "years_represented", "stochastic_branches",
-                                               *_SOLVE_PERIOD_PARAMS)])
-    timesteps: set[str] = set()
-    timelines: list[tuple[str, str, frozenset[str]]] = []
-    for pv in _pv_rows(db, "timeline", "timestep_duration"):
-        if pv["type"] != "map":     # (a Spine time series is read as a map: spinedb_backend._time_series_maps)
-            continue
-        steps = frozenset(str(k) for k in _parsed_then_evict(pv).indexes)
-        timesteps |= steps
-        timelines.append((pv["entity_byname"][0], pv["alternative_name"], steps))
-    branch = frozenset(_branch_periods(db))
-    return DatabaseTimeFacts(frozenset(_period_universe(db)) | branch, frozenset(timesteps), tuple(timelines),
-                             branch)
+    @cached_property
+    def solve_periods(self) -> set[str]:
+        """The period names of the solves in the scenario, whether they run or not."""
+        return _solve_periods(self._scenario)
+
+    @cached_property
+    def branch_periods(self) -> set[str]:
+        return _branch_periods(self._scenario)
+
+    @cached_property
+    def defined_periods(self) -> set[str]:
+        """Every period name of the scenario but the branch periods."""
+        return _defined_periods(self._scenario)
+
+    @cached_property
+    def period_names(self) -> set[str]:
+        """Every period name of the scenario, the branch periods included."""
+        return self.defined_periods | self.branch_periods
+
+    @cached_property
+    def timelines(self) -> dict[str, list[str]]:
+        """``{timeline: its steps}`` in timeline order."""
+        return {name: _keys(value) for name, value in _maps(self._scenario("timeline", "timestep_duration"))}
+
+    @cached_property
+    def timesteps(self) -> set[str]:
+        """The steps of all the scenario's timelines."""
+        return set().union(*self.timelines.values())
+
+    @cached_property
+    def database_branch_periods(self) -> set[str]:
+        return _branch_periods(self._database)
+
+    @cached_property
+    def database_periods(self) -> set[str]:
+        """Every period name, the branch periods included."""
+        return _defined_periods(self._database) | self.database_branch_periods
+
+    @cached_property
+    def database_timelines(self) -> list[tuple[str, str, frozenset[str]]]:
+        """``(timeline, alternative, steps)`` of every ``timestep_duration``."""
+        return [(entity[0], alternative, frozenset(_keys(value))) for entity, alternative, value
+                in rows(self._database("timeline", "timestep_duration")) if isinstance(value, MapValue)]
+
+    @cached_property
+    def database_timesteps(self) -> set[str]:
+        return set().union(*(steps for _, _, steps in self.database_timelines))
 
 
 @functools.lru_cache(maxsize=1)
