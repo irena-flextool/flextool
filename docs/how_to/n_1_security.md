@@ -291,9 +291,28 @@ shares, which the reduction gives. FlexTool does not reduce networks. This is ho
   plant. A profile is needed at one of the nodes only, costs at every node.
 - **A plant that can fail or holds reserve:** give every one of the nodes the same `reserve__upDown__unit__node` data, and put them all in the
   reserve group. The plant is then one outage, *coal (primary up)*.
-- **A storage:** two units and a node outside the network that has the storage. One unit takes from that node and gives to the network with
-  shares on its outputs (discharge). The other takes from the network with shares on its inputs and gives to that node (charge).
+- **A storage:** two units and a node outside the network that has the storage, a `storage` with `storage_method` *node_is_the_storage*. One
+  unit takes from that node and gives to the network with shares on its outputs (discharge). The other takes from the network with shares on
+  its inputs and gives to that node (charge). The [example below](#example-a-battery-at-a-removed-node) has all the data.
 - **An `is_DC` link into the network:** likewise a unit for each direction.
+
+### Example: a battery at a removed node
+
+A battery of 50 MW and 200 MWh stood at a removed node. The reduction gives the shares 0.6 at *north* and 0.4 at *south*. The network group
+is *grid*, and the reserve group *area* has a *large_failure* requirement for *primary* *up*.
+
+1. The node *battery_store* (`node_type` *balance*) is in no group of the network and in no reserve group.
+2. The storage *battery* has `storage_method` *node_is_the_storage*, `unit_size_energy` 200, `number_of_existing_storages` 1 and the link
+   `storage__node` to *battery_store*.
+3. The unit *battery_out* (50 MW, its efficiency for the discharge) has the input *battery_store* and the outputs *north* and *south*, with
+   `fixed_flow_share` 0.6 and 0.4.
+4. The unit *battery_in* (50 MW, its efficiency for the charge) has the inputs *north* and *south*, with the same shares, and the output
+   *battery_store*.
+5. Both units hold reserve: *battery_out* can give more, *battery_in* can take less. So give both, at *north* and at *south*, the
+   `reserve__upDown__unit__node` data for *primary* *up*, with the same `reliability` at both nodes.
+6. Only the discharge is lost power that upward reserve has to replace: only *battery_out* gets the `large_failure_ratio` (1 at both nodes),
+   and only it is in the outage list (`group__unit` *grid*, *battery_out*). For downward reserve it is the other way round: a failure of
+   *battery_in* leaves too much power in the network, so that unit has the ratio of *primary* *down* and is in the list.
 
 An equivalent line is no real line: it cannot fail, and it has no rating. So say which lines count:
 
@@ -307,6 +326,7 @@ An equivalent line is no real line: it cannot fail, and it has no rating. So say
 - *Unserved demand.* The model can leave demand unserved at one of the remaining nodes and not at the others, which no removed node could do. It
   matters only where `penalty_up` is paid.
 - *Lines that were removed* are not checked, and their outages neither. Keep the nodes at both ends of a line that matters.
+- *Very weak lines* can give shares below 0.000001. These count as 0.
 - *New or retired lines* are fine between remaining nodes. The equivalent lines stay as they are.
 
 ## How to make N-1 security fast
