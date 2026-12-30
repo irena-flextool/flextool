@@ -14,6 +14,8 @@ the reserve), ``test_n_1_split`` and ``test_new_lines_beside_reserve``.  An impo
 * **Case I**: k and a new line q of 80 MW, X = 4500: 6100 with q in the first solve, since the free capacity is there from the start; the dispatch after it **1600**; of 60 MW **2200**."""
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 import polars as pl
 import pytest
@@ -66,6 +68,15 @@ U = "U (fast up)"
 def _only(model: Model, cls: str, name: str) -> Model:
     """The outage list has *name* alone."""
     return model.add(f"group__{cls}", ["net", name])
+
+
+def _without_blocks(step) -> tuple:
+    """``(what the check finds, the solution, the check, the data)`` of the solve *step*, solved without any row or block of N-1 security."""
+    check, data = N1Check(step.flex_data), copy.copy(step.flex_data)
+    for name, frame in check.fields(Chosen()).items():
+        setattr(data, name, frame)
+    first = build(data).solve(options={"mip_rel_gap": 0.0})
+    return check.of(data, first, Chosen()), first, check, data
 
 
 # ─── which blocks ──────────────────────────────────────────────────────────
@@ -181,6 +192,24 @@ def test_a_line_in_whole_units_on_the_side_of_a_split_leaves_nothing_unchecked(t
     assert cost["all_constraints"][1]["q"] == 1.0
 
 
+def test_a_part_that_may_be_on_either_side_leaves_nothing_unchecked(tmp_path_factory) -> None:
+    """k (A-B) splits the network; D, 30 MW, needs both new lines of 20 MW to B and C, and a third could join it to A, so for the model it is on neither side: the lines to it keep their flow, d1 20 MW
+    from B and d2 10 from C, which cb brings there.  gA alone, 50 MW on k, would cost 1000 + 20.  The reserve y of gC comes over cb alone, -10 + y ≤ 30: 40 on k, gB 10: 800 + 500 + 20 =
+    **1320**.  In the network that is built 1/3 of y goes over D, and all 50 could come: that shows nothing of the block."""
+    more = {"cb": ("CB", {"existing": 30.0}), "d3": ("AD", new(20.0, 50000.0)), **{f"d{i}": (ends, new(20.0, 10.0, post_outage_rating_ratio=3.0)) for i, ends in ((1, "BD"), (2, "CD"))}}
+    cost, solved = {}, {}
+    for how in ("violated_constraints", "all_constraints"):
+        model = _plant(_beside(None, more=more, b=(200.0, None)), "gC", 200.0, 55.0, 1.0)
+        model.values = [v for v in model.values if v[2] != "inflow"] + [["node", "B", "inflow", b64(-20.0)], ["node", "D", "inflow", b64(-30.0)]]
+        [step] = _run(tmp_path_factory, f"blocks_either_{how}", model, *decides(), method=how)
+        assert in_service(step) == {"d1": 1.0, "d2": 1.0, "d3": 0.0} and step.flex_data.n_1_side_open.height > 0
+        cost[how], solved[how] = per_hour(step), step
+    assert cost == dict.fromkeys(cost, pytest.approx(1320.0, rel=1e-6))
+    found, first, check, data = _without_blocks(solved["all_constraints"])
+    assert first.obj / 8760.0 == pytest.approx(1020.0, rel=1e-6)
+    assert found.violated == 2 and check.fields(found.to_add)["n_1_injection_rows"].select("p", "t").rows() == [("cb", t) for t in STEPS]
+
+
 # ─── numbers and the statement ─────────────────────────────────────────────
 
 
@@ -206,11 +235,7 @@ def test_a_solution_without_its_block_is_not_taken_for_secure(tmp_path_factory) 
     """The first solution of E, checked as one solved without any block, is broken in both steps, by 15 MW or, where more is held at B, by more;
     with the block and the row it would be the noise of the solver."""
     [step] = _run(tmp_path_factory, "blocks_first", _town(), method="all_constraints")
-    check, data = N1Check(step.flex_data), step.flex_data
-    for name, frame in check.fields(Chosen()).items():
-        setattr(data, name, frame)
-    first = build(data).solve()
-    found = check.of(data, first, Chosen())
+    found, first, check, data = _without_blocks(step)
     assert (found.violated, found.worst > 14.999, found.where, found.outage) == (2, True, "of reserve that cannot come", U)
     assert utf8(check.fields(found.to_add)["n_1_injection_rows"])["p"].to_list() == ["ab", "ab"]
     assert check.of(data, first, found.to_add).violated == 0

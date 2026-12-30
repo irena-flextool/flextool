@@ -43,7 +43,8 @@ class N1Rounds:
         self._data, self._check = data, check
         self.title = f"N-1 security of solve {label}"
         #: A line that is built in part is no network, so its flows say little of those after an outage.
-        self.keep_integers = ("v_line_in_service", *(whole for whole, _row in FAMILIES.values())) if decides_lines(data) else ()
+        lines = decides_lines(data) or _has_rows(data.dc_line_switched) and has_outages(data)
+        self.keep_integers = ("v_line_in_service", *(whole for whole, _row in FAMILIES.values())) if lines else ()
         self._written = Chosen() if guess is None else check.first_guess(guess, FIRST_GUESS_ROWS)
         self._checked = 0
         self._last: "CheckResult | None" = None

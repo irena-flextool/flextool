@@ -407,14 +407,19 @@ def outages_not_covered(d: "FlexData", built: "FlexData", sol: "Solution", steps
     in whole units).
 
     Where a new line keeps the network of the solution together after an outage that splits that of the plan, the model still asks for the reserve on the side, with what the new lines have free: then
-    the factors of the plan hold, if no line in whole units is on the side.  With one, and in a network with a line built in part, nothing is shown: the block is needed where something
-    is lost."""
+    the factors of the plan hold, if no line in whole units is on the side.  With one, in a network with a line built in part, and where new lines brought nodes to the side that the model
+    leaves out of it (``n_1_side_open``: it takes the flow of the lines to them as unchanged), nothing is shown: the block is needed where something is lost."""
     parts = [(built, plan if built is d else injection_plan(built))]
     if built is not d:
-        left = _left_by_the_network(plan, parts[0][1])
+        of_built = parts[0][1]
+        left = _left_by_the_network(plan, of_built)
         known = _with_the_factors_of_the_model(built, plan, left)
-        parts.append((d, replace(plan, steps=known)))
         unknown = left.join(known, on=["o", "d", "t"], how="anti", maintain_order="left")
+        if of_built is not None and d.n_1_side is not None and built.n_1_side is not None:
+            wider = named(built.n_1_side, "o", "n", "d", "c").join(named(d.n_1_side, "o", "n", "d", "c"), on=[*CELL, "n"], how="anti").select(CELL).unique()
+            unknown = pl.concat([unknown, of_built.steps.join(wider, on=CELL, how="semi", maintain_order="left")])
+            parts = [(built, replace(of_built, steps=of_built.steps.join(wider, on=CELL, how="anti", maintain_order="left")))]
+        parts.append((d, replace(plan, steps=known)))
         outages = plan.outages.join(unknown, on="o", how="semi", maintain_order="left")
         if outages.height > 0:
             fails = _what_fails(d, sol, steps, outages, held_reserve(d, sol))
