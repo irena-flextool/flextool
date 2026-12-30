@@ -175,6 +175,7 @@ def test_n_1_security_moves_production_to_the_east_and_pays_for_what_does_not_fi
     assert r.lost() == near(levels(40, 70, 90))                         # the town behind its only line
 
 
+@AT_NIGHT
 def test_a_higher_rating_after_an_outage_makes_the_network_secure(results) -> None:
     r = results("n_1_rating")
     assert r.output("coal_west") == near(levels(230, 240, 240))
@@ -228,6 +229,7 @@ def test_reserve_in_the_town_makes_the_loss_of_the_plant_harmless(results) -> No
 # A line whose loss splits the network
 
 
+@AT_NIGHT
 def test_half_of_the_supply_of_the_town_fits_in_its_engine(results) -> None:
     """Half of 40 / 70 / 90 MW is at most 45, the engine has 50.  The other half is lost."""
     r = results("n_1_town_half")

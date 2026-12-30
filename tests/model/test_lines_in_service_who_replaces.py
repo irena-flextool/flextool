@@ -310,6 +310,7 @@ def test_what_a_profile_makes_run_counts(tmp_path_factory) -> None:
     assert {p.removesuffix("U"): mw for p, mw in most.select("p", "most").iter_rows()} == {key: pytest.approx(case[3]) for key, case in cases.items()}
 
 
+@pytest.mark.release_only
 def test_the_warning_says_which_size_has_no_limit(tmp_path_factory, coded_log) -> None:
     """E at A could use all of U: nothing limits the loss of U."""
     model = _reserve_behind(new(80.0, 100.0), plant={"mw": 1e6}).unit("E", "A", 1e6, side="input", conversion_method="constant_efficiency", efficiency=1.0).node("heat", reserve=False)

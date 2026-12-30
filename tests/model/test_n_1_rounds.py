@@ -100,7 +100,7 @@ def _ratios(costs: list[float]) -> list[float]:
     return [cost / costs[0] for cost in costs]
 
 
-@pytest.mark.parametrize("save_memory", [False, True], ids=["in_process", "save_memory"])
+@pytest.mark.parametrize("save_memory", [False, pytest.param(True, marks=pytest.mark.release_only)], ids=["in_process", "save_memory"])
 def test_one_round(tmp_path_factory, monkeypatch, solves, capsys, save_memory) -> None:
     if save_memory:
         monkeypatch.setenv("FLEXTOOL_SAVE_MEMORY", "1")

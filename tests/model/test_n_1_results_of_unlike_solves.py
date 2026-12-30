@@ -158,6 +158,7 @@ def _plain(value):
     return {str(i): _plain(v) for i, v in zip(value.indexes, value.values)} if hasattr(value, "indexes") else value
 
 
+@pytest.mark.nightly_heavy
 def test_the_cost_line_in_the_results_database(tmp_path_factory) -> None:
     """Of the run and by line, and the same in a database that is written again from the parquet files."""
     from flextool.process_outputs.write_outputs import write_outputs

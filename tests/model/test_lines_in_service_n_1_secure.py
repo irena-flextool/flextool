@@ -106,6 +106,7 @@ def test_a_network_that_is_not_checked_is_not_secure(tmp_path_factory, coded_log
     assert by_period["ac", "overload_hours"]["p2020"] > 0.0
 
 
+@pytest.mark.release_only
 def test_only_networks_that_are_not_checked(tmp_path_factory, coded_log) -> None:
     """Without any overload in the network that is checked the solve is still not said to be secure."""
     steps, work, scenario = _run(tmp_path_factory, _two_networks("all_constraints", second=N_1), results=True)

@@ -57,7 +57,7 @@ def _first_decides(link: dict, lines: dict, **kwargs) -> tuple[list, list]:
 # ─── what is retired and built again ───────────────────────────────────────
 
 
-@pytest.mark.parametrize("method, beside, p, cost", [(N_0, {"ac": AC, "cb": CB}, 300.0, 8030.0),
+@pytest.mark.parametrize("method, beside, p, cost", [pytest.param(N_0, {"ac": AC, "cb": CB}, 300.0, 8030.0, marks=pytest.mark.release_only),
                                                      (N_1, {"ac": ("A", "C", WIDE), "cb": ("C", "B", WIDE), "ad": ("A", "D", WIDE), "db": ("D", "B", WIDE)}, 300.0, 8030.0)],
                          ids=["n_0", "n_1"])
 def test_a_line_that_is_retired_and_built_again(tmp_path_factory, method, beside, p, cost) -> None:
@@ -121,7 +121,7 @@ def test_two_areas_within_the_bound_of_the_angles(tmp_path_factory, method, rad,
 # ─── the most units ────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("method, beside", [(N_0, {"ac": AC, "cb": CB}), (N_1, TRIANGLE)], ids=["n_0", "n_1"])
+@pytest.mark.parametrize("method, beside", [pytest.param(N_0, {"ac": AC, "cb": CB}, marks=pytest.mark.release_only), (N_1, TRIANGLE)], ids=["n_0", "n_1"])
 def test_a_small_line_in_service_is_in_the_network(tmp_path_factory, method, beside) -> None:
     """A-B has 1 MW and could get any number of units.  Kept, it would hold P at a few MW (its angles tie those of A and B), so it is retired: P = 100, **6000**, in the dispatch
     after it too.  1e6 units, the most without a limit, would let the solve keep the unit and call the line out of the network."""
