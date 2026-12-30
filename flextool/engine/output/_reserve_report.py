@@ -94,8 +94,8 @@ def check_lines(violations: pl.DataFrame, solve_name: str, *, near_optimal: bool
 #: The requirement methods in the tie-break order of the binding row (the first of equal deficits).
 REQUIREMENT_METHODS = ("timeseries", "dynamic", "n_1")
 _GROUP_STEP = ["r", "ud", "g", "d", "t"]
-#: A deficit check fails above ``REPORT_TOLERANCE · max(1, scale)`` MW (an absolute floor of 1e-6 MW): the
-#: tolerance of a consistency check between the LP's shortfall and the deficit rebuilt from the requirement rows
+#: A deficit check fails above ``REPORT_TOLERANCE · max(1, need)`` MW (an absolute floor of 1e-6 MW), need = the requirement of the row itself in the step, not the
+#: largest that the group could have: the tolerance of a consistency check between the LP's shortfall and the deficit rebuilt from the requirement rows
 #: (a warning gate, like the solve acceptance), not a noise floor of a reported value.
 REPORT_TOLERANCE = 1e-6
 
@@ -542,9 +542,8 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     ``provider`` ``(reserve, updown, node_group, process, node, period, time, value)``: v_reserve · unitsize ·
     reliability of each provider of the group (a provider at node n counts in every group with n); its values
     sum to ``provided``.
-    ``violations``: the group steps where max(0, max_k (need_k − counted_k)) differs from the shortfall by more
-    than ``REPORT_TOLERANCE · max(1, scale)`` (a shortfall above the deficit only when penalty_reserve > 0),
-    with columns ``(reserve, updown, node_group, period, time, deficit, shortfall)``.
+    ``violations``: the group steps where some need_k − counted_k is above the shortfall by more than ``REPORT_TOLERANCE · max(1, need_k)``, or the shortfall above
+    max(0, max_k (need_k − counted_k)) by more than that share of the requirement (only when penalty_reserve > 0), with columns ``(reserve, updown, node_group, period, time, deficit, shortfall)``.
     """
     rug = getattr(d, "reserve_upDown_group", None)
     if not _has_rows(rug) or "vq_reserve" not in getattr(sol, "_vars", {}):
@@ -561,13 +560,13 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     provided = provider.group_by(_GROUP_STEP, maintain_order=True).agg(pl.col("value").sum().alias("provided"))
     own = _own_reserve(provider)
     # The shortfall the LP priced, vq_reserve · scale (0 where the group step has no scale: no vq term).
-    short = pl.DataFrame(schema={**dict.fromkeys(_GROUP_STEP, pl.Utf8), "__short": pl.Float64, "__scale": pl.Float64})
+    short = pl.DataFrame(schema={**dict.fromkeys(_GROUP_STEP, pl.Utf8), "__short": pl.Float64})
     vq = _sol_values(sol, d, "vq_reserve")
     scale = _param_on_dt(reserve_shortfall_scale(d), d, _GROUP_STEP, "__scale")
     if scale is not None:
         short = scale if vq is None else scale.join(vq.select(*_GROUP_STEP, pl.col("value").alias("__vq")), on=_GROUP_STEP, how="left")
         short = short.select(*_GROUP_STEP, (pl.col("__vq").fill_null(0.0) * pl.col("__scale")).alias("__short") if vq is not None
-                             else pl.lit(0.0).alias("__short"), "__scale")
+                             else pl.lit(0.0).alias("__short"))
     req = (req.join(provided, on=_GROUP_STEP, how="left")
            .join(own, on=[*_GROUP_STEP, "f"], how="left")
            .pipe(_with_free_capacity, d, sol)
@@ -590,17 +589,19 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
                .unique(_GROUP_STEP, keep="first", maintain_order=True)
                .select(*_GROUP_STEP, pl.col("need").alias("requirement_n_1"), pl.col("f").alias("n_1_process")))
     out = binding
-    for frame in (*per_method, largest, req.group_by(_GROUP_STEP).agg(pl.col("deficit_lp").max())):
+    # Each row by its own need: the largest deficit can be the noise of a much larger row than one that is broken.
+    rows = req.join(short.select(*_GROUP_STEP, "__short"), on=_GROUP_STEP, how="left").group_by(_GROUP_STEP).agg(
+        pl.col("deficit_lp").max(), __above=(pl.col("deficit") - pl.col("__short").fill_null(0.0) > REPORT_TOLERANCE * pl.max_horizontal(pl.lit(1.0), "need")).any())
+    for frame in (*per_method, largest, rows):
         out = out.join(frame, on=_GROUP_STEP, how="left")
 
     out = out.join(short, on=_GROUP_STEP, how="left")
     pen = _frame_u8(reserve_penalty(d).frame).select("r", "ud", "g", pl.col("value").alias("__pen"))
     out = (out.join(pen, on=["r", "ud", "g"], how="left")
            .with_columns(shortfall=pl.col("__short").fill_null(0.0) + 0.0,
-                         __tol=REPORT_TOLERANCE * pl.max_horizontal(pl.lit(1.0), pl.col("__scale").fill_null(1.0))))
-    uncovered = pl.col("deficit").clip(lower_bound=0.0)
+                         __tol=REPORT_TOLERANCE * pl.max_horizontal(pl.lit(1.0), "requirement")))
     in_the_lp = pl.col("deficit_lp").clip(lower_bound=0.0)
-    broken = ((uncovered > pl.col("shortfall") + pl.col("__tol"))
+    broken = (pl.col("__above")
               | ((pl.col("shortfall") > in_the_lp + pl.col("__tol")) & (pl.col("__pen").fill_null(0.0) > 0.0)))
     names = {"r": "reserve", "ud": "updown", "g": "node_group", "d": "period", "t": "time"}
     out = out.join(dt_u, on=["d", "t"], how="left").sort("r", "ud", "g", "__order")

@@ -504,12 +504,14 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "are checked, whatever its `n_1_outage_method` says.\n\n"
        "**How to fix:** remove the `n_1_outage_method` of the group, or its members if the method should choose the outages.",
        severity=NOTE),
-    _w("W-0418", "nothing limits what the failure of this process takes from the network",
+    _w("W-0418", "nothing limits the power that the failure of this process takes: {size}",
        "Outage without a limit beside AC lines in whole units", _DC,
-       "This plant or link can fail in a `dc_power_flow_n_1` network with AC lines in whole units that the solve can build or retire. It has no limit on its investment, and "
-       "what its node can use or pass on has no limit either, for example because another process there has none. The solve then cannot tell well between a line that is there and "
+       "This plant or link can fail in a `dc_power_flow_n_1` network with AC lines in whole units that the solve can build or retire. The message says which size has no limit: "
+       "its `existing` is 100 000 MW or more, a number that stands for \"enough\", or its investment has no limit. What its node can use or pass on has no limit either, for example because "
+       "another process there has none, or a profile makes the existing capacity run. The solve then cannot tell well between a line that is there and "
        "one that is not after the outage, and its result can be wrong. The debug log has the most power.\n\n"
-       "**How to fix:** give the plant or link a limit on its capacity (`cumulative_max_capacity`, `invest_max_total`), or limit the other processes without one at its node."),
+       "**How to fix:** give the plant or link the capacity that it really has (`existing`), or a limit on its investment (`cumulative_max_capacity`, `invest_max_total`). Or limit the other "
+       "processes without one at its node."),
     _w("W-0417", "link inside the N-1 network is no outage: no large_failure_ratio there",
        "`is_DC` connection that is no N-1 outage", _DC,
        "This `is_DC` connection joins two nodes of the network of a `dc_power_flow_n_1` group. Every line of such a network is an outage, but an `is_DC` connection only "

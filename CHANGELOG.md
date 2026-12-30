@@ -25,8 +25,8 @@
   - The outage of a line that cuts the network in two loses the power of the line; the results show how much.  Where the line has a
     `large_failure_ratio`, the side of that end must replace it with reserve of its own, which must fit through the lines there.
     Reserve on the other side of the cut does not count, and neither does reserve that a line of the network holds itself.
-  - A plant or link without an investment limit can lose at most what can leave its node.  Warning W-0418 names one where that has no limit either, beside lines
-    in whole units.
+  - A plant or link without an investment limit, or with a very large `existing`, can lose at most what can leave its node.  Warning W-0418 names one where that has no
+    limit either, beside lines in whole units.
   - `post_outage_rating_ratio` on a connection allows more flow after an outage.  `penalty_n_1_overload` on the group prices
     what does not fit, and `n_1_monitored_lines` names the lines to protect.
   - Where a solve can retire circuits of a line in whole units, the outage of one circuit is checked for the fewest of which more than one is in service, also with

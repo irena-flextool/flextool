@@ -23,7 +23,7 @@ from flextool import run_warnings
 from flextool.engine.input._axis_enums import join_aligned
 from flextool.engine.model import _dc_power_flow, _n_1_injection
 from flextool.engine.model._common import _has_rows, _var_view, net_flow
-from flextool.engine.preprocess.flex_data._node_power import TOO_MUCH_LOST, most_power
+from flextool.engine.preprocess.flex_data._node_power import TOO_MUCH_LOST, most_power, without_real_limit
 from flextool.input_derivation._n_1_security import LINK, LINK_ALL_UNITS, LINK_UNIT
 
 if TYPE_CHECKING:
@@ -78,8 +78,10 @@ def _warn_of_losses_without_limit(b: "_Build") -> None:
     if not parts:
         return
     most = dict(pl.concat(parts).filter(pl.col("mw") >= TOO_MUCH_LOST).group_by("p").agg(pl.col("mw").max()).sort("p").iter_rows())
-    if most:
-        run_warnings.warn("W-0418", sorted(most), per_run=True, details={p: f"up to {mw:.3g} MW" for p, mw in most.items()})
+    existing = set(without_real_limit(b.d)) if most else set()
+    for size, names in (("its existing capacity stands for no limit", sorted(most.keys() & existing)), ("its investment has no limit", sorted(most.keys() - existing))):
+        if names:
+            run_warnings.warn("W-0418", names, per_run=True, size=size, details={p: f"up to {most[p]:.3g} MW" for p in names})
 
 
 def add_variables(b: "_Build") -> None:

@@ -328,7 +328,7 @@ group / cumulative / flow-group limits), `_commodity_ladder`,
 `rows_to_write` alone decides which rows are written: `FlexData.n_1_rows` when set, else all
 `candidates`), `_n_1_injection` (outages of units, storages and links that leave the network: the
 hypothetical deployment of the reserve; a unit that `fixed_flow_share` splits over several nodes fails and deploys at one *split node*, `FlexData.n_1_split_node`, which is not on the node axis: `at_split_nodes` maps a node of the unit to it; `_replacing` alone says who can provide it, for the rows, the reports and the verdict; `blocks_to_write` alone decides which outages and steps get one: `FlexData.n_1_injection_blocks` when set, with the rows of lines `n_1_injection_rows`, else all; its `plan` also makes the table of the switched lines after these
-outages, because their bounds need the largest loss, which is known on the build only and is never more than what can leave the node (`flex_data/_node_power.py`);
+outages, because their bounds need the largest loss, which is known on the build only and is never more than what can leave the node or what a profile forces there (`flex_data/_node_power.py`);
 `_n_1_flows` gives the flows after each outage and the losses that reserve does not cover from a solution (`_n_1_deployment`: the most that the lines can bring; `outages_not_covered`: the outages without a block for which a solution has no deployment), `_n_1_check` the rows and blocks that a
 solution breaks), `_free_capacity` (new lines in whole units beside a line that splits the network: their free
 capacity in its reserve requirement, with N-1 security or without it), `_exact` (direction switch of `exclusive_mip` connections),

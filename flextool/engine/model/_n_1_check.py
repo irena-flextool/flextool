@@ -20,20 +20,26 @@ is an error (:meth:`N1Check._factors_of`).
 **The outages that reserve replaces** (:class:`_Injections`).  A block of variables and rows (:mod:`._n_1_injection`) is left out only while each solution shows that it does no harm: a deployment of
 the reserve that the solution holds covers the loss, but for the shortfall that is paid for, within the limits of all lines and the overloads that are paid for
 (``_n_1_flows.outages_not_covered``).  That is a value of the variables that were left out, at no cost.  Where there is none, the block is added, with the rows of the lines that keep the reserve from coming: these rows and
-the block alone rule the solution out, whatever is deployed.  Such a line gets its row after the outage in every step that has the block of the outage, now or later.  The rows of the other lines of a block are checked in the same way, and a requirement row without a block counts all
+the block alone rule the solution out, whatever is deployed.  Such a line gets its row after the outage in every step that has the block of the outage, now or later.  Plants at one node
+can take turns: with the block of one the next takes its place, with a solve for each.  So where an outage needs a block after another one at its node has got one, all of them get theirs
+(:meth:`_Injections._that_take_turns`).  The rows of the other lines of a block are checked in the same way, and a requirement row without a block counts all
 that the row with it can count, so every solve is a relaxation of the one with all rows.
 The flows come from :mod:`._n_1_flows`, one outage at a time, so only arrays of line × step are held."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
+from functools import cached_property
 from itertools import groupby
 from typing import TYPE_CHECKING, Iterator
 
 import numpy as np
 import polars as pl
 
-from flextool.engine.model._n_1_flows import ARC, OutageFlows, Steps, arc_flows, as_built, flows_after_outages, named, outages_not_covered
+from flextool.engine.model._n_1_flows import ARC, NO_LOSS, OutageFlows, Steps, arc_flows, as_built, flows_after_outages, named, outages_not_covered
 from flextool.engine.model._n_1_injection import CELL
+from flextool.engine.model._reserve import largest_failures
+from flextool.engine.input._axis_enums import keys_utf8
+from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model._n_1_security import candidates, coarse_classes, injection_plan
 from flextool.engine.output._coarse_flows import var_values
 
@@ -113,7 +119,7 @@ class N1Check:
     def __init__(self, d: "FlexData") -> None:
         self._steps = Steps(d, None)
         plan = injection_plan(d)
-        self._injections = None if plan is None or plan.blocks.height == 0 else _Injections(plan, self._steps)
+        self._injections = None if plan is None or plan.blocks.height == 0 else _Injections(d, plan, self._steps)
         cases = self._steps.frame.group_by("d", "c").agg(pl.len().cast(pl.Int64).alias("steps"))
         pairs = candidates(d).join(cases, on=["d", "c"])
         columns = ("p", "o", "d", "c", "own", "factor", "share")
@@ -282,14 +288,14 @@ class N1Check:
     def of(self, d: "FlexData", solution: "Solution", written: Chosen, *, every: bool = False, in_full: bool = False) -> CheckResult:
         """Check the *solution* of *d*, solved with what is *written*.  To add are, per line, direction and step, the row with the
         largest excess, or with *every* all violated rows; of a coarse row all its steps; and every violated block.  With *in_full* the block of an outage that reserve replaces gets the
-        rows of all its lines when it is broken again."""
+        rows of all its lines when it is broken again, and with *every* all such outages of its network get their blocks with all rows in the step."""
         injections = self._injections
         plan = None if injections is None else injections.plan.for_solve(d)
         built = as_built(d, solution, plan)
         found = self._of_pairs(d, built, solution, written.rows, written.blocks, every) if self._pairs.height > 0 else CheckResult(Chosen(), 0, 0.0, "", "", (), _AT_LIMIT)
         if injections is None:
             return found
-        others = injections.of(d, built, solution, plan, written, in_full)
+        others = injections.of(d, built, solution, plan, written, in_full, every)
         worst = max(found, others, key=lambda one: one.worst)
         return CheckResult(found.to_add | others.to_add, found.violated + others.violated, worst.worst, worst.line, worst.outage, found.unchecked,
                            pl.concat([found.at_limit, others.at_limit]))
@@ -348,7 +354,7 @@ class N1Check:
             to_add = self._numbers(line, cause[_side, line, step], step)
         lone, lost = np.empty(0, dtype=np.int64), np.empty(0)
         if built is not d and self._blocks_of is not None:
-            lone, lost = self._lone_connections(built, solution, tolerance)
+            lone, lost = self._lone_connections(built, solution)
             new = ~np.isin(lone, blocks)
             lone, lost = lone[new], lost[new]
         line, outage = np.nonzero(near)
@@ -361,20 +367,20 @@ class N1Check:
             name = self._process_of[failing]
         return CheckResult(Chosen(self._whole_coarse_steps(np.unique(to_add)), np.sort(lone)), violated_rows + len(lone), worst, name, failing, unchecked, at_limit)
 
-    def _lone_connections(self, built: "FlexData", solution: "Solution", tolerance: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def _lone_connections(self, built: "FlexData", solution: "Solution") -> tuple[np.ndarray, np.ndarray]:
         """The number of the block of each outage and step, and the MW that the outage loses, where it splits the network that was *built* but not that of the
-        factors, and loses more than the largest *tolerance* of the step."""
+        factors, and loses anything (:data:`._n_1_flows.NO_LOSS`)."""
         split = named(built.n_1_split, "o", *ARC, "sign", "share", "d", "c") if built.n_1_split is not None else None
         if split is None:
             return np.empty(0, dtype=np.int64), np.empty(0)
         split = split.join(self._blocks_of, on=["o", "d", "c"])
         arcs = split.select(ARC).unique().sort(ARC)
-        on_arc, limit = arc_flows(built, solution, self._steps, arcs), tolerance.max(axis=0)
+        on_arc = arc_flows(built, solution, self._steps, arcs)
         rows, values = [np.empty(0, dtype=np.int64)], [np.empty(0)]
         for (block, period, case), group in split.join(arcs.with_row_index("arc"), on=ARC).group_by("block", "d", "c", maintain_order=True):
             at = self._steps.of_case[period, case]
             lost = np.abs((group["sign"] * group["share"]).to_numpy() @ on_arc[np.ix_(group["arc"].to_numpy(), at)])
-            above = lost > limit[at]
+            above = lost > NO_LOSS
             rows.append(block * self.steps + at[above].astype(np.int64))
             values.append(lost[above])
         return np.concatenate(rows), np.concatenate(values)
@@ -423,8 +429,8 @@ class _Injections:
 
     A block (outage o, step t) has the number ``o · steps + t``, a row of line l in it ``(o · lines + l) · steps + t``."""
 
-    def __init__(self, plan: "InjectionPlan", steps: Steps) -> None:
-        self.plan, self._steps, self._n = plan, steps, steps.frame.height
+    def __init__(self, d: "FlexData", plan: "InjectionPlan", steps: Steps) -> None:
+        self._d, self.plan, self._steps, self._n = d, plan, steps, steps.frame.height
         self.outages = plan.blocks["o"].unique().sort().to_list()
         self.lines = plan.lines["p"].unique().sort().to_list()
         outage = pl.DataFrame({"o": self.outages, "outage": np.arange(len(self.outages))}, schema={"o": pl.Utf8, "outage": pl.Int64})
@@ -444,6 +450,84 @@ class _Injections:
         outage, line = np.divmod(pair, max(len(self.lines), 1))
         rows = pl.concat([lines.gather(line).to_frame(), names.gather(outage).to_frame(), labels[step]], how="horizontal")
         return {"n_1_injection_blocks": blocks, "n_1_injection_rows": rows}
+
+    @cached_property
+    def _beside(self) -> list[np.ndarray]:
+        """For each outage the outages, itself included, at one of its nodes that the same requirement replaces.  A split node stands for each of its nodes."""
+        at = self.plan.outages.select("o", "r", "ud", "g", "u", p="p_fail")
+        if self._d.n_1_split_node is not None:
+            split = keys_utf8(self._d.n_1_split_node.select("p", "u", "n"), ["p", "u", "n"]).unique()
+            at = at.join(split, on=["p", "u"], how="left").with_columns(u=pl.coalesce("n", "u"))
+        found: list[set[int]] = [set() for _o in self.outages]
+        place = {o: i for i, o in enumerate(self.outages)}
+        for _key, names in at.group_by("r", "ud", "g", "u"):
+            here = {place[o] for o in names["o"] if o in place}
+            for o in here:
+                found[o] |= here
+        return [np.array(sorted(here), dtype=np.int64) for here in found]
+
+    @cached_property
+    def _available(self) -> np.ndarray:
+        """``[outage, step]``: whether what fails can bring or take anything in the step."""
+        labels = self.plan.outages.join(pl.DataFrame({"o": self.outages}, schema={"o": pl.Utf8}), on="o", how="right", maintain_order="right").select("r", "ud", "g", p="p_fail")
+        out = self._steps.grid(largest_failures(self._d), labels) > 0.0
+        if self._d.p_process_availability is not None:
+            zero = keys_utf8(promote_param_to_dt(self._d.p_process_availability, self._d.dt).filter(pl.col("value") <= 0.0).select("p", "d", "t"), ["p", "d", "t"]).collect()
+            out &= self._steps.grid(zero.with_columns(value=pl.lit(1.0)), labels.select("p")) == 0.0
+        return out
+
+    @cached_property
+    def _network(self) -> np.ndarray:
+        """``[outage, step]``: the number of the network that the node of each outage is in; one of its own where that is not known."""
+        area = keys_utf8(self._d.n_1_area.select("n", "d", "c", "area"), ["n", "d"]).select("d", "c", u="n", area=pl.col("area").cast(pl.Utf8))
+        cells = self.plan.outages.select("o", "u").join(area, on="u").with_columns(value=pl.col("area").rank("dense").cast(pl.Float64)).select("o", "d", "c", "value")
+        cells = cells.join(self._steps.frame.select("d", "t", "c"), on=["d", "c"])
+        found = self._steps.grid(cells, pl.DataFrame({"o": self.outages}, schema={"o": pl.Utf8}))
+        return np.where(found > 0.0, found, -1.0 - np.arange(len(self.outages))[:, None])
+
+    def _that_take_turns(self, written: Chosen, added: Chosen, new: np.ndarray, again: np.ndarray, every: bool) -> Chosen:
+        """What the other outages get with *added*, for the outages of the *new* blocks and of those that are broken *again*.
+
+        * An outage beside others at its node (:attr:`_beside`) of which one had a block before it: all of these get theirs in the steps in which one has it, where their plants are
+          available, with the rows of the lines that one of them has.  In the steps in which one of them is broken again and has got all rows, all of them.
+        * With *every*: all outages of the network get their blocks, with all rows, in the steps of *new* and *again*."""
+        n, lines = self._n, max(len(self.lines), 1)
+        blocks, rows = self.all.injection_blocks, self.all.injection_rows
+        outage, step = np.divmod(blocks, n)
+        pair, row_step = np.divmod(rows, n)
+        row_outage, row_line = np.divmod(pair, lines)
+        have, before = written | added, np.unique(written.injection_blocks // n)
+        wanted, wanted_rows = np.zeros(len(blocks), dtype=bool), np.zeros(len(rows), dtype=bool)
+        with_all_rows = np.setdiff1d(again, self._block_of(np.setdiff1d(rows, have.injection_rows)))
+        done = set()
+        for o in np.unique(np.concatenate([new, again]) // n):
+            beside = self._beside[o]
+            if tuple(beside) in done or not np.isin(np.setdiff1d(beside, [o]), before).any():
+                continue
+            done.add(tuple(beside))
+            steps, has = (np.zeros(size, dtype=bool) for size in (n, lines))
+            theirs = have.injection_blocks[np.isin(have.injection_blocks // n, beside)]
+            steps[theirs % n] = True
+            pairs = have.injection_rows[np.isin(have.injection_rows // n // lines, beside)] // n
+            has[pairs % lines] = True
+            wanted |= np.isin(outage, beside) & steps[step] & self._available[outage, step]
+            # Where one of them has all its rows the plant that takes its place needs them too.
+            full = np.zeros(n, dtype=bool)
+            full[with_all_rows[np.isin(with_all_rows // n, beside)] % n] = True
+            wanted_rows |= np.isin(row_outage, beside) & (steps[row_step] & has[row_line] | full[row_step])
+        if every:
+            broken, t = np.divmod(np.concatenate([new, again]), n)
+            there = np.zeros(self._network.shape, dtype=bool)
+            for o in np.unique(broken):
+                at = t[broken == o]
+                there[:, at] |= self._network[:, at] == self._network[o, at]
+            wanted |= there[outage, step]
+            wanted_rows |= there[row_outage, row_step]
+        blocks = np.union1d(added.injection_blocks, np.setdiff1d(blocks[wanted], written.injection_blocks))
+        there = np.union1d(written.injection_blocks, blocks)
+        more = rows[wanted_rows]
+        more = more[np.isin(self._block_of(more), there)]
+        return Chosen(injection_blocks=blocks, injection_rows=np.union1d(added.injection_rows, np.setdiff1d(more, written.injection_rows)))
 
     def _block_of(self, rows: np.ndarray) -> np.ndarray:
         """The blocks that the *rows* are in, one for each."""
@@ -465,14 +549,15 @@ class _Injections:
                 blocks.append(self._block_of(here))
         return Chosen(injection_rows=np.unique(np.concatenate(rows)), injection_blocks=np.unique(np.concatenate(blocks)))
 
-    def of(self, d: "FlexData", built: "FlexData", solution: "Solution", plan: "InjectionPlan", written: Chosen, in_full: bool) -> CheckResult:
+    def of(self, d: "FlexData", built: "FlexData", solution: "Solution", plan: "InjectionPlan", written: Chosen, in_full: bool, every: bool) -> CheckResult:
         """The outages after which the *solution* has no deployment within the limits of all lines that covers the loss.  To add are :attr:`CheckResult.to_add`, with *in_full* all rows of a block that
-        the solution was solved with, but that is broken again.
+        the solution was solved with, but that is broken again; and what :meth:`_that_take_turns` says of the other outages.
 
         What nothing but rows that the solution was solved with keeps from coming is their noise, as that of the rows of the other outages."""
         place = {o: i for i, o in enumerate(self.outages)}
         numbers = pl.DataFrame({"p": self.lines, "line": np.arange(len(self.lines))}, schema={"p": pl.Utf8, "line": pl.Int64})
         to_add, violated, worst = Chosen(), 0, (0.0, "", "")
+        broken_new, broken_again = [_none()], [_none()]
 
         def rows_of(table: pl.DataFrame, o: int) -> np.ndarray:
             cells = table.join(numbers, on="p")
@@ -501,10 +586,14 @@ class _Injections:
                     wanted |= np.isin(block_of, np.setdiff1d(broken, new))
                 rows = np.setdiff1d(of_outage[wanted], has)
                 to_add |= Chosen(injection_blocks=new, injection_rows=rows)
+                broken_new.append(new)
+                broken_again.append(np.setdiff1d(broken, new))
                 violated += len(broken)
                 mw = one.short[broken - o * self._n]
                 if float(mw.max()) > worst[0]:
                     worst = float(mw.max()), "", one.outage
+        if violated:
+            to_add = self._that_take_turns(written, to_add, np.concatenate(broken_new), np.concatenate(broken_again), every)
         return CheckResult(to_add, violated, *worst, (), self._pairs_of(written))
 
     def _pairs_of(self, chosen: Chosen) -> pl.DataFrame:

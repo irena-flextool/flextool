@@ -298,7 +298,8 @@ def test_the_circuit_that_is_left_in_a_network_that_changes_within_a_coarse_step
     line_flow = _line_flows(step, networks)
     paid: dict[tuple[str, float], float] = {}         # MW in each direction, the mean of the steps
     for side, sign in (("forward", 1.0), ("back", -1.0)):
-        for p, v in utf8(var_values(step.solution, step.flex_data, f"vq_n_1_overload_{side}")).select("p", "value").iter_rows():
+        values = var_values(step.solution, step.flex_data, f"vq_n_1_overload_{side}")       # None: no outage was violated, so no row has the variable
+        for p, v in () if values is None else utf8(values).select("p", "value").iter_rows():
             paid[p, sign] = paid.get((p, sign), 0.0) + v / len(STEPS)
     for net in networks:
         [failing], narrow = net["outages"], list(net["lines"])[1]
@@ -353,6 +354,7 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
             whole, split = _outages(lines, t)
             same_lines = len({frozenset(there) for there in _on_steps(net).values()}) == 1
             after: dict[str, dict[str, tuple[float, float]]] = {name: {} for name in lines}     # line: {outage: (flow, rating)}
+            covered: dict[str, dict[str, float]] = {name: {} for name in lines}     # line: {outage: loading}, of the outages that one of all circuits covers
             for failing, share in whole:
                 left = {name: {**line, "left": 1.0 - share if name == failing else 1.0} for name, line in lines.items()
                         if name != failing or share < 1.0}
@@ -360,10 +362,12 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
                 # Of a line with one flow for two steps with other lines in service all rows are there.
                 itself = share < 1.0 and (failing, 1.0) in whole and (same_lines or not net["coarse"].issuperset(lines[failing]["ends"]))
                 for name, mw in _flows(left, net["nodes"], injected).items():
-                    if itself and name != failing:
-                        continue
                     line = left[name]
-                    after[name][called] = (mw, line["left"] * line["mw"] * line["circuits"] * line["available"][t] * line["ratio"])
+                    rating = line["left"] * line["mw"] * line["circuits"] * line["available"][t] * line["ratio"]
+                    if itself and name != failing:
+                        covered[name][called] = abs(mw) / rating
+                    else:
+                        after[name][called] = (mw, rating)
             for name, flows in after.items():
                 if not flows:
                     continue
@@ -371,7 +375,8 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
                 over = {o: abs(mw) - rating for o, (mw, rating) in flows.items()}
                 expected_loading[name, "loading", t] = max(full.values())
                 expected_overload[name, "overload", t] = max(0.0, *over.values())
-                assert full[outage[name, "outage", t]] == pytest.approx(max(full.values()), abs=2e-6), (name, t)
+                # The first by name of equal ones, which can be a covered one where no outage changes the flow of the line.
+                assert (full | covered[name])[outage[name, "outage", t]] == pytest.approx(max(full.values()), abs=2e-6), (name, t)
                 if max(over.values()) > 1e-3:
                     assert over[outage[name, "overload_outage", t]] == pytest.approx(max(over.values()), abs=1e-3), (name, t)
                 else:
