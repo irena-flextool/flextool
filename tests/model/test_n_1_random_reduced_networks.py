@@ -44,8 +44,9 @@ def _network(seed: int, weak: bool = False) -> dict:
     lines = {f"l{i}": (*rng.sample(ends, 2), round(rng.uniform(250.0, 2000.0), 1)) for i, ends in enumerate(pairs)}
     low = random.Random(f"weak{seed}")
     if weak:
-        # The first seven lines join all nodes: over them no voltage angle comes near its bound.
-        lines = {name: (a, b, 10.0 ** low.uniform(-2.0, 1.5) if i >= 7 and low.random() < 0.6 else mw) for i, (name, (a, b, mw)) in enumerate(lines.items())}
+        # The first seven lines join all nodes.  They are ten times as strong as elsewhere: fewer lines carry the power, and no voltage angle may come to its bound of pi, which a removed
+        # node would have in the whole network only.
+        lines = {name: (a, b, 10.0 ** low.uniform(-1.0, 2.5) if i >= 7 and low.random() < 0.6 else 10.0 * mw) for i, (name, (a, b, mw)) in enumerate(lines.items())}
     lines["town"] = ("T", rng.choice(kept[:-1]), 1000.0)
     stay = [name for name, (a, b, _mw) in lines.items() if a in kept and b in kept]
     out = rng.choice(stay[:-1]) if len(stay) > 1 and rng.random() < 0.4 else None
