@@ -30,6 +30,7 @@ from flextool.engine.input._axis_enums import keys_utf8, non_value_utf8
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model import _dc_power_flow, _reserve_market
 from flextool.engine.model._common import _connection_procs, _has_rows
+from flextool.engine.model._non_anticipativity import reference_forecasts
 from flextool.engine.model._reserve import (
     _back_arcs, _group_nodes, _n_1_failing, _providers_by_group, group_demand_requirement, reserve_penalty,
     reserve_shortfall_scale,
@@ -338,6 +339,58 @@ def held_reserve(d, sol) -> pl.DataFrame:
             .join(size, on="p", how="inner").join(counts, on=["p", "r", "ud", "n"], how="inner")
             .with_columns(value=pl.col("value") * pl.col("__us") * pl.col("__rel"))
             .select(columns).sort(*_GROUP_STEP, "p", "n"))
+
+
+def with_free_reserve(held: pl.DataFrame, d, sol) -> pl.DataFrame:
+    """*held* (:func:`held_reserve`) with the most upward reserve that each unit could hold for one requirement beside its flow and all the reserve that it holds
+    already, the rest of the solution unchanged::
+
+        value + reliability · max(0, min( limit − v_flow · size − Σ_r v_reserve[p,r,up,n] · size,
+                                          max_share · capacity − v_reserve[p,r,up,n] · size ))                          MW
+        limit = max_share_of_capacity · min(capacity · availability, v_online · size)
+
+    Never more than the rows of the model allow: a unit keeps its value where they have more to say than its capacity (a ramp limit, a profile, several outputs, a
+    split flow, coarse steps, an input from a storage), and so do all units where forecasts or fixed awards tie the reserves, connections, and downward reserve."""
+    from flextool.process_outputs._derived_params import entity_capacity_long
+
+    flow, reserve = _sol_values(sol, d, "v_flow"), _sol_values(sol, d, "v_reserve")
+    if (held.height == 0 or flow is None or reserve is None or not _has_rows(d.process_unit) or d.p_fix_reserve is not None
+            or d.p_process_reserve_upDown_node_max_share is None or any(len(forecasts) > 1 for _anchor, forecasts in reference_forecasts(d))):
+        return held
+    arcs = _frame_u8(d.process_source_sink).select("p", "source", "sink")
+    sinks, sources = arcs.filter(pl.col("sink") != pl.col("p")), arcs.filter(pl.col("source") != pl.col("p"))
+    more_to_say = [sinks.group_by("p").len().filter(pl.col("len") > 1), d.processCoarse, d.pd_neg_cap, d.process_profile_upper, d.process_profile_fixed]
+    more_to_say += [getattr(d, f"process_source_sink_ramp_limit_{side}_{way}") for side in ("sink", "source") for way in ("up", "down")]
+    more_to_say += [None if d.p_arc_fixed_flow_share is None else d.p_arc_fixed_flow_share.frame]
+    if _has_rows(d.nodeState):
+        more_to_say.append(sources.join(_frame_u8(d.nodeState).select(source="n"), on="source", how="semi"))
+    simple = sinks.join(_frame_u8(d.process_unit).select("p"), on="p", how="semi")
+    for frame in more_to_say:
+        if _has_rows(frame):
+            simple = simple.join(_frame_u8(frame.select("p")).unique(), on="p", how="anti")
+    size = _frame_u8(d.p_unitsize.frame).select("p", __size="value")
+    cells = simple.join(_frame_u8(d.dt).select("d", "t"), how="cross").join(size, on="p")
+    cells = cells.join(entity_capacity_long(d, sol).select("d", p="e", __capacity="total"), on=["p", "d"])
+    available = _param_on_dt(d.p_process_availability, d, ["p", "d", "t"], "__available")
+    share = None if d.p_arc_max_cap_coef is None else _frame_u8(d.p_arc_max_cap_coef.frame).select("p", "source", "sink", __share="value")
+    online = [x for x in (_sol_values(sol, d, name) for name in ("v_online_linear", "v_online_integer")) if x is not None]
+    online = pl.concat([x.select("p", "d", "t", __online="value") for x in online]) if online else None
+    for frame, keys, name in ((available, ["p", "d", "t"], "__available"), (share, ["p", "source", "sink"], "__share"), (online, ["p", "d", "t"], "__online"),
+                              (flow.rename({"value": "__flow"}), ["p", "source", "sink", "d", "t"], "__flow")):
+        cells = cells.with_columns(pl.lit(None, dtype=pl.Float64).alias(name)) if frame is None else cells.join(frame, on=keys, how="left")
+    up = reserve.filter(pl.col("ud") == "up")
+    cells = (cells.rename({"sink": "n"}).join(up.group_by("p", "n", "d", "t").agg(__all=pl.col("value").sum()), on=["p", "n", "d", "t"], how="left")
+             .with_columns(__most=pl.min_horizontal(pl.col("__capacity") * pl.col("__available").fill_null(1.0), pl.col("__online") * pl.col("__size")))
+             .select("p", "n", "d", "t", "__size", "__capacity", __room=pl.col("__share").fill_null(1.0) * pl.col("__most")
+                     - (pl.col("__flow").fill_null(0.0) + pl.col("__all").fill_null(0.0)) * pl.col("__size")))
+    keys = ["p", "r", "ud", "n"]
+    of_share, of_reliability = (_frame_u8(param.frame).select(*keys, pl.col("value").alias(name)) for param, name in (
+        (d.p_process_reserve_upDown_node_max_share, "__max_share"), (d.p_process_reserve_upDown_node_reliability, "__rel")))
+    more = (up.rename({"value": "__v"}).join(cells, on=["p", "n", "d", "t"]).join(of_share, on=keys).join(of_reliability, on=keys)
+            .select(*keys, "d", "t", __more=pl.col("__rel") * pl.min_horizontal(
+                "__room", pl.col("__max_share") * pl.col("__capacity") - pl.col("__v") * pl.col("__size")).clip(0.0)))
+    return (held.join(more, on=[*keys, "d", "t"], how="left", maintain_order="left").with_columns(value=pl.col("value") + pl.col("__more").fill_null(0.0))
+            .drop("__more"))
 
 
 def free_capacity(d, sol) -> "pl.DataFrame | None":

@@ -26,7 +26,7 @@ from flextool.engine.model._n_1_injection import CELL, InjectionPlan, at_split_n
 from flextool.engine.model._n_1_security import injection_plan, overload_cells
 from flextool.engine.model._reserve import reserve_shortfall_scale
 from flextool.engine.output._coarse_flows import net_flow_values, var_values
-from flextool.engine.output._reserve_report import failure_losses, free_capacity, free_of_lines, held_reserve
+from flextool.engine.output._reserve_report import failure_losses, free_capacity, free_of_lines, held_reserve, with_free_reserve
 from flextool.engine.preprocess.flex_data._line_capacity import NO_CAPACITY, line_rates
 from flextool.engine.preprocess.flex_data._n_1_security import apply_built_network
 from flextool.process_outputs._derived_params import entity_capacity_long
@@ -285,7 +285,7 @@ def _show(room: _Room, outage: str, nodes: pl.DataFrame, held: np.ndarray, varia
     return _Shown(np.where(missing > tolerance, missing, 0.0), lines, limiting)
 
 
-def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: InjectionPlan, outages: pl.DataFrame) -> "Iterator[_Replaced]":
+def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: InjectionPlan, outages: pl.DataFrame, *, with_free: bool = False) -> "Iterator[_Replaced]":
     """What replaces the power of each of the *outages* (rows of ``InjectionPlan.outages``, in their order).
 
     Per outage and step, with the loss at u and the reserve that is left of what fails (``_reserve_report.failure_losses``)::
@@ -302,10 +302,12 @@ def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: Injection
     A solve with chosen blocks (``FlexData.n_1_injection_blocks``) has no variables, or no row of some lines, after the other outages: :func:`_show` finds a deployment for them.
 
     The flows of the first are within the limits of the rows, also when they are scaled down: they lie between the flows before the outage and
-    those of the variables.  The lines on which the second have an effect have no row because no deployment of the loss can overload them."""
+    those of the variables.  The lines on which the second have an effect have no row because no deployment of the loss can overload them.
+
+    *with_free*: with the reserve that the units could hold beside that of the solution (:func:`_held_at_nodes`)."""
     if outages.height == 0:
         return
-    held_mw = _held_at_nodes(d, sol)
+    held_mw = _held_at_nodes(d, sol, with_free=with_free)
     fails = _what_fails(d, sol, steps, outages, held_mw)
     noise = _noise(d, sol, steps, outages, fails)
     held, total = _held(steps, outages, held_mw)
@@ -446,18 +448,19 @@ def _with_the_factors_of_the_model(built: "FlexData", model: InjectionPlan, left
     return (left.join(model.switched.select(CELL).unique(), on=CELL, how="anti", maintain_order="left").join(in_whole, on=CELL, how="semi", maintain_order="left"))
 
 
-def uncovered_losses(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
+def uncovered_losses(d: "FlexData", sol: "Solution", steps: Steps, *, with_free: bool = False) -> "pl.DataFrame | None":
     """``(o, r, ud, g, f, d, t, need, uncovered)`` MW: the outages of units, storages, links that leave the network and lines that split it, with the steps in
     which reserve does not cover them: of *need*, the loss and the reserve that fails with it, the part *uncovered* has nothing that can
     come to the node of the outage.  None without any.  Every outage and step is looked at, also without a shortfall: who can provide reserve is said by the rule of the
-    rows (``_n_1_injection._replacing``) for the network that was built.  With lines in whole units: in the network that the solve built, and :func:`_uncovered_in_the_model`."""
+    rows (``_n_1_injection._replacing``) for the network that was built.  With lines in whole units: in the network that the solve built, and :func:`_uncovered_in_the_model`.
+    *with_free*: that not even the reserve covers that the units could hold beside that of the solution."""
     d = as_built(d, sol)
-    in_the_model = _uncovered_in_the_model(d, sol, steps)
+    in_the_model = _uncovered_in_the_model(d, sol, steps, with_free=with_free)
     found = injection_plan(d)
     if found is None:
         return in_the_model
     parts = []
-    for row, replaced in zip(found.outages.iter_rows(named=True), _replacements(d, sol, steps, found, found.outages)):
+    for row, replaced in zip(found.outages.iter_rows(named=True), _replacements(d, sol, steps, found, found.outages, with_free=with_free)):
         at = np.flatnonzero(replaced.uncovered)
         if len(at) > 0:
             parts.append(steps.frame[at].select("d", "t").with_columns(
@@ -470,7 +473,7 @@ def uncovered_losses(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFr
 _UNCOVERED = ("o", "r", "ud", "g", "f", "d", "t", "need", "uncovered")
 
 
-def _uncovered_in_the_model(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
+def _uncovered_in_the_model(d: "FlexData", sol: "Solution", steps: Steps, *, with_free: bool) -> "pl.DataFrame | None":
     """The rows of :func:`uncovered_losses` that the network that was built does not say: of a line that splits the network for the model, but not with the new lines that it built,
     and of the outages in a network with a line built in part.  The reserve that counts for them is what the requirement row has, v_n_1_replaced, or without one the reserve of
     the group and what the new lines beside the line have free.  Where another failure sets the shortfall the row does not bind, and the part can be more than what is missing: the safe side."""
@@ -483,7 +486,7 @@ def _uncovered_in_the_model(d: "FlexData", sol: "Solution", steps: Steps) -> "pl
     outages = model.outages.join(left, on="o", how="semi", maintain_order="left")
     if outages.height == 0:
         return None
-    held_mw = _held_at_nodes(d, sol)
+    held_mw = _held_at_nodes(d, sol, with_free=with_free)
     fails, total = _what_fails(d, sol, steps, outages, held_mw), _held(steps, outages, held_mw)[1]
     noise, beside = _noise(d, sol, steps, outages, fails), _counted_free(d, sol, steps, outages)
     label = outages.select("r", "ud", "g", "p_fail")
@@ -496,7 +499,7 @@ def _uncovered_in_the_model(d: "FlexData", sol: "Solution", steps: Steps) -> "pl
         known = _with_the_factors_of_the_model(d, model, left)
         here = outages.join(known, on="o", how="semi", maintain_order="left")
         by_flows = {o: (steps.at(known.filter(pl.col("o") == o)), replaced.uncovered) for o, replaced in zip(
-            here["o"], _replacements(d.n_1_data_of_model, sol, steps, replace(model, steps=known), here))}
+            here["o"], _replacements(d.n_1_data_of_model, sol, steps, replace(model, steps=known), here, with_free=with_free))}
     parts = []
     for i, row in enumerate(outages.iter_rows(named=True)):
         lost, need, _left = fails[row["o"]]
@@ -537,9 +540,12 @@ def _factors(d: "FlexData", there: pl.DataFrame, outage: pl.DataFrame, nodes: pl
     return out
 
 
-def _held_at_nodes(d: "FlexData", sol: "Solution") -> pl.DataFrame:
-    """``_reserve_report.held_reserve``, of a unit with a ``fixed_flow_share`` at its split node: the sum over its nodes."""
+def _held_at_nodes(d: "FlexData", sol: "Solution", *, with_free: bool = False) -> pl.DataFrame:
+    """``_reserve_report.held_reserve``, of a unit with a ``fixed_flow_share`` at its split node: the sum over its nodes.  *with_free*: with what the units could hold
+    besides (``_reserve_report.with_free_reserve``)."""
     held = held_reserve(d, sol)
+    if with_free:
+        held = with_free_reserve(held, d, sol)
     if d.n_1_split_node is None:
         return held
     keys = [c for c in held.columns if c != "value"]

@@ -30,7 +30,7 @@ import numpy as np
 import polars as pl
 
 from flextool.engine.model._n_1_flows import (
-    ARC, TOLERANCE, OutageFlows, Steps, arc_flows, as_built, checked_pairs, flows_after_outages, named, replaced_after_split,
+    ARC, SHORTFALL, TOLERANCE, OutageFlows, Steps, arc_flows, as_built, checked_pairs, flows_after_outages, named, replaced_after_split,
     unchecked_steps, uncovered_losses)
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.output._reserve_report import _realized_steps
@@ -93,9 +93,22 @@ def largest_uncovered(d: "FlexData", sol: "Solution") -> "tuple[float, str] | No
 
 
 def uncovered_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
-    """The rows of ``n_1_uncovered`` ``(period, time, outage, uncovered)`` [MW] (``_n_1_flows.uncovered_losses``)."""
+    """The rows of ``n_1_uncovered`` ``(period, time, outage, uncovered)`` [MW] (``_n_1_flows.uncovered_losses``).
+
+    A requirement pays for its largest shortfall only, so beside that the solution may hold too little for its other outages at no cost.  An outage is left out in a step
+    in which another one of its requirement misses as much or more, and the units could hold the reserve for it beside that of the solution.  Where that is not known
+    (``_reserve_report.with_free_reserve``) it stays, and one outage always does: this never makes a solve secure."""
     missing = uncovered_losses(d, sol, steps)
-    return None if missing is None else missing.select(period="d", time="t", outage="o", uncovered="uncovered")
+    if missing is None:
+        return None
+    step = ["r", "ud", "g", "d", "t"]
+    if missing.select(step).is_duplicated().any():
+        short = uncovered_losses(d, sol, steps, with_free=True)
+        short = missing.clear() if short is None else short
+        missing = missing.join(short.select("o", *step, __itself=pl.lit(True)), on=["o", *step], how="left", maintain_order="left").with_columns(pl.col("__itself").fill_null(False))
+        largest = pl.col("uncovered") >= (1.0 - SHORTFALL) * pl.col("uncovered").max().over(step)
+        missing = missing.filter(pl.col("__itself") | largest & (~pl.col("__itself").any().over(step) | (largest.sum().over(step) == 1)))
+    return missing.select(period="d", time="t", outage="o", uncovered="uncovered")
 
 
 def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":

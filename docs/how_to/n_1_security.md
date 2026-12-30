@@ -189,8 +189,9 @@ it produces takes one MW from the line, and also one from the reserve. Only more
 does, see [below](#how-to-state-a-rule-for-the-supply-of-a-town).
 
 **Repair the largest shortfall first.** A reserve group pays for its largest shortfall only. While 40 MW are missing
-for *town_line*, the model can hold up to 40 MW too little for the other failures as well, at no cost. So W-0411 can also name
-*gas_east (primary up)* here, which is covered as soon as the town is.
+for *town_line*, the model can hold up to 40 MW too little for the other failures as well, at no cost. W-0411 leaves out a
+plant whose loss the units could cover with their free capacity, as that of *gas_east* here. It cannot tell for units with a ramp limit
+or a profile, so a plant that it names beside a larger shortfall may be covered as soon as that one is.
 
 ## How to plan new lines
 

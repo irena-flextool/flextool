@@ -772,7 +772,8 @@ not checked. They are empty in the tables per time step, and in the tables per p
 *overload_hours* then says nothing about them.
 
 A solve that is not N-1 secure, or not known to be, gives one warning in the run log (W-0411), with the number of lines and time steps and the largest overload,
-its line and its outage, and with the number of outages that reserve does not cover and the largest part, in MW, that is missing. The power
+its line and its outage, and with the number of outages that reserve does not cover and the largest part, in MW, that is missing. An outage does not count there when
+another one of the same requirement misses as much or more in the step and the units could cover it with the capacity that they have free. The power
 lost by an outage that splits the network gives none where the line has no `large_failure_ratio`; with one, the part that reserve does not cover counts as that of a unit does. An overload also has the cost line *N-1 overload penalty* in the [cost tables](#costs). The cells of a solve that leaves N-1 security out (`reduce_network_detail_method`) are empty.
 
 ## Compliance fees

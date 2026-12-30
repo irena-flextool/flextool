@@ -24,6 +24,8 @@ import io
 import pytest
 
 from flextool._resources import package_data_path
+from flextool.engine.model._n_1_flows import Steps
+from flextool.engine.output._n_1_report import uncovered_report
 from flextool.lean_parquet import read_lean_parquet
 from flextool.update_flextool.initialize_database import initialize_database
 from tests.engine._unit_db import write_run_outputs
@@ -56,6 +58,12 @@ class Results:
 
     def __init__(self, folder, steps) -> None:
         self.folder = folder
+        #: ``{outage: the MW that reserve does not cover in each hour}`` (W-0411).
+        self.uncovered: dict[str, list[float]] = {}
+        for step in steps.values():
+            if step.flex_data.n_1_case is not None and (short := uncovered_report(step.flex_data, step.solution, Steps(step.flex_data, None))) is not None:
+                for outage, time, mw in short.select("outage", "time", "uncovered").iter_rows():
+                    self.uncovered.setdefault(outage, [0.0] * 24)[int(time[1:]) - 1] = mw
         #: ``{solve: its integer variables}``.
         self.integers = {solve: {name for name, var in step.solution._vars.items() if var.integer} for solve, step in steps.items()}
 
@@ -178,6 +186,8 @@ def test_a_whole_plant_that_fails_is_more_than_the_others_can_replace(results) -
     the dispatch: 130 by day, 220 at peak.  5000 CUR/MWh * (12 h * 130 + 4 h * 220) = 12.2 M CUR a day."""
     r = results("n_1_plants")
     assert r.shortfall() == near(levels(0, 130, 220))
+    # At peak the west can send 480 of the 520 MW after the loss of gas_east, whatever coal_west holds.
+    assert r.uncovered == {"coal_west (primary up)": near(levels(0, 130, 220)), "gas_east (primary up)": near(levels(0, 0, 40))}
     assert r.costs() == {"other operational": a_year(317_600), "upward reserve slack penalty": a_year(12_200_000)}
 
 
@@ -227,6 +237,9 @@ def test_all_of_the_supply_of_the_town_does_not(results) -> None:
     assert r.shortfall() == near(levels(0, 20, 40))
     assert r.lost() == near(levels(0, 20, 40))
     assert r.costs() == {"other operational": a_year(317_600), "upward reserve slack penalty": a_year(2_000_000)}
+    # The requirement has one shortfall for all its outages, so the solution may hold too little for the loss of gas_east as well.  coal_west has 750 - 240 MW
+    # for its 280, and town_engine 50: that loss could be covered, so it is not named.
+    assert r.uncovered == {"town_line (primary up)": near(levels(0, 20, 40))}
 
 
 # ---------------------------------------------------------------------------

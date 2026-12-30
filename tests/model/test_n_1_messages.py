@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import pytest
 
+from flextool.engine.model._n_1_flows import Steps, uncovered_losses
+from flextool.engine.output._n_1_report import uncovered_report
 from tests.engine._unit_db import RunCache, b64, write_run_outputs
 from tests.model._n_1_db import ROLLING, triangle
+from tests.model.test_n_1_injection import Model
 
 pytestmark = pytest.mark.solver
 
@@ -24,6 +27,43 @@ def _write(tmp_path_factory, alt: str, model: tuple[list, list]):
     out = tmp_path_factory.mktemp(f"{alt}_out")
     write_run_outputs(steps, work, scenario, out, write_methods=("parquet", "csv"))
     return out
+
+
+# ─── reserve that is short ─────────────────────────────────────────────────
+
+
+def _uncovered(tmp_path_factory, alt: str, model: Model, report) -> dict[str, set[float]]:
+    entities, values = model.rows()
+    steps, _work, _scenario = _RUNS.get(tmp_path_factory, alt=alt, base_chain=["init"], entities=entities, values=values)
+    [step] = steps.values()
+    found = report(step.flex_data, step.solution, Steps(step.flex_data, None))
+    return {name: {round(mw, 3) for mw in rows["uncovered"].to_list()} for (name,), rows in found.group_by(found.columns[2] if "outage" in found.columns else "o")}
+
+
+def test_a_smaller_loss_that_nothing_can_cover_stays_named(tmp_path_factory) -> None:
+    """U (100 MW) and V (80 MW) serve 180 at A without any reserve: both losses are short, the smaller one too."""
+    model = Model(demand={"A": 180.0}).unit("U", "A", 100.0).unit("V", "A", 80.0)
+    for unit in "UV":
+        model.reserve(unit, "A", 0.0, large_failure_ratio=1.0)
+    assert _uncovered(tmp_path_factory, "n1m_both", model, uncovered_report) == {"U (fast up)": {100.0}, "V (fast up)": {80.0}}
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["free capacity", "ramp limit"])
+def test_a_loss_that_the_units_could_cover_is_left_out(tmp_path_factory, known) -> None:
+    """U (100 MW) and V (30 MW) serve 130 at A.  W at A has 40 MW, not used because it is dear, and may hold them all as reserve.  U lacks 60, whatever W does; V lacks
+    nothing when W holds 30 or more, which the shortfall of 60 does not ask for.  So V is never named where the room of W is known; with a ramp limit it is not
+    known, and V is named where the solution holds less than 30."""
+    model = Model(demand={"A": 130.0}).unit("U", "A", 100.0).unit("V", "A", 30.0).unit("W", "A", 40.0)
+    for unit in "UV":
+        model.reserve(unit, "A", 0.0, large_failure_ratio=1.0)
+    model.reserve("W", "A", 1.0)
+    model.values.append(["unit__outputNode", ["W", "A"], "other_operational_cost", b64(100.0)])
+    if not known:
+        model.values += [["unit__outputNode", ["W", "A"], "ramp_method", b64("ramp_limit")], ["unit__outputNode", ["W", "A"], "ramp_speed_up", b64(1.0)]]
+    alt = f"n1m_room_{known}"
+    named, short = (_uncovered(tmp_path_factory, alt, model, report) for report in (uncovered_report, uncovered_losses))
+    assert named["U (fast up)"] == {60.0}
+    assert named.keys() == ({"U (fast up)"} if known else short.keys())
 
 
 # ─── the overloads in the summary ──────────────────────────────────────────
