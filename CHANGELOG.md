@@ -1,118 +1,94 @@
 ## Unreleased (4.9.0) (data version 91)
 
-**Data version 91.**  The upgrade renames two choices; the results do not change.
-
-### Behaviour changes — read before upgrading
-- **A key that stands twice in one map stops the run.**  For example, a price map with p2020 twice, 20 and 30, was read as a price of 50, without
-  a message.  The error names the entity, the alternative, the parameter and the key; remove one of the two.
-  - Affected: mostly maps that a script has written.  If a scenario stops with this error, its earlier results are likely wrong.
+Data version 91.  The upgrade renames the DC power flow of a group and moves the choice to leave it out of a solve to a parameter of its
+own.  Both keep the results.  Where results change, the reason is under Fixes, with the models that it affects.
 
 ### Improvements
-- **N-1 security of a DC power-flow network**: with the new `transfer_method` *dc_power_flow_n_1* of a group, the flows after the
-  loss of any one line stay within the lines' ratings, without a change of the dispatch.
-  - An outage is one line, or an `is_DC` connection inside the network that has a `large_failure_ratio` in a large_failure reserve or is on the outage
-    list of the group; note W-0417 names the others.  Of a connection with several circuits (`virtual_unitsize`) all fail at once, and
-    the circuits that are left when one fails are checked too.  With `large_failure_method` *equal_circuit_share* one circuit fails.  The large_failure
-    reserve counts the same loss.
-  - The circuits are those in service in the time step: `existing` with what earlier solves built and retired, times `availability` (at most 1).  The outage of
-    the last one is the outage of the line.
-  - `n_1_outage_method` *lines* of the group leaves the units, the storages and the `is_DC` connections that leave the network out of the outages.
-    Every line stays, and so do the `is_DC` connections inside the network with a `large_failure_ratio`.
-  - Units, storages (while they discharge) and `is_DC` connections that leave the network are outages too, when a large_failure reserve
-    covers them: the reserve that replaces their power must fit through the lines.  Who deploys the reserve after an outage is chosen
-    freely, which is optimistic against droop.  A day of the IEEE 118-node network with ten units
-    as outages takes 4 seconds in the solver.
-  - The outage of a line that cuts the network in two loses the power of the line; the results show how much.  Where the line has a
-    `large_failure_ratio`, the side of that end must replace it with reserve of its own, which must fit through the lines there.
-    Reserve on the other side of the cut does not count, and neither does reserve that a line of the network holds itself.
-  - A plant or link without an investment limit, or with an `existing` of 100 000 MW or more, can lose at most what can leave its node.  Beside lines in whole units
-    warning W-0418 names such an `existing`, and a plant or link without an investment limit where what can leave its node has no limit either.
-  - `post_outage_rating_ratio` on a connection allows more flow after an outage.  `penalty_n_1_overload` on the group prices
-    what does not fit, and `n_1_monitored_lines` names the lines to protect.
-  - Where a solve can retire circuits of a line in whole units, the outage of one circuit is checked for the fewest of which more than one is in service, also with
-    an `availability` below 1.
-  - Investments can raise the capacity of the lines for it.  New lines, retirements and life extensions can be planned with it when they come in whole units
-    (`connection.capacity_integrality_method` *integer*, below), also for the outages that reserve has to replace: reserve behind a new line counts when
-    the line is built.  The results are those of the network that is built.
-  - The results show how full each line is after its worst outage, its largest overload in MW and which outages these are, per time step
-    and period, and the power that is lost by an outage that cuts the network in two.  A warning in the run log says when the network is not N-1 secure, because of
-    an overload or because reserve does not cover the loss of a unit, a storage, a link or such a line, or when that is not known, because relaxed integers built a line of it in part.  The
-    overload has its own line in the costs, *N-1 overload penalty*, and one in `summary_solve.csv`, *N1Overload*.  The tables are in the results database too.
-  - Another warning says when demand is unserved and the N-1 limits may be the cause, and how to find out.  A line in `_run.log` says how many lines, plants, storages and
-    links are checked, and whether the default or the members of the group choose them.
-  - The MATPOWER import reads rateB as `post_outage_rating_ratio`.
-  - A large network is solved a few times with only the outages that matter, instead of once with all of them, at the same cost.  A day
-    of the IEEE 118-node network with 177 outages takes 4 seconds in the solves instead of 79, and 0.5 GB instead of 2.5 GB.  The outages of units, storages, links and lines that split the network
-    are among them: a solve has only those whose reserve the lines could not bring otherwise.  A solve chooses this
-    itself above 100 000 rows (10 000 with integers); `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
-    With integers (start-ups, lines in whole units) most of the repeats are cheap solves that only look for the outages that matter: a day of the same network
-    with integer start-ups takes under three minutes at a gap of 0.2 %.
-    Node prices can differ between the methods where more than one set of prices fits the optimum.  The console says whether the solve is
-    N-1 secure, by the same rule as the result tables, for all the time steps that it plans, also those of its look-ahead.
+- **N-1 security of a DC power-flow network**, also with unit commitment (security-constrained unit commitment).  With the new
+  `transfer_method` *dc_power_flow_n_1* of a group, the dispatch is chosen so that the flows after the loss of any one line, plant,
+  storage or link stay within the lines' ratings, without a change of the dispatch.
+  - **What is an outage.**  Every line, and each unit, storage (while it discharges) and `is_DC` connection that has a `large_failure_ratio`
+    in a large_failure reserve.  The reserve that replaces their power must fit through the lines.  `n_1_outage_method` *lines* leaves out the
+    units, the storages and the `is_DC` connections that leave the network; its default is *lines_and_plants*.  Members of the group (`group__connection`,
+    `group__unit`, `group__storage`) are an outage list of your own.
+  - **Lines with several circuits** (`virtual_unitsize`).  All circuits fail at once, and the circuits that are left when one fails are checked
+    too.  With `large_failure_method` *equal_circuit_share* only one fails.  The circuits are those in service in the time step.
+  - **A line that cuts the network in two.**  By default nothing is required after its outage, and the results show the power that is lost.
+    Where the line has a `large_failure_ratio`, the side of that end must replace the power with reserve of its own.
+  - **Ratings and prices.**  `post_outage_rating_ratio` of a connection (default 1) allows more flow after an outage; the MATPOWER import
+    fills it from rateB.  `penalty_n_1_overload` of the group (default 5000 CUR/MWh) prices what does not fit.  `n_1_monitored_lines` *yes* marks a
+    group whose lines are protected; without such a group all lines are.
+  - **Investments** can raise the capacity of lines for security.  New lines, retirements and life extensions can be planned with it when they come
+    in whole units (below).  Reserve behind a new line counts when the line is built.
+  - **Results.**  For each line, time step and period: the loading after its worst outage, the largest overload in MW and the names of
+    these outages; and the power that is lost by an outage that cuts the network in two.  The tables are in the results database too.  An overload has its own line
+    in the costs, *N-1 overload penalty*, and in `summary_solve.csv`, *N1Overload*.
+  - **Warnings.**  W-0411 says that the network is not N-1 secure, because of an overload or a loss that reserve does not cover, or that this is
+    not known.  W-0419 says that demand is unserved and the N-1 limits may be the cause, and how to find out.
+  - **Speed.**  A large network is solved a few times with only the outages that matter, instead of once with all of them, at the same cost.  A day
+    of the IEEE 118-node network with 177 outages takes 4 seconds in the solver instead of 79, and 0.5 GB instead of 2.5 GB.  With ten plants
+    as outages too, the day takes 6 seconds in all and a week 29 seconds.  With *integer* start-ups the day takes under three minutes at a gap of 0.2 %.
+    `solve.n_1_solve_method` *automatic* (default) solves in this way above 100 000 rows (10 000 with integers); *all_constraints* and
+    *violated_constraints* fix the choice.  Where several dispatches or prices are equally good, the methods can give different ones.
+  - **Limits.**  Which plants deploy their reserve after an outage is chosen freely, which is optimistic against droop.  Two outages at once are
+    not checked.  New lines in whole units and *integer* start-ups in one solve can take hours: build the lines with
+    `reduce_unit_detail_method` *integers*, and follow with a dispatch solve.
+- **A connection can be built, retired and extended in whole units.**  With the new `connection.capacity_integrality_method` *integer*
+  the capacity that a solve decides comes in whole units of `virtual_unitsize`: one or two circuits, not 1.4.  It works for DC links,
+  plain connections and AC lines (modelled with the DC power flow).  The default *linear* is as before.
+  - The limits stay in MW.  Limits that allow no whole number of units are an input error; a maximum below one unit gives a warning.
+    A partial unit in `existing` stays until its lifetime ends.
+  - An AC line that the solve does not build, retires completely or does not extend is not part of the network: the power flows as if it did
+    not exist.  A *linear* line still holds the voltage angles of its two nodes equal then, which makes it look better than it is (warning W-0405).
+  - A new AC line is one unit at most (note W-0415 where its limits allow more).  Beside a line that cuts the network in two and has a
+    `large_failure_ratio`, the free capacity of the new line counts beside the reserve, with N-1 security or without it.
+  - Such a solve is an integer problem: it is slower and has no prices.  It cannot give the price of stored energy to the solves that it
+    contains (`storage_nested_method` *fix_price*): an input error that says what to use.  Benders decomposition is not available with it.
+- **How much of a plant a large failure takes away is a choice**: `large_failure_method` of a unit, a storage or a connection says what
+  the reserve for its `large_failure_ratio` covers.  The default *whole_flow* is what earlier versions did, so existing models do not
+  change.  For a plant of 3 × 100 MW (`virtual_unitsize`):
+  - *full_subunit_always* (units, storages) covers one full subunit, 100 MW, whenever one is available.
+  - *full_subunit_when_online* (units with *integer* start-ups) covers it while any subunit is online.
+  - *equal_subunit_share* (units, storages) and *equal_circuit_share* (connections) divide the flow by the subunits or circuits in service:
+    80 MW at an output of 240 MW.  That is too low when one subunit runs full beside others that stand still.
+  - *exact_subunit* (units) covers the output, but at most one full subunit.  It is meant for a few time steps or very small systems, because it
+    makes the solve an integer problem without prices.
+  - The reserves page of the documentation says which method fits which plant.
 - **A unit can give its output to several nodes in fixed shares**, or take its input from them.  Give the new `fixed_flow_share` on each
   `unit__outputNode` (`unit__inputNode`), for example 0.6 and 0.4.  A typical case is a plant in a reduced network.
   - The flows, and the reserve held at the nodes, always keep the shares.  Before, this needed a user constraint, and the reserve could not be tied.
   - The shares must sum to 1.  Outputs without a share stay free, such as heat.
   - A profile, a ramp limit, `input_share_min` and the `max_share` of a reserve count times the share, so one at one of the nodes is enough.
-    Where the nodes have different ones, the tightest counts.  A share can be as small as 0.000001.
-  - The `inertia_constant` counts once, whether it is given at one of the nodes or at all of them.
-  - In a *dc_power_flow_n_1* network the unit fails, and replaces what others lose, in its shares: exactly as if it stood at the node that a network reduction
-    removed.  All of its nodes there need the same `large_failure_ratio`, `reliability` and reserve groups, and lines in service must join them.  The how-to
-    *N-1 security and new lines* says how to use a reduced network.
-- **A connection can be built, retired and extended in whole units.**  With the new `connection.capacity_integrality_method` *integer*
-  the capacity that a solve decides comes in whole units of `virtual_unitsize`: one or two circuits, not 1.4.  It works for DC links,
-  plain connections and AC lines (modelled with the DC power flow).  The default *linear* is as before.
-  - The limits stay in MW.  Limits that allow no whole number of units are an input error; a maximum below one unit gives a warning.
-  - A partial unit in `existing` stays until its lifetime ends.
-  - An AC line that the solve does not build, retires completely or does not extend is not part of the network: the power flows as if it did
-    not exist.  Until now, and with *linear*, it holds the voltage angles of its two nodes equal, which makes the line look better than it is.
-    A new AC line is one unit at most (note W-0415 where its limits allow more).  Beside a line that splits the network and has a `large_failure_ratio` it
-    counts with its free capacity beside the reserve, with N-1 security or without it, also in the solves after the one that builds it.  Warning W-0405 now names *linear* lines only.
-  - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_network_detail_method` *whole_units* leaves the
-    whole units out of a solve (below).  A new AC line that such a solve built in part stays as it was built in a later solve with whole units (note W-0420).
-    Not available with Benders decomposition.
-  - A solve that decides whole units cannot give the price of stored energy to the solves that it contains (`storage_nested_method`
-    *fix_price*): an input error that says what to use.
-- The group parameter `candidate_precapacity_to_avoid_big_m` is removed: the model never used it.  The upgrade prints the groups that had
-  a value.
+    Where the nodes have different ones, the tightest counts.  The `inertia_constant` counts once.
+  - With N-1 security the unit fails, and replaces what others lose, in its shares.  All of its nodes in the network need the same
+    `large_failure_ratio`, `reliability` and reserve groups.
+- **What a solve leaves out of the network has a parameter of its own**, `solve.reduce_network_detail_method`, in the extension *transfer
+  physics*: capacity in whole units, N-1 security or the DC power flow.  The values are *none* (default), *whole_units*, *n_1*, *whole_units_n_1*,
+  *dc_power_flow* and *whole_units_dc_power_flow*; without the power flow there is no N-1 security either.
+  - Before, the DC power flow was a part of `reduce_system_detail_method`, whose values *dc_power_flow* and
+    *reserves_inertia_non_synchronous_dc_power_flow* are gone.  Any system detail can now be left out with or without the DC power flow.
+  - The upgrade moves the values and prints the solves; each scenario leaves out what it left out before.  In a database without *transfer
+    physics* the *dc_power_flow* part had no effect; the upgrade drops it and says so.
+  - `reduce_unit_detail_method` does not touch the whole units of connections, so an investment solve can build whole lines with start-ups in
+    part, before a dispatch solve with *integer* start-ups.
 - **DC power flow is now called `dc_power_flow_n_0`** in the `transfer_method` of a group (before: `dc_power_flow_with_angles`).
   The upgrade renames the values of a database.  An Excel workbook that an earlier FlexTool exported can still be imported.
-- **What a solve leaves out of the network has a parameter of its own**, `solve.reduce_network_detail_method`, in the extension *transfer physics*:
-  capacity in whole units, N-1 security or the DC power flow, in any combination (*none*, *whole_units*, *n_1*, *whole_units_n_1*, *dc_power_flow*,
-  *whole_units_dc_power_flow*; without the power flow there is no N-1 security either).  `reduce_unit_detail_method` does not touch the whole units of
-  connections, so an investment solve can build whole lines with start-ups in part, before a dispatch solve with integer start-ups.  Before, the DC power flow was a part of `reduce_system_detail_method`, whose values
-  *dc_power_flow* and *reserves_inertia_non_synchronous_dc_power_flow* are gone.  Any system detail can now be left out with or
-  without the DC power flow.
-  - The upgrade moves the values, and each scenario leaves out what it left out before.  The upgrade prints the solves.
-  - In a database without *transfer physics* the *dc_power_flow* part had no effect; the upgrade drops it and says so.
-- **How much of a plant a large failure takes away is a choice**: `large_failure_method` of a unit, a storage or a connection says what
-  the reserve for its `large_failure_ratio` covers.  The default *whole_flow* is what earlier versions did, so existing models do not change.  For a plant of 3 × 100 MW (`virtual_unitsize`):
-  - *full_subunit_always* (units, storages) covers one full subunit, 100 MW, whenever one is available.
-  - *full_subunit_when_online* (units with *integer* start-ups) covers it while any subunit is online.
-  - *equal_subunit_share* (units, storages) and *equal_circuit_share* (connections) divide the flow by the subunits or circuits in service: 80 MW at an output of 240 MW.  That is
-    too low when one subunit runs full beside others that stand still.
-  - *exact_subunit* (units) covers the output, but at most one full subunit.  It is meant for a few time steps or very small systems, because it
-    makes the solve an integer problem without prices.
-  - A flow with `conversion_flow_coeff` 0 is no part of a full subunit, because its size does not limit the flow.  A `large_failure_ratio` on it needs *whole_flow*
-    or *equal_subunit_share*: with the methods of a full subunit it is an input error.
-  - The reserves page of the documentation says which method fits which plant.
+- The group parameter `candidate_precapacity_to_avoid_big_m` is removed: the model never used it.  The upgrade prints the groups that had
+  a value.
 - **How-to on N-1 security and new lines** (`docs/how_to/n_1_security.md`) with a new example database, `n_1_security.sqlite`.  On one small
   network it checks the loss of each line and plant, plans a new line, and follows an investment solve with a detailed dispatch.  It also has
-  a user constraint for the supply of a town behind one line, and a reserve for the loss of an interconnection without a network model (#109).
+  a user constraint for the supply of a town behind one line, a reserve for the loss of an interconnection without a network model (#109), and
+  the use of a reduced network.
+- **A run starts faster and needs less memory, most of all with a large input.**  FlexTool now reads the scenario from the input database once, in
+  a compact form; before, each stage read it again.
+  - The largest scenario of the H2_trade model (3.5 million input numbers) is ready for its first solve in 9 seconds instead of 47, and needs 0.3 GB
+    for that instead of 1.3 GB.  A whole run of a one-day scenario of the same model needs at most 2.3 GB instead of 3.2 GB.
+  - Small models gain little: a run of the example `network_all_tech` takes 4.9 seconds instead of 5.5.
 - **Rolling and nested runs with large solves need less memory.**  The solved model and the solution of a roll are freed before the
   next roll's model is built; before, two of them were in memory at once.  In a test with eight rolls of 1460 hours and 60 nodes the
-  solves needed 1.8 GB instead of 2.6 GB.  Writing the results after the last solve needs what it needed before.  Runs with small rolls
-  and runs with `--save-memory` do not change.
-- **A run starts faster and needs less memory, most of all with a large input.**  FlexTool now reads the scenario from the input database once, in
-  a compact form; before, each stage read it again.  The results do not change.
-  - The largest scenario of the H2_trade model (3.5 million input numbers) is ready for its first solve in 9 seconds instead of 47, and needs 0.3 GB
-    for that instead of 1.3 GB.
-  - A whole run of a one-day scenario of the same model needs at most 2.3 GB instead of 3.2 GB, and reads and checks its input in 13 seconds instead
-    of more than 50.  A whole run of a small test model with two days takes 9 seconds instead of 12, with the same memory.  Other programs
-    were running during these measurements.
-- Developers: `tools/message_snapshot.py` records what a run says up to its first LP (warnings, notes, log lines and errors, in
-  order) for the test and example scenarios and a set of faulty inputs, and compares two such snapshots, so a change of the input
-  reading shows every message it changes.
+  solves needed 1.8 GB instead of 2.6 GB.  Runs with small rolls and runs with `--save-memory` do not change.
+- Developers: `tools/message_snapshot.py` records what a run says up to its first LP for the test and example scenarios and a set of faulty
+  inputs, and compares two such snapshots.
 
 ### Fixes
 - **A unit without an input and with several outputs runs.**  Since 3.0.0 the outputs of such a unit, for example wind or solar
@@ -121,18 +97,10 @@
   fields are not populated (None): ['process_input_flows']*.
   - Now its capacity, `availability` and profiles limit the outputs, as for a unit with one output.
   - Affected: scenarios with a unit that has two or more `unit__outputNode` and no `unit__inputNode`.  Run them again.
-- A timeline whose steps are Spine date-times, not texts, runs instead of stopping with a Python error.
-- A contained solve without `period_timeset` and a scenario without alternatives are named in the error message.
-- A run says in plain words what is wrong with a database of an older or newer Spine version, a scenario name that the database does not have and a map
-  that cannot be read, instead of a Python error.  An input database that has not been upgraded is named before any error in its data.
-- `flextool-run` without `--scenario-name` finds the scenario filter of a database URL also when another filter stands before it, and says that
-  there is no scenario to run when the input file is missing, instead of a Python error.
-- **HiGHS no longer ends a problem with integers too early when the model has very large or small limits or costs.**  Autoscale then lets HiGHS
-  scale the limits and costs (`user_bound_scale`, `user_objective_scale`), and HiGHS compares absolute amounts of cost with the scaled cost.  With an
-  unscaled cost of 22 million and a scale of 2^-15, a solution 33 000 from the best could be called optimal, whatever `solver_mip_gap` was.
-  - The options `objective_target`, `objective_bound` and `mip_abs_gap` have the value that the user wrote also with `user_bound_scale`.
-  - Affected: solves with integer variables where `user_bound_scale` or `user_objective_scale` is below 0 (in `solve_data/autoscale_<solve>.yaml`)
-    and the total cost is small.  A solve can take longer and cost less than before.
+- **A key that stands twice in one map stops the run.**  Most parameters added the values up without a message: a price map with p2020
+  twice, 20 and 30, was read as a price of 50.  The error names the entity, the alternative, the parameter and the key; remove one of
+  the two.
+  - Affected: mostly maps that a script has written.  If a scenario stops with this error, its earlier results are likely wrong.
 - **A solve can retire all of the capacity that exists, also with `cumulative_max_capacity`.**  Since 3.8.0 a unit, storage or connection with
   `invest_method` *cumulative_limits* could retire, of its `existing` capacity and in one period, only as much as may stay in service.
   Existing 130 MW with a maximum of 25 MW had no solution: 105 MW must go and only 25 MW could.
@@ -142,17 +110,10 @@
     a solution, run it again: more may now be retired and the cost may be lower.
 - **Capacity that a solve retires and builds again can be used in full.**  With `invest_method` *cumulative_limits* a solve can retire
   `existing` capacity and build as much again.  In periods after the last investment period of the solve, the built capacity was then
-  counted too low until now, by up to the `existing` capacity that ends before them.
+  counted too low, by up to the `existing` capacity that ends before them.
   - Affected: solves with such a unit or connection that see periods in which they cannot invest, where it is a connection with
     `transfer_method` *exclusive_mip* (it carried too little, in the worst case nothing), or has an `increase_reserve_ratio` or a
     `large_failure_ratio` (it could not run above what the reserve covered, whatever `penalty_reserve` was).  Run these scenarios again.
-- **A storage no longer gets a price of 0 from an integer problem.**  With `storage_nested_method` *fix_price* a dispatch solve takes the
-  price of stored energy from the solve that contains it.  A solve with integer variables (integer start-ups, *exclusive_mip*) has no
-  prices, and since 4.0.0 or before the dispatch got 0 instead, without a message: it emptied the storage at the end of each roll.
-  - Now no price is handed on and warning W-0669 names the storages.  The dispatch follows the `storage_solve_horizon_method` of the
-    storage, and uses `storage_state_reference_price` with *use_reference_price*.
-  - Affected: scenarios with *fix_price* below a solve with integers.  Use `reduce_unit_detail_method` *integers* in the upper solve, or
-    *fix_quantity* or *fix_usage*, and run them again.
 - **A plant whose life is extended runs at its capacity beside a reserve that covers its failure.**  Since 4.6.0 the capacity that
   `life_extension_cost` keeps in service was missing from the largest reserve shortfall.  A plant with a `large_failure_ratio`, or a flow
   with an `increase_reserve_ratio`, could then not run above what the other reserve covered, whatever `penalty_reserve` was: in one model
@@ -162,8 +123,7 @@
 - **A DC power-flow line that cannot carry anything no longer changes the flows of the other lines**, where that is known before
   the solve.  Since 3.21.0 such a line held the voltage angles of its two nodes equal, as if they were one node, so other
   lines between them carried too little, often nothing.  Example: 180 MW of demand is served over two lines of 100 MW in a row, and
-  a line that does not exist yet connects their ends: the two lines carried nothing instead of 100 MW.  There was a warning about
-  a line without `existing` capacity (W-0405), not about the flows.
+  a line that does not exist yet connects their ends: the two lines carried nothing instead of 100 MW.
   - Affected: solves with a line in a `dc_power_flow_n_0` group (before: `dc_power_flow_with_angles`) whose `existing` is 0 or
     missing in some period, whose capacity has come to the end of its life, or whose `availability` is 0 in some time steps.
     Also a dispatch solve after an investment solve that did not build a new line.  Run these scenarios again.
@@ -181,6 +141,33 @@
   - Affected: models with `has_inertia` and such a unit in the group (no `startup_method` and no `minimum_time_method`, or a solve that
     leaves the online variables out with `reduce_unit_detail_method`).  Run them again.  Units with online variables, units with several inputs or
     outputs and an `inertia_constant` on `unit__outputNode` were right.
+- **A storage no longer gets a price of 0 from an integer problem.**  With `storage_nested_method` *fix_price* a dispatch solve takes the
+  price of stored energy from the solve that contains it.  A solve with integer variables (integer start-ups, *exclusive_mip*) has no
+  prices, and since 4.0.0 or before the dispatch got 0 instead, without a message: it emptied the storage at the end of each roll.
+  - Now no price is handed on and warning W-0669 names the storages.  The dispatch follows the `storage_solve_horizon_method` of the
+    storage, and uses `storage_state_reference_price` with *use_reference_price*.
+  - Affected: scenarios with *fix_price* below a solve with integers.  Use `reduce_unit_detail_method` *integers* in the upper solve, or
+    *fix_quantity* or *fix_usage*, and run them again.
+- **HiGHS no longer ends a problem with integers too early when the model has very large or small limits or costs.**  Autoscale then lets HiGHS
+  scale the limits and costs (`user_bound_scale`, `user_objective_scale`), and HiGHS compares absolute amounts of cost with the scaled cost.  With an
+  unscaled cost of 22 million and a scale of 2^-15, a solution 33 000 from the best could be called optimal, whatever `solver_mip_gap` was.
+  - The options `objective_target`, `objective_bound` and `mip_abs_gap` have the value that the user wrote also with `user_bound_scale`.
+  - Affected: solves with integer variables where `user_bound_scale` or `user_objective_scale` is below 0 (in `solve_data/autoscale_<solve>.yaml`)
+    and the total cost is small.  A solve can take longer and cost less than before.
+- **A calibration that fails or is stopped puts the earlier margins back exactly.**  With `timed` sizing (the default) the time steps that
+  got a margin only in the unfinished calibration stayed in the `energy_margin_adder` of the nodes that had margins before, since 4.8.0.
+  The scenario then ran with too much margin, without a message.  With `uniform` sizing the margins came back right.
+  - Affected: a scenario that was calibrated, then calibrated again with `timed` sizing in a calibration that failed or was stopped, and has
+    not finished a calibration since.  Calibrate it again: a new calibration starts by removing the old margins.
+  - To see whether margins were left over, add up the values of `energy_margin_adder` of a node in the alternative `<scenario>_adeq_calib`.  The sum should be the
+    `adder_mwh` of the node in the last iteration in `calibration_by_iteration_node.csv` (in `calibration_reports/`), which is from the last calibration
+    that finished.  A larger sum has leftover values.
+- **A scenario runs also when the scenario filter is in the database URL, or in the connection of Spine Toolbox.**  The input checks then took the periods
+  and constraints of the scenario for those of the whole database, and stopped with *Map keys that are not periods of any solve in
+  the database* (since 4.4.0) or *User-constraint coefficients keyed by a name that is no constraint* (since 4.8.1) where the data also serves other scenarios.
+  - 11 of the shipped examples stopped so, for example `network_coal_wind_capacity_margin` and `coal_chp_extraction`.
+  - The warning about a storage that the scenario leaves out (W-0318) was missing, and the error of a profile without a value did not name the
+    alternative that has one.
 - **A value of a solve or a timeset can be cleared in a higher alternative.**  A null, `(null)` in a workbook, or an empty map or array, `(empty)`,
   clears the value of a lower alternative.  Since 4.0.0 or before some of them stopped the run with a Python error instead, such as
   *'NoneType' object has no attribute 'values'* or *list index out of range*: `realized_periods`, `invest_periods`, `realized_invest_periods`,
@@ -190,29 +177,23 @@
     and the parameter, also when the value was never given.
   - A null entry inside such a map is no entry, also in `timeset_weights`, `solver_arguments` and `fixes`.  A time step with a null length, and a null
     entry in an array, are input errors that name the entity and the parameter.
-- **A scenario runs also when the scenario filter is in the database URL, or in the connection of Spine Toolbox.**  The input checks then took the periods
-  and constraints of the scenario for those of the whole database, and stopped with *Map keys that are not periods of any solve in
-  the database* (since 4.4.0) or *User-constraint coefficients keyed by a name that is no constraint* (since 4.8.1) where the data also serves other scenarios.
-  - 11 of the shipped examples stopped so, for example `network_coal_wind_capacity_margin` and `coal_chp_extraction`.
-  - The warning about a storage that the scenario leaves out (W-0318) was missing, and the error of a profile without a value did not name the
-    alternative that has one.
 - **The FlexTool steps of a Spine Toolbox workflow treat a database as the commands do.**  Toolbox gives a step the address of a small server for each
   database, not its file.
-  - *Scenario comparison* uses the *Comparison settings* again.  Before, it ignored them without a message.
+  - *Scenario comparison* uses the *Comparison settings* again.  It ignored them, without a message.
   - *Read input spreadsheet* finds the database.  Before, it stopped with *The input database must be a local sqlite file*.
   - *Migrate database* refuses a frozen database, and keeps a copy of the old version as the command does.
   - The run record names the database file, and runs that end together wait for each other to write *Output info*.
-- **A calibration that fails or is stopped puts the earlier margins back exactly.**  With `timed` sizing (the default) the time steps that
-  got a margin only in the unfinished calibration stayed in the `energy_margin_adder` of the nodes that had margins before, since 4.8.0.
-  The scenario then ran with too much margin, without a message.  With `uniform` sizing the margins came back right.
-  - Affected: a scenario that was calibrated, then calibrated again with `timed` sizing in a calibration that failed or was stopped, and has
-    not finished a calibration since.  Calibrate it again: a new calibration starts by removing the old margins.
-  - To see whether margins were left over, add up the values of `energy_margin_adder` of a node in the alternative `<scenario>_adeq_calib`.  The sum should be the
-    `adder_mwh` of the node in the last iteration in `calibration_by_iteration_node.csv` (in `calibration_reports/`), which is from the last calibration
-    that finished.  A larger sum has leftover values.
 - **`--keep-best` of the net-load iteration for representative periods runs only the investment solves where it says so.**  From the
   second iteration on, that step ran the whole chain of solves (since 4.0.0): it took longer, and the capacities for the next iteration were read
   from that longer run.  The list of solves of the scenario was right again at the end.
+- The final solve of a Benders decomposition that runs out of memory while FlexTool scales the model or reads its solution no longer stops the
+  run: it goes on with the Benders result and warning W-0572, as after the other failures of that solve.
+- A timeline whose steps are Spine date-times, not texts, runs instead of stopping with a Python error.
+- A contained solve without `period_timeset` and a scenario without alternatives are named in the error message.
+- A run says in plain words what is wrong with a database of an older or newer Spine version, a scenario name that the database does not have and a map
+  that cannot be read, instead of a Python error.  An input database that has not been upgraded is named before any error in its data.
+- `flextool-run` without `--scenario-name` finds the scenario filter of a database URL also when another filter stands before it, and says that
+  there is no scenario to run when the input file is missing, instead of a Python error.
 - The development tool `flextool.model_builder` replaces the values of an earlier build when it writes into the same database.  Periods and
   time steps of the earlier build stayed in the new values.
 
