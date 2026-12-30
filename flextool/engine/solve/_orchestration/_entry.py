@@ -575,7 +575,7 @@ def _run_chain_from_db(
         _memrec.checkpoint("write_workdir_inputs_end", logger,
                            user_label="Input data prepared (after malloc_trim)")
 
-        # The FlexToolRunner reads the run's SolveConfig and TimelineConfig (one DB open) and carries the
+        # The FlexToolRunner makes the run's SolveConfig (from the input) and TimelineConfig (from the database) and carries the
         # ``RunnerState`` that ``native_run_model`` drives (timeline, solve config, handoff dict).  The cascade's
         # outer state below holds the same two objects: one configuration for the run, so a solve FlexTool adds
         # during the run (a realization solve, a renamed nested solve) is known to every reader of it.
@@ -588,13 +588,14 @@ def _run_chain_from_db(
             run_options=run_options,
             timeset_warned=_timeset_warned,
             logger=logger,
+            input_data=input_data,
         )
         # The runner makes the recorder that starts timings.csv afresh; ``_drive_cascade`` records the row there.
         runner.state.read_input_start = _t_read_input_start
         sc = runner.state.solve
         tc = runner.state.timeline
         _memrec.checkpoint("solve_config_loaded", logger,
-                           user_label="SolveConfig and TimelineConfig loaded (from DB)")
+                           user_label="SolveConfig and TimelineConfig loaded")
 
         state = RunnerState(
             # The solver option files MUST be carried here: this is the state the

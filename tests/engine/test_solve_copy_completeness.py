@@ -73,7 +73,7 @@ def test_every_schema_solve_parameter_is_classified():
 def test_every_solve_config_dict_is_classified(tmp_path):
     """Every dict attribute of a loaded SolveConfig (also inside its solver dataclasses) is a per-solve field that
     copies are made with, a per-solve field that is not copied (with its reason), or keyed by something else: a
-    new per-solve attribute cannot be silently left out of the copies (``load_from_db`` runs the same check)."""
+    new per-solve attribute cannot be silently left out of the copies (``SolveConfig.load`` runs the same check)."""
     from flextool.engine.input._derived_solves import _check_field_registry
 
     sc, _tc, _reader = _load(_spec("realized_periods"), tmp_path)

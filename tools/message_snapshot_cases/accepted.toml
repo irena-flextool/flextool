@@ -75,3 +75,35 @@ reason = "FlexTool's own message for a scenario that the database does not have 
 cases = ["err.unknown_scenario/*"]
 removed = ["[error spinedb_api.exception.SpineDBAPIError] Scenario 'no_such_scenario' not found."]
 added = ["[error *.FlexToolConfigError] The input database has no scenario 'no_such_scenario'."]
+
+[[accepted]]
+reason = "a null or an empty map in a parameter of the solve is no value: the model runs as without it (item 1198)"
+cases = [
+  "err.empty_stochastic_branches/*", "err.empty_years_represented/*", "err.null_first_leaf_years/*", "err.null_invest_periods/*",
+  "err.null_realized_periods/*",
+]
+removed = ["[error builtins.*Error] *"]
+added = [
+  "[print] Inputs prepared *", "[print] Solve start: y2020_2day_dispatch, 1/1", "[print] FlexData built *",
+  "[end] the first LP build, of solve y2020_2day_dispatch",
+]
+
+[[accepted]]
+reason = "a null period_timeset is no value: FlexTool's own message instead of a traceback (item 1198)"
+cases = ["err.null_period_timeset/*"]
+removed = ["[error builtins.AttributeError] *"]
+added = [
+  "[log ERROR] More than one timeset available *", "[error *.FlexToolConfigError] More than one timeset available *",
+]
+
+[[accepted]]
+reason = "a contained solve without period_timeset is named as the user named it, before the inputs are prepared (item 1206, 5)"
+cases = ["err.contained_solve_without_timesets/*"]
+removed = ["[print] Inputs prepared *", "[error builtins.ValueError] inner_p2020: Failed to map timeset to timeline. *"]
+added = ["[error *.FlexToolConfigError] solve 'inner' has no period_timeset. *"]
+
+[[accepted]]
+reason = "a scenario without alternatives is refused as such (item 1206, 4)"
+cases = ["err.empty_scenario/*"]
+removed = ["[error *.FlexToolConfigError] timeline 'timestep_duration' is not set for: *"]
+added = ["[error *.FlexToolConfigError] No alternatives in the scenario, i.e. empty scenario."]

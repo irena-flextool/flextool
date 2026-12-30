@@ -558,10 +558,7 @@ _DB_READ = re.compile(r"find_[a-z_]+|get_[a-z_]*items|fetch_all|query")
 STILL_ON_THE_DATABASE: frozenset[str] = frozenset({
     "flextool/cli/cmd_run_flextool.py",
     "flextool/engine/_behaviour_changes.py",
-    "flextool/engine/input/_db_loader.py",
     "flextool/engine/input/_db_reader.py",
-    "flextool/engine/input/_market_config.py",
-    "flextool/engine/input/_solve_config.py",
     "flextool/engine/input/_spinedb_reader/__init__.py",
     "flextool/engine/input/_storage_view.py",
     "flextool/engine/input/_timeline.py",

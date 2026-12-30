@@ -3,7 +3,7 @@ makes itself.
 
 Each step takes an :class:`~flextool.input_data.InputData` and gives a changed one; the object it got stays as it is.
 The storages are a step of their own (:mod:`._storage_step`).  :func:`rows_of` is the engine's reading of a parameter,
-for the steps and the reader.
+for the steps and the reader; :func:`given_values` and :func:`plain_values` are the solve configuration's.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.input_data import InputChange, InputData
+from flextool.input_data import ArrayValue, InputChange, InputData, MapValue, UnreadValue
 
 ByName = tuple[str, ...]
 
@@ -36,6 +36,56 @@ def rows_of(data: InputData, cls: str, name: str) -> Iterator[tuple[ByName, Any,
 def explicit_values(data: InputData, cls: str, name: str) -> dict[ByName, Any]:
     """The explicit value of each entity (:func:`rows_of`)."""
     return {byname: value for byname, value, _table, _row in rows_of(data, cls, name)}
+
+
+def given_values(data: InputData, cls: str, name: str, *, keep_empty: bool = False) -> dict[str, Any]:
+    """``{entity: value}`` of a parameter of a class without dimensions, in the input's order, without the values that
+    say nothing: a null, an empty array and a map without a leaf.  *keep_empty* keeps the empty arrays and maps, for a
+    parameter where they have a meaning of their own."""
+    table, out = data.values(cls, name), {}
+    for row, position in enumerate(table.entity.tolist()):
+        value, entity = table.held(row), table.entity_names[position][0]
+        if isinstance(value, UnreadValue):
+            raise FlexToolConfigError(f"{cls} '{entity}': {name} has a value of a type that FlexTool does not take.")
+        empty = table.holds_nothing(row) or isinstance(value, ArrayValue) and not value.values
+        if value is not None and (keep_empty or not empty):
+            out[entity] = value
+    return out
+
+
+def plain_values(data: InputData, cls: str, name: str, *, text_as_list: bool = False) -> dict[str, Any]:
+    """:func:`given_values` in the form of the :class:`SolveConfig` fields: a number as its text, a text as it is (in
+    a list with *text_as_list*), an array as a list, a map as its ``(key, value)`` tuples in map order (numbers when
+    the first value is one) and a nested map as rows ``[key, ..., value]`` of one length (``None`` at the end of a
+    short one).  A null inside a map says nothing for its key: no row.  A boolean is no value of these parameters."""
+    out: dict[str, Any] = {}
+    for entity, value in given_values(data, cls, name).items():
+        if isinstance(value, MapValue):
+            rows = list(_map_rows(value))
+            if not rows:
+                continue
+            width = max(map(len, rows))
+            if width > 2:
+                out[entity] = [row + [None] * (width - len(row)) for row in rows]
+            else:
+                numbers = isinstance(rows[0][1], float)
+                out[entity] = [(key, float(leaf) if numbers else leaf) for key, leaf in rows]
+        elif isinstance(value, ArrayValue):
+            out[entity] = value.values
+        elif isinstance(value, float):
+            out[entity] = str(value)
+        elif isinstance(value, str):
+            out[entity] = [value] if text_as_list else value
+    return out
+
+
+def _map_rows(value: MapValue) -> Iterator[list]:
+    """``[key, ..., leaf]`` of each leaf of a map that is no null."""
+    for key, under in zip(value.indexes, value.values, strict=True):
+        if isinstance(under, MapValue):
+            yield from ([key, *row] for row in _map_rows(under))
+        elif under is not None:
+            yield [key, under]
 
 
 def without_startup_only_arcs(data: InputData) -> tuple[InputData, list[tuple[str, str, str]]]:

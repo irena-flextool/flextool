@@ -72,7 +72,7 @@ def load_input(
     none. Classes, entities and definitions are read in any case.
 
     Raises ``FlexToolConfigError`` for a database that is not at this FlexTool's version and, when a scenario is read,
-    for one whose parameter defaults are not FlexTool's (both before any value is read), for an unknown scenario, a value that cannot be read and a key that stands twice in one map."""
+    for one whose parameter defaults are not FlexTool's (both before any value is read), for an unknown scenario, one without alternatives, a value that cannot be read and a key that stands twice in one map."""
     if alternatives not in ("scenario", "all"):
         raise ValueError(f"alternatives must be 'scenario' or 'all', not {alternatives!r}")
     if alternatives == "all":
@@ -92,9 +92,12 @@ def load_input(
             _db_reader.check_version(db, logger or _logger)
             if alternatives == "scenario":  # (the input of a run)
                 _db_reader.check_defaults(db)
-            return _Reader(db, scenario, wanted).read()
+            data = _Reader(db, scenario, wanted).read()
     except SpineDBVersionError as exc:
         raise FlexToolConfigError(_db_reader.schema_version_message(os.fspath(source), exc)) from None
+    if alternatives == "scenario" and not data.alternatives:
+        raise FlexToolConfigError("No alternatives in the scenario, i.e. empty scenario.")
+    return data
 
 
 def _scenario_of(filters: list[dict]) -> str:

@@ -55,7 +55,7 @@ Solve subset mechanism
 ``cmd_run_flextool`` has NO ``--solves`` flag; the authoritative, DB-driven
 way to run a subset of a scenario's solves is the ``model.solves`` Array,
 resolved under the scenario's alternative stack
-(:meth:`flextool.engine.input._solve_config.SolveConfig.load_from_db`).  The
+(:meth:`flextool.engine.input._solve_config.SolveConfig.load`).  The
 driver therefore writes a dedicated ``model.solves`` OVERRIDE alternative at
 the TOP of the scenario's stack (mirroring
 :mod:`flextool.calibrate._db_alt`): set to the invest solve(s) for an

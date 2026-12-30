@@ -411,7 +411,7 @@ def test_an_older_spinedb_schema_is_migrated_and_the_engine_explains_it(tmp_path
 
     db = _copy(old_schema_db_template, tmp_path / "engine")
     with pytest.raises(FlexToolConfigError, match="SpineDB schema of the input database is older") as excinfo:
-        FlexToolRunner(input_db_url=f"sqlite:///{db}", work_folder=tmp_path / "engine")
+        FlexToolRunner(input_db_url=f"sqlite:///{db}", scenario_name="base", work_folder=tmp_path / "engine")
     assert f"flextool-migrate-database {db}" in str(excinfo.value)
 
     upgraded, failed, _messages = check_and_upgrade_database(db)

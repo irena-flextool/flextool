@@ -89,6 +89,9 @@
   reading shows every message it changes.
 
 ### Fixes
+- `(null)` and `(empty)` in the parameters of `solve` and `model`, for example `realized_periods`, `invest_periods`, `period_timeset` or `years_represented`,
+  now cancel the value of a lower alternative instead of stopping the run with a Python error (an empty `fixes` still fixes nothing).
+- A contained solve without `period_timeset` and a scenario without alternatives are named in the error message.
 - A run says in plain words what is wrong with a database of an older or newer Spine version, a scenario name that the database does not have and a map
   that cannot be read, instead of a Python error.  An input database that has not been upgraded is named before any error in its data.
 - **HiGHS no longer ends a problem with integers too early when the model has very large or small limits or costs.**  Autoscale then lets HiGHS
