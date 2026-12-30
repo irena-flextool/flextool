@@ -287,7 +287,8 @@ def test_a_coarse_step_with_one_row_counts_once(tmp_path_factory, monkeypatch, s
     assert [pairs is not None for pairs, _steps, _cost in solves] == ([True] * len(solves) if in_rounds else [False])
     if in_rounds:
         assert 0 < written < 44 and f"({written} of 44 rows)" in _statement(capsys)
-        assert ", 44 rows" in log[0] and f": {written} rows, " in [line for line in log if line.startswith("N-1 security of solve")][-1]
+        assert any("4 lines x 4 outages x 4 steps, 44 rows" in line for line in log)
+        assert f": {written} rows, " in [line for line in log if line.startswith("N-1 security of solve")][-1]
     else:
         assert written == 44 and any("4 lines x 4 outages x 4 steps, 44 rows" in line for line in log)
 

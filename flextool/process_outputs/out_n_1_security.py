@@ -121,7 +121,7 @@ def overload_sample(v) -> ResultTable:
         lines = pl.DataFrame(schema={"period": pl.String, "connection": pl.String, "priced": pl.Float64, "hours": pl.Float64})
     paid = (lines.filter(pl.col("priced") > 0.0).group_by("period", "connection", maintain_order=True).agg(overload=(pl.col("priced") * pl.col("hours")).sum()))
     return ResultTable.from_long(paid, rows=["period"], columns=["connection"], value="overload", all_columns=paid.select("connection").unique().sort("connection"),
-                                 name="n_1_overload_d_sample")
+                                 name="n_1_overload_sample")
 
 
 def overload_penalty(v, steps: pl.DataFrame) -> ResultTable:

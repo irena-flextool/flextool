@@ -71,8 +71,16 @@ def _network(seed: int, *, ratio: float | None = None, coarse: bool = False) -> 
 
 def _changing_network(seed: int) -> dict:
     """Four nodes that balance over both steps, the first two joined by a line of 2 circuits that fail together, the only outage, and the others by a narrow
-    line; and in each step a way of its own between two of them, over a node that balances in that step.  The cheap unit is at the first node, the demand at the second."""
+    line; and in each step a way of its own between two of them, over a node that balances in that step.  The cheap unit is at the first node, the demand at the second.
+    It is drawn again until the outage splits the network in no step: the power of an outage that does is lost, and the narrow line has no row for it."""
     rng = random.Random(seed)
+    while True:
+        net = _drawn_changing_network(seed, rng)
+        if all(failing not in net["outages"] for t, lines in _on_steps(net).items() for failing, _share in _outages(lines, t)[1]):
+            return net
+
+
+def _drawn_changing_network(seed: int, rng: random.Random) -> dict:
     slow, fast = [f"s{seed}n{i}" for i in range(4)], [f"s{seed}n{i}" for i in (4, 5)]
     lines: dict[str, dict] = {}
 
