@@ -4,8 +4,13 @@ its largest shortfall (W-0411), the run-log line of the outages of a group, and 
 **Triangle** of ``_n_1_db``: equal lines ab, ac, cb of 100 MW, demand 140 at B and only gA at A.  Without an outage ab carries two thirds, 93 MW.  After any outage one
 path of 100 MW is left, so N-1 security allows 100 MW.  1 MW more is 1 MW above the rating on each of the three lines: 15 000 CUR/MWh at the default penalty of 5000, more
 than the 10 000 of unserved energy, so 40 MW stay unserved.  With a penalty of 1000 nothing does: 40 MW above the rating on each line.
+
+**Scarce everywhere**: demand 100 at B and 60 at A, and gA has 120 of its 400 MW.  Unserved energy costs 1 CUR/MWh more at B and C than at A, so B gets its 100 MW, which fill the lines after an
+outage, and 40 MW are missing at A.  All of gA is used: N-1 security is not the cause.
 """
 from __future__ import annotations
+
+from typing import NamedTuple
 
 import pytest
 
@@ -14,6 +19,7 @@ from flextool.engine.output._n_1_report import uncovered_report
 from flextool.run_record import set_log_only_sink
 from tests.engine._unit_db import RunCache, b64, write_run_outputs
 from tests.model._n_1_db import ROLLING, SOLVE, triangle
+from tests.model._split_units import side_by_side
 from tests.model.test_n_1_injection import LINK, Model
 
 pytestmark = pytest.mark.solver
@@ -28,6 +34,11 @@ def _write(tmp_path_factory, alt: str, model: tuple[list, list]):
     out = tmp_path_factory.mktemp(f"{alt}_out")
     write_run_outputs(steps, work, scenario, out, write_methods=("parquet", "csv"))
     return out
+
+
+class _Rows(NamedTuple):
+    entities: list
+    values: list
 
 
 def _unserved(log: str) -> list[str]:
@@ -56,6 +67,41 @@ def test_unserved_energy_behind_lines_that_are_full_after_an_outage(tmp_path_fac
 def test_no_warning_where_n_1_is_not_the_cause(tmp_path_factory, coded_log, demand, extra) -> None:
     _write(tmp_path_factory, "n1m_other", triangle(demand, units=GA, extra=extra))
     assert _unserved(coded_log()) == []
+
+
+def _scarce() -> tuple[list, list]:
+    entities, values = triangle(100.0, units=GA, extra=[["unit", "gA", "availability", b64(0.3)], ["node", "A", "inflow", b64(-60.0)]])
+    return entities, [[*v[:3], b64(10001.0)] if v[0] == "node" and v[1] in "BC" and v[2] == "penalty_up" else v for v in values]
+
+
+def _whole_start_ups(model: tuple[list, list]) -> tuple[list, list]:
+    """gA as four units of 100 MW that start whole: the solve has no prices."""
+    more = {"startup_method": "integer", "existing": 4.0, "virtual_unitsize": 100.0, "startup_cost": 1.0}
+    return model[0], [v for v in model[1] if v[:3] != ["unit", "gA", "existing"]] + [["unit", "gA", name, b64(value)] for name, value in more.items()]
+
+
+def test_power_that_is_scarce_beside_a_network_with_enough(tmp_path_factory, coded_log) -> None:
+    """The other network has a price of 20, but no line leads from there."""
+    alone, other = _Rows(*_scarce()), _Rows(*triangle(50.0, units=GA))
+    both = side_by_side({"x ": alone, "y ": other})
+    _write(tmp_path_factory, "n1m_beside", (both.entities, both.values))
+    assert _unserved(coded_log()) == []
+
+
+@pytest.mark.parametrize("model, nodes", [(_scarce(), []), (triangle(140.0, units=GA), ["B"])], ids=["scarce", "behind full lines"])
+def test_a_solve_without_prices_looks_for_unused_power(tmp_path_factory, coded_log, model, nodes) -> None:
+    _write(tmp_path_factory, "n1m_whole", _whole_start_ups(model))
+    said = _unserved(coded_log())
+    assert len(said) == len(nodes) and all(f"worst 40 MW at {n} in p2020, t0001;" in line for n, line in zip(nodes, said, strict=True))
+
+
+@pytest.mark.parametrize("profile, mw", [(0.35, 0.0), (0.5, 40.0)], ids=["used", "left"])
+def test_a_profile_says_what_a_plant_could_give(tmp_path_factory, coded_log, profile, mw) -> None:
+    """Behind the full lines gA can give a share of its 400 MW: 100 go to B.  A needs 40: with 140 MW nothing is left for the 40 that are missing at B, with 200 it is."""
+    entities, values = triangle(140.0, units=GA, extra=[["node", "A", "inflow", b64(-40.0)], ["profile", "sun", "profile", b64(profile)],
+                                                         ["unit__node__profile", ["gA", "A", "sun"], "profile_method", b64("upper_limit")]])
+    _write(tmp_path_factory, "n1m_sun", _whole_start_ups(([*entities, ["profile", "sun", None], ["unit__node__profile", ["gA", "A", "sun"], None]], values)))
+    assert [f"worst {mw:g} MW at B" in line for line in _unserved(coded_log())] == ([True] if mw else [])
 
 
 def test_unserved_energy_where_a_line_that_splits_the_network_must_be_replaced(tmp_path_factory, coded_log) -> None:

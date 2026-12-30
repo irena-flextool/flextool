@@ -33,11 +33,16 @@ import polars as pl
 from flextool.engine.model._n_1_flows import (
     ARC, SHORTFALL, TOLERANCE, OutageFlows, Steps, arc_flows, as_built, checked_pairs, flows_after_outages, named, replaced_after_split,
     unchecked_steps, uncovered_losses)
+from flextool.engine.model._reserve import _back_arcs
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.output._horizon_dump import _duals_valid
 from flextool.engine.output._prices import solution_node_prices
-from flextool.engine.output._reserve_report import _realized_steps
+from flextool.engine.output._reserve_report import _flows_at_nodes, _net_of_connections, _param_on_dt, _realized_steps
 from flextool.engine.output._solution_frames import step_hours
+from flextool.engine.preprocess._line_graph import network_of
+from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8
+from flextool.engine.preprocess.flex_data._dc_network import lines_in_service
+from flextool.process_outputs._derived_params import entity_capacity_long
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -126,8 +131,9 @@ def unserved_report(d: "FlexData", sol: "Solution", steps: Steps, lines: "pl.Dat
     * a protected line of the group of the node is at its rating after an outage or above it, or not checked (*lines*, :func:`line_report`);
     * the node is on the side of a line whose outage splits the network and that has a ``large_failure_ratio``: less demand there needs less reserve.
 
-    In the other steps no row of N-1 security holds the solution back, so the energy is missing for another reason.  So it is where the solve has prices and no node of a DC power-flow
-    network has a lower one than the node: then there is no more power anywhere in the network, whatever the lines could carry."""
+    In the other steps no row of N-1 security holds the solution back, so the energy is missing for another reason.  So it is where there is no more power anywhere in the network
+    that lines in service join to the node (:func:`_networks_of_steps`), whatever they could carry: no node of it has a lower price than the node, or, in a solve without prices
+    (integers), nothing could bring more power to any of its nodes (:func:`_unused_power`)."""
     if (unserved := var_values(sol, d, "vq_state_up")) is None or steps.frame.height == 0:
         return None
     unserved = named(unserved, "n", "d", "t", "value").filter(pl.col("value") > 0.0).join(steps.frame.select("d", "t", "c"), on=["d", "t"])
@@ -141,12 +147,69 @@ def unserved_report(d: "FlexData", sol: "Solution", steps: Steps, lines: "pl.Dat
     if not held_back:
         return None
     unserved = unserved.join(pl.concat(held_back).unique(), on=["n", "d", "t"], how="semi").sort("d", "t", "n")
-    if unserved.height > 0 and _duals_valid(sol):
-        prices = solution_node_prices(sol, d, inv_scale=1.0).join(named(d.node_dc_power_flow, "n"), on="n", how="semi")
-        cheapest = prices.group_by("d", "t").agg(__least=pl.col("price").min())
-        unserved = (unserved.join(prices, on=["n", "d", "t"], how="left", maintain_order="left").join(cheapest, on=["d", "t"], how="left", maintain_order="left")
-                    .filter(pl.col("price").is_null() | (pl.col("__least") < (1.0 - EQUAL_PRICES) * pl.col("price"))))
+    if unserved.height > 0:
+        network = _networks_of_steps(d, steps, unserved)
+        unserved = unserved.join(network, on=["n", "d", "t"], maintain_order="left")
+        if _duals_valid(sol):
+            prices = solution_node_prices(sol, d, inv_scale=1.0).join(network, on=["n", "d", "t"])
+            cheapest = prices.group_by("network", "d", "t").agg(__least=pl.col("price").min())
+            unserved = (unserved.join(prices.drop("network"), on=["n", "d", "t"], how="left", maintain_order="left").join(cheapest, on=["network", "d", "t"], how="left", maintain_order="left")
+                        .filter(pl.col("price").is_null() | (pl.col("__least") < (1.0 - EQUAL_PRICES) * pl.col("price"))))
+        else:
+            unserved = unserved.join(_unused_power(d, sol).join(network, on=["n", "d", "t"]), on=["network", "d", "t"], how="semi", maintain_order="left")
     return unserved.select(period="d", time="t", node="n", unserved="value") if unserved.height > 0 else None
+
+
+def _networks_of_steps(d: "FlexData", steps: Steps, cells: pl.DataFrame) -> pl.DataFrame:
+    """``(n, d, t, network)``: the connected DC power-flow network, by its first node, of each node in each step of *cells* ``(d, t)``, over the lines in service; from the data of the
+    network that was built (``_n_1_flows.as_built``)."""
+    nodes = named(d.node_dc_power_flow, "n")["n"].unique().to_list()
+    ends = {p: (a, b) for p, a, b in _dc_arcs_utf8(d).select("p", "source", "sink").iter_rows()}
+    at = steps.frame.join(cells.select("d", "t").unique(), on=["d", "t"], how="semi")
+    if d.n_1_in_service is not None:
+        of_case = {key: rows["p"].to_list() for key, rows in named(d.n_1_in_service, "p", "d", "c").group_by("d", "c")}
+        lines = {(period, t): frozenset(of_case.get((period, c), ())) for period, t, c in at.select("d", "t", "c").iter_rows()}
+    else:
+        lines = lines_in_service(d, d.dc_line_period, [d.dc_line_out])
+    networks: dict[frozenset[str], dict[str, str]] = {}
+    rows = []
+    for period, t in at.select("d", "t").iter_rows():
+        there = lines[period, t]
+        if there not in networks:
+            networks[there] = network_of(nodes, [ends[p] for p in there if p in ends])
+        rows += [(n, period, t, first) for n, first in networks[there].items()]
+    return pl.DataFrame(rows, schema=dict.fromkeys(("n", "d", "t", "network"), pl.Utf8), orient="row")
+
+
+def _unused_power(d: "FlexData", sol: "Solution") -> pl.DataFrame:
+    """``(n, d, t)``: the nodes to which a unit, a storage or a connection that is no AC line could bring more power in the step: more than :data:`FULL` of
+
+        capacity · availability · max_share_of_capacity · upper-limit profile          of its arcs to the node
+
+    is not used.  A unit that is not online counts, for the solve could start it.  Not what comes from a storage without content, or from a node whose own demand is not served."""
+    ways = named(d.process_source_sink, *ARC)
+    if (back := _back_arcs(d)) is not None:
+        ways = pl.concat([ways, named(back, *ARC).select("p", source="sink", sink="source")])
+    ways = ways.filter(pl.col("sink") != pl.col("p")).unique()
+    if (lines := _dc_arcs_utf8(d)) is not None:
+        ways = ways.join(lines, on="p", how="anti")
+    part = pl.lit(1.0)
+    most = ways.join(named(d.dt, "d", "t"), how="cross").join(entity_capacity_long(d, sol).select("d", p="e", capacity="total"), on=["p", "d"])
+    if d.process_profile_upper is not None and d.p_profile_value is not None:
+        values = _param_on_dt(d.p_profile_value, d, ["f", "d", "t"], "profile")
+        most = most.join(named(d.process_profile_upper, *ARC, "f").join(values, on="f").group_by(*ARC, "d", "t").agg(pl.col("profile").min()), on=[*ARC, "d", "t"], how="left")
+        part = part * pl.col("profile").fill_null(1.0)
+    if (available := _param_on_dt(d.p_process_availability, d, ["p", "d", "t"], "available")) is not None:
+        most, part = most.join(available, on=["p", "d", "t"], how="left"), part * pl.col("available").fill_null(1.0)
+    if d.p_arc_max_cap_coef is not None:
+        most, part = most.join(named(d.p_arc_max_cap_coef.frame, *ARC, "value").rename({"value": "share"}), on=ARC, how="left"), part * pl.col("share").fill_null(1.0)
+    for name, empty in (("v_state", pl.col("value") <= TOLERANCE), ("vq_state_up", pl.col("value") > TOLERANCE)):
+        if (at_source := var_values(sol, d, name)) is not None:
+            most = most.join(named(at_source, "n", "d", "t", "value").filter(empty), left_on=["source", "d", "t"], right_on=["n", "d", "t"], how="anti")
+    most = most.group_by("p", "d", "t", n="sink").agg(most=(pl.col("capacity") * part).sum())
+    used = _net_of_connections(_flows_at_nodes(d, sol, most["p"].unique().to_list()), d).filter(pl.col("kind") == "into").select("p", "n", "d", "t", used="value")
+    return (most.join(used, on=["p", "n", "d", "t"], how="left").filter(pl.col("most") - pl.col("used").fill_null(0.0) > FULL * pl.col("most").clip(lower_bound=1.0))
+            .select("n", "d", "t").unique())
 
 
 def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":

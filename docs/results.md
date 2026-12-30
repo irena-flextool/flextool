@@ -777,6 +777,7 @@ another one of the same requirement misses as much or more in the step and the u
 lost by an outage that splits the network gives none where the line has no `large_failure_ratio`; with one, the part that reserve does not cover counts as that of a unit does. An overload also has the cost line *N-1 overload penalty* in the [cost tables](#costs). The cells of a solve that leaves N-1 security out (`reduce_network_detail_method`) are empty.
 
 Where demand is unserved and N-1 security may be the cause, one warning per solve says so (W-0419), with the nodes and how to find out.
+There is none where power is as scarce in all of the network that lines join to the node.
 
 ## Compliance fees
 
