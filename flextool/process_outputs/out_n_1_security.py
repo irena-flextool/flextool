@@ -100,6 +100,17 @@ def warn_not_secure(lines: "pl.DataFrame | None", uncovered: "pl.DataFrame | Non
             run_warnings.warn_grouped("W-0411", names[solve], solve=solve, found=f"is not known to be N-1 secure: {text}")
 
 
+def overload_sample(v) -> ResultTable:
+    """The overloads that the model paid for, MWh by period and line: Σ_t priced · step_duration · timestep_weight, on the scale of the other slacks of
+    ``summary_solve.csv``.  Without a column in a run without one."""
+    lines = getattr(v, "n_1_line", None)
+    if lines is None:
+        lines = pl.DataFrame(schema={"period": pl.String, "connection": pl.String, "priced": pl.Float64, "hours": pl.Float64})
+    paid = (lines.filter(pl.col("priced") > 0.0).group_by("period", "connection", maintain_order=True).agg(overload=(pl.col("priced") * pl.col("hours")).sum()))
+    return ResultTable.from_long(paid, rows=["period"], columns=["connection"], value="overload", all_columns=paid.select("connection").unique().sort("connection"),
+                                 name="n_1_overload_d_sample")
+
+
 def overload_penalty(v, steps: pl.DataFrame) -> ResultTable:
     """The price of the overloads: CUR in each of *steps* (step_duration and timestep_weight in it) by line (level ``process``), 0 in a
     step without one.  Without a column in a run without an overload, so that the cost tables of such a run keep their columns."""

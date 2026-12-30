@@ -198,12 +198,12 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
             'time steps of each period (creating or removing energy/matter, creating inertia, adding '
             'synchronous generation, creating reserve); capacity margin per period"\n')
 
-    # What the node state slacks create or remove, the inertia, the synchronous generation, the capacity margin and the
-    # reserve that is missing.  The capacity margin's too in every realized period, not only those with an investment decision: the
+    # What the node state slacks create or remove, the inertia, the synchronous generation, the capacity margin, the
+    # reserve that is missing and the flow above the ratings of lines after an outage (N-1 security).  The capacity margin's too in every realized period, not only those with an investment decision: the
     # constraint does not depend on them.
     for name, slack in (("Created", r.upward_node_slack_d_sample), ("Removed", r.downward_node_slack_d_sample), ("Inertia", r.q_inertia_d_sample),
                         ("NonSync", r.q_non_synchronous_d_sample), ("CapMargin", r.q_capacity_margin_d_not_annualized),
-                        ("Reserve", r.q_reserves_d_sample)):
+                        ("Reserve", r.q_reserves_d_sample), ("N1Overload", r.n_1_overload_d_sample)):
         f.write(_slack_rows(name, slack, s.d_realized_period))
     return f.getvalue()
 
