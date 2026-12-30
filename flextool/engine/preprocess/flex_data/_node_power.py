@@ -8,9 +8,10 @@ node also has to leave it (:func:`most_brought`)::
                        + what is used there: demand, the inputs of units, the charge of storages
     to one network       what is used at all nodes that AC lines can join to n, if the process has no other node there: AC lines have no losses, so each MW is used
 
-the smaller of the two.  What a process takes away has to come there, in the same way.  A flow above that is only dumped at ``penalty_down`` (or made up for at ``penalty_up``), for
-nothing, and what is dumped does not count as a loss that must be replaced.  This holds for the capacity that exists as for new capacity, but where a profile (*lower_limit*, *fixed*) forces the
-existing capacity to run: the bound is never below that flow (:func:`_forced`).  :func:`most_brought` is used by the rows of N-1 security, of the reserve for a failure beside them, and of lines in whole units
+the smaller of the two.  What a process takes away has to come there, in the same way.  A flow above that is only dumped at ``penalty_down`` (or made up for at ``penalty_up``): that is for
+nothing where the solve builds the capacity for it, but something else can keep a capacity that exists running (its minimum load, the heat that it also gives, a profile).  So the bound is never
+below the existing capacity, unless that is :data:`TOO_MUCH_LOST` or more and stands for no limit: then only what a profile (*lower_limit*, *fixed*) forces counts above what can leave the node
+(:func:`_forced`), and W-0418 names the process.  :func:`most_brought` is used by the rows of N-1 security, of the reserve for a failure beside them, and of lines in whole units
 (``model/_reserve``, ``model/_n_1_injection``, :mod:`._n_1_switched`, :mod:`._dc_network`)."""
 from __future__ import annotations
 
@@ -100,15 +101,18 @@ def _capacity_says_little(d: FlexData) -> bool:
 
 def without_real_limit(d: FlexData) -> list[str]:
     """The plants and links that can fail and whose existing capacity is :data:`TOO_MUCH_LOST` or more, sorted: such an ``existing`` stands for no limit."""
-    there, ratios, links = getattr(d, "p_flow_upper_existing", None), utf8_select(d.process_reserve_upDown_node_large_failure_ratio, ("p",)), _connection_procs(d)
-    lines = _dc_arcs_utf8(d)
+    ratios, links, lines = utf8_select(d.process_reserve_upDown_node_large_failure_ratio, ("p",)), _connection_procs(d), _dc_arcs_utf8(d)
     can_fail = [frame.select(pl.col("p").cast(pl.Utf8)) for frame in (ratios, links) if _has_rows(frame)]
-    if there is None or not can_fail:
+    if getattr(d, "p_flow_upper_existing", None) is None or not can_fail:
         return []
-    of_size = keys_utf8(there.frame.lazy().select("p", "value"), ["p"]).group_by("p").agg(pl.col("value").max()).join(
-        keys_utf8(frame_of(d.p_unitsize).lazy().select("p", size="value"), ["p"]), on="p").filter(pl.col("value") * pl.col("size") >= TOO_MUCH_LOST).select("p").collect()
-    of_size = of_size.join(pl.concat(can_fail).unique(), on="p", how="semi")
-    return (of_size if lines is None else of_size.join(lines, on="p", how="anti"))["p"].sort().to_list()
+    found = _of_no_real_size(d).join(pl.concat(can_fail).unique(), on="p", how="semi")
+    return (found if lines is None else found.join(lines, on="p", how="anti"))["p"].sort().to_list()
+
+
+def _of_no_real_size(d: FlexData) -> pl.DataFrame:
+    """``(p)`` (Utf8): the processes whose existing capacity is :data:`TOO_MUCH_LOST` or more."""
+    return (keys_utf8(d.p_flow_upper_existing.frame.lazy().select("p", "value"), ["p"]).group_by("p").agg(pl.col("value").max())
+            .join(keys_utf8(frame_of(d.p_unitsize).lazy().select("p", size="value"), ["p"]), on="p").filter(pl.col("value") * pl.col("size") >= TOO_MUCH_LOST).select("p").collect())
 
 
 def _above_one(d: FlexData) -> pl.DataFrame:
@@ -136,12 +140,12 @@ def most_brought(d: FlexData, cells: pl.DataFrame, taken: bool = False) -> pl.Da
     back = pl.when("connection").then(pl.col(away)).otherwise(0.0)
     of_node = (pl.col("others") - back + pl.col("used")) * pl.col("longer")
     of_all = pl.when((pl.col("nodes") == 1) & ~pl.col("line")).then((pl.col("within") - back) * pl.col("longer_there")).otherwise(float("inf"))
-    return mine.select("p", "n", "d", most=pl.max_horizontal(pl.min_horizontal(of_node, of_all), pl.col(f"{own}_forced"), pl.lit(_LEAST))).sort("p", "n", "d")
+    return mine.select("p", "n", "d", most=pl.max_horizontal(pl.min_horizontal(of_node, of_all), pl.col(f"{own}_floor"), pl.lit(_LEAST))).sort("p", "n", "d")
 
 
 def _flows(d: FlexData) -> pl.DataFrame:
-    """``(p, n, d, takes, brings, takes_forced, brings_forced, line)`` (Utf8 keys), MW: the most that process p takes from node n and brings to it in a step of the period, with the
-    most capacity that it can have, and (*_forced*) what a profile makes its existing capacity take and bring at most; *line*: an AC line of the network."""
+    """``(p, n, d, takes, brings, takes_floor, brings_floor, line)`` (Utf8 keys), MW: the most that process p takes from node n and brings to it in a step of the period, with the
+    most capacity that it can have, and (*_floor*) with that which exists, of which only what a profile forces counts where it stands for no limit; *line*: an AC line of the network."""
     from flextool.engine.model._reserve import _back_arcs, _with_full_load_draw
 
     cells = [*_ARC, "d", "t"]
@@ -157,8 +161,10 @@ def _flows(d: FlexData) -> pl.DataFrame:
             rows = param.frame.lazy() if name == "p_arc_max_cap_coef" else promote_param_to_dt(param, d.dt)
             arcs = arcs.join(keys_utf8(rows.select(*keys, pl.col("value").alias(f"__{name}")), keys), on=keys, how="left")
             more = more * pl.col(f"__{name}").fill_null(1.0).clip(lower_bound=1.0)
-    arcs = arcs.join(_forced(d, arcs.select(*_ARC).unique()), on=cells, how="left").select(
-        *cells, more=more * pl.col("size"), top=pl.col("value"), **{c: pl.col("there").fill_null(0.0) * pl.col(c).fill_null(0.0) for c in ("forth", "back")})
+    unlimited = _of_no_real_size(d)
+    part = {c: pl.when(pl.col("p").is_in(unlimited["p"].to_list())).then(pl.col(c).fill_null(0.0)).otherwise(1.0) for c in ("forth", "back")}
+    arcs = arcs.join(_forced(d, arcs.select(*_ARC).unique().join(unlimited.lazy(), on="p", how="semi")), on=cells, how="left").select(
+        *cells, more=more * pl.col("size"), top=pl.col("value"), **{c: pl.col("there").fill_null(0.0) * share for c, share in part.items()})
     drawn = _with_full_load_draw(d, arcs.select(*cells, value=pl.lit(1.0))).select(*cells, draw=pl.col("value").clip(lower_bound=1.0))
     arcs = (arcs.join(drawn, on=cells, how="left").group_by(*_ARC, "d")
             .agg(*((pl.col(c) * pl.col("more")).max() for c in ("top", "forth", "back")), draw=pl.col("draw").max()).collect())
@@ -170,15 +176,15 @@ def _flows(d: FlexData) -> pl.DataFrame:
     back = _back_arcs(d)
     reverse = arcs.clear() if back is None else arcs.join(keys_utf8(back.select(_ARC), _ARC).unique(), on=_ARC, how="semi")
 
-    def at(rows: pl.DataFrame, node: str, brings: bool, times: pl.Expr, forced: str = "forth") -> pl.DataFrame:
-        values = {"takes": pl.lit(0.0), "takes_forced": pl.lit(0.0), "brings": pl.lit(0.0), "brings_forced": pl.lit(0.0)}
+    def at(rows: pl.DataFrame, node: str, brings: bool, times: pl.Expr, floor: str = "forth") -> pl.DataFrame:
+        values = {"takes": pl.lit(0.0), "takes_floor": pl.lit(0.0), "brings": pl.lit(0.0), "brings_floor": pl.lit(0.0)}
         way = "brings" if brings else "takes"
-        values |= {way: pl.col("top") * times, f"{way}_forced": pl.col(forced) * times}
+        values |= {way: pl.col("top") * times, f"{way}_floor": pl.col(floor) * times}
         return rows.select("p", "d", "line", n=node, **values)
 
     one = pl.lit(1.0)
     ends = pl.concat([at(arcs, "source", False, pl.col("draw")), at(arcs, "sink", True, one), at(reverse, "source", True, one, "back"), at(reverse, "sink", False, one, "back")])
-    return ends.group_by("p", "n", "d", "line").agg(pl.col("takes", "brings", "takes_forced", "brings_forced").sum())
+    return ends.group_by("p", "n", "d", "line").agg(pl.col("takes", "brings", "takes_floor", "brings_floor").sum())
 
 
 def _forced(d: FlexData, arcs: pl.LazyFrame) -> pl.LazyFrame:

@@ -68,7 +68,8 @@ def _cells(b: "_Build") -> pl.DataFrame:
 
 
 def _warn_of_losses_without_limit(b: "_Build") -> None:
-    """W-0418: a plant or a link whose failure can take so much power away that the bounds of the switched lines after it say little."""
+    """W-0418: a plant or a link whose failure can take so much power away that the bounds of the switched lines after it say little, and one whose existing capacity stands for no limit:
+    those bounds count what can leave its node (``_node_power``), and something other than a profile could make it give more."""
     plan, links = b.n_1_injection, None if b.d.n_1_switched is None else b.d.n_1_outage.filter(pl.col("kind").is_in([LINK, LINK_UNIT, LINK_ALL_UNITS]))
     parts = []
     if plan is not None and plan.switched.height > 0:
@@ -77,9 +78,10 @@ def _warn_of_losses_without_limit(b: "_Build") -> None:
         parts.append(most_power(b.d, links.select("p").unique()).select("p", mw="most"))
     if not parts:
         return
-    most = dict(pl.concat(parts).filter(pl.col("mw") >= TOO_MUCH_LOST).group_by("p").agg(pl.col("mw").max()).sort("p").iter_rows())
-    existing = set(without_real_limit(b.d)) if most else set()
-    for size, names in (("its existing capacity stands for no limit", sorted(most.keys() & existing)), ("its investment has no limit", sorted(most.keys() - existing))):
+    most = dict(pl.concat(parts).group_by("p").agg(pl.col("mw").max()).sort("p").iter_rows())
+    large, existing = {p for p, mw in most.items() if mw >= TOO_MUCH_LOST}, most.keys() & set(without_real_limit(b.d))
+    for size, names in (("its existing capacity stands for no limit", sorted(large & existing)), ("its investment has no limit", sorted(large - existing)),
+                        ("its existing stands for none, so what can leave its node counts", sorted(existing - large))):
         if names:
             run_warnings.warn("W-0418", names, per_run=True, size=size, details={p: f"up to {most[p]:.3g} MW" for p in names})
 

@@ -23,7 +23,12 @@ the place of U; gB at B, 400 MW, makes the power at 20 CUR/MWh and holds the res
 the bound of q is 185 and q is built, which leaves A-B only 20 MW before the outage: 5060.
 
 **An existing capacity that stands for no limit**, 1e6 MW or more: the same as with 100 MW.  Load 100 at A, U there (10 CUR/MWh, ratio 1), L (60); q (80 MW, X) leads to the reserve at B: 800 + 1200 + X,
-without it 6000: X = 100: **2100**, 3000: **5000**; the dispatch after it **2000**.  What a profile makes U give counts, also above the load."""
+without it 6000: X = 100: **2100**, 3000: **5000**; the dispatch after it **2000**.  W-0418 names it.  What a profile makes U give counts, also above the load.
+
+**What must run gives more than can leave its node.**  A-B of 50 MW, q beside it: 50 MW, X = 500, the same reactance; load 100 at A, where dumping is for nothing; gB at B, 1000 MW, holds the reserve; a MW
+above a rating costs 100.  U at A (5 CUR/MWh, ratio 1, 800 MW) gives 400 MW: its one unit is online for an inertia limit, at its minimum load of a half; or it gives as much heat as power, and the heat
+load is 400 MW.  At most 200 MW can leave A, the load and the two lines, but all 400 fail, and come from B: 200 on each line, 2 x 150 above: 2000 + 500 + 30000 = **32500**; without q 350 above, 37000.
+*A link* of 500 MW brings 400 MW, the inflow of a node that has no other way out, for nothing: **30500**."""
 from __future__ import annotations
 
 import polars as pl
@@ -31,7 +36,7 @@ import pytest
 
 from flextool.engine.model import _n_1_injection, _reserve
 from flextool.engine.model._n_1_flows import Steps
-from flextool.engine.output._n_1_report import largest_uncovered, line_report, lost_report, uncovered_report
+from flextool.engine.output._n_1_report import largest_overload, largest_uncovered, line_report, lost_report, uncovered_report
 from flextool.engine.preprocess.flex_data import _node_power
 from tests.engine._unit_db import b64, build
 from tests.model._n_1_db import SOLVE
@@ -220,7 +225,36 @@ def test_an_existing_capacity_without_a_real_limit(tmp_path_factory, coded_log, 
         assert secure(step)
         checked(step)
         assert _node_power.most_brought(step.flex_data, pl.DataFrame({"p": ["U"], "n": ["A"]}))["most"].to_list() == [100.0]
-    assert not _said(coded_log(), "W-0418")
+    said = _said(coded_log(), "W-0418")
+    assert [("'U'" in line and "what can leave its node" in line) for line in said] == ([] if size == 100.0 else [True, True])
+
+
+def _must_run(what: str) -> Model:
+    model = Model(lines={"l": ("AB", {"existing": 50.0}), "q": ("AB", new(50.0, 500.0))})
+    model.values = [[*v[:3], b64(0.0)] if v[:3] == ["node", "A", "penalty_down"] else v for v in model.values] + [["group", "net", "penalty_n_1_overload", b64(100.0)]]
+    _plant(model, "gB", 1000.0, 30.0, 1.0)
+    if what == "link":
+        model.node("S", reserve=False).values.append(["node", "S", "inflow", b64(400.0)])
+        return model.link("dc", "S", "A", existing=500.0, is_DC="yes").reserve("dc", "A", 0.0, cls=LINK, large_failure_ratio=1.0)
+    if what == "inertia":
+        model.add("unit", "U", existing=1.0, virtual_unitsize=800.0, conversion_method="none", startup_method="integer", startup_cost=0.0, min_load=0.5)
+        model.add("unit__outputNode", ["U", "A"], other_operational_cost=5.0, inertia_constant=5.0)
+        model.add("group", "spin", has_inertia="yes", inertia_limit=4000.0, penalty_inertia=2000.0).add("group__node", ["spin", "A"]).add("group__node", ["spin", "B"])
+    else:
+        model.node("heat", reserve=False).values.append(["node", "heat", "inflow", b64(-400.0)])
+        model.add("unit", "U", existing=800.0, conversion_method="none").add("constraint", "chp", sense="equal", constant=0.0)
+        for n, coeff, cost in (("A", 1.0, 5.0), ("heat", -1.0, 0.0)):
+            model.add("unit__outputNode", ["U", n], other_operational_cost=cost, constraint_flow_coeff=b64({"index_type": "str", "index_name": "constraint", "data": [["chp", coeff]]}, "map"))
+    return model.reserve("U", "A", 0.0, large_failure_ratio=1.0)
+
+
+@METHODS
+@pytest.mark.parametrize("what, cost", [("inertia", 32500.0), ("heat", 32500.0), ("link", 30500.0)])
+def test_the_loss_of_what_must_run(tmp_path_factory, what, cost, rounds) -> None:
+    step = solved(tmp_path_factory, _must_run(what), _rounds(rounds))
+    assert per_hour(step) == pytest.approx(cost, rel=1e-6) and in_service(step) == {"q": 1.0}
+    assert largest_overload(step.flex_data, step.solution)[0] == pytest.approx(150.0)
+    assert _uncovered(step) is None
 
 
 @METHODS
@@ -244,9 +278,11 @@ def test_the_solve_after_it_has_the_bound_too(tmp_path_factory) -> None:
         assert _node_power.bounds_apply(step.flex_data)
 
 
-@pytest.mark.parametrize("method, profile, most", [("fixed", 0.4, 400.0), ("lower_limit", 0.4, 400.0), ("lower_limit", 0.05, 100.0), ("upper_limit", 0.4, 100.0)])
-def test_what_a_profile_makes_run_counts(tmp_path_factory, method, profile, most) -> None:
-    model = _reserve_behind(new(80.0, 100.0), plant={"mw": 1000.0}).add("profile", "run", profile=profile).add("unit__node__profile", ["U", "A", "run"], profile_method=method)
+@pytest.mark.parametrize("size, method, profile, most", [
+    (1e6, "fixed", 4e-4, 400.0), (1e6, "lower_limit", 4e-4, 400.0), (1e6, "lower_limit", 5e-5, 100.0), (1e6, "upper_limit", 4e-4, 100.0), (1000.0, "upper_limit", 0.4, 1000.0)])
+def test_what_a_profile_makes_run_counts(tmp_path_factory, size, method, profile, most) -> None:
+    """Of a capacity without a real limit; any other counts whole."""
+    model = _reserve_behind(new(80.0, 100.0), plant={"mw": size}).add("profile", "run", profile=profile).add("unit__node__profile", ["U", "A", "run"], profile_method=method)
     step = solved(tmp_path_factory, model, _rounds("all_constraints"))
     assert _node_power.most_brought(step.flex_data, pl.DataFrame({"p": ["U"], "n": ["A"]}))["most"].to_list() == pytest.approx([most])
 
