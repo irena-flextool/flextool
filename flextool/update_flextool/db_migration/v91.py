@@ -92,12 +92,16 @@ V91_SYSTEM_CHOICES: dict[str, str] = {
 }
 _NETWORK = ("solve", "reduce_network_detail_method")
 _NETWORK_LIST = "reduce_network_detail_methods"
-V91_NETWORK_METHODS: tuple[str, ...] = ("none", "dc_power_flow", "n_1")
+V91_NETWORK_METHODS: tuple[str, ...] = (
+    "none", "whole_units", "n_1", "whole_units_n_1", "dc_power_flow", "whole_units_dc_power_flow")
 _NETWORK_TEXT = (
     "[choice] Network detail that this solve leaves out, to make it faster.\n"
     "- `none` (default): the solve keeps **all detail**.\n"
+    "- `whole_units`: connections with `capacity_integrality_method` `integer` can get **any** capacity.\n"
     "- `n_1`: the solve has **no N-1 security**, and keeps the DC power flow.\n"
-    "- `dc_power_flow`: AC lines are **lossless transport** limited by their capacity, without angles or N-1 security.")
+    "- `whole_units_n_1`: **both** of these are left out.\n"
+    "- `dc_power_flow`: AC lines are **lossless transport** limited by their capacity, without angles or N-1 security.\n"
+    "- `whole_units_dc_power_flow`: as `dc_power_flow`, and **any** capacity.")
 
 _N_1_SOLVE = ("solve", "n_1_solve_method")
 _N_1_SOLVE_LIST = "n_1_solve_methods"

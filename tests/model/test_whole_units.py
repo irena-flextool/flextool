@@ -153,7 +153,7 @@ def test_an_extension_is_whole_by_itself(tmp_path_factory) -> None:
         assert 2.0 * _per_hour(step, 2) == pytest.approx(2600.0 + cost, rel=1e-7)
 
 
-@pytest.mark.parametrize("last", [{}, {"reduce_unit_detail_method": "integers"}], ids=["whole", "relaxed"])
+@pytest.mark.parametrize("last", [{}, {"reduce_network_detail_method": "whole_units"}], ids=["whole", "relaxed"])
 def test_the_next_solve_is_handed_whole_units(tmp_path_factory, last) -> None:
     """s1 builds 1 unit, s2 one more; relaxed s1 hands on what it built, 1.4."""
     extra = [["solve", "s1", name, b64(value)] for name, value in last.items()]
@@ -180,7 +180,7 @@ def test_noise_of_the_solver_is_not_handed_on(tmp_path_factory) -> None:
 
 
 def test_relaxed_is_the_lp_of_linear(tmp_path_factory) -> None:
-    relax = [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]]
+    relax = [["solve", SOLVE, "reduce_network_detail_method", b64("whole_units")]]
     linear = _step(tmp_path_factory, "wu_lin", _model(CAN_BUILD, 130.0, integer=False))
     relaxed = _step(tmp_path_factory, "wu_relax", _model(CAN_BUILD, 130.0, extra=relax))
     assert _decided(relaxed) == {"p2020": pytest.approx(2.6, abs=1e-6)}
@@ -272,7 +272,7 @@ def test_limits_of_periods_without_a_decision_are_not_checked(tmp_path_factory) 
 
 def test_limits_of_a_solve_that_relaxes_the_integers_are_not_checked(tmp_path_factory) -> None:
     link = {"invest_method": "invest_total", "invest_min_total": 60.0, "invest_max_total": 90.0}
-    relax = [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]]
+    relax = [["solve", SOLVE, "reduce_network_detail_method", b64("whole_units")]]
     step = _step(tmp_path_factory, "wu_relaxed_limits", _model(link, 130.0, extra=relax))
     assert _decided(step) == {"p2020": pytest.approx(1.8, abs=1e-6)}
 

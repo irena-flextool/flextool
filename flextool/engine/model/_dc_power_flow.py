@@ -193,10 +193,10 @@ def add_variables(b: _Build) -> None:
     # v_line_in_service[p,d] ∈ {0, 1}   ∀ (p,d) ∈ dc_line_switched
     #   dc_line_switched = the lines of process_whole_units whose capacity in d the solve can bring up from 0 (an investment, a life
     #   extension) or down to 0 (a retirement, when no part of a unit stays)
-    # 1: line p has capacity in period d and is part of the network.  Continuous in [0, 1] with d.relax_integrality: a line built in part then
+    # 1: line p has capacity in period d and is part of the network.  Continuous in [0, 1] with d.relax_whole_units: a line built in part then
     # follows its angles loosely, and the cost is a lower bound.
     b.v_line_in_service = b.m.add_var("v_line_in_service", ("p", "d"), switched.select("p", "d"), lower=0.0, upper=1.0,
-                                      integer=not d.relax_integrality)
+                                      integer=not d.relax_whole_units)
 
 
 def _angle_steps(b: _Build) -> pl.DataFrame:
@@ -214,7 +214,7 @@ def _angle_steps(b: _Build) -> pl.DataFrame:
 
 def add_constraints(b: _Build) -> None:
     """dc_reference_angle_eq, line_in_service_{min,max}, dc_flow_eq and dc_flow_switched_{max,min}, when the DC power-flow network is
-    active; without it (``reduce_network_detail_method`` *dc_power_flow*) line_in_service_max of the new lines."""
+    active; without it (``reduce_network_detail_method`` with *dc_power_flow*) line_in_service_max of the new lines."""
     if not b.has_proc:
         return
     if b.v_angle is None:

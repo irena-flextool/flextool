@@ -154,11 +154,11 @@ def _names(frame) -> set[str]:
 
 
 def test_capacity_in_whole_units_is_refused(data) -> None:
-    """The master decides the capacity of pipe_AB: not in whole units, unless the solve relaxes them.  A connection whose capacity
+    """The master decides the capacity of pipe_AB: not in whole units, unless the solve leaves these out (with relaxed start-ups they stay).  A connection whose capacity
     nobody decides may ask for them."""
     whole = _replace(data, process_whole_units=_procs(data, ["pipe_AB"]))
     with pytest.raises(FlexToolConfigError, match=r"cannot decide capacity in whole units .*: pipe_AB\.  Use linear"):
-        split(whole, regions=REGIONS, benders_uncap_cross_region=True)
+        split(_replace(whole, relax_integrality=True), regions=REGIONS, benders_uncap_cross_region=True)
     fixed = _replace(whole, pd_invest_set=data.pd_invest_set.filter(pl.col("p").cast(pl.Utf8) != "pipe_AB"))
-    for allowed in (_replace(whole, relax_integrality=True), fixed):
+    for allowed in (_replace(whole, relax_whole_units=True), fixed):
         assert len(split(allowed, regions=REGIONS, benders_uncap_cross_region=True)) == 3

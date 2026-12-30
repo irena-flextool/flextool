@@ -51,7 +51,9 @@
   `unit__outputNode` (`unit__inputNode`), for example 0.6 and 0.4.  A typical case is a plant in a reduced network.
   - The flows, and the reserve held at the nodes, always keep the shares.  Before, this needed a user constraint, and the reserve could not be tied.
   - The shares must sum to 1.  Outputs without a share stay free, such as heat.
-  - A profile, a ramp limit and the `max_share` of a reserve count times the share, so one at one of the nodes is enough.
+  - A profile, a ramp limit, `input_share_min` and the `max_share` of a reserve count times the share, so one at one of the nodes is enough.
+    Where the nodes have different ones, the tightest counts.  A share can be as small as 0.000001.
+  - The `inertia_constant` counts once, whether it is given at one of the nodes or at all of them.
   - In a *dc_power_flow_n_1* network the unit fails, and replaces what others lose, in its shares: exactly as if it stood at the node that a network reduction
     removed.  All of its nodes there need the same `large_failure_ratio`, `reliability` and reserve groups, and lines in service must join them.  The how-to
     *N-1 security and new lines* says how to use a reduced network.
@@ -64,16 +66,18 @@
     not exist.  Until now, and with *linear*, it holds the voltage angles of its two nodes equal, which makes the line look better than it is.
     A new AC line is one unit at most (note W-0415 where its limits allow more).  Beside a line that splits the network and has a `large_failure_ratio` it
     counts with its free capacity beside the reserve, with N-1 security or without it, also in the solves after the one that builds it.  Warning W-0405 now names *linear* lines only.
-  - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_unit_detail_method` *integers* leaves the
-    whole units out of a solve.  Not available with Benders decomposition.
+  - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_network_detail_method` *whole_units* leaves the
+    whole units out of a solve (below).  Not available with Benders decomposition.
   - A solve that decides whole units cannot give the price of stored energy to the solves that it contains (`storage_nested_method`
     *fix_price*): an input error that says what to use.
 - The group parameter `candidate_precapacity_to_avoid_big_m` is removed: the model never used it.  The upgrade prints the groups that had
   a value.
 - **DC power flow is now called `dc_power_flow_n_0`** in the `transfer_method` of a group (before: `dc_power_flow_with_angles`).
   The upgrade renames the values of a database.  An Excel workbook that an earlier FlexTool exported can still be imported.
-- **Leaving DC power flow out of a solve has a parameter of its own**, `solve.reduce_network_detail_method` (*none*,
-  *dc_power_flow* or *n_1*, which leaves out only N-1 security), in the extension *transfer physics*.  Before, it was a part of `reduce_system_detail_method`, whose values
+- **What a solve leaves out of the network has a parameter of its own**, `solve.reduce_network_detail_method`, in the extension *transfer physics*:
+  capacity in whole units, N-1 security or the DC power flow, in any combination (*none*, *whole_units*, *n_1*, *whole_units_n_1*, *dc_power_flow*,
+  *whole_units_dc_power_flow*; without the power flow there is no N-1 security either).  `reduce_unit_detail_method` does not touch the whole units of
+  connections, so an investment solve can build whole lines with start-ups in part, before a dispatch solve with integer start-ups.  Before, the DC power flow was a part of `reduce_system_detail_method`, whose values
   *dc_power_flow* and *reserves_inertia_non_synchronous_dc_power_flow* are gone.  Any system detail can now be left out with or
   without the DC power flow.
   - The upgrade moves the values, and each scenario leaves out what it left out before.  The upgrade prints the solves.

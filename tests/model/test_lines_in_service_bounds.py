@@ -24,7 +24,7 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._unit_db import RunCache, b64, cstr_over, build, utf8
 from tests.model._n_1_db import SOLVE, by_index, dc_model, names
-from tests.model.test_lines_in_service import (AC, CB, LINE, NEW, RELAXED, RETIRABLE, _ac, _big_m, _chain, _cost, _flows, _in_service, _new_line,
+from tests.model.test_lines_in_service import (AC, CB, LINE, NEW, RETIRABLE, _ac, _big_m, _chain, _cost, _flows, _in_service, _new_line,
                                                _said)
 from tests.model.test_lines_in_service_n_1 import FREE, N_1, TRIANGLE
 from tests.model.test_whole_units import ENDS, _decided, _from_a, _per_hour
@@ -167,11 +167,10 @@ def test_a_line_that_cannot_go_is_always_in_the_network(tmp_path_factory, limits
 # ─── one unit of a new line ────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("extra", [[], RELAXED], ids=["whole", "relaxed"])
-def test_a_new_line_is_one_unit_without_the_power_flow(tmp_path_factory, extra) -> None:
+@pytest.mark.parametrize("left_out", ["dc_power_flow", "whole_units_dc_power_flow"])
+def test_a_new_line_is_one_unit_without_the_power_flow(tmp_path_factory, left_out) -> None:
     """Load 400, a unit costs 100: 200 MW of each kind of way, 100 on A-B and 100 on A-C-B: 4000 + 10000 + 100.  More units would each save 3000."""
-    extra = [*extra, ["solve", SOLVE, "reduce_network_detail_method", b64("dc_power_flow")]]
-    step = _step(tmp_path_factory, _ac(NEW, 400.0, {"ac": AC, "cb": CB}, x=100.0, extra=extra))
+    step = _step(tmp_path_factory, _ac(NEW, 400.0, {"ac": AC, "cb": CB}, x=100.0, extra=[["solve", SOLVE, "reduce_network_detail_method", b64(left_out)]]))
     assert _decided(step) == {"p2020": pytest.approx(1.0, abs=1e-6)} and _flows(step)["gA"] == pytest.approx(200.0, abs=1e-3)
     assert _per_hour(step) == pytest.approx(14100.0, rel=1e-7)
     assert cstr_over(build(step.flex_data), "line_in_service_min") is None

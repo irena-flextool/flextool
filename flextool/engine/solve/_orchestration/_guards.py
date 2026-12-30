@@ -35,7 +35,7 @@ def refuse_prices_of_whole_units(data, solve_cfg, base_name: str) -> None:
 
     below = solve_cfg.contains_solves.get(base_name) or []
     below = [below] if isinstance(below, str) else list(below)
-    if data.relax_integrality or not below or not solve_cfg.plans_to_lower_solve_periods.get(base_name):
+    if data.relax_whole_units or not below or not solve_cfg.plans_to_lower_solve_periods.get(base_name):
         return
     storages = _storage_names(data, priced_storages(data.node__storage_nested_method))
     connections = sorted(deciding(data))
@@ -44,8 +44,8 @@ def refuse_prices_of_whole_units(data, solve_cfg, base_name: str) -> None:
             f"The solve '{base_name}' hands the price of stored energy to {_quoted('solve', below)} (storage_nested_method "
             f"fix_price of {_quoted('storage', storages)}), but it decides the capacity of {_quoted('connection', connections)} in "
             "whole units (capacity_integrality_method integer), and an integer problem has no prices. Use the "
-            f"storage_nested_method fix_quantity or fix_usage, or leave the integers out of '{base_name}' "
-            "(reduce_unit_detail_method integers; it can then decide any size), or use capacity_integrality_method linear.")
+            f"storage_nested_method fix_quantity or fix_usage, or leave the whole units out of '{base_name}' "
+            "(reduce_network_detail_method whole_units; it can then decide any size), or use capacity_integrality_method linear.")
 
 
 def _quoted(what: str, names: list[str]) -> str:

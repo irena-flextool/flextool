@@ -3,6 +3,7 @@
 import polars as pl
 from polar_high import Sum, Where, Param
 from flextool.engine.model import _coarse_flows
+from flextool.engine.model import _fixed_shares
 from flextool.engine.model import _online
 from flextool.engine.model._common import _availability_factor, _has_rows, _indirect_sum_arcs, _utf8_keys, _var_view
 from flextool.engine.input._param_shapes import promote_param_to_dt
@@ -74,6 +75,9 @@ def _eq_max_flow(b: _Build) -> None:
     #   φ = 1 where v_flow is the input (k = p), 1/slope[p,d,t] on a direct unit's input→output arc
     #       (s ≠ p ≠ k); both reserve terms only for units (connections: connection_reserve_*, _reserve)
     # Caps every flow by the built capacity of its process (units of unitsize).
+    # The arcs with a fixed_flow_share D: one row, at the node k* with the largest share, divided by it (_fixed_shares.limits_at_one_node):
+    #   v_flow[p,s,k*,d,t] / D[k*] + reserves / D[k*]  ≤  M / D[k*] · (existing_count + invested − retired),   M / D[k*] = the limit of the sum
+    #   and one at another node with a reserve that k* does not hold.  So in maxFlow_negCap, _online, _ramp, _profiles, _unit_floors and _conversion.
     # existing_count[p,d] = existing_mw[p,d] / unitsize[p]: existing_mw from the cohorts (engine.md "Capacity
     # symbols": the existing cohort with the user's existing of d, the investments earlier solves realized, minus
     # their carried retirements).
@@ -107,13 +111,8 @@ def _eq_max_flow(b: _Build) -> None:
             over = pl.concat([over, _arcs_semi(pss_dt, bound_with_reserve)])
     over = _without_no_limit_rows(over, b.flow_upper_rhs)
     if over.height > 0:
-        _coarse_flows.add_cstr(
-            b, "maxFlow",
-            over      = over,
-            sense     = "<=",
-            lhs_terms = lhs,
-            rhs_terms = {"upper": b.flow_upper_rhs},
-        )
+        rows, flow_and_capacity, upper = _fixed_shares.limits_at_one_node(b, over, lhs, {"upper": b.flow_upper_rhs})
+        _coarse_flows.add_cstr(b, "maxFlow", over=rows, sense="<=", lhs_terms=flow_and_capacity, rhs_terms=upper)
 
     # ─── EQ. ─── combinedFlowLimit ───────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
@@ -150,13 +149,8 @@ def _eq_max_flow(b: _Build) -> None:
     if _has_rows(pd_neg_cap):
         neg_over = pss_dt.join(pd_neg_cap, on=("p", "d"), how="inner")
         if neg_over.height > 0:
-            _coarse_flows.add_cstr(
-                b, "maxFlow_negCap",
-                over      = neg_over,
-                sense     = ">=",
-                lhs_terms = lhs,
-                rhs_terms = {"upper": b.flow_upper_rhs},
-            )
+            neg_over, neg_lhs, upper = _fixed_shares.limits_at_one_node(b, neg_over, lhs, {"upper": b.flow_upper_rhs})
+            _coarse_flows.add_cstr(b, "maxFlow_negCap", over=neg_over, sense=">=", lhs_terms=neg_lhs, rhs_terms=upper)
 
     # ─── EQ. ─── maxFlow_back ────────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
@@ -326,6 +320,9 @@ def _eq_flow_fix(b: _Build) -> None:
     # flex_data._fix_storage) and released below a lower-limit or fixed profile or where a storage cannot follow
     # its fixes.  What those rules do not see (user constraints, flow-group limits, connection couplings, storage
     # end rows) the slack takes: it can only bring the flow from the fix towards 0, never past it or across 0.
+    # The outputs with a fixed_flow_share have one row and one slack, at the node k* with the largest share, divided by it
+    #   (_fixed_shares.limits_at_one_node): the flows that a solve found keep the shares only within its tolerance, so a second
+    #   equality could ask for another sum.
     d = b.d
     fix = getattr(d, "p_fix_flow", None)
     if not b.has_proc or fix is None or fix.frame.height == 0:
@@ -348,16 +345,18 @@ def _eq_flow_fix(b: _Build) -> None:
         back = over.join(b.twoway1var_arcs, on=("p", "source", "sink"), how="semi")
         if back.height > 0:
             lhs["flow_back_neg"] = -Where(b.v_flow_back, back)
-    lhs.update(_flow_fix_slack(b, rows))
-    b.m.add_cstr("flow_fix_eq", over=over, sense="==", lhs_terms=lhs,
-                 rhs_terms={"target": Param(tuple(keys), rows)})
+    one_row = _fixed_shares.limits_at_one_node(b, over)[0]
+    lhs.update(_flow_fix_slack(b, rows if one_row is over else rows.join(one_row, on=keys, how="semi", maintain_order="left")))
+    over, lhs, target = _fixed_shares.limits_at_one_node(b, over, lhs, {"target": Param(tuple(keys), rows)})
+    b.m.add_cstr("flow_fix_eq", over=over, sense="==", lhs_terms=lhs, rhs_terms=target)
 
 
 def flow_fix_penalty(d, rows: pl.DataFrame) -> pl.DataFrame:
     """``(p, source, sink, d, t, value, __price)`` of the cells of ``rows`` (``flow_fix_eq`` cells, ``value`` the fix in
     unitsize units) that get a slack (VAR. vq_flow_fix): ``__price`` = penalty_σ[n,d,t] · unitsize[p] of the node n and
     side σ the fixed arc feeds (OBJ. flow_fix_slack).  The model and the cost report (``engine.output.
-    _market_report``) price the slack with it."""
+    _market_report``) price the slack with it.  Of an output with a ``fixed_flow_share`` Σ over the nodes of the split of
+    their price × (share there / share at n): the slack lowers all of them."""
     keys = ["p", "source", "sink", "d", "t"]
     slack = rows.filter(pl.col("value").abs() > 1e-12)
     empty = slack.head(0).with_columns(__price=pl.lit(None, pl.Float64))
@@ -372,6 +371,12 @@ def flow_fix_penalty(d, rows: pl.DataFrame) -> pl.DataFrame:
         .otherwise(pl.col("sink").cast(pl.Utf8)).alias("__n"),
         pl.when(pl.col("sink").cast(pl.Utf8) == pl.col("p").cast(pl.Utf8)).then(pl.lit("down"))
         .otherwise(pl.lit("up")).alias("__side"))
+    split = getattr(d, "p_arc_fixed_flow_share", None) is not None
+    if split:
+        outputs = pl.col("source").cast(pl.Utf8) == pl.col("p").cast(pl.Utf8)
+        named = feed.with_columns(__p=pl.col("p"), p=pl.col("p").cast(pl.Utf8))
+        feed = pl.concat([_fixed_shares.at_all_nodes(d, named.filter(outputs), "__n", "output"), named.filter(~outputs).with_columns(__weight=pl.lit(1.0))])
+        feed = feed.with_columns(p=pl.col("__p")).drop("__p")
     prices = []
     for side in ("up", "down"):
         penalty = getattr(d, f"p_penalty_{side}", None)
@@ -388,11 +393,12 @@ def flow_fix_penalty(d, rows: pl.DataFrame) -> pl.DataFrame:
         return empty
     unitsize = d.p_unitsize.frame.select(pl.col("p").cast(pl.Utf8).alias("_p"),
                                          pl.col("value").cast(pl.Float64).alias("__us"))
-    return (_utf8_keys(feed.lazy(), keys)
-            .join(pl.concat(prices).lazy(), on=["__n", "_d", "_t", "__side"], how="inner")
-            .join(unitsize.lazy(), on="_p", how="left")
-            .select(*keys, "value", (pl.col("__pen") * pl.col("__us").fill_null(1.0)).alias("__price"))
-            .collect())
+    out = (_utf8_keys(feed.lazy(), keys)
+           .join(pl.concat(prices).lazy(), on=["__n", "_d", "_t", "__side"], how="inner")
+           .join(unitsize.lazy(), on="_p", how="left")
+           .select(*keys, "value", (pl.col("__pen") * pl.col("__us").fill_null(1.0)).alias("__price"), *(["__weight"] if split else []))
+           .collect())
+    return out if not split else out.group_by(*keys, "value", maintain_order=True).agg((pl.col("__price") * pl.col("__weight")).sum().alias("__price"))
 
 
 def _flow_fix_slack(b: _Build, rows: pl.DataFrame) -> dict:

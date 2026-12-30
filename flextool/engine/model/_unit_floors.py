@@ -14,7 +14,7 @@ import polars as pl
 from polar_high import Param, Sum, Where
 
 from flextool.engine.input._axis_enums import rename_to_axis
-from flextool.engine.model import _coarse_flows
+from flextool.engine.model import _coarse_flows, _fixed_shares
 from flextool.engine.model._common import _drop_uncapped, _indirect_sum_arcs, _utf8_keys, _var_view
 from flextool.engine.model._online import uc_classes
 from flextool.engine.input._param_shapes import promote_param_to_dt
@@ -132,10 +132,9 @@ def add_constraints(b: "_Build") -> None:
             rhs = {"floor": floor * coef}
             if views is not None:
                 rhs.update(_rdn_terms(d, views, _restrict_selectors(sel_meas, f_arcs.select(keys)), per_arc=True))
-            _coarse_flows.add_cstr(b, f"minFlow_output_floor{sfx}", over=f_over,
-                                   sense=">=", lhs_terms={"flow": v_flow},
-                                   rhs_terms=rhs)
             floor_rows.append(f_over)
+            f_over, flow, rhs = _fixed_shares.limits_at_one_node(b, f_over, {"flow": v_flow}, rhs)
+            _coarse_flows.add_cstr(b, f"minFlow_output_floor{sfx}", over=f_over, sense=">=", lhs_terms=flow, rhs_terms=rhs)
 
     if views is None:
         return
@@ -185,9 +184,8 @@ def add_constraints(b: "_Build") -> None:
         over = over.join(pl.concat(floor_rows).unique(), on=[*keys, "d", "t"], how="anti")
     if over.height == 0:
         return
-    _coarse_flows.add_cstr(b, "minFlow_reserve_arc", over=over, sense=">=",
-               lhs_terms={"flow": v_flow},
-               rhs_terms=_rdn_terms(d, views, _restrict_selectors(sel_all, arc_rows), per_arc=True))
+    over, flow, reserves = _fixed_shares.limits_at_one_node(b, over, {"flow": v_flow}, _rdn_terms(d, views, _restrict_selectors(sel_all, arc_rows), per_arc=True))
+    _coarse_flows.add_cstr(b, "minFlow_reserve_arc", over=over, sense=">=", lhs_terms=flow, rhs_terms=reserves)
 
 
 def arc_floor_share(d, arcs: "pl.DataFrame") -> "pl.DataFrame | None":

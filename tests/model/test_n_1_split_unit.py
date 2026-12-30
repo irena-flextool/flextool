@@ -22,6 +22,9 @@ way to A.  So after a loss of F: C-A = 8/15 F − 2/15 h.
 after its outage U cannot give more at T alone: U = 0: **2400**.  With ratio 0: 400."""
 from __future__ import annotations
 
+import re
+from typing import NamedTuple
+
 import numpy as np
 import polars as pl
 import pytest
@@ -32,7 +35,8 @@ from flextool.engine.output._n_1_report import line_report
 from tests.db_utils import storage_rows
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8
 from tests.model._n_1_db import SOLVE, by_index
-from tests.model.test_lines_in_service_reserve import checked, decides, new, per_hour, secure
+from tests.model._split_units import side_by_side
+from tests.model.test_lines_in_service_reserve import checked, decides, in_service, new, per_hour, secure
 from tests.model.test_n_1_injection import LINK, UNIT, Model, _benders, _mw, _outages, _tables, _twice
 
 pytestmark = pytest.mark.solver
@@ -41,7 +45,7 @@ _RUNS = RunCache()
 METHODS = pytest.mark.parametrize("rounds", ["all_constraints", "violated_constraints"])
 SHARES = {"A": 0.6, "B": 0.4}
 WIDE = 1000.0
-NODES = list("ABCRXWT")
+NODES = list("ABCDEFRXWT")
 
 
 def _places(network: str, shares: "dict[str, float] | None" = None) -> "dict[str, dict]":
@@ -66,6 +70,7 @@ def _network(network: str, limit: float = WIDE, *, demand: "dict | None" = None,
 def _plant(model: Model, name: str, places: "dict[str, dict]", cost: float, mw: float = WIDE, *, side: str = "output", held: "float | None" = None, ratio: float = 0.0,
            reserve: "dict | None" = None, listed: bool = True, **values) -> Model:
     """A unit at the *places* ``{node: values of its arc}``, with the reserve *held* (``max_share``) there or a *ratio* above 0: an outage of the group's list, where it is *listed*."""
+    model.__dict__.setdefault("prices", {})[name] = cost
     model.add("unit", name, **{"existing": mw, "conversion_method": "none", **values})
     for n, given in places.items():
         model.add(f"unit__{side}Node", [name, n], other_operational_cost=cost, **given)
@@ -75,45 +80,68 @@ def _plant(model: Model, name: str, places: "dict[str, dict]", cost: float, mw: 
 
 
 def _solve(tmp_path_factory, model: Model, *extra, rounds: str = "all_constraints"):
-    entities, values = model.rows(["solve", SOLVE, "n_1_solve_method", b64(rounds)], *extra)
+    entities, values = model.entities, [*model.values, ["solve", SOLVE, "n_1_solve_method", b64(rounds)], *extra]
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="split_unit", base_chain=["init"], entities=entities, values=values)
     [step] = steps.values()
     return step
 
 
-def _seen(step) -> dict:
-    """What a user sees of a solution: the cost, what each unit gives in each step, the flows of the lines C-A and C-B, and the largest loading of each after an outage with that outage."""
+class Case(NamedTuple):
+    """Networks ``{version: model}`` that must give the same: the *cost* per hour, and MW of some units in every step.  A line q that is built costs *x* per hour."""
+    networks: dict[str, Model]
+    cost: float
+    mw: dict[str, float]
+    x: float = 0.0
+
+
+def _pair(make, cost: float, *, x: float = 0.0, **mw: float) -> Case:
+    """The full and the reduced network of *make* ``(network) -> Model``."""
+    return Case({network: make(network) for network in ("full", "reduced")}, cost, mw, x)
+
+
+def _seen(step, networks: "dict[str, Model]") -> "dict[str, dict]":
+    """What a user sees of each of the *networks* ``{key: model}`` of a solve: the cost per hour of its units, what each gives in each step, the flows of the lines C-A and C-B, and the largest
+    loading of each after an outage with that outage."""
     d, steps = step.flex_data, Steps(step.flex_data, None)
-    dispatch = utf8(step.solution.value("v_flow")).filter(pl.col("source").is_in(NODES) | pl.col("sink").is_in(NODES)).filter(pl.col("p").is_in(["U", "L", "G", "K", "H"])).group_by("p", "t").agg(pl.col("value").sum()).sort("p", "t")
-    lines = _line_flows(d, step.solution, steps, pl.DataFrame({"p": ["ca", "cb"]}))
-    report = line_report(d, step.solution, steps)
-    loading = {} if report is None else {(p, t, o): v for p, t, o, v in report.select("connection", "time", "outage", "flow_after").iter_rows()}
-    return {"cost": per_hour(step), "dispatch": {(p, t): v * unitsize(step, p) for p, t, v in dispatch.iter_rows()},
-            "flows": {(p, t): v for p, row in zip(("ca", "cb"), lines) for t, v in enumerate(row)}, "after": loading}
+    lines = [(key, name) for key, model in networks.items() for name in ("ca", "cb") if ["connection", name, None] in model.entities]
+    along = dict(zip(lines, _line_flows(d, step.solution, steps, pl.DataFrame({"p": [key + name for key, name in lines]})), strict=True)) if lines else {}
+    report, moved = line_report(d, step.solution, steps), utf8(step.solution.value("v_flow"))
+    out = {}
+    for key, model in networks.items():
+        units, nodes = {key + name: name for name in model.prices}, [key + n for n in NODES]
+        rows = moved.filter(pl.col("p").is_in(list(units)) & (pl.col("source").is_in(nodes) | pl.col("sink").is_in(nodes)))
+        dispatch = {(units[p], t): v * unitsize(step, p) for p, t, v in rows.group_by("p", "t").agg(pl.col("value").sum()).sort("p", "t").iter_rows()}
+        after = report.filter(pl.col("connection").str.starts_with(key)).select("connection", "time", "outage", "flow_after").iter_rows()
+        out[key] = {"cost": sum(mw * model.prices[p] for (p, _t), mw in dispatch.items()) / rows["t"].n_unique(), "dispatch": dispatch,
+                    "flows": {(name, t): v for (of, name), row in along.items() if of == key for t, v in enumerate(row)},
+                    "after": {(p.removeprefix(key), t, o.removeprefix(key)): v for p, t, o, v in after}}
+    return out
 
 
-def _alike(one: dict, other: dict) -> None:
-    assert one["cost"] == pytest.approx(other["cost"], rel=1e-7)
-    for name in ("dispatch", "flows", "after"):
-        assert one[name] == pytest.approx(other[name], abs=1e-3), name
-
-
-def _both(tmp_path_factory, case, cost: float, *extra, rounds: str = "all_constraints", **expected: float) -> dict:
-    """Solve *case* (``network -> Model``) in the reduced network with the solve method *rounds*, and in the full one with all rows: the *cost*, the units *expected* in every step,
-    N-1 secure, and the same results.  The solves by network."""
-    methods = {"full": "all_constraints", "reduced": rounds}
-    solved = {network: _solve(tmp_path_factory, case(network), *extra, rounds=method) for network, method in methods.items()}
-    for network, step in solved.items():
-        seen = _seen(step)
-        assert seen["cost"] == pytest.approx(cost, rel=1e-6), network
-        for (p, _t), mw in seen["dispatch"].items():
-            assert p not in expected or mw == pytest.approx(expected[p], abs=1e-3), (network, p)
-        checked(step)
-        assert secure(step), network
-        assert (step.flex_data.n_1_injection_blocks is None) == (methods[network] == "all_constraints")
-    _alike(_seen(solved["full"]), _seen(solved["reduced"]))
-    assert solved["full"].flex_data.n_1_split_node is None and solved["reduced"].flex_data.n_1_split_node is not None
-    return solved
+def _all(tmp_path_factory, cases: "dict[str, Case]", *extra, rounds: str = "all_constraints") -> "tuple[object, dict[tuple[str, str], dict]]":
+    """Solve all networks of the *cases* in one model, with the solve method *rounds*.  Each has the cost and the dispatch of its case, those of one case are alike in all that is seen, all
+    are N-1 secure, and nothing costs but the units and the lines built.  The solve, and what is seen of each ``{(case, version): …}``."""
+    networks = {(name, version): f"{name}.{version[0]}." for name, case in cases.items() for version in case.networks}
+    models = {key: cases[name].networks[version] for (name, version), key in networks.items()}
+    step = _solve(tmp_path_factory, side_by_side(models), *extra, rounds=rounds)
+    built = in_service(step) if any(case.x for case in cases.values()) else {}
+    of_network = _seen(step, models)
+    seen = {at: of_network[key] for at, key in networks.items()}
+    for (name, version), key in networks.items():
+        case, one = cases[name], seen[name, version]
+        one["cost"] += case.x * built.get(f"{key}q", 0.0)
+        assert one["cost"] == pytest.approx(case.cost, rel=1e-6), (name, version)
+        for (p, _t), mw in one["dispatch"].items():
+            assert p not in case.mw or mw == pytest.approx(case.mw[p], abs=1e-3), (name, version, p)
+        first = seen[name, next(iter(case.networks))]
+        for what in ("dispatch", "flows", "after"):
+            assert one[what] == pytest.approx(first[what], abs=1e-3), (name, version, what)
+    assert per_hour(step) == pytest.approx(sum(one["cost"] for one in seen.values()), rel=1e-6)
+    checked(step)
+    assert secure(step) and (step.flex_data.n_1_injection_blocks is None) == (rounds == "all_constraints")
+    split = {str(p) for p in step.flex_data.n_1_split_node["p"].unique()}
+    assert split and not any(".f." in p for p in split)
+    return step, seen
 
 
 # ─── the unit fails ────────────────────────────────────────────────────────
@@ -127,27 +155,8 @@ def _fails(network: str, limit: float = WIDE, *, held: "float | None" = None, ra
     return _plant(model, "G", {"C": {}}, 30.0, held=1.0)
 
 
-@METHODS
-@pytest.mark.parametrize("limit, h, cost, fails", [(WIDE, 0.0, 1000.0, ()), (50.0, 5.0, 1450.0, ()), (25.0, 42.5, 4825.0, ()), (50.0, 5.0, 1450.0, ("ca", "cb"))])
-def test_the_outage_of_a_split_unit(tmp_path_factory, limit, h, cost, fails, rounds) -> None:
-    solved = _both(tmp_path_factory, lambda network: _fails(network, limit, fails=fails), cost, rounds=rounds, U=100.0 - h, L=h, G=0.0)
-    for step in solved.values():
-        assert _outages(step) == [("U (fast up)", "unit")]
-        after = {p: v for (p, _t, o), v in _seen(step)["after"].items() if o == "U (fast up)"}
-        assert abs(after["ca"]) == pytest.approx(8 / 15 * (100.0 - h) - 2 / 15 * h, abs=1e-3)
-
-
 TWO = {"mw": 2.0, "virtual_unitsize": 50.0}
 INTEGER = {**TWO, "startup_method": "integer", "startup_cost": 0.0}
-
-
-@METHODS
-@pytest.mark.parametrize("failure, plant, held, h, cost", [
-    ("equal_subunit_share", TWO, None, 25 / 6, 1375.0), ("equal_subunit_share", TWO, 1.0, 2.5, 1225.0), ("full_subunit_always", TWO, None, 12.5, 2125.0),
-    ("full_subunit_when_online", INTEGER, None, 12.5, 2125.0), ("exact_subunit", INTEGER, None, 12.5, 2125.0)])
-def test_each_failure_method(tmp_path_factory, failure, plant, held, h, cost, rounds) -> None:
-    case = lambda network: _fails(network, 25.0, held=held, plant=plant | {"large_failure_method": failure})  # noqa: E731
-    _both(tmp_path_factory, case, cost, ["solve", SOLVE, "solver_mip_gap", b64(0.0)], rounds=rounds, U=100.0 - h, L=h)
 
 
 def _downward(network: str, limit: float, plant: dict) -> Model:
@@ -160,32 +169,6 @@ def _downward(network: str, limit: float, plant: dict) -> Model:
     return model
 
 
-@pytest.mark.parametrize("limit, plant, h, cost", [
-    (50.0, {"mw": 100.0}, 5.0, 1450.0), (25.0, TWO | {"large_failure_method": "equal_subunit_share"}, 25 / 6, 1375.0),
-    (25.0, TWO | {"large_failure_method": "equal_subunit_share", "held": 1.0}, 2.5, 1225.0), (25.0, TWO | {"large_failure_method": "full_subunit_always"}, 12.5, 2125.0),
-    (25.0, INTEGER | {"large_failure_method": "full_subunit_when_online"}, 12.5, 2125.0), (25.0, INTEGER | {"large_failure_method": "exact_subunit"}, 12.5, 2125.0)],
-    ids=["whole", "share", "share_and_own", "full", "when_online", "exact"])
-def test_the_loss_of_consumption(tmp_path_factory, limit, plant, h, cost) -> None:
-    solved = _both(tmp_path_factory, lambda network: _downward(network, limit, plant), cost, ["solve", SOLVE, "solver_mip_gap", b64(0.0)], rounds="violated_constraints", U=100.0 - h, L=h)
-    assert [_outages(step) for step in solved.values()] == [[("U (fast down)", "unit")]] * 2
-
-
-@METHODS
-def test_coarse_steps(tmp_path_factory, rounds) -> None:
-    """Demands of 40 and 160 % in the two hours, which the network balances over both: as with the mean in each."""
-    demand = {n: by_index("time", {"t0001": -0.4 * mw, "t0002": -1.6 * mw}) for n, mw in (("A", 60.0), ("B", 40.0))}
-    case = lambda network: _fails(network, 50.0, demand=demand)  # noqa: E731
-    _both(tmp_path_factory, case, 1450.0, ["group", "net", "new_stepduration", b64(2.0)], rounds=rounds, U=95.0, L=5.0)
-
-
-@METHODS
-def test_an_investment_in_the_unit(tmp_path_factory, rounds) -> None:
-    built = {"mw": 0.0, "virtual_unitsize": 100.0, "invest_method": "invest_total", "invest_max_total": 100.0, "invest_cost": 0.0, "discount_rate": 0.0, "lifetime_technical": 40.0}
-    solved = _both(tmp_path_factory, lambda network: _fails(network, 50.0, plant=built), 1450.0, *decides(), rounds=rounds, U=95.0, L=5.0)
-    for step in solved.values():
-        assert step.solution.value("v_invest_p")["value"].sum() * unitsize(step, "U") >= 95.0 - 1e-3
-
-
 def _from_a_storage(network: str) -> Model:
     model = _network(network, 50.0)
     model.add("node", "store", node_type="balance", penalty_up=10000.0, penalty_down=10000.0)
@@ -196,33 +179,90 @@ def _from_a_storage(network: str) -> Model:
     return _plant(model, "G", {"C": {}}, 30.0, held=1.0)
 
 
-@METHODS
-def test_the_discharge_of_a_storage_outside_the_network(tmp_path_factory, rounds) -> None:
-    _both(tmp_path_factory, _from_a_storage, 500.0, rounds=rounds, U=95.0, L=5.0)
+def _with_profile(network: str, nodes: str) -> Model:
+    model = _fails(network, 50.0, plant={"mw": 200.0}).add("profile", "wind", profile=0.5)
+    for n in "R" if network == "full" else nodes:
+        model.add("unit__node__profile", ["U", n, "wind"], profile_method="upper_limit")
+    return model
 
 
-@pytest.mark.parametrize("nodes", ["A", "B", "AB"])
-def test_a_profile_at_any_of_the_nodes(tmp_path_factory, nodes) -> None:
-    def case(network: str) -> Model:
-        model = _fails(network, 50.0, plant={"mw": 200.0}).add("profile", "wind", profile=0.5)
-        for n in "R" if network == "full" else nodes:
-            model.add("unit__node__profile", ["U", n, "wind"], profile_method="upper_limit")
-        return model
-    _both(tmp_path_factory, case, 1450.0, U=95.0, L=5.0)
+def _coarse(network: str) -> Model:
+    """Demands of 40 and 160 % in the two hours, which the network balances over both: as with the mean in each."""
+    model = _fails(network, 50.0, demand={n: by_index("time", {"t0001": -0.4 * mw, "t0002": -1.6 * mw}) for n, mw in (("A", 60.0), ("B", 40.0))})
+    model.values.append(["group", "net", "new_stepduration", b64(2.0)])
+    return model
 
 
-def test_shares_that_are_rounded_or_zero(tmp_path_factory) -> None:
-    """0.6001 and 0.4 count as shares of 1; a node with the share 0 is none of the split, also without a ratio there.  With all of the
+def _with_zero(shares: "dict[str, float]") -> Case:
+    """0.6 and 0.4 with a third share of 0 count as shares of 1; a node with the share 0 is none of the split, also without a ratio there.  With all of the
     unit at A, 40 MW go on to B, 40 / 3 of them over C: after the outage 2/3 · (100 − h) − 13.33 ≤ 50, h = 5 again."""
-    zero = {n: {"fixed_flow_share": share} for n, share in (("A", 0.6), ("B", 0.4), ("C", 0.0))}
-    for places in (zero, {"A": {"fixed_flow_share": 1.0}, "B": {"fixed_flow_share": 0.0}}):
-        model = _fails("reduced", 50.0, places={n: v for n, v in places.items() if v["fixed_flow_share"] > 0.0})
-        for n, given in places.items():
-            if given["fixed_flow_share"] == 0.0:
-                model.add("unit__outputNode", ["U", n], other_operational_cost=10.0, **given)
-        step = _solve(tmp_path_factory, model)
-        assert per_hour(step) == pytest.approx(1450.0, rel=1e-6)
-        assert _outages(step) == [("U (fast up)", "unit")] and secure(step)
+    model = _fails("reduced", 50.0, places={n: {"fixed_flow_share": share} for n, share in shares.items() if share > 0.0})
+    for n, share in shares.items():
+        if share == 0.0:
+            model.add("unit__outputNode", ["U", n], other_operational_cost=10.0, fixed_flow_share=share)
+    return Case({"reduced": model}, 1450.0, {"U": 95.0, "L": 5.0})
+
+
+def _on_both_sides(ratio: float, cost: float) -> Case:
+    """The reserve of a split unit counts on neither side of the line whose outage parts its nodes."""
+    model = Model(lines={"k": ("WT", {"existing": WIDE})}, demand={"T": 40.0}).reserve("k", "T", 0.0, cls=LINK, large_failure_ratio=ratio)
+    _plant(model, "U", _places("reduced", {"W": 0.5, "T": 0.5}), 10.0, 200.0, held=1.0)
+    return Case({"reduced": _plant(model, "L", {"T": {}}, 60.0)}, cost, {})
+
+
+def _in_two_networks() -> Case:
+    """Half of U in each of two triangles, 0.6 and 0.4 there: 100 MW, a half in each: in the first C-A of 25 MW is the 50 MW of the other cases.
+    There h MW from L: C-A = 8/15 (50 - h) - 2/15 h <= 25: h = 2.5.  So U gives 95, and in the second, where no line is full, G2 gives the 2.5 that are missing."""
+    model = _network("reduced", 25.0, demand={"A": 30.0, "B": 20.0, "D": 30.0, "E": 20.0},
+                     more={"ca2": ("FD", {"existing": WIDE}), "cb2": ("FE", {"existing": WIDE}), "ab2": ("DE", {"existing": WIDE})})
+    _plant(model, "U", {n: {"fixed_flow_share": share} for n, share in (("A", 0.3), ("B", 0.2), ("D", 0.3), ("E", 0.2))}, 10.0, 100.0, ratio=1.0)
+    for name, n, cost, held in (("L", "A", 100.0, None), ("L2", "D", 100.0, None), ("G", "C", 30.0, 1.0), ("G2", "F", 30.0, 1.0)):
+        _plant(model, name, {n: {}}, cost, held=held)
+    return Case({"reduced": model}, 950.0 + 250.0 + 75.0, {"U": 95.0, "L": 2.5, "G2": 2.5})
+
+
+def _share_method(held: "float | None", failure: str = "equal_subunit_share") -> dict:
+    return {"held": held, "plant": TWO | {"large_failure_method": failure}}
+
+
+def _linear_cases() -> "dict[str, Case]":
+    """Every case whose units have no whole numbers."""
+    fails = {"wide": (WIDE, 0.0, 1000.0, {}), "50": (50.0, 5.0, 1450.0, {}), "25": (25.0, 42.5, 4825.0, {}), "50 lines": (50.0, 5.0, 1450.0, {"fails": ("ca", "cb")}),
+             "share": (25.0, 25 / 6, 1375.0, _share_method(None)), "share and own": (25.0, 2.5, 1225.0, _share_method(1.0)),
+             "full": (25.0, 12.5, 2125.0, _share_method(None, "full_subunit_always"))}
+    cases = {name: _pair(lambda network, limit=limit, values=values: _fails(network, limit, **values), cost, U=100.0 - h, L=h, G=0.0)
+             for name, (limit, h, cost, values) in fails.items()}
+    cases |= {f"profile {nodes}": _pair(lambda network, nodes=nodes: _with_profile(network, nodes), 1450.0, U=95.0, L=5.0) for nodes in ("A", "B", "AB")}
+    cases |= {f"replaces {behind}": _pair(lambda network, behind=behind: _replaces(network, behind_a_line=behind), 1406.25, K=84.375, H=5.625, U=0.0) for behind in (False, True)}
+    return cases | {"storage": _pair(_from_a_storage, 500.0, U=95.0, L=5.0), "coarse": _pair(_coarse, 1450.0, U=95.0, L=5.0), "zero": _with_zero({"A": 0.6, "B": 0.4, "C": 0.0}),
+                    "all at A": _with_zero({"A": 1.0, "B": 0.0}), "parted": _on_both_sides(1.0, 2400.0), "parted no ratio": _on_both_sides(0.0, 400.0), "two": _in_two_networks()}
+
+
+@METHODS
+def test_split_units(tmp_path_factory, rounds) -> None:
+    step, seen = _all(tmp_path_factory, _linear_cases(), rounds=rounds)
+    for (name, _version), one in seen.items():
+        after = {p: abs(v) for (p, _t, o), v in one["after"].items() if o == "U (fast up)"}
+        if name in ("wide", "50", "25", "50 lines"):
+            h = one["dispatch"]["L", "t0001"]
+            assert after["ca"] == pytest.approx(8 / 15 * (100.0 - h) - 2 / 15 * h, abs=1e-3), name
+        if name.startswith("replaces"):
+            after = {p: abs(v) for (p, _t, _o), v in one["after"].items()}
+            assert after["ca"] == pytest.approx(45.0, abs=1e-3) and after["cb"] == pytest.approx(84.375 - 45.0, abs=1e-3), name
+    outages = [o for o, kind in _outages(step) if kind == "unit"]
+    assert {"50.f.U (fast up)", "50.r.U (fast up)", "zero.r.U (fast up)", "two.r.U at two.r.A and 1 more (fast up)", "two.r.U at two.r.D and 1 more (fast up)"} <= set(outages)
+
+
+@METHODS
+def test_units_in_whole_numbers_and_consumers(tmp_path_factory, rounds) -> None:
+    cases = {method: _pair(lambda network, method=method: _fails(network, 25.0, plant=INTEGER | {"large_failure_method": method}), 2125.0, U=87.5, L=12.5)
+             for method in ("full_subunit_when_online", "exact_subunit")}
+    consumers = {"whole": (50.0, {"mw": 100.0}, 5.0, 1450.0), "share": (25.0, TWO | {"large_failure_method": "equal_subunit_share"}, 25 / 6, 1375.0),
+                 "own": (25.0, TWO | {"large_failure_method": "equal_subunit_share", "held": 1.0}, 2.5, 1225.0), "full": (25.0, TWO | {"large_failure_method": "full_subunit_always"}, 12.5, 2125.0),
+                 "online": (25.0, INTEGER | {"large_failure_method": "full_subunit_when_online"}, 12.5, 2125.0), "exact": (25.0, INTEGER | {"large_failure_method": "exact_subunit"}, 12.5, 2125.0)}
+    cases |= {name: _pair(lambda network, limit=limit, plant=plant: _downward(network, limit, plant), cost, U=100.0 - h, L=h) for name, (limit, plant, h, cost) in consumers.items()}
+    step, _seen_of = _all(tmp_path_factory, cases, ["solve", SOLVE, "solver_mip_gap", b64(0.0)], rounds=rounds)
+    assert {f"{name}.{v}.U (fast down)" for name in consumers for v in "fr"} <= {o for o, _kind in _outages(step)}
 
 
 def test_in_a_region_of_a_benders_solve(tmp_path_factory) -> None:
@@ -245,44 +285,35 @@ def _replaces(network: str, *, behind_a_line: bool = False, shares: "dict | None
     return _plant(model, "H", {"C": {}}, 100.0)
 
 
-@METHODS
-@pytest.mark.parametrize("behind_a_line", [False, True])
-def test_a_split_unit_replaces_the_loss_with_its_shares(tmp_path_factory, behind_a_line, rounds) -> None:
-    case = lambda network: _replaces(network, behind_a_line=behind_a_line)  # noqa: E731
-    solved = _both(tmp_path_factory, case, 1406.25, rounds=rounds, K=84.375, H=5.625, U=0.0)
-    for step in solved.values():
-        after = {p: v for (p, _t, _o), v in _seen(step)["after"].items()}
-        assert abs(after["ca"]) == pytest.approx(45.0, abs=1e-3) and abs(after["cb"]) == pytest.approx(84.375 - 45.0, abs=1e-3)
-
-
-@METHODS
-@pytest.mark.parametrize("ratio, cost", [(1.0, 2400.0), (0.0, 400.0)])
-def test_reserve_on_both_sides_of_a_split_counts_on_neither(tmp_path_factory, ratio, cost, rounds) -> None:
-    model = Model(lines={"k": ("WT", {"existing": WIDE})}, demand={"T": 40.0}).reserve("k", "T", 0.0, cls=LINK, large_failure_ratio=ratio)
-    _plant(model, "U", _places("reduced", {"W": 0.5, "T": 0.5}), 10.0, 200.0, held=1.0)
-    step = _solve(tmp_path_factory, _plant(model, "L", {"T": {}}, 60.0), rounds=rounds)
-    assert per_hour(step) == pytest.approx(cost, rel=1e-6) and secure(step)
-
-
 # ─── lines in whole units ──────────────────────────────────────────────────
 
 
-@METHODS
-@pytest.mark.parametrize("case, x", [("fails", 200.0), ("fails", 4000.0), ("replaces", 200.0)])
-def test_a_new_line_in_whole_units(tmp_path_factory, case, x, rounds) -> None:
-    """q beside C-A, x per hour.  Built, the solve must cost what one with q as an existing line costs, which has no unknown after an outage, and x more; else what one without q does."""
-    def model(network: str, q: "dict | None") -> Model:
-        more = None if q is None else {"q": ("CA", q)}
-        if case == "fails":
-            return _fails(network, 25.0, more=more)
-        out = _network(network, 45.0, demand={"C": 180.0}, more=more)
-        _plant(_plant(out, "K", {"C": {}}, 10.0, ratio=1.0), "U", _places(network), 20.0, 200.0, held=1.0)
-        return _plant(out, "H", {"C": {}}, 100.0)
+def _beside_a_new_line(network: str, case: str, q: "dict | None") -> Model:
+    more = None if q is None else {"q": ("CA", q)}
+    if case == "fails":
+        return _fails(network, 25.0, more=more)
+    out = _network(network, 45.0, demand={"C": 180.0}, more=more)
+    _plant(_plant(out, "K", {"C": {}}, 10.0, ratio=1.0), "U", _places(network), 20.0, 200.0, held=1.0)
+    return _plant(out, "H", {"C": {}}, 100.0)
 
-    without = per_hour(_solve(tmp_path_factory, model("reduced", None)))
-    there = per_hour(_solve(tmp_path_factory, model("reduced", {"existing": 45.0}))) + x
-    assert abs(there - without) > 100.0
-    _both(tmp_path_factory, lambda network: model(network, new(45.0, x)), min(without, there), *decides(), rounds=rounds)
+
+@METHODS
+def test_new_lines_and_a_new_unit(tmp_path_factory, rounds) -> None:
+    """q beside C-A, x per hour.  Built, the solve must cost what one with q as an existing line costs, which has no unknown after an outage, and x more; else what one without q does."""
+    plain = {f"{case} {q}.": _beside_a_new_line("reduced", case, line) for case in ("fails", "replaces") for q, line in (("without", None), ("there", {"existing": 45.0}))}
+    alone = _solve(tmp_path_factory, side_by_side(plain))
+    cost = {key: one["cost"] for key, one in _seen(alone, plain).items()}
+    assert per_hour(alone) == pytest.approx(sum(cost.values()), rel=1e-6)
+    cases = {}
+    for name, case, x in (("cheap", "fails", 200.0), ("dear", "fails", 4000.0), ("replaces", "replaces", 200.0)):
+        without, there = cost[f"{case} without."], cost[f"{case} there."] + x
+        assert abs(there - without) > 100.0
+        cases[name] = _pair(lambda network, case=case, x=x: _beside_a_new_line(network, case, new(45.0, x)), min(without, there), x=x)
+    built = {"mw": 0.0, "virtual_unitsize": 100.0, "invest_method": "invest_total", "invest_max_total": 100.0, "invest_cost": 0.0, "discount_rate": 0.0, "lifetime_technical": 40.0}
+    cases["unit"] = _pair(lambda network: _fails(network, 50.0, plant=built), 1450.0, U=95.0, L=5.0)
+    step, _seen_of = _all(tmp_path_factory, cases, *decides(), rounds=rounds)
+    invested = dict(utf8(step.solution.value("v_invest_p")).group_by("p").agg(pl.col("value").sum()).iter_rows())
+    assert all(invested[f"unit.{v}.U"] * unitsize(step, f"unit.{v}.U") >= 95.0 - 1e-3 for v in "fr")
 
 
 # ─── results ───────────────────────────────────────────────────────────────
@@ -293,21 +324,6 @@ def test_the_tables_name_the_unit(tmp_path_factory) -> None:
     assert cells("n_1_loading_dt_e")["ca", "loading"] == _twice(1.0)
     assert cells("n_1_worst_outage_dt_e")["ca", "outage"] == _twice("U (fast up)")
     assert cells("n_1_worst_outage_d_e")["ca", "outage_kind"] == ["unit"]
-
-
-def test_a_split_over_two_networks_has_an_outage_in_each(tmp_path_factory) -> None:
-    """Half of U in each of two triangles, 0.6 and 0.4 there: 100 MW, a half in each: in the first C-A of 25 MW is the 50 MW of the case in the other tests."""
-    model = _network("reduced", 25.0, demand={"A": 30.0, "B": 20.0, "a": 30.0, "b": 20.0},
-                     more={"ca2": ("ca", {"existing": WIDE}), "cb2": ("cb", {"existing": WIDE}), "ab2": ("ab", {"existing": WIDE})})
-    _plant(model, "U", {n: {"fixed_flow_share": share} for n, share in (("A", 0.3), ("B", 0.2), ("a", 0.3), ("b", 0.2))}, 10.0, 100.0, ratio=1.0)
-    for n, place in (("", "A"), ("2", "a")):
-        _plant(model, f"L{n}", {place: {}}, 100.0)
-    for n, place in (("", "C"), ("2", "c")):
-        _plant(model, f"G{n}", {place: {}}, 30.0, held=1.0)
-    step = _solve(tmp_path_factory, model)
-    assert _outages(step) == [("U at A and 1 more (fast up)", "unit"), ("U at a and 1 more (fast up)", "unit")]
-    # In the first h MW from L: C-A = 8/15 (50 - h) - 2/15 h <= 25: h = 2.5.  So U gives 95, and in the second, where no line is full, G2 gives the 2.5 that are missing.
-    assert per_hour(step) == pytest.approx(950.0 + 250.0 + 75.0, rel=1e-6) and secure(step)
 
 
 # ─── input errors ──────────────────────────────────────────────────────────
@@ -329,19 +345,25 @@ def _given(model: Model, entity: list, parameter: str, value: float) -> Model:
 AT_B = ["fast", "up", "U", "B"]
 
 
-@pytest.mark.parametrize("model, message", [
-    (_without(_fails("reduced"), AT_B, "large_failure_ratio"), "unit 'U' .fast up.: large_failure_ratio A 1, B none"),
-    (_given(_fails("reduced", held=1.0), AT_B, "reliability", 0.9), "unit 'U' .fast up.: reliability A 1, B 0.9"),
-    (_given(_replaces("reduced"), AT_B, "reliability", 0.9), "unit 'U' .fast up.: reliability A 1, B 0.9"),
-    (_without(_replaces("reduced"), AT_B), "unit 'U' .fast up.: no reserve__upDown__unit__node at B"),
-    (_without(_replaces("reduced"), ["area", "B"]), "unit 'U' .fast up.: reserve groups A area, B none"),
-    (_fails("reduced").add("unit__inputNode", ["U", "A"]), "unit 'U' has flows at the nodes A, B.*fixed_flow_share"),
-    (_fails("reduced").add("unit__outputNode", ["U", "C"]), "unit 'U' has flows at the nodes A, B, C.*fixed_flow_share"),
-    (_fails("reduced", places={"A": {}, "B": {}}), "unit 'U' has flows at the nodes A, B.*fixed_flow_share"),
-], ids=["ratio", "own_reliability", "reliability", "one_link", "group", "own_use", "another_output", "varying"])
-def test_input_errors(tmp_path_factory, model, message) -> None:
-    with pytest.raises(FlexToolConfigError, match=message):
-        _solve(tmp_path_factory, model)
+#: ``{case: (model, message)}``, a name of an entity in the message after §.
+_ERRORS = {
+    "ratio": (_without(_fails("reduced"), AT_B, "large_failure_ratio"), "'§U' .fast up.: large_failure_ratio §A 1, §B none"),
+    "own_reliability": (_given(_fails("reduced", held=1.0), AT_B, "reliability", 0.9), "'§U' .fast up.: reliability §A 1, §B 0.9"),
+    "reliability": (_given(_replaces("reduced"), AT_B, "reliability", 0.9), "'§U' .fast up.: reliability §A 1, §B 0.9"),
+    "one_link": (_without(_replaces("reduced"), AT_B), "'§U' .fast up.: no reserve__upDown__unit__node at §B"),
+    "group": (_without(_replaces("reduced"), ["area", "B"]), "'§U' .fast up.: reserve groups §A §area, §B none"),
+    "own_use": (_fails("reduced").add("unit__inputNode", ["U", "A"]), "'§U' has flows at the nodes §A, §B, not only.*fixed_flow_share"),
+    "another_output": (_fails("reduced").add("unit__outputNode", ["U", "C"]), "'§U' has flows at the nodes §A, §B, §C.*fixed_flow_share"),
+    "varying": (_fails("reduced", places={"A": {}, "B": {}}), "'§U' has flows at the nodes §A, §B[.].*fixed_flow_share"),
+}
+
+
+def test_input_errors(tmp_path_factory) -> None:
+    """All are in one message."""
+    with pytest.raises(FlexToolConfigError) as error:
+        _solve(tmp_path_factory, side_by_side({f"{case} ": model for case, (model, _message) in _ERRORS.items()}))
+    for case, (_model, message) in _ERRORS.items():
+        assert re.search("unit " + message.replace("§", f"{case} "), str(error.value)), case
 
 
 def test_the_share_of_a_start_up_input_is_no_split(tmp_path_factory) -> None:

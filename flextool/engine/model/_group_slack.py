@@ -30,6 +30,7 @@ from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no
 from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.model import _balance_terms, _capacity, _coarse_flows, _dc_power_flow
 from flextool.engine.model._common import _availability_factor, _has_rows, _indirect_sum_arcs
+from flextool.engine.preprocess.params._fixed_flow_share import inertia_of_units_online
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -955,7 +956,8 @@ def _eq_inertia(b: _Build) -> None:
     # Synchronous machines connected to the group's nodes supply inertia (MWs)
     # in proportion to the units online, or, when they have no online variable,
     # to the flow of the arc that has the constant (its input or its output);
-    # the shortfall is penalised.  The slack is a fraction of the limit.
+    # with a fixed_flow_share the constant is at every node of the split, and of the units online each node has its share
+    # (params._fixed_flow_share): all of them together once the constant of the unit.  The shortfall is penalised.  The slack is a fraction of the limit.
     # Row rule (coarse steps): a group whose inertia providers are all coarse processes gets one row per coarse
     # step, inertia_constraint_coarse = the row's mean over the step (_coarse_flows.add_cstr), on one slack per
     # step; the limit and the slope enter as their Δt-weighted step means, and a limit or an efficiency that varies
@@ -970,12 +972,13 @@ def _eq_inertia(b: _Build) -> None:
         if with_g.height == 0:
             continue
         coef = const_param * d.p_unitsize
+        online_coef = inertia_of_units_online(d, side) * d.p_unitsize
         for online_set, v_online, key in ((d.process_online_linear, b.v_online_linear, f"online_lin_{side}"),
                                           (d.process_online_integer, b.v_online_integer, f"online_int_{side}")):
             if online_set is not None and online_set.height > 0 and v_online is not None:
                 with_g_on = with_g.join(online_set, on="p", how="inner")
                 if with_g_on.height > 0:
-                    lhs[key] = Sum(Where(v_online, with_g_on) * coef, over=("p", "source", "sink"))
+                    lhs[key] = Sum(Where(v_online, with_g_on) * online_coef, over=("p", "source", "sink"))
         if b.v_flow is not None:
             with_g_off = with_g
             if d.process_online is not None and d.process_online.height > 0:

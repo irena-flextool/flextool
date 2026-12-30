@@ -3,6 +3,7 @@
 import polars as pl
 from polar_high import Sum, Where, Param
 from flextool.engine.model import _coarse_flows
+from flextool.engine.model import _fixed_shares
 from flextool.engine.model import _online
 from flextool.engine.model import _unit_floors
 from flextool.engine.model._common import _coef_factor, _drop_uncapped, _has_rows, _utf8_keys, _var_view
@@ -301,13 +302,8 @@ def _ramp_family(b: _Build, name: str, rows: pl.DataFrame, idx_set: pl.DataFrame
         if not up and built_rows.height > 0:
             f_hat = _carried_ramp_down_yields(b, idx_set, side, built_rows, f_hat, keys)
         rhs["roll_continue_flow"] = Param(("p", "source", "sink", "d", "t"), f_hat)
-    m.add_cstr(
-        name,
-        over      = over,
-        sense     = "<=" if up else ">=",
-        lhs_terms = lhs,
-        rhs_terms = rhs,
-    )
+    over, lhs, rhs = _fixed_shares.limits_at_one_node(b, over, lhs, rhs)
+    m.add_cstr(name, over=over, sense="<=" if up else ">=", lhs_terms=lhs, rhs_terms=rhs)
 
 
 def _carried_ramp_down_yields(b: _Build, idx_set: pl.DataFrame, side: str, built_rows: pl.DataFrame,

@@ -204,9 +204,11 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 
     **The shares.** The shares of a unit's outputs must sum to 1, and so must those of its inputs. A sum within 0.001 of 1 is scaled to 1, so rounded shares are fine. The nodes with a share must have the same `conversion_flow_coeff`. A share of 0 (below 0.000001) means no flow.
 
-    **Limits count times the share.** A limit that is a share of the capacity is for the whole unit: at a node with share 0.6 a profile, a ramp limit, `min_share_of_min_load` and the `max_share` of a reserve count 0.6 times. The result is the same whether such a limit is given at one of the nodes or at all of them. Minimum load, start-ups, delays, efficiency and investments are for the unit, as always.
+    **Limits count times the share.** A limit that is a share of the capacity is for the whole unit: at a node with share 0.6 a profile, a ramp limit, `min_share_of_min_load`, `input_share_min` and the `max_share` of a reserve count 0.6 times. The result is the same whether such a limit is given at one of the nodes or at all of them; where the nodes have different ones, the tightest counts. A small share, or a low profile at a node with one, does not limit the unit more than its other nodes do. Minimum load, start-ups, delays, efficiency and investments are for the unit, as always.
 
-    **Values that stay with their node.** `max_share_of_capacity` and `input_share_max` are limits on the flow of that one node: the flow there is at most the smaller of the value and the share, times the capacity. Operational costs, `ramp_cost` and the fees of a profile are per MWh or MW at their node: give them at every node. A profile with a fee limits the flow of its own node only. With online variables the `inertia_constant` counts in full at each node that has it: give it at one node.
+    **Inertia.** The `inertia_constant` is of the unit: its inertia is the constant × the units online, or × the sum of its flows at these nodes, once. Give the constant at one of the nodes or the same at all of them; different values are an input error. A group that holds only some of the nodes counts their shares of it.
+
+    **Values that stay with their node.** `max_share_of_capacity` and `input_share_max` are limits on the flow of that one node: the flow there is at most the smaller of the value and the share, times the capacity. Operational costs, `ramp_cost` and the fees of a profile are per MWh or MW at their node: give them at every node. A profile with a fee limits the flow of its own node only.
 
     **N-1 security.** In a `dc_power_flow_n_1` network the unit fails, and replaces what other failures take away, in its shares: as if it stood at one node that is joined to the nodes in these shares. What this needs is in [Units at several nodes](groups.md#n-1-security).
 
@@ -243,7 +245,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 - `other_operational_cost` - [CUR/MWh] Other operational variable costs for energy flows. Constant, period, time, period+time or stochastic time.
 - `inertia_constant` - [MWs/MW] Inertia constant of the unit at this node. Constant.
 
-    It counts in the `inertia_limit` of the groups with `has_inertia` that hold the node, whatever the `is_non_synchronous` of the arc: give it only for a synchronously connected unit. A unit with online variables supplies `inertia_constant` × unit size per unit online, a unit without them `inertia_constant` × its flow at this node (on `unit__inputNode` the input, on `unit__outputNode` the output).
+    It counts in the `inertia_limit` of the groups with `has_inertia` that hold the node, whatever the `is_non_synchronous` of the arc: give it only for a synchronously connected unit. A unit with online variables supplies `inertia_constant` × unit size per unit online, a unit without them `inertia_constant` × its flow at this node (on `unit__inputNode` the input, on `unit__outputNode` the output). With a `fixed_flow_share` it counts once, for all the nodes with a share together.
 - `ramp_method` - [choice] Choice of ramp method. `ramp_limit` limits the ramp speed (`ramp_speed_up`, `ramp_speed_down`). `ramp_cost` charges every change in the flow between consecutive time steps (`ramp_cost`). `both` adds the limit as well.
 - `ramp_cost` - [CUR/MW] Cost per MW of change in the step-average flow, up or down, between a time step and the step before it. Charged per change, independent of step length. Needs `ramp_method` `ramp_cost` or `both`. Constant.
 

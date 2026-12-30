@@ -201,6 +201,15 @@ def _existing_value(unit: str, value: object) -> float | None:
     return number
 
 
+def output_shares(db: DatabaseMapping) -> dict[str, dict[str, float]]:
+    """``{unit: {node: share}}`` of the units whose ``fixed_flow_share`` splits their output, as the model uses it."""
+    return shares_in_use({
+        tuple(pv["entity_byname"]): pv["parsed_value"]
+        for pv in db.find_parameter_values(entity_class_name=SIDES["output"], parameter_definition_name=PARAMETER)
+        if pv["type"] is not None
+    })
+
+
 def _read_vre(db: DatabaseMapping) -> dict[str, VreUnit]:
     """Identify VRE units from ``unit__node__profile`` upper-limit arcs.
 
@@ -237,11 +246,7 @@ def _read_vre(db: DatabaseMapping) -> dict[str, VreUnit]:
         db=db, cl="unit", par="invest_method", mode=DictMode.DICT
     )
 
-    split = shares_in_use({
-        tuple(pv["entity_byname"]): pv["parsed_value"]
-        for pv in db.find_parameter_values(entity_class_name=SIDES["output"], parameter_definition_name=PARAMETER)
-        if pv["type"] is not None
-    })
+    split = output_shares(db)
 
     # Sorted (unit, node, profile) arcs → first upper-limit arc per unit.
     arcs = sorted(

@@ -339,7 +339,7 @@ These are period-level tables only — there are no per-timestep per-entity cost
 A solve with integer variables (`startup_method` *integer*, a connection or storage method with *mip*, …) has no prices. Its cells are empty in
 every table of prices and marginal values (node, reserve and CO2 prices, the price of the capacity margin, `invest_marginal`), also when other solves
 of the run have prices, and the run log names the solve. A CO2 price averaged over rolls is that of the rolls with a price. A solve that leaves
-out all its integers (`reduce_unit_detail_method` *integers*, see [Solve sequences](how_to/solve_sequences.md)) has prices.
+out all its integers (`reduce_unit_detail_method` *integers*, and `reduce_network_detail_method` *whole_units* where it decides capacity in whole units, see [Solve sequences](how_to/solve_sequences.md)) has prices.
 To get prices of a model with integers, run the solve without them (for example `startup_method` *linear*). FlexTool 4.8.3 and earlier wrote 0 for these prices.
 
 - `node` entity `price_t` parameter — [CUR/MWh] the cost of one more MWh of demand at that node and time step (the dual of the node's energy balance; positive when more demand would cost more), for every node that maintains an energy balance in each time step (a `balance_within_period` node has its price in `price_period`). It is in the price base of the cost inputs: the discount factor of the period and the years it represents are removed, and it is not weighted by the timestep weight (`timeset_weights`, representative-period weights) or by the branch probability — in a stochastic solve each forecast branch reports its own price, not its probability-weighted contribution (the cost outputs per step are probability-weighted, so price × flow is not the branch's cost row). A step that the objective does not weigh (e.g. a step that `timeset_weights` leaves out) has no price (empty). A node of a group with a coarser `new_stepduration` (and a `bind_intraperiod_blocks` storage node) has one balance per coarse step (per timeset block); its price is that balance's dual, the same at every time step of the coarse step when the steps have the same weight. Within a coarse step the energy may be moved freely between time steps, so for such a node the hour at which a slack (or any flow that only the coarse balance limits) is reported is one of several equally good choices; with a time-varying penalty the solver picks the cheapest hour. For a storage node the price is the value of stored energy.
@@ -729,7 +729,7 @@ circuits is a loading of 1.43 and an overload of 85 MW. Of equally bad outages t
 
 Where the solve decides on AC lines in whole units (`capacity_integrality_method` *integer*), the tables are those of the network that it built. A line that is not
 there has no values and is no outage. An overload can then follow an outage that the solve did not check, and it is not priced:
-one that a new line keeps from splitting the network. Where relaxed integers build such a line in part, nothing is known about the lines of its
+one that a new line keeps from splitting the network. Where a solve that leaves out whole units (`reduce_network_detail_method` *whole_units*) builds such a line in part, nothing is known about the lines of its
 network in that period: they have no values, and the solve is not known to be N-1 secure. What the solve paid for their overloads is still in *overload_energy* and in the costs.
 
 - `n_1_loading_dt_e` — each time step × (connection, parameter):

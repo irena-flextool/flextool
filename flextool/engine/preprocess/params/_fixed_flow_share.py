@@ -1,16 +1,23 @@
 """``fixed_flow_share`` of a unit's outputs and inputs in the data of the model.
 
 The flows with a share keep these shares of their sum (``model/core/_flows._eq_fixed_flow_share``).  So the limits of the unit, which are for the
-sum, count times the share D_k at each node k:
+sum, count times the share D_k at each node k, and a limit given at one of the nodes or at all of them is the same.  Where the nodes have different
+ones, the tightest limit of the sum counts, at every node:
 
-* the arc's capacity: ``max_share_of_capacity`` / ``input_share_max`` become min(given, D_k), and with them the ramp limits (:func:`share_limits`);
-* ``max_share`` of the reserve at k: D_k · max_share (:func:`reserve_share`);
-* ``min_share_of_min_load`` and ``input_share_min``: D_k · given (:func:`minimum_shares`).  Where all outputs have a share the floor of each is D_k of
-  the minimum load, which the shares give it anyway: the ramp limits of a unit that starts read it;
+* the arc's capacity: ``max_share_of_capacity`` / ``input_share_max`` become D_k · min(1, min_j given_j / D_j), and with them the ramp limits
+  (:func:`share_limits`);
+* ``max_share`` of a reserve: D_k · the smallest at the nodes where the unit can hold it (:func:`reserve_share`);
+* ``min_share_of_min_load`` and ``input_share_min``: D_k · the largest given (:func:`minimum_shares`).  Where all outputs have a share the floor of each is
+  D_k of the minimum load, which the shares give it anyway: the ramp limits of a unit that starts read it;
 * a profile at one node, or at several: a profile D_k · profile at every node with a share (:func:`apply_fixed_flow_shares`).  One with a fee stays
-  at its own node: the fee is for each MWh there.
+  at its own node: the fee is for each MWh there;
+* a ramp limit at one node, or at several: the smallest speed, at every node with a share (:func:`_share_ramps`).
 
-So a limit given at one of the nodes or at all of them is the same."""
+``inertia_constant`` is of the unit too: given at one node or at all (the same value), it is at every node with a share (:func:`_share_inertia`).  There a unit
+with units online has D_k of its inertia (:func:`inertia_of_units_online`), and one without them its constant times the flow.
+
+The model writes each limit once, at the node with the largest share and divided by it (``model/_fixed_shares``): the numbers here, at each node, are for the
+readers that need the limit of a node, and D_k · profile can be far below ``small_number_threshold``."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -59,30 +66,32 @@ def _of_side(source: "InputSource", node_col: str) -> pl.DataFrame:
     return fixed_flow_shares(source).filter(pl.col("side") == side).select(__p="p", __n="n", __share="share")
 
 
-def _combined(frame: pl.DataFrame, shares: pl.DataFrame, node_col: str, value_col: str, both: pl.Expr) -> pl.DataFrame:
-    """*frame* ``(p, <node_col>, <value_col>)`` with *both* (of ``value_col`` and ``__share``) at the nodes with a share, and a row at each such node."""
+def _combined(frame: pl.DataFrame, shares: pl.DataFrame, node_col: str, value_col: str, of_sum: pl.Expr) -> pl.DataFrame:
+    """*frame* ``(p, <node_col>, <value_col>)`` with ``__share`` · *of_sum* at the nodes with a share, and a row at each such node.  *of_sum*, the limit of the sum
+    of the flows, is an aggregate over the nodes of a unit (``value_col``, null where a node has none, and ``__share``)."""
     keys = [pl.col("p").cast(pl.Utf8).alias("__p"), pl.col(node_col).cast(pl.Utf8).alias("__n")]
-    given = frame.with_columns(keys).join(shares, on=["__p", "__n"], how="left", maintain_order="left")
-    kept = given.with_columns(pl.when(pl.col("__share").is_null()).then(pl.col(value_col)).otherwise(both).alias(value_col))
-    added = (shares.join(given, on=["__p", "__n"], how="anti").with_columns(pl.lit(None, dtype=pl.Float64).alias(value_col))
-             .select(pl.col("__p").cast(frame.schema["p"]).alias("p"), pl.col("__n").cast(frame.schema[node_col]).alias(node_col), both.alias(value_col)))
-    return pl.concat([kept.select(frame.columns), added.select(frame.columns)], how="vertical_relaxed")
+    given = frame.with_columns(keys)
+    split = (shares.join(given.select("__p", "__n", value_col), on=["__p", "__n"], how="left", maintain_order="left").with_columns(__of_sum=of_sum.over("__p"))
+             .select(pl.col("__p").cast(frame.schema["p"]).alias("p"), pl.col("__n").cast(frame.schema[node_col]).alias(node_col),
+                     (pl.col("__share") * pl.col("__of_sum")).alias(value_col)))
+    return pl.concat([given.join(shares, on=["__p", "__n"], how="anti", maintain_order="left").select(frame.columns), split.select(frame.columns)], how="vertical_relaxed")
 
 
 def share_limits(source: "InputSource", frame: "pl.DataFrame | pl.LazyFrame", side: str, node_col: str, value_col: str) -> "pl.DataFrame | pl.LazyFrame":
     """*frame* ``(p, <node_col>, <value_col>)``, the ``input_share_max`` (*side* ``source``) or ``max_share_of_capacity`` (``sink``) of the units, as the
-    model limits the arcs: ``_projection.remap_capacity_coef``, and min(given, D_k) at a node with a share.  The same type (lazy or not) as *frame*."""
+    model limits the arcs: ``_projection.remap_capacity_coef``, and D_k · min(1, min_j given_j / D_j) at a node with a share.  The same type (lazy or not) as *frame*."""
     out = remap_capacity_coef(source, frame, side, node_col, value_col)
     shares = _of_side(source, side)
     if shares.height == 0:
         return out
     eager = out.collect() if isinstance(out, pl.LazyFrame) else out
-    eager = _combined(eager, shares, node_col, value_col, pl.min_horizontal(pl.col(value_col), pl.col("__share")))
+    tightest = (pl.col(value_col) / pl.when(pl.col("__share") > 0.0).then(pl.col("__share"))).min()
+    eager = _combined(eager, shares, node_col, value_col, pl.min_horizontal(tightest, pl.lit(1.0)))
     return eager.lazy() if isinstance(out, pl.LazyFrame) else eager
 
 
 def minimum_shares(source: "InputSource", param: "Param | None", node_col: str) -> "Param | None":
-    """*param* ``(p, <node_col>)``, ``min_share_of_min_load`` or ``input_share_min``, times the share.  Of a unit whose outputs all have a share (those
+    """*param* ``(p, <node_col>)``, ``min_share_of_min_load`` or ``input_share_min``: D_k · the largest at the nodes with a share.  Of a unit whose outputs all have a share (those
     with ``conversion_flow_coeff`` 0 do not count) the floor of each is the share itself."""
     shares = _of_side(source, node_col)
     if shares.height == 0:
@@ -96,24 +105,26 @@ def minimum_shares(source: "InputSource", param: "Param | None", node_col: str) 
         whole = [p for p in shares["__p"].unique().sort() if p not in set(beside)]
     frame = (pl.DataFrame(schema={"p": pl.Utf8, node_col: pl.Utf8, "value": pl.Float64}) if param is None
              else param.frame.lazy().collect().with_columns(pl.col("value").cast(pl.Float64)))
-    floor = pl.when(pl.col("__p").is_in(whole)).then(pl.col("__share")).otherwise(pl.col("value") * pl.col("__share"))
-    out = _combined(frame, shares, node_col, "value", floor).drop_nulls("value")
+    of_sum = pl.when(pl.col("__p").is_in(whole)).then(1.0).otherwise(pl.when(pl.col("__share") > 0.0).then("value").max())
+    out = _combined(frame, shares, node_col, "value", of_sum).drop_nulls("value")
     return Param(("p", node_col), out.lazy()) if out.height > 0 else None
 
 
 def reserve_share(source: "InputSource", max_share: "Param | None") -> "Param | None":
-    """*max_share* ``(p, r, ud, n)`` of the reserve links times the share of the node.  At an input the capacity factor of the row has the share
-    already (``_reserve._input_capacity_factor``), but for one with ``conversion_flow_coeff`` 0, which has no capacity."""
+    """*max_share* ``(p, r, ud, n)`` of the reserve links: the smallest at the nodes with a share of one side where the unit has the link, times the share of the
+    node.  At an input the capacity factor of the row has the share already (``_reserve._input_capacity_factor``), but for one with ``conversion_flow_coeff``
+    0, which has no capacity."""
     shares = fixed_flow_shares(source)
     if max_share is None or shares.height == 0:
         return max_share
-    outputs, inputs = (shares.filter(pl.col("side") == side).select(__p="p", __n="n", __share="share") for side in ("output", "input"))
-    free = _explicit(source, "input", "conversion_flow_coeff").filter(pl.col("value") == 0.0).select(__p="p", __n="n")
-    inputs = inputs.join(free, on=["__p", "__n"], how="semi").join(outputs, on=["__p", "__n"], how="anti")
+    of_node = shares.sort("side", descending=True).unique(["p", "n"], keep="first", maintain_order=True).rename({"p": "__p", "n": "__n", "share": "__share"})
+    free = _explicit(source, "input", "conversion_flow_coeff").filter(pl.col("value") == 0.0).select(__p="p", __n="n", __free=True)
     frame = max_share.frame.lazy().collect()
-    out = (frame.with_columns(__p=pl.col("p").cast(pl.Utf8), __n=pl.col("n").cast(pl.Utf8))
-           .join(pl.concat([outputs, inputs]), on=["__p", "__n"], how="left", maintain_order="left")
-           .with_columns(value=pl.col("value") * pl.col("__share").fill_null(1.0)))
+    smallest = pl.when(pl.col("__share") > 0.0).then("value").min().over("p", "r", "ud", "side")
+    times = pl.when((pl.col("side") == "input") & pl.col("__free").is_null()).then(1.0).otherwise("__share")
+    out = (frame.with_columns(__p=pl.col("p").cast(pl.Utf8), __n=pl.col("n").cast(pl.Utf8)).join(of_node, on=["__p", "__n"], how="left", maintain_order="left")
+           .join(free, on=["__p", "__n"], how="left", maintain_order="left")
+           .with_columns(value=pl.when(pl.col("side").is_null()).then("value").otherwise(pl.coalesce(smallest, "value") * times)))
     return Param(max_share.dims, out.select(frame.columns).lazy())
 
 
@@ -133,6 +144,62 @@ def apply_fixed_flow_shares(flex_data, source: "InputSource") -> None:
         return
     flex_data.p_arc_fixed_flow_share = Param(tuple(_ARC), arcs.select(*(pl.col(c).cast(pss.schema[c]) for c in _ARC), value="share"))
     _share_profiles(flex_data, source, arcs)
+    _share_ramps(flex_data, arcs)
+    _share_inertia(flex_data, arcs)
+
+
+def _share_inertia(flex_data, arcs: pl.DataFrame) -> None:
+    """``inertia_constant`` of the *arcs* ``(p, source, sink, side, share)`` at all nodes with a share above 0 of the unit's side."""
+    for side, node_col in _NODE.items():
+        field, set_field = f"p_process_{node_col}_inertia_constant", f"process_{node_col}_inertia"
+        constant = getattr(flex_data, field)
+        if constant is None:
+            continue
+        frame = constant.frame.lazy().collect()
+        nodes = arcs.filter((pl.col("side") == side) & (pl.col("share") > 0.0)).select("p", node_col)
+        utf8 = keys_utf8(frame, ["p", node_col])
+        given = utf8.join(arcs.filter(pl.col("side") == side).select("p", node_col), on=["p", node_col], how="semi").group_by("p").agg(pl.col("value").max())
+        more = nodes.join(given, on="p", how="inner").join(utf8, on=["p", node_col], how="anti").sort("p", node_col)
+        if more.height == 0:
+            continue
+        setattr(flex_data, field, Param(constant.dims, pl.concat([frame, more.select(pl.col(c).cast(t) for c, t in frame.schema.items())]).lazy()))
+        nodes_with = getattr(flex_data, set_field)
+        if nodes_with is not None:
+            setattr(flex_data, set_field, pl.concat([nodes_with, more.select(pl.col(c).cast(t) for c, t in nodes_with.schema.items())]).unique(maintain_order=True))
+
+
+def inertia_of_units_online(flex_data, side: str) -> "Param | None":
+    """``inertia_constant`` ``(p, <side>)`` (``source`` or ``sink``) of a unit size online: at a node with a share, that share of it."""
+    constant, shares = getattr(flex_data, f"p_process_{side}_inertia_constant"), getattr(flex_data, "p_arc_fixed_flow_share", None)
+    if constant is None or shares is None:
+        return constant
+    other = "source" if side == "sink" else "sink"
+    of_node = keys_utf8(shares.frame, _ARC).filter(pl.col(other) == pl.col("p")).select(__p="p", __n=side, __share="value")
+    frame = constant.frame.lazy().collect()
+    out = (frame.with_columns(__p=pl.col("p").cast(pl.Utf8), __n=pl.col(side).cast(pl.Utf8)).join(of_node, on=["__p", "__n"], how="left", maintain_order="left")
+           .with_columns(value=pl.col("value") * pl.col("__share").fill_null(1.0)))
+    return Param(constant.dims, out.select(frame.columns).lazy())
+
+
+def _share_ramps(flex_data, arcs: pl.DataFrame) -> None:
+    """The ramp limits of the *arcs* ``(p, source, sink, side, share)``: each at all nodes with a share above 0 of the unit's side, with the smallest speed given there."""
+    arcs = arcs.filter(pl.col("share") > 0.0)
+    for side, node_col in _NODE.items():
+        for direction in ("up", "down"):
+            field, speed_field = f"process_source_sink_ramp_limit_{node_col}_{direction}", f"p_ramp_speed_{direction}_{node_col}"
+            limited, speed = getattr(flex_data, field), getattr(flex_data, speed_field)
+            if limited is None or limited.height == 0 or speed is None:
+                continue
+            of_side = arcs.filter(pl.col("side") == side).select(_ARC)
+            frame = speed.frame.lazy().collect()
+            given = (keys_utf8(limited.select(_ARC), _ARC).join(of_side, on=_ARC, how="semi")
+                     .join(keys_utf8(frame, ["p", node_col]), on=["p", node_col], how="inner").group_by("p").agg(pl.col("value").min()))
+            if given.height == 0:
+                continue
+            every = of_side.join(given, on="p", how="inner").sort(_ARC)
+            setattr(flex_data, field, pl.concat([limited, every.select(pl.col(c).cast(limited.schema[c]) for c in limited.columns)]).unique(maintain_order=True))
+            new = every.select(pl.col("p").cast(frame.schema["p"]), pl.col(node_col).cast(frame.schema[node_col]), pl.col("value").cast(frame.schema["value"]))
+            setattr(flex_data, speed_field, Param(speed.dims, pl.concat([frame.join(new, on=["p", node_col], how="anti", maintain_order="left"), new.select(frame.columns)]).lazy()))
 
 
 def _share_profiles(flex_data, source: "InputSource", arcs: pl.DataFrame) -> None:

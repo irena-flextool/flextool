@@ -55,6 +55,30 @@ class Model:
         return got if results else next(iter(got[0].values())) if only else got[0]
 
 
+#: Classes whose entities all models of :func:`side_by_side` share, by the name of the class or of a dimension.
+_SHARED = {"timeset", "solve", "model", "reserve", "upDown"}
+
+
+def side_by_side(models: "dict[str, object]") -> Model:
+    """The *models* ``{key: model}`` (with ``entities`` and ``values``) in one, none joined to another: each name of an entity after the key of its model."""
+    out, there, given = Model({}), set(), set()
+    out.values = []
+    for key, model in models.items():
+        def named(cls: str, name, key=key):
+            if isinstance(name, str):
+                return name if cls in _SHARED else key + name
+            return [part if dim in _SHARED else key + part for dim, part in zip(cls.split("__"), name, strict=True)]
+        for cls, name, rest in model.entities:
+            if (row := (cls, str(named(cls, name)))) not in there:
+                there.add(row)
+                out.entities.append([cls, named(cls, name), rest])
+        for cls, name, parameter, value in model.values:
+            if (row := (cls, str(named(cls, name)), parameter)) not in given:
+                given.add(row)
+                out.values.append([cls, named(cls, name), parameter, value])
+    return out
+
+
 def flows(step, unit: str, var: str = "v_flow") -> dict[str, list[float]]:
     """``{node: MW of each step}`` of *unit*: its flows, or with *var* ``v_reserve`` its reserves."""
     keys = [pl.col("n").alias("node")] if var == "v_reserve" else [pl.when(pl.col("sink") == unit).then("source").otherwise("sink").alias("node")]

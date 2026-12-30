@@ -120,7 +120,7 @@ def test_engine_values_are_the_schema_value_lists() -> None:
 
 def test_level_parts() -> None:
     """online contains every integers_min_limits effect; system values split in the fixed word order."""
-    from flextool.engine.preprocess._reduce_detail import DC_FIELDS, N_1_FIELDS, UNIT_PARTS, network_fields
+    from flextool.engine.preprocess._reduce_detail import NETWORK_PARTS, UNIT_PARTS, network_parts
 
     assert tuple(UNIT_PARTS) == REDUCE_UNIT_DETAIL_METHODS
     assert unit_parts("none") == frozenset()
@@ -130,16 +130,18 @@ def test_level_parts() -> None:
     assert system_parts("none") == frozenset()
     assert system_parts("inertia_non_synchronous") == {"inertia", "non_synchronous"}
     assert system_parts("reserves_inertia_non_synchronous") == {"reserves", "inertia", "non_synchronous"}
-    assert network_fields("none") == ()
-    assert network_fields("n_1") == N_1_FIELDS
-    assert set(network_fields("dc_power_flow")) == {*DC_FIELDS, *N_1_FIELDS}
+    assert tuple(NETWORK_PARTS) == REDUCE_NETWORK_DETAIL_METHODS
+    assert network_parts("none") == frozenset()
+    for value, parts in (("n_1", {"n_1"}), ("dc_power_flow", {"n_1", "dc_power_flow"})):
+        assert network_parts(value) == parts
+        assert network_parts(f"whole_units_{value}") == {"whole_units", *parts}
     for bad in ("online_integers", "relax"):
         with pytest.raises(FlexToolConfigError):
             unit_parts(bad)
     with pytest.raises(FlexToolConfigError):
         system_parts("inertia_reserves")
-    with pytest.raises(FlexToolConfigError, match="reduce_network_detail_method = 'angles'.*none, dc_power_flow, n_1"):
-        network_fields("angles")
+    with pytest.raises(FlexToolConfigError, match="reduce_network_detail_method = 'angles'.*none, whole_units, n_1, whole_units_n_1, dc_power_flow, whole_units_dc_power_flow"):
+        network_parts("angles")
 
 
 def test_resolver_roll_realization_and_unknown(tmp_path_factory) -> None:

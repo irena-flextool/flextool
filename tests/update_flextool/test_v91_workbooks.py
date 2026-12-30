@@ -35,7 +35,7 @@ CHOICES = {
     ("group", "transfer_method"): ["use_connection_transfer_methods", "no_losses_no_variable_cost", "regular", "exclusive_mip", "variable_cost_only",
                                    "dc_power_flow_n_0", "unidirectional", "dc_power_flow_n_1"],
     ("solve", "n_1_solve_method"): ["automatic", "all_constraints", "violated_constraints"],
-    ("solve", "reduce_network_detail_method"): ["none", "dc_power_flow", "n_1"],
+    ("solve", "reduce_network_detail_method"): ["none", "whole_units", "n_1", "whole_units_n_1", "dc_power_flow", "whole_units_dc_power_flow"],
     ("solve", "reduce_system_detail_method"): ["none", "reserves", "inertia", "non_synchronous", "inertia_non_synchronous",
                                                "reserves_inertia_non_synchronous"],
     ("storage", "large_failure_method"): ["whole_flow", "full_subunit_always", "equal_subunit_share"],

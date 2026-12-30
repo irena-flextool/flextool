@@ -120,7 +120,7 @@ def test_the_upgrade_keeps_what_each_scenario_leaves_out(v90, tmp_path) -> None:
         assert _values(db, "solve", SYSTEM) == _SYSTEM_AFTER
         assert _values(db, "solve", NETWORK) == _NETWORK_AFTER
         assert _members(db, "transfer_methods_group") == _TRANSFER_LIST_AFTER
-        assert _members(db, "reduce_network_detail_methods") == ["none", "dc_power_flow", "n_1"]
+        assert _members(db, "reduce_network_detail_methods") == ["none", "whole_units", "n_1", "whole_units_n_1", "dc_power_flow", "whole_units_dc_power_flow"]
         assert _members(db, "reduce_system_detail_methods") == [
             "none", "reserves", "inertia", "non_synchronous", "inertia_non_synchronous", FULL]
         definition = db.get_item("parameter_definition", entity_class_name="solve", name=NETWORK)

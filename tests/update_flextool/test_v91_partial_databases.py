@@ -36,7 +36,7 @@ ADDED = {
     ("connection", "large_failure_method"): (
         "whole_flow", "large_failure_methods_connection", ["whole_flow", "equal_circuit_share"], "network", None),
     ("solve", "reduce_network_detail_method"): (
-        "none", "reduce_network_detail_methods", ["none", "dc_power_flow", "n_1"], "solve_advanced", "transfer_physics"),
+        "none", "reduce_network_detail_methods", ["none", "whole_units", "n_1", "whole_units_n_1", "dc_power_flow", "whole_units_dc_power_flow"], "solve_advanced", "transfer_physics"),
     ("solve", "n_1_solve_method"): (
         "automatic", "n_1_solve_methods", ["automatic", "all_constraints", "violated_constraints"], "solve_advanced", "transfer_physics"),
 }

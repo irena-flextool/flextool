@@ -42,7 +42,7 @@ _WHOLE: tuple[str, ...] = (
     # time, periods, branches, blocks, representative periods, solve flags
     "dt", "p_step_duration", "p_timestep_weight", "p_inflation_op", "p_period_share", "small_number_threshold",
     "p_years_represented_d", "p_window_fraction", "dd_forward", "p_inflation_op_run", "p_inflation_inv_run",
-    "dt_ramp_link", "dt_online_wrap", "dt_ramp_carry", "relax_integrality", "dt_online_carry",
+    "dt_ramp_link", "dt_online_wrap", "dt_ramp_carry", "relax_integrality", "relax_whole_units", "dt_online_carry",
     "storage_solve_at_model_end", "storage_rp_chain_at_model_end", "rp_storage_window",
     "dtttdt", "dtttdt_forward_only", "dtttdt_within_solve", "dtttdt_within_period", "p_nested_solve_first",
     "dtt_timeline_matching", "period_branch", "period_last", "block_layout", "period_block", "period_block_succ",

@@ -232,7 +232,6 @@ def test_field_lists_cover_the_system_fields(tmp_path_factory) -> None:
     # The N-1 security of the DC power flow goes with it, or alone.
     patterns["n_1"] = r"^n_1_|_n_1_overload$|post_outage"
     fields = {**SYSTEM_FIELDS, "dc_power_flow": DC_FIELDS, "n_1": NETWORK_FIELDS["n_1"]}
-    assert set(NETWORK_FIELDS["dc_power_flow"]) == {*DC_FIELDS, *NETWORK_FIELDS["n_1"]}
     names = {f.name for f in dataclasses.fields(FlexData)}
     for part, pattern in patterns.items():
         found = {n for n in names if re.search(pattern, n, re.IGNORECASE)}

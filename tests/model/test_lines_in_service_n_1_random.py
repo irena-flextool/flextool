@@ -358,7 +358,7 @@ def test_the_report_is_that_of_the_network_that_was_built(tmp_path_factory, meth
 @random_models
 def test_relaxed_integers_give_a_lower_bound(tmp_path_factory, series) -> None:
     seeds = of_series(SEEDS, series)
-    whole, relaxed = _solved(tmp_path_factory, seeds), _solved(tmp_path_factory, seeds, extra=[["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]])
+    whole, relaxed = _solved(tmp_path_factory, seeds), _solved(tmp_path_factory, seeds, extra=[["solve", SOLVE, "reduce_network_detail_method", b64("whole_units")]])
     costs = [[_Solution(step, seeds).cost(_network(seed)) for seed in seeds if seed % 3 != 2] for step in (relaxed, whole)]
     assert all(low <= high * (1.0 + 1e-6) for low, high in zip(*costs))
     assert series != USUAL or sum(low < high * (1.0 - 1e-4) for low, high in zip(*costs)) > 2

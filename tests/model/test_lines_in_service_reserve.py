@@ -260,7 +260,7 @@ def test_the_side_of_a_split(tmp_path_factory, lines, built, cost, lost, rounds)
 
 def test_relaxed_integers_are_not_called_secure(tmp_path_factory) -> None:
     """X = 3900 for 80 MW: 48.75 a MW of q brings one of U in the place of L, worth 50: 80 MW, as built.  X = 5000: 62.5 is too much: none.  At 160 MW for 6000 (37.5 a MW) 100 are built: 0.625 of it."""
-    step = solved(tmp_path_factory, _behind(new(160.0, 6000.0)), ["solve", SOLVE, "reduce_unit_detail_method", b64("integers")])
+    step = solved(tmp_path_factory, _behind(new(160.0, 6000.0)), ["solve", SOLVE, "reduce_network_detail_method", b64("whole_units")])
     assert in_service(step) == {"q": pytest.approx(0.625, abs=1e-6)}
     assert per_hour(step) == pytest.approx(1000.0 + 3750.0, rel=1e-6)
     checked(step)

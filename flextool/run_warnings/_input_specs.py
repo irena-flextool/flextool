@@ -531,8 +531,8 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`large_failure_ratio` whose outage splits the network, because there is not enough of it (after a split: on the side that lost the power) "
        "or because the lines cannot bring it. The model paid `penalty_reserve`. The warning names the largest part that is missing. The "
        "results have the requirement and the shortfall of each reserve group (`reserve__upDown__group__dt`).\n\n"
-       "*Not checked:* the solve relaxed its integers and built an AC line in whole units in part. Such a line has no power flow after an outage, so nothing is known about the "
-       "lines of its network in that period: the tables have no loading of them. The other networks are checked. A dispatch solve after it, or the solve with its integers, checks them.\n\n"
+       "*Not checked:* the solve leaves out whole units (`reduce_network_detail_method` *whole_units*) and built an AC line in part. Such a line has no power flow after an outage, so nothing is known about the "
+       "lines of its network in that period: the tables have no loading of them. The other networks are checked. A dispatch solve after it, or the solve with its whole units, checks them.\n\n"
        "The outage of a unit, a storage or a line that splits the network has the reserve in its name: there the lines are too full with the reserve that replaces its power.\n\n"
        "**How to fix:** give the model more to choose from (units that can run elsewhere, reserve at other nodes, investments in the lines), correct a "
        "`post_outage_rating_ratio` that is too low, or raise `penalty_n_1_overload` or `penalty_reserve` if the overload or the shortfall was only cheaper."),

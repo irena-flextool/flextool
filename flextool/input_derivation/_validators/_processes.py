@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool import run_warnings
 from flextool.input_data import MapValue
+from flextool.input_derivation._fixed_flow_share import counted_minimums, shares_of
 from flextool.input_derivation._method_constants import METHOD_LP, METHOD_MIP
 from flextool.input_derivation._validators._common import (
     _process_methods,
@@ -445,6 +446,7 @@ def validate_unit_input_shares(data: InputData) -> None:
     if not share_min and not share_max:
         return
     conv = numbers_of(data.values("unit__inputNode", "conversion_flow_coeff"))
+    split_inputs = shares_of(data, "input")
     errors: list[str] = []
     for unit in sorted(inputs):
         nodes = inputs[unit]
@@ -475,7 +477,8 @@ def validate_unit_input_shares(data: InputData) -> None:
                     run_warnings.warn("W-0213", (unit, n), details={(unit, n): "conversion_flow_coeff = 0"})
                 elif len(live) < 2:
                     run_warnings.warn("W-0213", (unit, n), details={(unit, n): "the unit has a single input"})
-        live_mins = [max(share_min.get((unit, n), [0.0])) for n in live]
+        # The inputs with a fixed_flow_share have one minimum, which counts times the share.
+        live_mins = list(counted_minimums({n: max(share_min.get((unit, n), [0.0])) for n in live}, split_inputs.get(unit, {})).values())
         if len(live) >= 2 and sum(live_mins) > 1.0 + 1e-9:
             errors.append(
                 f"unit '{unit}': input_share_min of its inputs sums to "
@@ -537,6 +540,7 @@ def validate_min_share_of_min_load(data: InputData, provider) -> None:
     online = {p for p, mth in methods.items() if mth in METHOD_LP | METHOD_MIP}
     cmax = numbers_of(data.values("unit__outputNode", "max_share_of_capacity"))
     conv = numbers_of(data.values("unit__outputNode", "conversion_flow_coeff"))
+    split_outputs = shares_of(data, "output")
     for unit in sorted(outputs):
         ml = min_load.get(unit, 0.0)
         if ml <= 0.0 or unit not in online:
@@ -549,7 +553,7 @@ def validate_min_share_of_min_load(data: InputData, provider) -> None:
             run_warnings.warn("W-0214", unit)
         if len(live) < 2:
             continue
-        floors = {n: max(cmin.get((unit, n), [0.0])) for n in live}
+        floors = counted_minimums({n: max(cmin.get((unit, n), [0.0])) for n in live}, split_outputs.get(unit, {}))
         total = sum(floors.values()) * ml
         over_cap = [n for n in live
                     if floors[n] * ml > min(cmax.get((unit, n), [1.0])) + 1e-12]

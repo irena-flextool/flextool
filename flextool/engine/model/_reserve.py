@@ -25,7 +25,7 @@ from polar_high.engine import Var
 
 from flextool.engine.input._axis_enums import frame_of, keys_utf8, rename_to_axis, schema_dtype
 from flextool.engine.preprocess._provider_io import _provider_get
-from flextool.engine.model import _capacity, _coarse_flows, _dc_power_flow, _failure, _reserve_market
+from flextool.engine.model import _capacity, _coarse_flows, _dc_power_flow, _failure, _fixed_shares, _reserve_market
 from flextool.engine.model._common import (
     _drop_uncapped, _flow_node_view, _has_rows, _indirect_input_cap, _utf8_keys, _var_view,
 )
@@ -1173,6 +1173,8 @@ def add_constraints(b: "_Build") -> None:
     # retired, also for units with online variables).  At an input node the
     # capacity is the input's (_input_capacity_factor).  A link whose
     # max_share is 0 holds no reserve (RHS 0).
+    # The nodes with a fixed_flow_share D: one row, at the node with the largest share where p holds (r,ud), divided by it
+    #   (_fixed_shares.reserve_limits_at_one_node).
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     max_share = getattr(d, "p_process_reserve_upDown_node_max_share", None)
@@ -1197,7 +1199,8 @@ def add_constraints(b: "_Build") -> None:
                 lhs["invest_neg"] = -(invested * share)
             if retired is not None:
                 lhs["divest"] = retired * share
-            _coarse_flows.add_cstr(b, name, over=idx, sense="<=", lhs_terms=lhs, rhs_terms={"max": rhs_param})
+            rows, lhs, most = _fixed_shares.reserve_limits_at_one_node(d, idx, lhs, {"max": rhs_param})
+            _coarse_flows.add_cstr(b, name, over=rows, sense="<=", lhs_terms=lhs, rhs_terms=most)
 
     _add_fixed_shares(b)
     _add_connection_reserve_constraints(b)

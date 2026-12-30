@@ -38,7 +38,7 @@ LINE = {"existing": 100.0, "reactance": 0.1}
 AC, CB, AB = ("A", "C", LINE), ("C", "B", LINE), ("A", "B", LINE)
 NEW = {**CAN_BUILD, "reactance": 0.1}
 RETIRABLE = {"existing": 1.0, "invest_method": "retire_no_limit", "reactance": 0.1}
-RELAXED = [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]]
+RELAXED = [["solve", SOLVE, "reduce_network_detail_method", b64("whole_units")]]
 
 
 def _new_line(x: float, **values) -> dict:
