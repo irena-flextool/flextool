@@ -16,18 +16,26 @@ unit of 100 MW for X = 1600, the load of 230 MW at B, gA at A costs 20 CUR/MWh, 
 
 **Start-ups**: the node D has nothing to do with the network: load 30, uD of one unit of 100 MW at 20 CUR/MWh with *integer* start-ups and a minimum load of 50 MW, vD at 50.
 uD cannot run below 50 MW: **1500**.  Where units are online in part, or none are counted: **600**.
+
+**A line built in part, then a solve in whole units.**  No N-1 security.  A-C and C-B of 30 MW, load 90 at B, gA at 20, gB at 50, a new line q A-B of one unit of 100 MW for 1000.  A solve
+without whole units (p2020) builds 0.6 units: each saves 30 CUR/MWh on 60 MW.  The next one (p2025) could only add a whole unit, 1.6 in all, but a new AC line has one at most.  So q keeps 60 MW,
+and a minimum of 100 MW there cannot be met.
 """
 from __future__ import annotations
 
+import polars as pl
 import pytest
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._reduce_detail import apply_reduce_detail, summary_line
 from flextool.engine.solve._orchestration._n_1_rounds import _has_integers, n_1_rounds
 from tests.engine._lp_rows import assert_same_lp
-from tests.engine._unit_db import RunCache, b64
-from tests.model._n_1_db import SOLVE
-from tests.model.test_lines_in_service import NEW, _ac, _in_service
+from tests.engine._unit_db import RunCache, b64, utf8
+from tests.model._n_1_db import SOLVE, by_index, dc_model, names
+from tests.model.test_lines_in_service import NEW, _ac, _in_service, _said
 from tests.model.test_lines_in_service_n_1 import N_1, TRIANGLE
+from tests.model.test_lines_in_service_reserve import new
+from tests.model.test_n_1_results_of_unlike_solves import P20, P25, _solves
 from tests.model.test_whole_units import CAN_BUILD, _decided, _per_hour
 from tests.model.test_whole_units import _model as _link_model
 
@@ -114,6 +122,39 @@ def test_the_run_log_names_what_each_level_leaves_out(tmp_path_factory) -> None:
         assert summary_line(report, data, "s") == f"Solve s: {NETWORK} = {network}: {'; '.join(lines[part] for part in parts)}."
     _, report = apply_reduce_detail(data, "integers")
     assert summary_line(report, data, "s") == f"Solve s: {UNIT} = integers: integer units online made continuous for 1 unit (uD)."
+
+
+def _then_whole(**limits) -> tuple[list, list]:
+    first = {NETWORK: b64("whole_units")}
+    solves = {name: (periods, periods, {"invest_periods": names(list(periods)), "realized_invest_periods": names(list(periods)), "solver_mip_gap": b64(0.0), **more})
+              for name, periods, more in (("s1", P20, first), ("s2", P25, {}))}
+    entities, values = _solves(**solves)
+    old = {"existing": 30.0, "reactance": 0.1}
+    return dc_model({"ac": ("A", "C", old), "cb": ("C", "B", old), "q": ("A", "B", new(100.0, 1000.0, **limits))}, 90.0, method="dc_power_flow_n_0", extra=values, entities=entities)
+
+
+def _chain(tmp_path_factory, model: tuple[list, list]) -> tuple:
+    steps = _RUNS.get(tmp_path_factory, alt="built_in_part", base_chain=["init"], entities=model[0], values=model[1])[0]
+    return steps["s1"], steps["s2"]
+
+
+@pytest.mark.parametrize("limits", [{}, {"invest_method": "cumulative_limits", "cumulative_max_capacity": 1000.0, "cumulative_min_capacity": by_index("period", {"p2020": 1.0, "p2025": 60.0})}],
+                         ids=["no limit", "a minimum that it has"])
+def test_a_line_built_in_part_stays_as_it_was_built(tmp_path_factory, coded_log, limits) -> None:
+    first, then = _chain(tmp_path_factory, _then_whole(**limits))
+    built = [value for step in (first, then) for value in utf8(step.solution.value("v_invest_p"))["value"].to_list()]
+    assert built == pytest.approx([0.6, 0.0], abs=1e-6)
+    assert then.flex_data.p_process_existing_count.frame.filter(pl.col("p").cast(pl.Utf8) == "q")["value"].to_list() == pytest.approx([0.6])
+    [noted] = _said(coded_log(), "W-0420")
+    assert "'q'" in noted
+
+
+@pytest.mark.parametrize("limits, said", [
+    ({"invest_method": "cumulative_limits", "cumulative_max_capacity": 1000.0, "cumulative_min_capacity": by_index("period", {"p2020": 1.0, "p2025": 100.0})}, "cumulative_min_capacity 100 MW"),
+    ({"invest_method": "invest_period", "invest_max_period": 1000.0, "invest_min_period": by_index("period", {"p2020": 1.0, "p2025": 50.0})}, "invest_min_period 50 MW")])
+def test_a_minimum_above_the_part_is_an_error(tmp_path_factory, limits, said) -> None:
+    with pytest.raises(FlexToolConfigError, match=f"connection 'q' has {said} in period p2025, but an earlier solve without whole units built 60 MW of it"):
+        _chain(tmp_path_factory, _then_whole(**limits))
 
 
 def test_a_connection_that_is_exclusive_and_built_whole(tmp_path_factory) -> None:

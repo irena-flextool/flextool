@@ -463,6 +463,14 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "has the number of units.\n\n"
        "**How to fix:** give the line a larger `virtual_unitsize`, the size of a whole circuit, or a limit on its capacity "
        "(`cumulative_max_capacity`, `invest_max_total`). If N-1 security has a DC link (`is_DC`) without a limit as an outage, limit the link."),
+    _w("W-0420", "a new AC line that an earlier solve built in part stays so",
+       "New AC line that was built in part", _DC,
+       "An earlier solve left out whole units (`reduce_network_detail_method` *whole_units*) and built a part of the one unit that a new AC line (modelled with the DC power flow) can "
+       "have. This solve decides whole units, and a whole unit beside that part would be more than one. So the line stays as it was built until its lifetime ends. The debug log has "
+       "the capacity.\n\n"
+       "If this solve is infeasible, look for a minimum of a group or a user constraint that needs more capacity of the line. A minimum of the line itself is an input error.\n\n"
+       "**How to fix:** decide whole units in the solve whose investments are realized, or leave them out in this solve too.",
+       severity=NOTE),
     _w("W-0415", "new AC line in whole units is built as one unit; its limits allow more",
        "New AC line is one unit", _DC,
        "An AC line with `capacity_integrality_method` *integer* and without `existing` capacity can have one unit of `virtual_unitsize` in service at a time, "

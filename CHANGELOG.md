@@ -69,7 +69,8 @@
     A new AC line is one unit at most (note W-0415 where its limits allow more).  Beside a line that splits the network and has a `large_failure_ratio` it
     counts with its free capacity beside the reserve, with N-1 security or without it, also in the solves after the one that builds it.  Warning W-0405 now names *linear* lines only.
   - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_network_detail_method` *whole_units* leaves the
-    whole units out of a solve (below).  Not available with Benders decomposition.
+    whole units out of a solve (below).  A new AC line that such a solve built in part stays as it was built in a later solve with whole units (note W-0420).
+    Not available with Benders decomposition.
   - A solve that decides whole units cannot give the price of stored energy to the solves that it contains (`storage_nested_method`
     *fix_price*): an input error that says what to use.
 - The group parameter `candidate_precapacity_to_avoid_big_m` is removed: the model never used it.  The upgrade prints the groups that had

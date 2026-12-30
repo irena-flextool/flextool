@@ -315,7 +315,8 @@ The parts in detail:
 
     A new AC line is then in the network in part, and its flow follows the voltage angles only loosely. The cost is a lower
     bound of the cost with whole units. Without other integer variables the solve is an LP. A solve after it that keeps whole units
-    adds whole units to what this one built.
+    adds whole units to what this one built. Not of a new AC line: it can have one unit at most, so one built in part stays as it was built
+    (note W-0420 names it), and a minimum of the line above that is an input error in the later solve.
 
 - **N-1 security.** The [N-1 security](groups.md#n-1-security) of `dc_power_flow_n_1` groups, which then run as `dc_power_flow_n_0`.
 - **DC power flow.** The voltage angles of `dc_power_flow_n_0` and `dc_power_flow_n_1` groups. The lines become lossless transport connections limited by their capacity.
