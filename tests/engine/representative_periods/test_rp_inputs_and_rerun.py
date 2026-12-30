@@ -13,6 +13,7 @@ from __future__ import annotations
 import pytest
 import spinedb_api as api
 
+from flextool.representative_periods.force_include import _mean_availability
 from flextool.representative_periods.netload_inputs import read_netload_inputs
 from flextool.representative_periods.preprocess import (
     _read_region_maps,
@@ -115,3 +116,19 @@ def test_a_period_map_existing_reads_its_first_period(tmp_path_factory, capsys):
     assert netload.vre["wind_plant"].existing_cap == pytest.approx(100.0)
     assert "wind_plant: existing is given per period; the net load uses its first period p2020 (100" in \
         capsys.readouterr().out
+
+
+def test_the_profile_of_a_split_unit_counts_in_each_region_by_its_share(tmp_path_factory):
+    """wind is at *west* and, by its ``fixed_flow_share`` 0.7 and 0.3, at *far*, which alone has the profile: it counts 0.7 in the region of west, 0.3
+    in that of far and 1 where both are.  In a region it is averaged with the other profiles by these weights: 0.3 of a profile 1 beside one of 0: 0.3 / 1.3."""
+    entities = [["node", "far", None], ["unit__outputNode", ["wind_plant", "far"], None], ["unit__node__profile", ["wind_plant", "far", "wind_profile"], None],
+                *([kind, name, None] for region, nodes in (("g_west", ["west"]), ("g_far", ["far"]), ("g_both", ["west", "far"]))
+                  for kind, name in (("group", region), *(("group__node", [region, n]) for n in nodes)))]
+    values = [["unit__outputNode", ["wind_plant", n], "fixed_flow_share", b64(share)] for n, share in (("west", 0.7), ("far", 0.3))]
+    url, scenario = make_db(tmp_path_factory, alt="rp_split", values=values, base_chain=CHAIN, entities=entities)
+    with open_database_mapping(url) as db:
+        found, _demand, _nodes = _read_region_maps(_filtered(db, scenario), ["g_west", "g_far", "g_both"], {})
+    assert {region: weights.get("wind_profile") for region, weights in found.items()} == {"g_west": 0.7, "g_far": 0.3, "g_both": 1.0}
+    keys = ["t1", "t2"]
+    series = {"a": [("t1", 1.0), ("t2", 0.0)], "b": [("t1", 0.0), ("t2", 0.0)]}
+    assert list(_mean_availability(series, keys, {"a": 0.3, "b": 1.0})) == pytest.approx([0.3 / 1.3, 0.0])
