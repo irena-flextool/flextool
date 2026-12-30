@@ -52,6 +52,13 @@ def test_guards(kw, text) -> None:
     assert text in str(err.value)
 
 
+def test_the_default_failure_method_written_out_is_no_error() -> None:
+    """*whole_flow* asks for nothing, as no value does; another method belongs to the built-in storages."""
+    assert dict(_view(values={"large_failure_method": {"s": "whole_flow"}}).node_of) == {"s": "x"}
+    with pytest.raises(FlexToolConfigError, match="storage s is node_is_the_storage, which takes no large_failure_method"):
+        _view(values={"large_failure_method": {"s": "equal_subunit_share"}})
+
+
 def test_a_storage_without_a_node_is_left_out_with_a_warning() -> None:
     from tests._support.coded_warnings import capture_coded
 

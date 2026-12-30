@@ -83,6 +83,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from flextool.engine.preprocess._reserve_methods import WHOLE_FLOW
+
 #: The storage method whose node is the storage.
 NODE_IS_THE_STORAGE = "node_is_the_storage"
 #: The built-in storage methods (an internal state node and a connection with one flow capacity and the efficiency
@@ -193,6 +195,8 @@ BUILT_IN_PARAMETERS: tuple[str, ...] = (
     "inflow", "penalty_up", "penalty_down", "is_non_synchronous", "unit_conversion", "constraint_charge_coeff",
     "constraint_discharge_coeff", TIE_METHOD, "unit_size_flow", "invest_cost_flow", "fixed_cost_flow", "large_failure_method",
     *FLOW_CAPACITY_COEFFS)
+#: The values of :data:`BUILT_IN_PARAMETERS` that a ``node_is_the_storage`` storage may have, as they ask for nothing: the default, written out.
+SAME_AS_NONE: dict[str, str] = {"large_failure_method": WHOLE_FLOW}
 #: ``{storage parameter: power of unit_conversion}`` of a built-in storage in its own unit of measure: its state
 #: node is in the node's unit, so its amounts are × c (1) and its prices per storage unit ÷ c (-1).  Shares, counts,
 #: years, choices and efficiencies are unchanged.
@@ -746,7 +750,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
         if method != NODE_IS_THE_STORAGE:
             errors.append(f"storage {storage} has storage_method {method}, which this FlexTool does not know.")
             continue
-        extra = sorted(name for name in BUILT_IN_PARAMETERS if name in given)
+        extra = sorted(name for name in BUILT_IN_PARAMETERS if name in given and (name, given[name]) not in SAME_AS_NONE.items())
         if extra:
             errors.append(f"storage {storage} is node_is_the_storage, which takes no {', '.join(extra)} (they belong "
                           "to the built-in storage methods; its node's units and connections charge and discharge "

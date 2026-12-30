@@ -735,7 +735,8 @@ def validate_large_failure_methods(src, provider) -> None:
     """Stop the run, with all errors in one :class:`FlexToolConfigError`, on a ``large_failure_ratio`` above 0 of
 
     * a unit or connection with a ``large_failure_method`` that needs the size of one subunit but no ``virtual_unitsize`` above 0.  (A built-in
-      storage always has its ``unit_size_flow``; a *node_is_the_storage* storage has no failure of its own, and the storage view refuses its value.)
+      storage always has its ``unit_size_flow``; a *node_is_the_storage* storage has no failure of its own, and the storage view refuses
+      any other method than the default.)
     * a unit's flow that the size of the unit does not limit (:func:`_flows_without_limit`), with a method of a full subunit: there is no
       full subunit of such a flow.  Upward the outputs count, downward the inputs; a ratio on the others has no effect.
 
