@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
+from flextool.engine.preprocess.params._fixed_flow_share import inertia_of_units_online
 from flextool.process_outputs._derived_params import entity_capacity_long as entity_capacity_long
 from flextool.process_outputs._solve_parameters import entity_universe, solve_parameters
 from flextool.process_outputs._solve_tables import cells_of, result_table
@@ -35,17 +36,18 @@ def _total(name: str, param, **levels: str) -> ResultTable:
                              param.frame["value"], name)
 
 
-def _inertia_constants(flex_data: "FlexData", param, side: str) -> ResultTable:
-    """The inertia constant *param* of each process at its *side* (``source`` or ``sink``): one row ``inertia_constant`` (level
-    ``param``), a column per ``(process, <side>)`` of ``process_source_sink``, 0 without a value."""
+def _inertia_constants(flex_data: "FlexData", side: str) -> ResultTable:
+    """The inertia constant of each process at its *side* (``source`` or ``sink``), as the model counts it: the rows ``inertia_constant``, for flows, and
+    ``inertia_constant_online``, for units online (level ``param``), a column per ``(process, <side>)`` of ``process_source_sink``, 0 without a value."""
     name, arcs = f"process_{side}", flex_data.process_source_sink
     levels = ["process", side]
     if arcs is None or arcs.height == 0:
         columns = pl.DataFrame(schema=dict.fromkeys(levels, pl.String))
     else:
         columns = arcs.select(pl.col("p").cast(pl.String).alias("process"), pl.col(side).cast(pl.String)).unique().sort(levels)
-    known = _total(name, param, process="p", **{side: side}).factors().with_columns(param=pl.lit("inertia_constant"))
-    return ResultTable.from_long(known, rows=["param"], columns=levels, all_rows=pl.DataFrame({"param": ["inertia_constant"]}), all_columns=columns,
+    values = {"inertia_constant": getattr(flex_data, f"p_process_{side}_inertia_constant"), "inertia_constant_online": inertia_of_units_online(flex_data, side)}
+    known = pl.concat([_total(name, param, process="p", **{side: side}).factors().with_columns(param=pl.lit(row)) for row, param in values.items()])
+    return ResultTable.from_long(known, rows=["param"], columns=levels, all_rows=pl.DataFrame({"param": list(values)}), all_columns=columns,
                                  outside="skip", name=name).filled(0.0)
 
 
@@ -74,8 +76,8 @@ def read_parameters(
                                                   process="p", sink="sink")
     # The same dense penalty the LP objective uses (authored penalty_reserve, else the default).
     p.reserve_upDown_group_penalty = _total("reserve_upDown_group_penalty", reserve_penalty(flex_data), reserve="r", upDown="ud", node_group="g")
-    p.process_source = _inertia_constants(flex_data, flex_data.p_process_source_inertia_constant, "source")
-    p.process_sink = _inertia_constants(flex_data, flex_data.p_process_sink_inertia_constant, "sink")
+    p.process_source = _inertia_constants(flex_data, "source")
+    p.process_sink = _inertia_constants(flex_data, "sink")
     # commodity_unitsize is the v_trade → MWh scale, defaulting to 1.0 for
     # every ladder commodity when unset (same default
     # _commodity_unitsize_param applies in the LP).

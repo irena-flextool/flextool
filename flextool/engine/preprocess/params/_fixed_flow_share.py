@@ -13,6 +13,9 @@ ones, the tightest limit of the sum counts, at every node:
   at its own node: the fee is for each MWh there;
 * a ramp limit at one node, or at several: the smallest speed, at every node with a share (:func:`_share_ramps`).
 
+``inertia_constant`` is of the unit too: given at one node or at all (the same value), it is at every node with a share (:func:`_share_inertia`).  There a unit
+with units online has D_k of its inertia (:func:`inertia_of_units_online`), and one without them its constant times the flow.
+
 The model writes each limit once, at the node with the largest share and divided by it (``model/_fixed_shares``): the numbers here, at each node, are for the
 readers that need the limit of a node, and D_k · profile can be far below ``small_number_threshold``."""
 from __future__ import annotations
@@ -144,6 +147,40 @@ def apply_fixed_flow_shares(flex_data, source: "InputSource") -> None:
     flex_data.p_arc_fixed_flow_share = Param(tuple(_ARC), arcs.select(*(pl.col(c).cast(pss.schema[c]) for c in _ARC), value="share"))
     _share_profiles(flex_data, source, arcs)
     _share_ramps(flex_data, arcs)
+    _share_inertia(flex_data, arcs)
+
+
+def _share_inertia(flex_data, arcs: pl.DataFrame) -> None:
+    """``inertia_constant`` of the *arcs* ``(p, source, sink, side, share)`` at all nodes with a share above 0 of the unit's side."""
+    for side, node_col in _NODE.items():
+        field, set_field = f"p_process_{node_col}_inertia_constant", f"process_{node_col}_inertia"
+        constant = getattr(flex_data, field)
+        if constant is None:
+            continue
+        frame = constant.frame.lazy().collect()
+        nodes = arcs.filter((pl.col("side") == side) & (pl.col("share") > 0.0)).select("p", node_col)
+        utf8 = keys_utf8(frame, ["p", node_col])
+        given = utf8.join(arcs.filter(pl.col("side") == side).select("p", node_col), on=["p", node_col], how="semi").group_by("p").agg(pl.col("value").max())
+        more = nodes.join(given, on="p", how="inner").join(utf8, on=["p", node_col], how="anti").sort("p", node_col)
+        if more.height == 0:
+            continue
+        setattr(flex_data, field, Param(constant.dims, pl.concat([frame, more.select(pl.col(c).cast(t) for c, t in frame.schema.items())]).lazy()))
+        nodes_with = getattr(flex_data, set_field)
+        if nodes_with is not None:
+            setattr(flex_data, set_field, pl.concat([nodes_with, more.select(pl.col(c).cast(t) for c, t in nodes_with.schema.items())]).unique(maintain_order=True))
+
+
+def inertia_of_units_online(flex_data, side: str) -> "Param | None":
+    """``inertia_constant`` ``(p, <side>)`` (``source`` or ``sink``) of a unit size online: at a node with a share, that share of it."""
+    constant, shares = getattr(flex_data, f"p_process_{side}_inertia_constant"), getattr(flex_data, "p_arc_fixed_flow_share", None)
+    if constant is None or shares is None:
+        return constant
+    other = "source" if side == "sink" else "sink"
+    of_node = keys_utf8(shares.frame, _ARC).filter(pl.col(other) == pl.col("p")).select(__p="p", __n=side, __share="value")
+    frame = constant.frame.lazy().collect()
+    out = (frame.with_columns(__p=pl.col("p").cast(pl.Utf8), __n=pl.col(side).cast(pl.Utf8)).join(of_node, on=["__p", "__n"], how="left", maintain_order="left")
+           .with_columns(value=pl.col("value") * pl.col("__share").fill_null(1.0)))
+    return Param(constant.dims, out.select(frame.columns).lazy())
 
 
 def _share_ramps(flex_data, arcs: pl.DataFrame) -> None:

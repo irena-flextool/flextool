@@ -261,14 +261,14 @@ def co2_duals(par, s, v, r, debug):
 def _inertia_at(side: str, constants: ResultTable, par, s, r) -> list[ResultTable]:
     """The inertia (MWs) that the processes hold at their *side* (``source`` or ``sink``), columns (process, node): units online ×
     unit size × inertia constant of a process with online variables, flow × inertia constant of the others."""
-    constant = constants.where(rows=pl.col("param") == "inertia_constant").stacked("process").stacked(side).factors()
-    constant = constant.filter(pl.col("value") > 0.0).select("process", side, "value")
+    constant, constant_online = (constants.where(rows=pl.col("param") == name).stacked("process").stacked(side).factors()
+                                 .filter(pl.col("value") > 0.0).select("process", side, "value") for name in ("inertia_constant", "inertia_constant_online"))
     arcs = s.process_source_sink_alwaysProcess.join(constant, on=["process", side], how="semi", maintain_order="left")
     online = arcs.join(s.process_online, on="process", how="semi", maintain_order="left").select("process", side).unique(maintain_order=True)
     flowing = arcs.join(s.process_online, on="process", how="anti", maintain_order="left").join(r.flow_dt.columns, on=arcs.columns, how="semi", maintain_order="left")
     parts = [r.process_online_dt.pick(online).times_column(par.entity_unitsize.factors(process="entity")),
              r.flow_dt.pick(flowing).sum_columns(["process", side]).column_order("process", side)]
-    return [part.times_column(constant).with_levels(process="process", node=side) for part in parts]
+    return [part.times_column(factor).with_levels(process="process", node=side) for part, factor in zip(parts, (constant_online, constant), strict=True)]
 
 
 def inertia_results(par, s, v, r, debug):

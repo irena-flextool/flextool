@@ -46,7 +46,9 @@
   `unit__outputNode` (`unit__inputNode`), for example 0.6 and 0.4.  A typical case is a plant in a reduced network.
   - The flows, and the reserve held at the nodes, always keep the shares.  Before, this needed a user constraint, and the reserve could not be tied.
   - The shares must sum to 1.  Outputs without a share stay free, such as heat.
-  - A profile, a ramp limit and the `max_share` of a reserve count times the share, so one at one of the nodes is enough.
+  - A profile, a ramp limit, `input_share_min` and the `max_share` of a reserve count times the share, so one at one of the nodes is enough.
+    Where the nodes have different ones, the tightest counts.  A share can be as small as 0.000001.
+  - The `inertia_constant` counts once, whether it is given at one of the nodes or at all of them.
   - In a *dc_power_flow_n_1* network the unit fails, and replaces what others lose, in its shares: exactly as if it stood at the node that a network reduction
     removed.  All of its nodes there need the same `large_failure_ratio`, `reliability` and reserve groups, and lines in service must join them.  The how-to
     *N-1 security and new lines* says how to use a reduced network.
