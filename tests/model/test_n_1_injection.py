@@ -43,6 +43,7 @@ from flextool.engine import run_chain_from_db
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _n_1_flows
 from flextool.engine.model._n_1_flows import Steps, checked_pairs, flows_after_outages, uncovered_losses
+from flextool.engine.output._n_1_report import largest_uncovered
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from flextool.engine.preprocess._reduce_detail import apply_reduce_detail, summary_line
 from flextool.lean_parquet import read_lean_parquet
@@ -354,6 +355,21 @@ def test_no_reserve_comes_without_a_line(tmp_path_factory, why, first) -> None:
     step = _solve(tmp_path_factory, f"inj_{why}", _without_lines(why))
     for name, mw in (("U", first), ("L", 100.0 - first)):
         assert _mw(step, name) == {"t0001": pytest.approx(mw, abs=1e-4), "t0002": pytest.approx(0.0 if name == "U" else 100.0, abs=1e-4)}, name
+
+
+def test_a_link_between_parts_that_are_one_network_in_a_step(tmp_path_factory) -> None:
+    """hv, an ``is_DC`` link B-A of 100 MW, holds up to 50 MW of reserve at A, all there is; far at B costs 70 CUR/MWh.  Step 1: ab joins A and B, so what hv brings to A is
+    taken from the same network: it replaces nothing, U = 0 and L = 100, 6000.  Step 2: ab is out, B and C are another network, and the 50 MW replace U: U = 50, L = 50, 3500."""
+    model = Model(lines={"ab": ("AB", {"existing": 100.0, "availability": by_index("time", {"t0001": 1.0, "t0002": 0.0})}), "bc": ("BC", {"existing": 100.0})})
+    model.unit("U", "A", 100.0).reserve("U", "A", 0.0, large_failure_ratio=1.0).unit("L", "A").link("hv", "B", "A", existing=100.0, is_DC="yes")
+    model.reserve("hv", "A", 0.5, cls=LINK).add("unit", "far", existing=100.0, conversion_method="none").add("unit__outputNode", ["far", "B"], other_operational_cost=70.0)
+    step = _solve(tmp_path_factory, "inj_parts", model)
+    assert (_mw(step, "U"), _mw(step, "L")) == ({"t0001": pytest.approx(0.0, abs=1e-4), "t0002": pytest.approx(50.0, abs=1e-4)},
+                                                {"t0001": pytest.approx(100.0, abs=1e-4), "t0002": pytest.approx(50.0, abs=1e-4)})
+    assert step.obj / 8760.0 * 2 == pytest.approx(9500.0, rel=1e-6)
+    summary, _providers, violations = reserve_requirement_report(step.flex_data, step.solution)
+    assert violations.height == 0 and summary["shortfall"].to_list() == pytest.approx([0.0, 0.0], abs=1e-6)
+    assert largest_uncovered(step.flex_data, step.solution) is None
 
 
 def test_a_name_that_two_outages_would_have_is_refused(tmp_path_factory) -> None:

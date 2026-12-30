@@ -26,7 +26,7 @@ from flextool.engine.solve._solver_dispatch import problem_is_mip
 from flextool.engine.solve._subprocess_solve import SolveOutcomeError
 from flextool.run_record import RunRecorder, set_active, set_log_only_sink
 from tests.engine._unit_db import b64, make_db, unitsize, utf8
-from tests.model._n_1_db import ROLLING, SOLVE, STEPS, dc_model
+from tests.model._n_1_db import ROLLING, SOLVE, STEPS, dc_model, names
 
 pytestmark = pytest.mark.solver
 
@@ -95,6 +95,35 @@ def test_the_integer_problem_has_its_own_rounds(tmp_path_factory, monkeypatch, s
     assert "30 MW on ac after ab" in rounds[0] and rounds[1].endswith("no row left out is violated; now with free integers")
     assert "10 MW on ac after cb" in rounds[2] and "above the lowest cost; now with free integers" in rounds[3]
     assert rounds[4].endswith("no row left out is violated")
+
+
+def test_the_search_beside_a_line_in_whole_units_stops_at_first_solutions(tmp_path_factory, monkeypatch, solves) -> None:
+    """V2 and a new line A-B that is too dear to build: 2500.  The solves that look for rows leave out the units online, keep the line in whole units and ask HiGHS for its first solution only,
+    which it found; FLEXTOOL_ACCEPT_NEAR_OPTIMAL=0 is a rule for results and does not judge them."""
+    from tests.model.test_lines_in_service_reserve import new
+
+    asked, judged, line, judge = [], [], LpSolver._solver_args_line, _lp_solver.classify_acceptance
+
+    def args(self, pb, settings, commercial, own):
+        asked.append((settings.first_solution, own.get("mip_max_improving_sols")))
+        return line(self, pb, settings, commercial, own)
+
+    def classify(*given, rules_of_user, **more):
+        judged.append(rules_of_user)
+        return judge(*given, rules_of_user=rules_of_user, **more)
+
+    monkeypatch.setattr(LpSolver, "_solver_args_line", args)
+    monkeypatch.setattr(_lp_solver, "classify_acceptance", classify)
+    monkeypatch.setenv("FLEXTOOL_ACCEPT_NEAR_OPTIMAL", "0")
+    entities, values = _model(*(["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")))
+    entities = [*entities, ["connection", "q", None], ["connection__node__node", ["q", "A", "B"], None]]
+    values = [*values, *(["connection", "q", name, b64(value)] for name, value in new(100.0, 1e5).items())]
+    [step] = _run(tmp_path_factory, "integers_first", (entities, values))
+    assert [kind for kind, *_rest in solves] == ["relaxed", "relaxed", "relaxed", "full", "fixed", "full"]
+    # To a first solution, which breaks (ac, ab); with its line fixed, which breaks nothing more; to a first solution again, which breaks nothing; then the problem itself.
+    assert (asked, judged) == ([(True, 1), (False, None), (True, 1), (False, None), (False, None), (False, None)], [False] * 3 + [True] * 3)
+    assert step.obj / 8760.0 == pytest.approx(2500.0, rel=1e-6)
+    assert _outputs(step) == {"gA": 50.0, "gB": 30.0, "gC": 0.0}
 
 
 def test_each_roll_has_its_own_rounds(tmp_path_factory, solves) -> None:
