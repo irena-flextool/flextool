@@ -653,12 +653,12 @@ class InputSourceManager:
 
     def changed_defaults(self) -> list[tuple[Path, list[DefaultDifference]]]:
         """``(path, differences)`` of every registered ``.sqlite`` source whose defaults are not FlexTool's, so that a run
-        of it stops (:func:`~flextool.update_flextool.shipped_defaults.file_differences`), in source order.  Cached as
+        of it stops (:func:`~flextool.gui.input_facts.changed_defaults`), in source order.  Cached as
         :meth:`_cached_checks`; a file that cannot be read now has no entry and is read again at the next refresh.  The
         time does not grow with the database: only the definitions are read."""
-        from flextool.update_flextool.shipped_defaults import file_differences
+        from flextool.gui import input_facts
 
-        return self._cached_checks("defaults", file_differences)
+        return self._cached_checks("defaults", input_facts.changed_defaults)
 
     def plan_db_migrations(
         self,

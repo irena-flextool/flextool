@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from flextool.cli.cmd_time_runs import main, phase_seconds
+from flextool.cli.cmd_time_runs import db_scenarios, main, phase_seconds
+from tests.db_utils import new_db
+from tests.update_flextool._rerun import restamp_file
 
 _HEADER = ["phase", "subphase", "solve", "roll_index", "seconds", "started_at_iso", "cumulative_s"]
 
@@ -154,3 +156,13 @@ def test_db_that_is_not_flextool(tmp_path: Path) -> None:
     sqlite3.connect(other).execute("CREATE TABLE x (a)").connection.close()
     with pytest.raises(SystemExit, match="not a FlexTool input database"):
         main(["--db", str(other)])
+
+
+def test_scenarios_of_a_database(tmp_path: Path) -> None:
+    """By name; a database that a run refuses is refused with the run's message."""
+    path = tmp_path / "a.sqlite"
+    new_db(path, scenarios=[("b", True, ""), ("a", True, "")])
+    assert db_scenarios(path) == ["a", "b"]
+    restamp_file(path, 90)
+    with pytest.raises(SystemExit, match="is at FlexTool data version 90"):
+        db_scenarios(path)

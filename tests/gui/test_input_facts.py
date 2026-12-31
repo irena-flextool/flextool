@@ -165,6 +165,20 @@ def test_a_database_with_changed_defaults_lists_its_scenarios_and_refuses_its_so
         input_facts.scenario_solves(path, "low")
 
 
+def test_the_alternatives_and_changed_defaults_come_with_the_scenarios(tmp_path: Path, loads: list[dict]) -> None:
+    """One read gives all three; an alternative that a tool has added is there at the next question."""
+    path = _database(tmp_path / "a.sqlite", parameter_definitions=[("node", "penalty_up", 5.0)])
+    assert input_facts.scenarios(path) == ("low", "high")
+    assert input_facts.alternatives(path) == ("base", "top")
+    difference, = input_facts.changed_defaults(path)
+    assert (difference.entity_class, difference.parameter, difference.value) == ("node", "penalty_up", 5.0)
+    assert len(loads) == 1
+    with open_database_mapping(sqlite_url_string(path)) as db:
+        db.add_alternative(name="added")
+        db.commit_session("an alternative")
+    assert input_facts.alternatives(path) == ("base", "top", "added")
+
+
 def test_the_scenarios_are_read_without_the_engine() -> None:
     """The window's first refresh is on its thread: loading the engine, with every solver library, takes a second."""
     code = ("import sys\nfrom flextool.gui import input_facts\nfrom flextool.input_data import spine\n"

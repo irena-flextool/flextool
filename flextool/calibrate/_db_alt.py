@@ -45,6 +45,7 @@ from spinedb_api import import_data
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 from spinedb_api.parameter_value import Map
+from flextool.input_data import MapValue, MapView, load_input
 from flextool.sqlite_url import as_db_url
 
 # Suffix appended to a scenario name to form its calibration alternative.
@@ -182,7 +183,10 @@ def calib_alt_node_values(url: str, scenario: str) -> list[tuple]:
     """The ``node`` parameter values of *scenario*'s calibration alternative, as
     ``import_data`` rows ``(class, node, parameter, value, alternative)``: what a
     new calibration replaces, kept so a failed one can put it back
-    (:func:`restore_calib_alt`).  Empty without the alternative."""
+    (:func:`restore_calib_alt`).  Empty without the alternative.
+
+    Read from the database and not through the input loader: the values go back as they are stored, and the loader gives
+    some in another form (a time series as a map)."""
     from spinedb_api import from_database
 
     alt = calib_alt_name(scenario)
@@ -220,16 +224,12 @@ def own_energy_margins(url: str, scenario: str) -> dict[str, str]:
     ``inflow_adder`` with an adder other than 0 (a per-period or per-time-step adder with any value other than 0).
     The calibrator reads this after clearing its own alternative, so what it finds is the user's.
     """
-    from spinedb_api import from_database
-    from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
-
     wanted = ("energy_margin_method", "energy_margin_multiplier", "energy_margin_adder")
     values: dict[str, dict[str, object]] = defaultdict(dict)
-    with open_database_mapping(as_db_url(url)) as db:
-        scenario_filter_from_dict(db, scenario_filter_config(scenario))
-        for name in wanted:
-            for v in db.find_parameter_values(entity_class_name="node", parameter_definition_name=name):
-                values[v["entity_byname"][0]][name] = from_database(v["value"], v["type"])
+    data = load_input(as_db_url(url), scenario, parameters=[("node", name) for name in wanted], classes=["node"])
+    for name in wanted:
+        for stored in data.values("node", name):
+            values[stored.entity[0]][name] = stored.value
     own: dict[str, str] = {}
     for node in sorted(values):
         method = values[node].get("energy_margin_method")
@@ -248,8 +248,8 @@ def own_energy_margins(url: str, scenario: str) -> dict[str, str]:
 
 
 def _any_nonzero(value: object) -> bool:
-    """Whether a (nested) Map holds a number other than 0."""
-    if isinstance(value, Map):
+    """Whether a (nested) map holds a number other than 0."""
+    if isinstance(value, (MapValue, MapView)):
         return any(_any_nonzero(v) for v in value.values)
     return isinstance(value, (int, float)) and value != 0.0
 

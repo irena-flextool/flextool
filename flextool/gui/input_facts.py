@@ -19,10 +19,14 @@ import threading
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NamedTuple, TypeVar
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
 from flextool.scenario_solves import SolveInfo, read_scenario_solves
+from flextool._errors import InputVersionError
 from flextool.input_data import InputData, UnreadValue, load_input
+
+if TYPE_CHECKING:
+    from flextool.update_flextool.shipped_defaults import DefaultDifference
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +68,16 @@ class PlotNames(NamedTuple):
     entities: dict[str, tuple[str, ...]]
     #: The flow groups that are a band of the dispatch plots (``flow_aggregator`` in any alternative).
     dispatch_flow_groups: frozenset[str]
+
+
+class _Names(NamedTuple):
+    """What a database has beside entities and values."""
+
+    scenarios: tuple[str, ...]
+    alternatives: tuple[str, ...]
+    #: Which of the location parameters it defines.
+    locations: frozenset[str]
+    changed_defaults: tuple[DefaultDifference, ...]
 
 
 #: The classes of the plot settings that are classes of the database too.
@@ -121,7 +135,23 @@ def _is_locked(exc: BaseException) -> bool:
 
 def scenarios(path: Path) -> tuple[str, ...]:
     """The names of the scenarios, in the order of the database."""
-    return _names(path)[0]
+    return _names(path).scenarios
+
+
+def alternatives(path: Path) -> tuple[str, ...]:
+    """The names of the alternatives, in the order of the database."""
+    return _names(path).alternatives
+
+
+def changed_defaults(path: Path) -> list[DefaultDifference]:
+    """The defaults of the database that are not FlexTool's, so that a run of it stops; none for a database at another
+    version (a run then says so)."""
+    try:
+        return list(_names(path).changed_defaults)
+    except InputVersionError as exc:
+        if exc.state in ("older", "newer", "schema"):
+            return []
+        raise
 
 
 def scenario_solves(path: Path, scenario: str) -> tuple[SolveInfo, ...]:
@@ -165,19 +195,22 @@ def other_version(path: Path) -> tuple[str, int] | None:
     return None
 
 
-def _names(path: Path) -> tuple[tuple[str, ...], frozenset[str]]:
-    """The scenarios, and which of the location parameters the database defines: one read without entities and values."""
+def _names(path: Path) -> _Names:
+    """One read without entities and values."""
 
-    def read(p: Path) -> tuple[tuple[str, ...], frozenset[str]]:
+    def read(p: Path) -> _Names:
+        from flextool.update_flextool.shipped_defaults import input_differences
+
         data = load_input(p, alternatives="all", parameters="names", classes=[], lock_timeout=LOCK_TIMEOUT_S)
-        return tuple(data.whole.scenarios), frozenset(
-            name for name in LATITUDE + LONGITUDE if ("node", name) in data.definitions)
+        return _Names(tuple(data.whole.scenarios), tuple(data.alternatives),
+                      frozenset(name for name in LATITUDE + LONGITUDE if ("node", name) in data.definitions),
+                      tuple(input_differences(data)))
 
     return kept_fact(path, "names", read)
 
 
 def _read_network(path: Path) -> Network:
-    defined = _names(path)[1]
+    defined = _names(path).locations
 
     def load(parameters: Any, classes: list[str]) -> InputData:
         return load_input(path, alternatives="all", parameters=parameters, classes=classes,

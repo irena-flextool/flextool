@@ -1243,23 +1243,23 @@ def test_no_default_message_for_another_version_or_beside_w0490(schema_db_url, t
 
 
 def test_the_defaults_are_read_once_and_a_busy_database_does_not_hold_the_window(schema_db_url, tmp_path, monkeypatch):
-    """An unchanged file is read once.  A file that another program is writing to is given up after a second, not after
+    """An unchanged file is read once.  A file that another program has locked is given up after a second, not after
     Spine's half an hour, and read again at the next refresh."""
     import sqlite3
     import time
 
-    from flextool.update_flextool import shipped_defaults
+    from flextool.gui import input_facts
 
     mgr, sources = _defaults_project(tmp_path, schema_db_url, {"a.sqlite": {("unit", "efficiency"): 0.9}})
     con = sqlite3.connect(sources / "a.sqlite", isolation_level=None)
     try:
-        con.execute("BEGIN IMMEDIATE")
+        con.execute("BEGIN EXCLUSIVE")
         start = time.monotonic()
         assert mgr.changed_defaults() == []
         assert time.monotonic() - start < 30
     finally:
         con.close()
-    real, reads = shipped_defaults.file_differences, []
-    monkeypatch.setattr(shipped_defaults, "file_differences", lambda p: reads.append(p.name) or real(p))
+    real, reads = input_facts.load_input, []
+    monkeypatch.setattr(input_facts, "load_input", lambda p, **options: reads.append(p.name) or real(p, **options))
     assert len(mgr.changed_defaults()) == 1 and len(mgr.changed_defaults()) == 1
     assert reads == ["a.sqlite"]

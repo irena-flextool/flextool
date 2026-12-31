@@ -17,7 +17,6 @@ from flextool.representative_periods.scenario_stack import (
     add_alternative_to_scenario,
     create_scenario_with_alternative,
     dedup_alternative_name,
-    existing_alternative_names,
 )
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -99,11 +98,6 @@ def test_idempotent(url):
     # An alternative already present but NOT at the top is also left untouched.
     add_alternative_to_scenario(url, SCENARIO, BASE_ALT)
     assert _stack(url, SCENARIO) == stack_after_first
-
-
-def test_existing_alternative_names(url):
-    # ``base`` comes with the schema.
-    assert existing_alternative_names(url) == {"base", BASE_ALT, MID_ALT, RP_ALT}
 
 
 def test_dedup_alternative_name():

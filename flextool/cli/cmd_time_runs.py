@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from flextool import project_paths
+from flextool._errors import FlexToolConfigError
 from flextool._child_python import engine_env, python_module_argv
 from flextool._resources import package_data_path
 from flextool._solver_config_source import gui_solver_config_ladder, solver_config_dir_flags
@@ -127,15 +128,13 @@ def json_scenarios(json_path: Path) -> list[str]:
 
 def db_scenarios(db_path: Path) -> list[str]:
     """Scenario names of a .sqlite input database, read without writing to it."""
-    from flextool.update_flextool.frozen import ro_uri
+    from flextool.input_data import load_input
 
     try:
-        con = sqlite3.connect(ro_uri(db_path), uri=True, timeout=5)
-        try:
-            return [row[0] for row in con.execute("SELECT name FROM scenario ORDER BY name")]
-        finally:
-            con.close()
-    except sqlite3.Error as exc:
+        return sorted(load_input(db_path, alternatives="all", parameters="names", classes=[], lock_timeout=5).whole.scenarios)
+    except FlexToolConfigError as exc:  # (a run of it would stop with this message)
+        raise SystemExit(f"{db_path}: {exc}") from None
+    except Exception as exc:  # noqa: BLE001 - what the database library raises for a file that is no Spine database
         raise SystemExit(f"{db_path}: not a FlexTool input database ({exc})") from None
 
 
@@ -425,9 +424,8 @@ def collect_runs(args: argparse.Namespace, build_folder: Path) -> list[Run]:
         if path is None or not path.is_file():
             raise SystemExit(f"No .sqlite file at {db}")
         path = path.resolve()
-        db_scenarios(path)  # a clear message for a file that is not a FlexTool database, before copying
-        copy = _copy_db(path, build_folder, index)
-        sources.append((path.name, sqlite_url_string(copy), db_scenarios(copy)))
+        scenarios = db_scenarios(path)  # (first: a clear message for a file that cannot be run, before copying)
+        sources.append((path.name, sqlite_url_string(_copy_db(path, build_folder, index)), scenarios))
     json_paths = ([_resolve_source(s) for s in args.source] if args.source
                   else ([] if args.db else canonical_sources()))
     for json_path in json_paths:

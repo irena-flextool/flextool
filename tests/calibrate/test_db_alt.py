@@ -391,6 +391,14 @@ def test_own_energy_margins_lists_the_users_margins(db_url: str):
     assert own_energy_margins(db_url, SCENARIO) == {NODE: "inflow_multiplier 1.1", "battery": "inflow_adder 2.5"}
 
 
+def test_own_energy_margins_of_a_timed_adder(db_url: str):
+    """An adder per period and time step is a margin when one of its numbers is not 0.  Each read sees the last write."""
+    write_calib_alt(db_url, SCENARIO, {NODE: {("y2020", "t0001"): 0.0, ("y2025", "t0001"): 0.0}})
+    assert own_energy_margins(db_url, SCENARIO) == {}
+    write_calib_alt(db_url, SCENARIO, {NODE: {("y2020", "t0001"): 0.0, ("y2025", "t0001"): 3.0}})
+    assert own_energy_margins(db_url, SCENARIO) == {NODE: "inflow_adder (per period or time step)"}
+
+
 def test_a_clearing_write_replaces_a_timed_margin(db_url: str):
     """``clear`` and new margins in one write: a time step of the earlier map does not stay in the new one."""
     write_calib_alt(db_url, SCENARIO, {NODE: {("y2020", "t0001"): 3.0, ("y2020", "t0002"): 4.0}})

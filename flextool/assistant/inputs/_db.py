@@ -200,7 +200,7 @@ class InputDB:
         so that a run of this database stops."""
         from flextool.update_flextool.shipped_defaults import input_differences
 
-        found = input_differences(self.data.definitions.values(), self.data.classes.values())
+        found = input_differences(self.data)
         return {(d.entity_class, d.parameter): d for d in found}
 
     @functools.cached_property

@@ -20,23 +20,6 @@ from __future__ import annotations
 from flextool.update_flextool.db_handle import open_database_mapping
 
 
-def existing_alternative_names(db_url: str) -> set[str]:
-    """Return the set of alternative names already present in the database.
-
-    A read-only helper the GUI uses to de-duplicate a freshly derived RP
-    alternative name (append ``_2``, ``_3``, … when the base is taken) so a
-    repeated build never silently overwrites an earlier one.
-
-    Args:
-        db_url: Spine database URL (e.g. ``'sqlite:///path.sqlite'``).
-
-    Returns:
-        The names of every alternative in the (unfiltered) database.
-    """
-    with open_database_mapping(db_url) as db:
-        return {alt["name"] for alt in db.get_alternative_items()}
-
-
 def dedup_alternative_name(base: str, taken: set[str]) -> str:
     """Return *base*, or the first free ``base_2`` / ``base_3`` / … suffix.
 
@@ -191,5 +174,4 @@ __all__ = [
     "add_alternative_to_scenario",
     "create_scenario_with_alternative",
     "dedup_alternative_name",
-    "existing_alternative_names",
 ]

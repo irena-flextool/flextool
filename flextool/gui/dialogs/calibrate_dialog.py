@@ -73,7 +73,6 @@ from flextool.representative_periods.scenario_stack import (
     add_alternative_to_scenario,
     create_scenario_with_alternative,
     dedup_alternative_name,
-    existing_alternative_names,
 )
 
 logger = logging.getLogger(__name__)
@@ -485,7 +484,7 @@ class CalibrateDialog(tk.Toplevel):
         """Cached set of alternative names already in *db_url* (lazy-seeded)."""
         if db_url not in self._existing_alts:
             try:
-                self._existing_alts[db_url] = existing_alternative_names(db_url)
+                self._existing_alts[db_url] = set(input_facts.alternatives(sqlite_file_path(db_url)))
             except Exception as exc:  # a bad DB must not break the preview
                 logger.warning(
                     "Could not read alternatives for %s: %s", db_url, exc
