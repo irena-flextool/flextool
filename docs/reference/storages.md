@@ -206,7 +206,8 @@ group (and a stochastic `inflow` is read per forecast), in a group with `new_ste
 and discharge take the group's coarse step, and in a decomposition region (`decomposition_method`) it is solved in
 its node's region (or in the Benders master with a master-hosted node). Every other role of the group (CO2,
 inertia, reserves, capacity margin, the group `transfer_method`, investment limits) sees only its node. In the
-representative-period selection the storage's `inflow` counts as the inflow of a storage node in its node's groups.
+representative-period selection the storage's `inflow` counts as the inflow of a storage node in its node's groups,
+in the node's unit (× `unit_conversion`) and without the storage's losses.
 
 ## Unit of measure of a built-in storage
 

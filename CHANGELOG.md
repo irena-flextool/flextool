@@ -19,6 +19,12 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   Spine Toolbox or a script, it writes nothing and ends with exit status 3; add `--skip-refused` to write the rest.  `flextool-read-tabular-input` and `flextool-execute-workflow` do the same, and in the window a dialog asks.
   Refused are now also a `NaN`, a value of a type that the parameter does not take, a key that stands twice in a map, numbers and texts mixed as the keys of `delay` or a part-load curve, and `(null)` in an array.  They were written,
   and a run stopped later at a wrong type or a doubled key.  Of a key that stood twice in a map of several levels, the import took one value without a message.
+- **Representative periods: the net load counts a storage's inflow in the unit of its node.**  Affected are models with a built-in storage that has both an `inflow` and a `unit_conversion` other than 1, for example a hydrogen tank in
+  tonnes on a node in MWh.  The model converted the inflow, but the selection of representative periods added the tonnes to the MWh, for hydrogen a demand 33 times too small.
+  - *What changes*: a new selection for such a model can choose other periods, so the results can change.  This holds for `--netload-clustering` and `netload_iterate` with region groups (`use_for_representative_periods`), and for
+    the forced periods (`--force-highest-net-load`, `--force-peak-load`).  A selection without these looks only at the shape of each series, and chooses the same periods.
+  - *What you do*: a selection that was made earlier stays in the database, and runs use it until you run the tool again.  Do that for the models that are affected.
+  - All other models get the same periods and weights as before.
 
 ### Improvements
 - **The export to Excel reads the database faster**: 6 seconds instead of 11 for 1000 hourly series, with a quarter less memory.  The workbook is the same.

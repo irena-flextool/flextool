@@ -72,11 +72,8 @@ def _read_time_series(
     collected into ``demand_scalars`` instead (coerced via ``float(...)``,
     skipping any value that does not coerce).
     """
-    raw_inflows = plain_values(data, "node", "inflow")
-    # A built-in storage's inflow, under its state node's name (built_in_storages).
-    raw_inflows.update(storages.inflows)
     profiles, scalar_profiles = split_series(plain_values(data, "profile", "profile"), "profile")
-    inflows, scalar_inflows = split_series(raw_inflows, "inflow", storages.labels)
+    inflows, scalar_inflows = split_series(storages.inflows, "inflow", storages.labels)
     # Collect the scalar inflows as demand levels. A scalar comes back as a
     # string from plain_values; coerce and skip anything non-numeric.
     demand_scalars: dict[str, float] = {}

@@ -143,20 +143,16 @@ def _coerce_float(value: object) -> float | None:
         return None
 
 
-def _read_inflows(
-    data: InputData, storages: BuiltInStorages
-) -> tuple[dict[str, list[tuple[str, float]]], dict[str, float]]:
-    """Split node ``inflow`` into time-varying series and scalar demand levels (:func:`split_series`).
+def _read_inflows(storages: BuiltInStorages) -> tuple[dict[str, list[tuple[str, float]]], dict[str, float]]:
+    """Split the inflows (:attr:`BuiltInStorages.inflows`) into time-varying series and scalar demand levels
+    (:func:`split_series`).
 
     Mirrors ``preprocess._read_time_series``: ``plain_values`` returns a
     scalar float as a *string*; scalars are coerced with ``float(...)``
     (skipping anything non-numeric) and collected as ``demand_scalar``. Both
     maps are returned sorted by node name.
     """
-    raw_inflows = plain_values(data, "node", "inflow")
-    # A built-in storage's inflow, under its state node's name (built_in_storages).
-    raw_inflows.update(storages.inflows)
-    demand_ts, constants = split_series(raw_inflows, "inflow", storages.labels)
+    demand_ts, constants = split_series(storages.inflows, "inflow", storages.labels)
     demand_scalar: dict[str, float] = {}
     for name, value in constants.items():
         coerced = _coerce_float(value)
@@ -337,7 +333,7 @@ def _print_unit_count_capacity_note(vre: dict[str, VreUnit]) -> None:
 
 def read_netload_inputs(data: InputData, storages: BuiltInStorages) -> NetloadInputs:
     """All net-load inputs of the scenario in *data*, whose built-in storages are *storages*; every collection sorted."""
-    demand_ts, demand_scalar = _read_inflows(data, storages)
+    demand_ts, demand_scalar = _read_inflows(storages)
     profiles = _read_profiles(data)
     vre = _read_vre(data)
     _print_unit_count_capacity_note(vre)
