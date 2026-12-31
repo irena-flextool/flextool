@@ -791,6 +791,7 @@ renders comparison plots.
 | `step_frames.py` | Time window, timeline gaps and drawn data of the tables of the dispatch and ramp plots. |
 | `dispatch_mappings.py` | Load dispatch-mapping parquets. |
 | `config_builder.py` | Discover dispatch entity/scenario names + assign palette colors (seeded into `plot_settings.yaml`). |
+| `input_entity_colors.py` | Seed the colors of the entities of the input sources, from names that the window read. |
 | `dispatch_data.py` / `dispatch_plots.py` | What the dispatch plot of a nodeGroup or node stacks (a `ResultTable`) with its demand line, and the stacked-area rendering. |
 | `ramp_plots.py` | Ramp envelope and ramp frequency plots. |
 | `constants.py` | Colors and special column-name lists. |

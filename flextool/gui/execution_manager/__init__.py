@@ -338,18 +338,20 @@ class ExecutionManager(_JobCommands):
         # Upfront seeding of input-DB entity colors into the project plot_settings.yaml (Stage 5), from ALL the
         # project's input sources (a batch over one source must not prune the colors of another's entities).
         # This runs ONCE here in the GUI thread (the single writer) — scenarios themselves run as parallel
-        # subprocesses, so per-scenario writes would race.  We seed OUTSIDE self._lock: the DB fetch + file splice
-        # is slow I/O that must not hold the manager lock and block other job operations.  A workbook source whose
-        # intermediate database does not exist yet is skipped, and then nothing is pruned.  Best-effort /
+        # subprocesses, so per-scenario writes would race.  We seed OUTSIDE self._lock: the reads + file splice
+        # are slow I/O that must not hold the manager lock and block other job operations.  A source that cannot be
+        # read (a workbook not converted yet, a locked file) is skipped, and then nothing is pruned.  Best-effort /
         # non-fatal: any failure is logged and never breaks job queuing.  GUI-execution path only.
         if new_jobs:
             try:
+                from flextool.gui import input_facts
                 from flextool.gui.input_sources import InputSourceManager
                 from flextool.scenario_comparison.input_entity_colors import (
                     seed_input_entity_colors,
                 )
-                source_dbs = InputSourceManager(self.project_path, self.settings).database_paths()
-                seed_input_entity_colors(self.project_path, [sqlite_url_string(p) for p in source_dbs])
+                sources = InputSourceManager(self.project_path, self.settings).database_paths()
+                names = [input_facts.plot_names(path) for path in sources]
+                seed_input_entity_colors(self.project_path, [found and found.entities for found in names])
             except Exception:
                 logger.warning(
                     "Upfront input-DB color seeding failed (non-fatal)",

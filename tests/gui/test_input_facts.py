@@ -4,6 +4,7 @@ of the file, and what a database that cannot be used gives."""
 from __future__ import annotations
 
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -75,6 +76,71 @@ def test_each_fact_is_read_once_until_the_file_changes(tmp_path: Path, loads: li
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))     # (a coarse clock of the file system)
     assert input_facts.scenarios(path) == ("low", "high", "new")
     assert len(loads) == 6
+
+
+def test_the_names_for_the_plot_colors(tmp_path: Path, loads: list[dict]) -> None:
+    """Group g1 has a node, g2 has none.  Of the flow groups, ``either`` is *both* in one alternative and *none* in the
+    other; ``bad`` holds a text that is no JSON.  The changed default of ``penalty_up`` stops runs, not colors."""
+    path = _database(tmp_path / "a.sqlite", parameter_definitions=[("node", "penalty_up", 5.0)])
+    with open_database_mapping(sqlite_url_string(path)) as db:
+        for name in ("g2", "g1"):
+            db.add_entity(entity_class_name="group", name=name)
+        db.add_entity(entity_class_name="group__node", entity_byname=("g1", "a"))
+        db.add_entity(entity_class_name="storage", name="s")
+        db.add_entity(entity_class_name="commodity", name="coal")
+        for name in ("either", "band", "alone", "off", "bad", "unset"):
+            db.add_entity(entity_class_name="flowGroup", name=name)
+        for name, alternative, value in (
+                ("either", "base", "none"), ("either", "top", "both"), ("band", "top", "dispatch_plots_only"),
+                ("alone", "base", "standalone_aggregator_only"), ("off", "base", "none"), ("bad", "base", "both")):
+            db.add_parameter_value(entity_class_name="flowGroup", entity_byname=(name,), alternative_name=alternative,
+                                   parameter_definition_name="flow_aggregator", parsed_value=value)
+        db.commit_session("groups")
+    con = sqlite3.connect(path)     # (spinedb-api refuses a text that is no JSON; a member of a value list is a link)
+    try:
+        done = con.execute("UPDATE parameter_value SET type = 'str', value = CAST('\"both' AS BLOB) "
+                           "WHERE entity_id = (SELECT id FROM entity WHERE name = 'bad')")
+        assert done.rowcount == 1
+        con.commit()
+    finally:
+        con.close()
+    names = input_facts.plot_names(path)
+    assert names.entities == {
+        "nodeGroup": ("g1",), "flowGroup": ("alone", "bad", "band", "either", "off", "unset"), "unit": ("u",),
+        "connection": ("l",), "node": ("a", "b", "c"), "storage": ("s",)}
+    assert names.dispatch_flow_groups == {"either", "band"}
+    assert input_facts.plot_names(path) is names
+    assert len(loads) == 1
+
+
+def test_no_names_for_the_plot_colors_of_a_database_that_cannot_be_read(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A missing file (a workbook not converted yet) says nothing; no database, another data version and a locked file
+    one warning each."""
+    monkeypatch.setattr(input_facts, "LOCK_TIMEOUT_S", 0.1)
+    assert input_facts.plot_names(tmp_path / "missing.sqlite") is None
+    assert not (tmp_path / "missing.sqlite").exists()
+    assert not caplog.records
+    text = tmp_path / "text.sqlite"
+    text.write_text("no database", encoding="utf-8")
+    old = _database(tmp_path / "old.sqlite")
+    con = sqlite3.connect(old)
+    try:
+        con.execute("UPDATE parameter_definition SET default_value = CAST('90.0' AS BLOB) WHERE name = 'version'")
+        con.commit()
+    finally:
+        con.close()
+    locked = _database(tmp_path / "locked.sqlite")
+    other = sqlite3.connect(locked, isolation_level=None)
+    try:
+        other.execute("BEGIN EXCLUSIVE")
+        for path, reason in ((text, "not a database"), (old, "data version 90"), (locked, "another program")):
+            caplog.clear()
+            assert input_facts.plot_names(path) is None
+            assert [reason in record.getMessage() for record in caplog.records] == [True]
+    finally:
+        other.close()
+    assert input_facts.plot_names(locked).entities["unit"] == ("u",)
 
 
 def test_a_failed_read_is_not_kept(tmp_path: Path) -> None:

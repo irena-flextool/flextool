@@ -11,12 +11,15 @@ Verifies the GUI-execution hook:
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
+import pytest
 
+from flextool.gui import input_facts
 from flextool.gui.data_models import ProjectSettings, ScenarioInfo
 from flextool.gui.execution_manager import ExecutionManager
-from flextool.update_flextool.db_handle import open_database_mapping
+from tests.db_utils import new_db
 
 
 def _make_project(tmp_path: Path) -> Path:
@@ -32,14 +35,7 @@ def _make_project(tmp_path: Path) -> Path:
 
 
 def _build_input_db(path: Path, units: list[str]) -> None:
-    url = "sqlite:///" + str(path)
-    with open_database_mapping(url, create=True) as db:
-        db.add_update_item("entity_class", name="unit")
-        for u in units:
-            db.add_update_item(
-                "entity", entity_class_name="unit", name=u, entity_byname=(u,)
-            )
-        db.commit_session("color-seed hook test fixture")
+    new_db(path, entities=[("unit", name, None) for name in units])
 
 
 def test_add_jobs_seeds_sqlite_source(tmp_path: Path) -> None:
@@ -115,3 +111,42 @@ def test_an_unconverted_workbook_source_prunes_nothing(tmp_path: Path) -> None:
 
     units = yaml.safe_load((project / "plot_settings.yaml").read_text(encoding="utf-8"))["entities"]["unit"]
     assert list(units) == ["only_in_workbook", "coal_plant"]
+
+
+def test_a_source_that_cannot_be_read_keeps_its_colors_and_does_not_stop_the_others(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """b.sqlite (ro_desal, with a color of the user) is locked by another program, c.sqlite is no database: ro_desal
+    keeps its color, coal_plant of a.sqlite is added and the run is queued.  Once b is free and c gone, a second batch
+    reads b alone, for a was read, and removes nothing but the entity that neither has (gone)."""
+    import yaml
+
+    monkeypatch.setattr(input_facts, "LOCK_TIMEOUT_S", 0.1)
+    project = _make_project(tmp_path)
+    a, b, c = (project / "input_sources" / f"{name}.sqlite" for name in "abc")
+    _build_input_db(a, ["coal_plant"])
+    _build_input_db(b, ["ro_desal"])
+    c.write_text("no database", encoding="utf-8")
+    settings = project / "plot_settings.yaml"
+    settings.write_text("scenarios:\n\nentities:\n  unit:\n    ro_desal: '#123456'\n    gone: '#654321'\n", encoding="utf-8")
+    mgr = ExecutionManager(project_path=project, settings=ProjectSettings())
+    batch = [ScenarioInfo(name="base", source_number=1, source_name="a.sqlite", source_path=a)]
+
+    def units() -> dict[str, str]:
+        return yaml.safe_load(settings.read_text(encoding="utf-8"))["entities"]["unit"]
+
+    other = sqlite3.connect(b, isolation_level=None)
+    try:
+        other.execute("BEGIN EXCLUSIVE")
+        assert len(mgr.add_jobs(batch)) == 1
+    finally:
+        other.close()
+    assert list(units()) == ["ro_desal", "gone", "coal_plant"]
+    assert units()["ro_desal"] == "#123456"
+
+    c.unlink()
+    read = []
+    load = input_facts.load_input
+    monkeypatch.setattr(input_facts, "load_input", lambda path, **options: read.append(path.name) or load(path, **options))
+    mgr.add_jobs(batch)
+    assert read == ["b.sqlite"]
+    assert list(units()) == ["ro_desal", "coal_plant"]

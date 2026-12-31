@@ -14,6 +14,7 @@ The probes of the data version and of the frozen marker are not here: they read 
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
@@ -22,6 +23,8 @@ from typing import Any, NamedTuple, TypeVar
 
 from flextool.gui.solve_reader import SolveInfo, read_scenario_solves
 from flextool.input_data import InputData, UnreadValue, load_input
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -52,6 +55,21 @@ class Network(NamedTuple):
     unit_outputs: tuple[tuple[str, str], ...] = ()
     #: ``(connection, node, node)``.
     connections: tuple[tuple[str, str, str], ...] = ()
+
+
+class PlotNames(NamedTuple):
+    """The names of a database that the plot settings list, of all alternatives."""
+
+    #: ``{class of the plot settings: names}``, the names sorted.  A ``nodeGroup`` is a group with nodes.
+    entities: dict[str, tuple[str, ...]]
+    #: The flow groups that are a band of the dispatch plots (``flow_aggregator`` in any alternative).
+    dispatch_flow_groups: frozenset[str]
+
+
+#: The classes of the plot settings that are classes of the database too.
+_PLOT_CLASSES = ("flowGroup", "unit", "connection", "node", "storage")
+#: The values of ``flowGroup.flow_aggregator`` that make the flow group a band of the dispatch plots.
+_DISPATCH_AGGREGATORS = ("dispatch_plots_only", "both")
 
 
 @dataclass
@@ -118,6 +136,18 @@ def network(path: Path) -> Network:
     return kept_fact(path, "network", _read_network)
 
 
+def plot_names(path: Path) -> PlotNames | None:
+    """The names for the colors of the plots.  ``None``, never an error, for a database that cannot be read: colors are
+    not worth stopping for.  The log says why, except for a file that is missing (a workbook not converted yet)."""
+    if not Path(path).is_file():
+        return None
+    try:
+        return kept_fact(path, "plot names", _read_plot_names)
+    except Exception as exc:  # whatever is wrong with the file, the window goes on
+        logger.warning("The names in %s are not read for the plot colors: %s", path, exc)
+        return None
+
+
 def other_version(path: Path) -> tuple[str, int] | None:
     """``("old", version)`` for a database older than this FlexTool or with an older Spine schema, ``("newer",
     version)`` for a newer one, ``None`` for one at this version and one whose version cannot be read (sqlite3
@@ -165,6 +195,16 @@ def _read_network(path: Path) -> Network:
     return Network(nodes, located, tuple(name for (name,) in data.entities("unit")),
                    tuple(data.entities("unit__inputNode")), tuple(data.entities("unit__outputNode")),
                    tuple(data.entities("connection__node__node")))
+
+
+def _read_plot_names(path: Path) -> PlotNames:
+    data = load_input(path, alternatives="all", parameters=[("flowGroup", "flow_aggregator")],
+                      classes=[*_PLOT_CLASSES, "group__node"], lock_timeout=LOCK_TIMEOUT_S)
+    entities = {cls: tuple(sorted(name for (name,) in data.entities(cls))) for cls in _PLOT_CLASSES}
+    entities["nodeGroup"] = tuple(sorted({group for group, _ in data.entities("group__node")}))
+    return PlotNames(entities, frozenset(
+        stored.entity[0] for stored in data.values("flowGroup", "flow_aggregator")
+        if isinstance(stored.value, str) and stored.value in _DISPATCH_AGGREGATORS))
 
 
 def _numbers(data: InputData, parameters: list[str]) -> dict[str, float]:

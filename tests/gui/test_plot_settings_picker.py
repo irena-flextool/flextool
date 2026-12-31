@@ -33,6 +33,8 @@ from tkinter import ttk
 import pytest
 import yaml
 
+from flextool.scenario_comparison.input_entity_colors import RELEVANT_ENTITY_CLASSES
+
 try:
     import matplotlib
     matplotlib.use("Agg")
@@ -482,7 +484,7 @@ class TestPickerEntitySeeding:
 
         monkeypatch.setattr(
             PlotSettingsPicker, "_discover_input_dbs",
-            lambda self: ["sqlite:///fake.sqlite"],
+            lambda self: [Path("fake.sqlite")],
         )
         _mock_fetch(monkeypatch, {"unit": ["coal", "gas"], "node": ["n1"]})
 
@@ -527,7 +529,7 @@ class TestPickerEntitySeeding:
 
         monkeypatch.setattr(
             PlotSettingsPicker, "_discover_input_dbs",
-            lambda self: ["sqlite:///fake.sqlite"],
+            lambda self: [Path("fake.sqlite")],
         )
         # DB knows coal + gas; 'chp' is a pre-existing entry absent from the DB.
         _mock_fetch(monkeypatch, {"unit": ["coal", "gas"]})
@@ -607,12 +609,10 @@ class TestPickerEntitySeeding:
 
 
 def _mock_flow_aggregators(monkeypatch, names):
-    """Patch ``fetch_flow_aggregator_flowgroups`` to a fixed set (no real DB)."""
-    import flextool.scenario_comparison.input_entity_colors as iec
+    """The flow groups *names* are the dispatch bands of every input DB (no real DB)."""
+    from flextool.gui.input_facts import PlotNames
 
-    monkeypatch.setattr(
-        iec, "fetch_flow_aggregator_flowgroups", lambda _url: set(names),
-    )
+    _mock_plot_names(monkeypatch, PlotNames(dict.fromkeys(RELEVANT_ENTITY_CLASSES, ()), frozenset(names)))
 
 
 class TestFlowGroupDispatchFilter:
@@ -628,7 +628,7 @@ class TestFlowGroupDispatchFilter:
 
         monkeypatch.setattr(
             PlotSettingsPicker, "_discover_input_dbs",
-            lambda self: ["sqlite:///fake.sqlite"],
+            lambda self: [Path("fake.sqlite")],
         )
         # DB says only 'AggBoth' is a dispatch aggregator.
         _mock_flow_aggregators(monkeypatch, {"AggBoth"})
@@ -685,7 +685,7 @@ class TestFlowGroupDispatchFilter:
 
         monkeypatch.setattr(
             PlotSettingsPicker, "_discover_input_dbs",
-            lambda self: ["sqlite:///fake.sqlite"],
+            lambda self: [Path("fake.sqlite")],
         )
         _mock_flow_aggregators(monkeypatch, {"AggBoth"})
         data = {"entities": {"flowGroup": {
@@ -2039,13 +2039,16 @@ class TestPlotDialogColorsButton:
 
 
 def _mock_fetch(monkeypatch, per_class):
-    """Patch ``fetch_entities_by_class`` to return a fixed per-class mapping
-    (no real DB) so the on-open DB-fallback merge runs headlessly."""
-    import flextool.scenario_comparison.input_entity_colors as iec
+    """The names *per_class* are those of every input DB (no real DB), for the on-open DB-fallback merge."""
+    from flextool.gui.input_facts import PlotNames
 
-    monkeypatch.setattr(
-        iec, "fetch_entities_by_class", lambda _url: dict(per_class),
-    )
+    _mock_plot_names(monkeypatch, PlotNames({**dict.fromkeys(RELEVANT_ENTITY_CLASSES, ()), **per_class}, frozenset()))
+
+
+def _mock_plot_names(monkeypatch, names):
+    from flextool.gui import input_facts
+
+    monkeypatch.setattr(input_facts, "plot_names", lambda _path: names)
 
 
 class TestPickerEntityDiscovery:
@@ -2061,11 +2064,32 @@ class TestPickerEntityDiscovery:
         (project / "input_sources" / "notes.txt").write_text("x")
 
         picker, _ = _make_picker(tk_root, tmp_path)
-        urls = picker._discover_input_dbs()
-        assert urls == [
-            f"sqlite:///{project / 'input_sources' / 'a.sqlite'}",
-            f"sqlite:///{project / 'intermediate' / 'b.sqlite'}",
+        assert picker._discover_input_dbs() == [
+            project / "input_sources" / "a.sqlite",
+            project / "intermediate" / "b.sqlite",
         ]
+
+    def test_input_dbs_give_names_in_the_class_order_and_a_broken_one_is_skipped(self, tk_root, tmp_path):
+        """a.sqlite is no database.  b.sqlite has the unit u1, the node n1 with the group g1 and the flow groups wind
+        (*both*) and rest (no value); c.sqlite the unit u2.  No runs yet, so the tabs list them all, in the order of
+        the classes, and the flowGroup tab wind alone."""
+        from tests.db_utils import new_db
+
+        folder = tmp_path / "input_sources"
+        folder.mkdir()
+        (folder / "a.sqlite").write_text("no database", encoding="utf-8")
+        new_db(folder / "b.sqlite", alternatives=[("base", "")],
+               entities=[("unit", "u1", None), ("node", "n1", None), ("group", "g1", None),
+                         ("group__node", ("g1", "n1"), None), ("flowGroup", "wind", None), ("flowGroup", "rest", None)],
+               parameter_values=[("flowGroup", "wind", "flow_aggregator", "both", "base")])
+        new_db(folder / "c.sqlite", entities=[("unit", "u2", None)])
+
+        picker, _ = _make_picker(tk_root, tmp_path, data={"entities": {}})
+        entities = picker._data["entities"]
+        assert {cls: list(names) for cls, names in entities.items()} == {
+            "nodeGroup": ["g1"], "flowGroup": ["rest", "wind"], "unit": ["u1", "u2"], "node": ["n1"]}
+        assert list(entities) == ["nodeGroup", "flowGroup", "unit", "node"]
+        assert _row_names(picker._category_trees["flowGroup"]) == ["wind"]
 
 
 # ---------------------------------------------------------------------------
