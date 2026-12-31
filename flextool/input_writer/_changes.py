@@ -41,6 +41,11 @@ def _texts(owner: object, *attributes: str) -> None:
             raise ValueError(f"{attribute} of {type(owner).__name__} is a text, not {getattr(owner, attribute)!r}")
 
 
+def _description(owner: AddAlternative | SetScenario) -> None:
+    if owner.description is not None:
+        _texts(owner, "description")
+
+
 def _names(owner: object, attribute: str) -> None:
     """Make the sequence of names *attribute* of the change *owner* a tuple.  A single text would be read letter by letter."""
     names = getattr(owner, attribute)
@@ -58,6 +63,7 @@ class AddAlternative:
 
     def __post_init__(self) -> None:
         _texts(self, "name")
+        _description(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +87,7 @@ class SetScenario:
     def __post_init__(self) -> None:
         _texts(self, "name")
         _names(self, "alternatives")
+        _description(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +125,8 @@ class SetActivity:
     def __post_init__(self) -> None:
         _texts(self, "cls", "alternative")
         _names(self, "byname")
+        if not isinstance(self.active, bool):           # ("false" would be true)
+            raise ValueError(f"active of SetActivity is True or False, not {self.active!r}")
 
 
 @dataclass(frozen=True, slots=True)

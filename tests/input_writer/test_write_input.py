@@ -599,6 +599,85 @@ def test_what_does_not_fit_the_database_is_refused(db, change, problem):
     assert found == problem
 
 
+@pytest.mark.parametrize(("keys", "named"), [
+    (("date_time", ["2020-01-01", "2020-01-01T00:00:00"]), "2020-01-01T00:00:00"),
+    (("duration", ["1h", "1 hour"]), "1h"),
+    (("float", [2**53, 2**53 + 1]), "9007199254740992.0"),              # (one number as it is stored)
+    (("float", [1, 1.0]), "1.0"),
+])
+@pytest.mark.parametrize("nested", [False, True])
+def test_two_forms_of_one_key_are_refused(db, keys, named, nested):
+    key_type, indexes = keys
+    value = MapValue("time", key_type, indexes, [1.0, 2.0])
+    if nested:
+        value = MapValue("period", "str", ["p1", "p2"], [time_map(t1=1.0), value])
+    assert refused(db, west("inflow", value)).problems == [
+        f"node 'west', parameter 'inflow' (alternative 'base'): The key '{named}' stands twice in a map of the input data, so "
+        "FlexTool cannot tell which value to use. Remove one of the two."]
+
+
+def test_values_of_an_own_list_are_put_back_whatever_their_type(db):
+    """The members: a duration, a map and a number.  One that is no longer in the list is refused with its name."""
+    members = {"wait": Duration("1h"), "steps": Map(["a"], [1.0]), "size": 2.0}
+    with open_database_mapping(db) as mapping:
+        mapping.add_parameter_value_list(name="own")
+        for index, (name, member) in enumerate(members.items()):
+            value, type_ = to_database(member)
+            mapping.add_list_value(parameter_value_list_name="own", value=value, type=type_, index=index)
+            mapping.add_parameter_definition(entity_class_name="node", name=name, parameter_value_list_name="own")
+            mapping.add_parameter_value(entity_class_name="node", entity_byname=WEST, parameter_definition_name=name,
+                                        alternative_name="base", value=value, type=type_)
+        mapping.commit_session("own list")
+    before, kept = stored(db), keep_values(db, "node", "base")
+    assert before["node", "west", "wait", "base"] == ("duration", b'{"data": "1h"}')
+    assert write_input(db, [PutBack(kept)], "the same").changed == 0
+    write_input(db, [RemoveValues("node", "base")], "gone")
+    assert write_input(db, [PutBack(kept)], "back").changed == 3
+    assert stored(db) == before
+    write_input(db, [RemoveValues("node", "base")], "gone")
+    with open_database_mapping(db) as mapping:
+        mapping.remove_list_value(parameter_value_list_name="own", index=0)
+        mapping.commit_session("no duration")
+    assert refused(db, PutBack(kept)).problems == [
+        "node 'west', parameter 'wait' (alternative 'base'): '{\"data\": \"1h\"}' is not in the list of wait: 2.0, "
+        + to_database(members["steps"])[0].decode()]
+
+
+def test_a_name_that_is_taken_in_a_sister_class_is_among_the_problems(tmp_path):
+    db = tmp_path / "own.sqlite"
+    new_db(db)
+    with open_database_mapping(db) as mapping:
+        mapping.add_entity_class(name="place")
+        for cls in ("node", "unit", "connection"):
+            mapping.add_superclass_subclass(superclass_name="place", subclass_name=cls)
+        mapping.commit_session("own superclass")
+    write_input(db, [AddEntity("node", WEST)], "first")
+    taken = "the name is taken by {}, and the classes of the superclass 'place' share their names"
+    assert refused(db, AddEntity("unit", WEST), west("inflows", 1.0), AddEntity("unit", ("coal",)), AddEntity("connection", ("coal",))
+                   ).problems == [
+        "unit 'west': " + taken.format("node 'west'"), "unit 'coal': " + taken.format("connection 'coal'"),
+        "connection 'coal': " + taken.format("unit 'coal'"),
+        "node 'west', parameter 'inflows' (alternative 'base'): node has no parameter 'inflows' (did you mean 'inflow'?)"]
+    assert write_input(db, [AddEntity("unit", ("coal",)), AddEntity("node", WEST)], "free names").changed == 1
+
+
+@pytest.mark.parametrize(("value", "as_stored"), [
+    (float("inf"), (b"Infinity", "float")),
+    (time_map(t1=float("-inf"), NaN="NaN"),
+     (b'{"index_type": "str", "rank": 1, "data": [["t1", -Infinity], ["NaN", "NaN"]], "index_name": "time"}', "map")),
+    (ArrayValue("i", "float", [1.0, float("inf")]), (b'{"value_type": "float", "data": [1.0, Infinity]}', "array")),
+])
+def test_an_infinite_number_is_written(value, as_stored):
+    assert writer.stored_form(value)[0] == as_stored
+
+
+def test_an_infinite_number_is_read_again(db):
+    """A limit that is left out in some time steps."""
+    write_input(db, [west("inflow", time_map(t1=float("inf"), t2=2.0))], "no limit in t1")
+    (value,) = load_input(db, alternatives="all").values("node", "inflow")
+    assert value.value == time_map(t1=float("inf"), t2=2.0)
+
+
 def test_a_value_in_an_alternative_that_goes_is_refused(db):
     write_input(db, [AddAlternative("a")], "first")
     assert refused(db, RemoveAlternative("a"), west("inflow", 1.0, "a")).problems == [
@@ -606,9 +685,9 @@ def test_a_value_in_an_alternative_that_goes_is_refused(db):
 
 
 @pytest.mark.parametrize("value", [
-    float("nan"), float("inf"), MapValue("time", "str", ["a"], [float("nan")]), MapValue("time", "str", ["a", "b"], [1.0]),
+    float("nan"), MapValue("time", "str", ["a", "b"], [float("inf"), float("nan")]), MapValue("time", "str", ["a"], [float("nan")]), MapValue("time", "str", ["a", "b"], [1.0]),
     MapValue("time", "str", [1], [1.0]), MapValue("time", "text", ["a"], [1.0]), MapValue("time", "date_time", ["noon-ish"], [1.0]),
-    MapValue("time", "float", [float("inf")], [1.0]), MapValue("time", "str", ["a"], [ArrayValue("i", "float", [1.0])]),
+    MapValue("time", "float", [float("inf")], [1.0]), MapValue("time", "str", ["a"], [ArrayValue("i", "float", [1.0])]), MapValue("time", "str", ["a"], [[]]),
     ArrayValue("i", "float", [1.0, float("nan")]), ArrayValue("i", "float", ["one"]), ArrayValue("i", "date_time", ["2020-01-01"]),
     10**400, UnreadValue(b"1"), [1.0, 2.0], {"t1": 1.0}, b"1.0",
 ])
@@ -630,6 +709,8 @@ def test_other_faults_of_a_tool(db):
     for make in (lambda: AddEntity("node", "west"), lambda: AddEntity("node", (5,)), lambda: AddEntity(None, WEST),
                  lambda: AddAlternative(5), lambda: RemoveAlternative(None), lambda: SetScenario("s", "base"),
                  lambda: AddToScenario("s", None), lambda: west(None, 1.0), lambda: west("inflow", 1.0, None),
+                 lambda: SetActivity("node", WEST, "base", "false"), lambda: SetActivity("node", WEST, "base", None),
+                 lambda: SetActivity("node", WEST, "base", 1), lambda: AddAlternative("a", 5), lambda: SetScenario("s", ["base"], 5),
                  lambda: SetActivity("node", WEST, 5, True), lambda: RemoveValues("node", None), lambda: RemoveValues("node", "base", 5)):
         with pytest.raises(ValueError):
             make()
@@ -705,7 +786,7 @@ def test_the_values_written_without_the_checks_of_spine_are_as_with_them(tmp_pat
     (ArrayValue("i", "float", []), Array([])),
 ])
 def test_the_stored_form_is_that_of_spine(value, of_spine):
-    assert writer.stored_form(value) == to_database(of_spine)
+    assert writer.stored_form(value)[0] == to_database(of_spine)
 
 
 def test_a_map_that_was_read_is_written_as_it_was(tmp_path):

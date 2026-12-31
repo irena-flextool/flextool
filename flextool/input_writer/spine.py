@@ -29,7 +29,7 @@ from flextool.input_data import ArrayValue, MapValue
 from flextool.input_data._builder import scalar_type
 from flextool.input_data._database_checks import check_version, schema_refusal
 from flextool.input_data.spine import map_keys
-from flextool.input_writer._changes import ByName, Change, InputWriteError, KeptValues, Written
+from flextool.input_writer._changes import ByName, Change, InputWriteError, KeptValues, Value, Written
 from flextool.input_writer._checks import Choice, Facts, Plan, PlannedValue, problems
 from flextool.sqlite_url import sqlite_file_path
 from flextool.update_flextool.db_handle import (
@@ -95,44 +95,58 @@ def keep_values(target: str | os.PathLike[str], cls: str, alternative: str, *, w
 
 def _planned(stored: Stored) -> PlannedValue:
     value, type_ = stored
-    return PlannedValue(stored, Choice(type_, json.loads(value)) if type_ in _SCALARS else None)
+    return PlannedValue(stored, Choice(type_, json.loads(value) if type_ in _SCALARS else value))
 
 
 # -- the stored form -----------------------------------------------------------------------------------------
 
 
-def stored_form(value: Any) -> Stored:
+def stored_form(value: Any) -> tuple[Stored, Value]:
     """The *value* of a parameter as Spine stores it, byte for byte (``spinedb_api.to_database``, which takes six times as long
-    for an hourly year).  ``ValueError`` for what is no value of a parameter."""
+    for an hourly year), and the value itself with the keys of its maps as they are stored: two forms of one time are one key.
+    ``ValueError`` for what is no value of a parameter."""
     if isinstance(value, MapValue):
-        return _text(_map_node(value)), "map"
+        value = _with_stored_keys(value)
+        return (_text(_map_node(value)), "map"), value
     if isinstance(value, ArrayValue):
-        return _text(_array_node(value)), "array"
+        return (_text(_array_node(value)), "array"), value
     if value is not None and not isinstance(value, (bool, int, float, str)):
         raise ValueError(f"a parameter cannot hold {type(value).__name__}")
-    return _text(value), scalar_type(value)
+    return (_text(value), scalar_type(value)), value
 
 
 def _text(node: Any) -> bytes:
     try:
         return json.dumps(node, allow_nan=False).encode()
-    except ValueError as exc:
-        raise ValueError("a number is infinite or not a number") from exc
+    except ValueError:                      # an infinite number (a limit that is left out) or NaN: which, is seen in the text
+        text = json.dumps(node)
+        json.loads(text, parse_constant=_refuse_nan)
+        return text.encode()
+
+
+def _refuse_nan(constant: str) -> None:
+    if constant == "NaN":
+        raise ValueError("a number is not a number (NaN)")
+
+
+def _with_stored_keys(value: MapValue) -> MapValue:
+    if len(value.indexes) != len(value.values):
+        raise ValueError(f"a map has {len(value.indexes)} keys and {len(value.values)} values")
+    leaves = value.values
+    if not set(map(type, leaves)) <= {float, int, str, bool, type(None)}:
+        leaves = [_with_stored_keys(leaf) if isinstance(leaf, MapValue) else leaf for leaf in leaves]
+        for leaf in leaves:
+            if leaf is not None and not isinstance(leaf, (float, int, str, MapValue)):
+                raise ValueError(f"a map holds numbers, texts and maps, not {type(leaf).__name__}")
+    return MapValue(value.index_name, value.key_type, _stored_keys(value), leaves)
 
 
 def _map_node(value: MapValue) -> dict:
-    if len(value.indexes) != len(value.values):
-        raise ValueError(f"a map has {len(value.indexes)} keys and {len(value.values)} values")
     leaves, below = value.values, 0
-    if not set(map(type, leaves)) <= {float, int, str, bool, type(None)}:
-        leaves = list(leaves)
-        for at, leaf in enumerate(leaves):
-            if isinstance(leaf, MapValue):
-                leaves[at] = node = {"type": "map", **_map_node(leaf)}
-                below = max(below, node["rank"])
-            elif leaf is not None and not isinstance(leaf, (float, int, str)):
-                raise ValueError(f"a map holds numbers, texts and maps, not {type(leaf).__name__}")
-    return {"index_type": value.key_type, "rank": below + 1, "data": list(map(list, zip(_stored_keys(value), leaves))),
+    if MapValue in map(type, leaves):
+        leaves = [{"type": "map", **_map_node(leaf)} if isinstance(leaf, MapValue) else leaf for leaf in leaves]
+        below = max(leaf["rank"] for leaf in leaves if isinstance(leaf, dict))
+    return {"index_type": value.key_type, "rank": below + 1, "data": list(map(list, zip(value.indexes, leaves))),
             **_label_of(value.index_name, "x")}
 
 
@@ -284,19 +298,20 @@ class _Writer:
         self._db, self._plan = db, plan
         classes = {item["name"]: item for item in db.find_entity_classes()}
         dimensions = {name: tuple(item["dimension_name_list"]) for name, item in classes.items()}
-        superclasses = {item["superclass_name"] for item in db.find_superclass_subclasses()}
+        superclass_of = {item["subclass_name"]: item["superclass_name"] for item in db.find_superclass_subclasses()}
+        superclasses = set(superclass_of.values())
         odd = superclasses | {name for name, of in dimensions.items() if of}
         self._class_ids = {name: item["id"] for name, item in classes.items()}
         self._definitions = {(item["entity_class_name"], item["name"]): item for item in db.find_parameter_definitions()}
         self._lists: dict[str, dict[Choice, Stored]] = {item["name"]: {} for item in db.find_parameter_value_lists()}
         for item in db.find_list_values():
             stored = item["value"], item["type"]
-            choice = _planned(stored).choice
-            if choice is not None:
-                self._lists[item["parameter_value_list_name"]][choice] = stored
+            self._lists[item["parameter_value_list_name"]][_planned(stored).choice] = stored
         self._alternatives = {item["name"]: item for item in db.find_alternatives()}
         self._scenarios = {item["name"]: item for item in db.find_scenarios()}
-        wanted = {of for cls in plan.classes for of in (cls, *dimensions.get(cls, ()))}
+        grown = {superclass_of[cls] for cls in plan.entities if cls in superclass_of}
+        wanted = {of for cls in plan.classes for of in (cls, *dimensions.get(cls, ()))} | {
+            cls for cls, superclass in superclass_of.items() if superclass in grown}
         #: ``{class: {byname: ids}}``: one, but for entities that cannot be told apart.
         self._entities: dict[str, dict[ByName, list]] = {cls: {} for cls in wanted}
         for item in db.find_entities() if wanted else ():
@@ -305,7 +320,7 @@ class _Writer:
         self.facts = Facts(
             dimensions, superclasses | {name for name, of in dimensions.items() if odd.intersection(of)},
             {key: item["parameter_value_list_name"] for key, item in self._definitions.items()}, self._lists,
-            self._alternatives, self._scenarios, self._entities,
+            superclass_of, self._alternatives, self._scenarios, self._entities,
             {(cls, byname) for cls, there in self._entities.items() for byname, ids in there.items() if len(ids) > 1})
 
     def apply(self) -> int:

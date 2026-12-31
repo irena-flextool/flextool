@@ -38,15 +38,16 @@ _SUGGESTED_FROM = 1000
 
 
 class Choice(NamedTuple):
-    """A scalar as a member of a value list: its type counts, so ``1``, ``"1"`` and ``True`` are three."""
+    """A value as a member of a value list: its type counts, so ``1``, ``"1"`` and ``True`` are three.  What is no scalar (a
+    duration, a map) is there in its stored form."""
 
     type: str | None
-    value: float | str | bool | None
+    value: float | str | bool | bytes | None
 
 
 class PlannedValue(NamedTuple):
-    """A value to write: its stored form, which only the writer of the format reads, and the value itself of a scalar
-    (``None`` for a map or an array)."""
+    """A value to write: its stored form, which only the writer of the format reads, and what it is in a value list
+    (``None`` for a map or an array that a tool gives)."""
 
     stored: Any
     choice: Choice | None
@@ -56,11 +57,12 @@ ValueKey = tuple[str, ByName, str, str]
 
 
 class Plan:
-    """The *changes*, read once.  Each value is turned into its stored form as it comes (*stored_form*), and only that is kept;
+    """The *changes*, read once.  Each value is turned into its stored form as it comes (*stored_form*, which also gives the
+    value with its keys as they are stored, for the checks), and only that is kept;
     the rule of a run about types is asked of an input object that shares the keys of the maps.  Raises ``ValueError`` for what only
     a fault of the calling tool can give."""
 
-    def __init__(self, changes: Iterable[Change], stored_form: Callable[[Any], Any]) -> None:
+    def __init__(self, changes: Iterable[Change], stored_form: Callable[[Any], tuple[Any, Any]]) -> None:
         self.removed_alternatives: dict[str, None] = {}
         self.removals: list[RemoveValues] = []
         self.alternatives: dict[str, str | None] = {}
@@ -107,7 +109,7 @@ class Plan:
         self.entities.setdefault(change.cls, {})[change.byname] = None
 
     def _activity(self, change: SetActivity) -> None:
-        _once(self.activity, (change.cls, change.byname, change.alternative), bool(change.active),
+        _once(self.activity, (change.cls, change.byname, change.alternative), change.active,
               f"the activity of {_entity_label(change.cls, change.byname)} (alternative '{change.alternative}')")
 
     def _put_back(self, change: PutBack) -> None:
@@ -123,10 +125,10 @@ class Plan:
         whole = isinstance(value, (MapValue, ArrayValue))
         type_ = ("map" if isinstance(value, MapValue) else "array") if whole else scalar_type(value)
         try:
-            planned = PlannedValue(self._stored_form(value), None if whole else Choice(type_, value))
+            stored, value = self._stored_form(value)
         except ValueError as exc:
             raise ValueError(f"{_label(key)}: {exc}") from exc
-        _once(self.values, key, planned, _label(key))
+        _once(self.values, key, PlannedValue(stored, None if whole else Choice(type_, value)), _label(key))
         builder, entities = self._input_of(change.alternative)
         if change.cls not in entities:
             builder.add_class(change.cls)
@@ -164,9 +166,12 @@ class Facts:
     #: ``{(class, parameter): the name of its value list}``.
     definitions: Mapping[tuple[str, str], str | None]
     lists: Mapping[str, Collection[Choice]]
+    #: The superclass of each class that has one: the entities of its classes share their names.
+    superclasses: Mapping[str, str]
     alternatives: Collection[str]
     scenarios: Collection[str]
-    #: The entities of the classes of the changes and of the classes that these are made of.
+    #: The entities of the classes of the changes, of the classes that these are made of, and of those that share the names of a
+    #: class with new entities.
     entities: Mapping[str, Collection[ByName]]
     #: ``(class, byname)`` of entities that are there twice.
     doubled: Container[tuple[str, ByName]]
@@ -279,7 +284,15 @@ class _Checks:
             return "a name is empty"
         missing = [f"there is no {_entity_label(of, (name,))}{self._similar_entity(of, (name,))}"
                    for of, name in zip(self._facts.dimensions[cls], byname) if not self._known(of, (name,))]
-        return "; ".join(missing) or None
+        return "; ".join(missing) or self._taken(cls, byname)
+
+    def _taken(self, cls: str, byname: ByName) -> str | None:
+        superclass = self._facts.superclasses.get(cls)
+        if superclass is None or byname in self._facts.entities.get(cls, ()):
+            return None
+        return next((f"the name is taken by {_entity_label(other, byname)}, and the classes of the superclass '{superclass}' share their "
+                     "names" for other, its in self._facts.superclasses.items()
+                     if its == superclass and other != cls and self._known(other, byname)), None)
 
     def _count(self, cls: str, byname: ByName) -> str | None:
         of = self._facts.dimensions[cls]
@@ -296,7 +309,7 @@ class _Checks:
         if choice is None:
             return f"{parameter} takes one of its list: {_shown(self._facts.lists[name])}"
         return (_of_extension(items_by_extension((), (), [(cls, parameter, choice.value)]), f"the choice '{choice.value}' ")
-                or f"'{choice.value}' is not in the list of {parameter}: {_shown(self._facts.lists[name])}")
+                or f"'{_member(choice)}' is not in the list of {parameter}: {_shown(self._facts.lists[name])}")
 
     def _similar_entity(self, cls: str, byname: ByName) -> str:
         """A suggestion for an entity without elements, and for a link none: its elements are named on their own."""
@@ -328,4 +341,8 @@ def _of_extension(items: Mapping[str, list[str]], what: str = "") -> str | None:
 
 
 def _shown(members: Collection[Choice]) -> str:
-    return ", ".join(sorted(str(member.value) for member in members))
+    return ", ".join(sorted(map(_member, members)))
+
+
+def _member(choice: Choice) -> str:
+    return choice.value.decode() if isinstance(choice.value, bytes) else str(choice.value)
