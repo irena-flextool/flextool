@@ -75,8 +75,6 @@ MESSAGES: dict[str, str] = {
     "entity_not_found": "No entity named {entity} exists in {source} in any entity class.{similar}",
     "entity_dimensions": ("A {entity_class} is named by {n} names ({dimensions}); give the entity as a list of "
                           "{n} names."),
-    "older_database": ("This database is {relation} than this FlexTool; the value may be stored under another "
-                       "parameter name. Parameters stored for this entity: {names}."),
     # {consequence}: INACTIVE_CONSEQUENCE of the entity's class, or "" where results are shown beside the note.
     "inactive_entity": ("{entity} is not part of scenario {scenario} ({reason}). Its stored values are not used "
                         "there{consequence}."),

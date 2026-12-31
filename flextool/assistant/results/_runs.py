@@ -94,7 +94,6 @@ _summaries: dict[Any, dict] = {}
 
 def _summary(ctx: AssistantContext, source: project.Source) -> dict:
     """``{scenarios, database_version, version_status, behaviour_notices, problem}`` of one source."""
-    from flextool.assistant.inputs import _db
     from flextool.update_flextool.shipped_defaults import difference_line, listed
 
     out: dict[str, Any] = {"scenarios": None, "database_version": None, "version_status": None,
@@ -119,7 +118,7 @@ def _summary(ctx: AssistantContext, source: project.Source) -> dict:
     cached = _summaries.get(db.key)
     if cached is None:
         cached = {"scenarios": db.scenario_names(), "database_version": db.version,
-                  "version_status": _db.version_status(db.version), "behaviour_notices": list(db.behaviour_notices),
+                  "version_status": "current", "behaviour_notices": list(db.behaviour_notices),
                   "changed_defaults": [difference_line(d) for d in db.changed_defaults.values()],
                   "overwritten_defaults": db.overwritten_defaults}
         _summaries[db.key] = cached

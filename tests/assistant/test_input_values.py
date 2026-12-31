@@ -333,12 +333,23 @@ def test_time_range_keeps_the_steps_between_its_bounds_in_series_order() -> None
     assert summary["first"] == ["t1", 1.0] and summary["last"] == ["t24", 24.0]
 
 
+def _stored(value):
+    """The spinedb-api *value* as the tools take it when no parameter takes its type."""
+    from spinedb_api import to_database
+
+    from flextool.assistant.inputs._values import shown
+    from flextool.input_data._data import UnreadValue
+
+    stored, kind = to_database(value)
+    return shown(UnreadValue(stored), kind)
+
+
 def test_time_range_on_a_time_series_takes_iso_bounds() -> None:
     from spinedb_api import TimeSeriesFixedResolution
 
-    from flextool.assistant.inputs._values import own_value, summarize
+    from flextool.assistant.inputs._values import summarize
 
-    series = own_value(TimeSeriesFixedResolution("2020-01-01T00:00", "1h", [float(h) for h in range(48)], False, False))
+    series = _stored(TimeSeriesFixedResolution("2020-01-01T00:00", "1h", [float(h) for h in range(48)], False, False))
     out = summarize(series, max_rows=100, time_range=("2020-01-01T00:00", "2020-01-01T23:00"))
     # Hours 0…23 of 1 January (value = hour), the index in ISO form.
     assert out["n"] == 24
@@ -389,7 +400,7 @@ COAL_PLANT_STORED = [
 
 @pytest.mark.usefixtures("nothing_loaded")
 def test_entity_lookups_scan_no_stored_values(ctx, monkeypatch) -> None:
-    """get_entity and stored_parameters look up the rows of the entity, never every stored value.  In
+    """get_entity and parameters_of look up the rows of the entity, never every stored value.  In
     scenario coal (init, west, coal) only alternative coal sets values of unit coal_plant: efficiency 0.4 and
     existing 500."""
     from flextool.assistant.inputs import _db
@@ -408,7 +419,7 @@ def test_entity_lookups_scan_no_stored_values(ctx, monkeypatch) -> None:
     unit = {m["entity_class"]: m for m in out["matches"]}["unit"]
     assert [(p["parameter"], p["value"], p["from_alternative"]) for p in unit["parameters"]] == [
         ("efficiency", 0.4, "coal"), ("existing", 500.0, "coal")]
-    assert db.stored_parameters("unit", ("coal_plant",)) == COAL_PLANT_STORED
+    assert list(db.parameters_of("unit", ("coal_plant",))) == COAL_PLANT_STORED
 
 
 def _scenarios_sharing_values(path):
@@ -610,17 +621,17 @@ def test_value_key_tells_values_apart_that_their_summary_does_not() -> None:
     series in another order; 1 and 1.0 are one value."""
     from spinedb_api import Map, TimeSeriesVariableResolution
 
-    from flextool.assistant.inputs._values import STRING_MAX, compact, own_value, value_key
+    from flextool.assistant.inputs._values import STRING_MAX, compact, value_key
 
     long_a, long_b = "x" * STRING_MAX + "a", "x" * STRING_MAX + "b"
     assert compact(long_a) == compact(long_b) and value_key(long_a) != value_key(long_b)
     assert value_key(1) == value_key(1.0) and value_key(1.0) != value_key("1") != value_key(True)
-    m1 = own_value(Map(["p1", "p2"], [1.0, 2.0], index_name="period"))
-    m2 = own_value(Map(["p1", "p2"], [2.0, 1.0], index_name="period"))
+    m1 = _stored(Map(["p1", "p2"], [1.0, 2.0], index_name="period"))
+    m2 = _stored(Map(["p1", "p2"], [2.0, 1.0], index_name="period"))
     assert compact(m1) == compact(m2) and value_key(m1) != value_key(m2)
-    assert value_key(m1) == value_key(own_value(Map(["p1", "p2"], [1, 2], index_name="period")))
-    ts = own_value(TimeSeriesVariableResolution(["2020-01-01T00:00", "2020-01-01T01:00"], [1.0, 2.0], False, False))
-    later = own_value(TimeSeriesVariableResolution(["2020-01-01T01:00", "2020-01-01T02:00"], [1.0, 2.0], False, False))
+    assert value_key(m1) == value_key(_stored(Map(["p1", "p2"], [1, 2], index_name="period")))
+    ts = _stored(TimeSeriesVariableResolution(["2020-01-01T00:00", "2020-01-01T01:00"], [1.0, 2.0], False, False))
+    later = _stored(TimeSeriesVariableResolution(["2020-01-01T01:00", "2020-01-01T02:00"], [1.0, 2.0], False, False))
     assert value_key(ts) != value_key(later)
 
 

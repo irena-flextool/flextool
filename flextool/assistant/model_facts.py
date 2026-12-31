@@ -194,8 +194,6 @@ def _level(tier: str) -> str:
 
 def _items(value: Any) -> list[tuple[Any, Any]]:
     """``[(index, value), ...]`` of a map value."""
-    if isinstance(value, dict):
-        return list(value.items())
     return list(zip(value.indexes, value.values))
 
 

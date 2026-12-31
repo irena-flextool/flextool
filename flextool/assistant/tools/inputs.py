@@ -59,12 +59,10 @@ def _scenario(ctx: AssistantContext, source: project.Source, db: _db.InputDB, ar
 
 
 def _uninstalled_extension(db: _db.InputDB, entity_class: str, parameter: str | None = None) -> str | None:
-    """The extension of this FlexTool that the class (or the class's parameter) belongs to, when *db* records its
-    extensions and lacks that one; else ``None``."""
+    """The extension of this FlexTool that the class (or the class's parameter) belongs to, when *db* lacks it; else
+    ``None``."""
     from flextool.update_flextool.extensions import shipped_tags
 
-    if db.extensions is None:
-        return None
     tags = shipped_tags()
     ext = tags.classes.get(entity_class)
     if ext is None and parameter is not None:
@@ -198,20 +196,13 @@ def _session_notes(ctx: AssistantContext, payload: dict, *, units: bool, stored:
     return add_session_notes(payload, keys, ctx.notes_sent, ctx.notes_in_flight) if keys else payload
 
 
-def _version_relation(db: _db.InputDB) -> str | None:
-    status = _db.version_status(db.version)
-    return {"needs_migration": "older", "newer": "newer"}.get(status)
-
-
 def _parameter_names(db: _db.InputDB, entity_class: str, parameter: str) -> list[str] | None:
     """``None`` when *parameter* is a parameter of the class, else every parameter name of the class (of the
     database and of this FlexTool) to suggest from."""
     if db.definition(entity_class, parameter) is not None:
         return None
     if _uninstalled_extension(db, entity_class, parameter) is not None:
-        return []         # of an extension the database lacks, whatever its version (_check_parameter says so)
-    if _version_relation(db) is not None and (entity_class, parameter) in shipped_schema().parameters:
-        return None       # defined by this FlexTool, not (or not under this name) by the older / newer database
+        return []         # of an extension the database lacks (_check_parameter says so)
     return sorted(set(db.class_parameters(entity_class)) | {p.name for p in
                                                             shipped_schema().class_parameters(entity_class)})
 
@@ -254,7 +245,6 @@ def value_record(ctx: AssistantContext, db: _db.InputDB, view: _db.ScenarioView,
         record["active"] = False
         notes.append(inactive_note(ctx, entity_class, _entity_text(byname), view.scenario, reason))
     winner = view.value(entity_class, byname, parameter)
-    relation = _version_relation(db)
     value: Any = None
     if winner is None and not active:
         record.update(stored=False, is_default=False, value=None)
@@ -273,10 +263,6 @@ def value_record(ctx: AssistantContext, db: _db.InputDB, view: _db.ScenarioView,
         outside = view.outside(entity_class, byname, parameter)
         if outside:
             record["provenance"]["also_set_outside_the_scenario"] = outside
-    elif relation is not None:
-        record.update(stored=False, is_default=None, value=None)
-        stored = db.stored_parameters(entity_class, byname)
-        notes.append(render("older_database", {"relation": relation, "names": name_list(stored, 40)}, ctx.redact))
     else:
         definition = db.definition(entity_class, parameter)
         default = definition.default() if definition is not None else None
@@ -559,11 +545,6 @@ def _cell(ctx: AssistantContext, db: _db.InputDB, view: _db.ScenarioView, entity
         is_default = False
     elif winner is not None:
         value, alternative, is_default = winner.parsed(), winner.alternative, False
-    elif _version_relation(db) is not None:
-        is_default = None
-        notes.append(render("older_database", {"relation": _version_relation(db),
-                                               "names": name_list(db.stored_parameters(entity_class, byname), 40)},
-                            ctx.redact))
     else:
         definition = db.definition(entity_class, parameter)
         value = definition.default() if definition is not None else None
@@ -795,12 +776,12 @@ def describe_parameter(ctx: AssistantContext, args: dict) -> Fit | dict:
 
 def _extension_fields(db: _db.InputDB | None, extension: str | None) -> dict[str, Any]:
     """``extension`` (its title) of a class or parameter that belongs to one, and with a source *db* whether that
-    database has it (``installed``; a database from before the installed list has every extension)."""
+    database has it (``installed``)."""
     if extension is None:
         return {}
     out: dict[str, Any] = {"extension": _extension_title(extension)}
     if db is not None:
-        out["installed"] = db.extensions is None or extension in db.extensions
+        out["installed"] = extension in db.extensions
     return out
 
 

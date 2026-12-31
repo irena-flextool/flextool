@@ -240,10 +240,6 @@ class InputDB:
         return tuple(parameter for parameter, table in self._tables.get(entity_class, ())
                      if _rows_of_entity(table, entity.position))
 
-    def stored_parameters(self, entity_class: str, byname: Byname) -> list[str]:
-        """The parameters with a value in some alternative for this entity."""
-        return list(self.parameters_of(entity_class, byname))
-
     def relationships_of(self, entity_class: str, name: str) -> list[EntityItem]:
         """The multi-dimensional entities that name the *entity_class* entity *name* as one of their elements."""
         with self._lock:
@@ -362,20 +358,6 @@ class ScenarioView:
 # Loading
 
 
-def version_status(version: int | float | str | None) -> str:
-    """``current`` · ``needs_migration`` · ``newer`` against ``FLEXTOOL_DB_VERSION``; ``unreadable`` when the
-    version is not a number."""
-    from flextool.update_flextool import FLEXTOOL_DB_VERSION
-
-    if not isinstance(version, (int, float)) or isinstance(version, bool):
-        return "unreadable"
-    if version < FLEXTOOL_DB_VERSION:
-        return "needs_migration"
-    if version > FLEXTOOL_DB_VERSION:
-        return "newer"
-    return "current"
-
-
 def _behaviour_notices(markers: dict[str, str]) -> list[str]:
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, version_phrase
 
@@ -406,8 +388,6 @@ def _first_line(exc: BaseException) -> str:
 
 def load_uncached(path: Path) -> InputDB:
     """Read *path* into an :class:`InputDB` (no cache); raises :class:`ToolError`."""
-    from spinedb_api.exception import SpineDBAPIError
-
     from flextool.input_data import load_input
 
     key, name = source_key(path), Path(path).name
@@ -421,7 +401,7 @@ def load_uncached(path: Path) -> InputDB:
     except Exception as exc:  # noqa: BLE001 — SQLAlchemy errors of a damaged or locked file
         if _is_locked(exc):
             refusal = ToolError("busy")
-        elif "not a database" in str(exc) or isinstance(exc, SpineDBAPIError) and "revision" in str(exc):
+        elif "not a database" in str(exc) or "Unable to determine db revision" in str(exc):
             refusal = ToolError("not_flextool", name=name)
         else:
             refusal = ToolError("unreadable", name=name, reason=_first_line(exc))

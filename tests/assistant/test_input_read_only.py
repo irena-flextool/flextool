@@ -3,8 +3,8 @@
 The project path has a space, ``#``, ``%25`` and ``ä``: an unencoded SQLite URI breaks there and makes SQLite create
 another file next to the project, which the folder listing would show.  A database is opened through the read-only
 URI, fetched and closed (the closed mapping answers every fetched item type); a conversion replaced between two
-calls is read again; an exclusive lock gives the busy message after the assistant's SQLite timeout; a database older than this
-FlexTool gives ``stored: false`` with the note on older parameter names.
+calls is read again; an exclusive lock gives the busy message after the assistant's SQLite timeout; a database at another
+data version is answered with its version and what to do.
 """
 from __future__ import annotations
 
@@ -114,6 +114,18 @@ def test_a_file_it_cannot_read_leaves_no_connection_open(tmp_path: Path, tests_d
     if _HAS_PROC:
         assert _open_files_under(project) == []
     gc.collect()                                          # a connection left behind would warn here
+
+
+def test_a_database_of_another_program_is_not_a_flextool_one(tmp_path: Path) -> None:
+    """A SQLite file without the tables of Spine: named as no FlexTool database, not as a failed read."""
+    path = tmp_path / "other.sqlite"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE prices (hour INTEGER)")
+    con.commit()
+    con.close()
+    with pytest.raises(ToolError) as info:
+        _db.load_uncached(path)
+    assert (info.value.key, info.value.fields) == ("not_flextool", {"name": "other.sqlite"})
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX reads //tmp/x as /tmp/x; Windows reads it as a share")

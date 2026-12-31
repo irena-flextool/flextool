@@ -23,9 +23,9 @@ SCENARIOS = [row[0] for row in json.loads(FIXTURE.read_text(encoding="utf-8"))["
 
 
 def _oracle(db_path: Path, scenario: str) -> tuple[set, dict]:
-    from spinedb_api import from_database
     from spinedb_api.filters.scenario_filter import apply_scenario_filter_to_subqueries
 
+    from flextool.input_data._data import UnreadValue
     from flextool.update_flextool.db_handle import open_database_mapping
 
     with open_database_mapping(f"sqlite:///{db_path.as_posix()}") as db:
@@ -41,7 +41,7 @@ def _oracle(db_path: Path, scenario: str) -> tuple[set, dict]:
         for v in db.query(db.parameter_value_sq).all():
             cls, byname = entities[v.entity_id]
             values[(cls, byname, definitions[v.parameter_definition_id])] = (
-                alternatives[v.alternative_id], _values.value_key(_values.own_value(from_database(v.value, v.type))))
+                alternatives[v.alternative_id], _values.value_key(_values.shown(UnreadValue(v.value), v.type)))
     return set(entities.values()), values
 
 

@@ -60,41 +60,23 @@ def readable(value: Any) -> Any:
 
 def shown(value: Any, type_: str | None, origin: str | None = None) -> Any:
     """The *value* of the input loader, stored with *type_* and *origin*, as the tools take it (module docstring)."""
+    kind, problem = type_, None
     if isinstance(value, UnreadValue):
-        if value.problem is None:
-            from spinedb_api import from_database
+        from flextool.input_data.spine import as_stored, map_with_repeats
 
-            return own_value(from_database(value.stored, type_))
-        from flextool.input_data.spine import map_with_repeats
-
-        rows = map_with_repeats(value) if type_ == "map" else None
-        return Unreadable(value.problem) if rows is None else ShownMap(
-            rows.index_name, rows.key_type, rows.indexes, rows.values, problem=value.problem)
-    if origin == TIME_SERIES:
-        return ShownMap(value.index_name, value.key_type, value.indexes, value.values, "time_series")
-    return value
-
-
-def own_value(value: Any) -> Any:
-    """A value object of spinedb-api as FlexTool's own; a datetime (also a ``DateTime``) in ISO form,
-    ``2020-01-01T00:00:00``, and a duration as its text."""
-    import numpy as np
-    from spinedb_api import Array, DateTime, TimePattern
-    from spinedb_api.parameter_value import IndexedValue
-
-    if isinstance(value, np.generic):
-        value = value.item()
-    if isinstance(value, DateTime):
-        value = value.value
-    if isinstance(value, IndexedValue):
-        entries = [own_value(v) for v in value.values]
-        if isinstance(value, Array):
-            return ArrayValue(value.index_name, "str", entries)
-        kind = "time_pattern" if isinstance(value, TimePattern) else value.type_()
-        return ShownMap(value.index_name, "str", [own_value(i) for i in value.indexes], entries, kind)
-    if isinstance(value, (datetime.date, datetime.time)):
-        return value.isoformat()
-    return value if isinstance(value, (str, int, float, bool)) or value is None else str(value)
+        problem = value.problem
+        if problem is None:
+            value = as_stored(value, type_)
+        else:
+            value = map_with_repeats(value) if type_ == "map" else None
+            if value is None:
+                return Unreadable(problem)
+    elif origin == TIME_SERIES:
+        kind = TIME_SERIES
+    else:
+        return value
+    return ShownMap(value.index_name, value.key_type, value.indexes, value.values, kind, problem) if isinstance(
+        value, MapValue) else value
 
 
 def _plain(x: Any) -> Any:

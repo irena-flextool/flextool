@@ -11,6 +11,7 @@ texts of a large input take many times the memory of its numbers. The value tran
 
 from __future__ import annotations
 
+import datetime
 import json
 import logging
 import os
@@ -21,8 +22,10 @@ from itertools import groupby
 from operator import itemgetter
 from typing import Any, Literal, NamedTuple
 
-from spinedb_api import DateTime, Duration, SpineDBAPIError, SpineDBVersionError, from_database, to_database
+import numpy as np
+from spinedb_api import Array, DateTime, Duration, SpineDBAPIError, SpineDBVersionError, from_database, to_database
 from spinedb_api.filters.value_transformer import _transform  # (its rules, without its limit: open_read_only)
+from spinedb_api.parameter_value import IndexedValue
 from sqlalchemy import select
 
 from flextool._errors import FlexToolConfigError, InputVersionError
@@ -618,6 +621,28 @@ def map_with_repeats(value: UnreadValue) -> MapValue | None:
     except _DECODE_ERRORS:
         return None
     return None if read is None else _with_floats(read)
+
+
+def as_stored(value: UnreadValue, type_: str | None) -> Any:
+    """An unread value without a problem (it has a type that no parameter takes), decoded: a series, a time pattern or a
+    map as a ``MapValue``, an array as an ``ArrayValue``, a datetime (also as a key) in ISO form, ``2020-01-01T00:00:00``,
+    and a duration as its text."""
+
+    def own(read: Any) -> Any:
+        if isinstance(read, np.generic):
+            read = read.item()
+        if isinstance(read, DateTime):
+            read = read.value
+        if isinstance(read, IndexedValue):
+            entries = [own(entry) for entry in read.values]
+            if isinstance(read, Array):
+                return ArrayValue(read.index_name, "str", entries)
+            return MapValue(read.index_name, "str", [own(key) for key in read.indexes], entries)
+        if isinstance(read, (datetime.date, datetime.time)):
+            return read.isoformat()
+        return read if isinstance(read, (str, int, float, bool)) or read is None else str(read)
+
+    return own(from_database(value.stored, type_))
 
 
 def as_far_as_read(value: UnreadValue, kind: str | None) -> MapValue | ArrayValue | str | UnreadValue:
