@@ -123,9 +123,10 @@ def test_time_series_read_as_a_map_and_an_empty_map_off_the_list(tmp_path_factor
     ])
 
 
-def test_values_inside_a_map_count_as_levels(tmp_path_factory) -> None:
-    """An empty map inside a map ends one level below it, an array and a time series inside a map are one level of
-    their own.  Only a time series that repeats has no single stamp per value and is named as a time series."""
+def test_things_inside_a_map(tmp_path_factory) -> None:
+    """An empty map inside a map ends one level below it, and a time series inside a map is one level of its own, but for
+    one that repeats: it has no single stamp per value and is named as a time series.  An array is no level: a map that
+    holds one is an error also where the parameter takes a map of one level more (``penalty_up``)."""
     index = {"start": "2020-01-01T00:00:00", "resolution": "1h"}
     array = {"type": "array", "value_type": "float", "data": [1.0, 2.0]}
     series = {"type": "time_series", "index": index, "data": [1.0, 2.0]}
@@ -144,14 +145,60 @@ def test_values_inside_a_map_count_as_levels(tmp_path_factory) -> None:
         "unit 'coal_plant', parameter 'existing' (alternative 'vt_in'): a map whose branches have 1 and 2 index "
         "levels; every branch of a map needs the same number of levels; existing takes a constant, or a map with 1 "
         "index level.",
-        "connection 'dc_line', parameter 'reactance' (alternative 'vt_in'): a map with 2 index levels; reactance "
-        "takes a constant.",
-        "unit 'coal_plant', parameter 'virtual_unitsize' (alternative 'vt_in'): a map with 2 index levels; "
+        "node 'west', parameter 'penalty_up' (alternative 'vt_in'): a map holding an array under the key 'p2020'; "
+        "a map can hold numbers, texts and other maps: give the array as a map with a key for each of its values; "
+        "penalty_up takes a constant, or a map with 1 or 2 or 3 index levels.",
+        "connection 'dc_line', parameter 'reactance' (alternative 'vt_in'): a map holding an array under the key "
+        "'p2020'; a map can hold numbers, texts and other maps: give the array as a map with a key for each of its "
+        "values; reactance takes a constant.",
+        "unit 'coal_plant', parameter 'virtual_unitsize' (alternative 'vt_in'): a map holding an array under the key "
+        "'b'; a map can hold numbers, texts and other maps: give the array as a map with a key for each of its values; "
         "virtual_unitsize takes a constant.",
         "node 'west', parameter 'inflow' (alternative 'vt_in'): a map holding a time series that repeats or ignores "
         "the year (FlexTool reads a time series as a map of its time stamps, and such a series has no single time "
         "stamp per value); inflow takes a constant, or a map with 1 or 3 index levels.",
     ])
+
+
+def test_a_map_that_holds_something_else_deeper_down(tmp_path_factory) -> None:
+    """The message gives every key that leads to the first such thing, also of a solve's parameter that takes arrays."""
+    array = {"type": "array", "value_type": "str", "data": ["p2020"]}
+    values = [
+        ["node", "west", "penalty_up", b64(_map([["p2020", _nested([["t0001", 5.0], ["t0002", array]])]]), "map")],
+        ["solve", "y2020_2day_dispatch", "invest_periods", b64(_map([["p2020", array]]), "map")],
+        ["unit", "coal_plant", "availability", b64(_map([["p2020", {"type": "duration", "data": "3h"}]]), "map")],
+    ]
+    url, scen = make_db(tmp_path_factory, alt="vt_deep", values=values, base_chain=PLANT_CHAIN)
+    with pytest.raises(FlexToolConfigError) as err:
+        _type_check(url, scen)
+    assert sorted(str(err.value).removeprefix(TYPE_HEADER).split("\n  ")) == sorted([
+        "node 'west', parameter 'penalty_up' (alternative 'vt_deep'): a map holding an array under the key 'p2020' → "
+        "'t0002'; a map can hold numbers, texts and other maps: give the array as a map with a key for each of its "
+        "values; penalty_up takes a constant, or a map with 1 or 2 or 3 index levels.",
+        "solve 'y2020_2day_dispatch', parameter 'invest_periods' (alternative 'vt_deep'): a map holding an array under "
+        "the key 'p2020'; a map can hold numbers, texts and other maps: give the array as a map with a key for each of "
+        "its values; invest_periods takes a list of values (array), or a map with 2 index levels.",
+        "unit 'coal_plant', parameter 'availability' (alternative 'vt_deep'): a map holding a duration under the key "
+        "'p2020'; a map can hold numbers, texts and other maps: give one of these instead; availability takes a "
+        "constant, or a map with 1 or 2 or 3 index levels.",
+    ])
+
+
+@pytest.mark.parametrize("parameter, deeper", [
+    ("penalty_up", [["p2020", 900.0], ["p2025", _nested([["t0001", 900.0]])]]),
+    ("inflow", [["t0001", -1.0], ["t0002", _nested([["a", -1.0]])]]),
+])
+def test_a_branch_deeper_than_the_first_one_stops_the_run(tmp_path_factory, parameter, deeper) -> None:
+    """End to end: the reader takes the levels of a map from its first branch, so the check has to come before it."""
+    takes = {"penalty_up": "1 or 2 or 3", "inflow": "1 or 3"}[parameter]
+    url, scen = make_db(tmp_path_factory, alt="vt_branch", base_chain=PLANT_CHAIN,
+                        values=[["node", "west", parameter, b64(_map(deeper), "map")]])
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scen)
+    assert str(err.value) == TYPE_HEADER + (
+        f"node 'west', parameter '{parameter}' (alternative 'vt_branch'): a map whose branches have 1 and 2 index levels; "
+        f"every branch of a map needs the same number of levels; {parameter} takes a constant, or a map with {takes} "
+        "index levels.")
 
 
 def test_empty_map_passes_where_a_map_is_allowed(tmp_path_factory) -> None:

@@ -17,6 +17,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   - `profile` by period, or by period and time: with an index name other than *period*, *time* or none on a level, **the profile was 0**.  A two-level map is now always read as period and time; a one-level map
     with a name of your own is read by its keys, like one without a name.
   - Keys that are no period or time step are now an input error in maps with such names too (`profile`, `existing`, `inflow` and others, and the periods of a price ladder).
+- **Error for a map that holds an array** (or a duration, a date-time or a time pattern): the message did not name the alternative, or it counted the array as an index level.  It now names the
+  entity, the parameter, the alternative and the key that holds the array, and says what to give instead.
 
 ## Release 4.9.0 (31.12.2026) — N-1 security of the network (security-constrained unit commitment); new lines in whole units; the input is read once, so runs start much faster; fixes in retirements, units with several outputs, DC power flow and inertia (data version 91)
 

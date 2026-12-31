@@ -1086,5 +1086,16 @@
    ["storage", "S", "unit_size_flow", 1, "storage_sizes"],
    ["storage", "S", "other_operational_cost", {"type": "map", "value": {"index_type": "str", "index_name": "time", "data": [["t0001", 1.0], ["t9999", 2.0]]}}, "storage_sizes"],
    ["storage", "S", "self_discharge_loss", {"type": "time_series", "value": {"index": {"start": "2050-01-01 00:00:00", "resolution": "1h", "ignore_year": false, "repeat": false}, "data": [0.1, 0.2]}}, "storage_sizes"],
-   ["storage", "S", "efficiency", {"type": "time_series", "value": {"index": {"start": "2050-01-01 00:00:00", "resolution": "1h", "ignore_year": false, "repeat": false}, "data": [0.81, 0.64]}}]]}
+   ["storage", "S", "efficiency", {"type": "time_series", "value": {"index": {"start": "2050-01-01 00:00:00", "resolution": "1h", "ignore_year": false, "repeat": false}, "data": [0.81, 0.64]}}]]},
+ {"name": "map_holding_no_values",
+  "from": "written for the message gate: an array and a duration inside maps, where the levels would fit the parameter and where not",
+  "base": "tests.json", "chain": ["init", "west", "coal", "map_holding_no_values"], "rows": [
+   ["node", "west", "inflow", {"type": "map", "value": {"index_type": "str", "index_name": "time", "data": [["t0001", {"type": "array", "value_type": "float", "data": [-1.0, -2.0]}]]}}],
+   ["node", "west", "penalty_up", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", {"type": "map", "index_type": "str", "index_name": "time", "data": [["t0001", 900.0], ["t0002", {"type": "array", "value_type": "float", "data": [900.0]}]]}]]}}],
+   ["unit", "coal_plant", "availability", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", {"type": "duration", "data": "3h"}]]}}]]},
+ {"name": "branch_deeper_than_the_first",
+  "from": "written for the message gate: maps with a branch that has more levels than the first one",
+  "base": "tests.json", "chain": ["init", "west", "coal", "branch_deeper_than_the_first"], "rows": [
+   ["node", "west", "penalty_up", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", 900.0], ["p2025", {"type": "map", "index_type": "str", "index_name": "time", "data": [["t0001", 900.0]]}]]}}],
+   ["solve", "y2020_2day_dispatch", "period_timeset", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", "2day"], ["p2025", {"type": "map", "index_type": "str", "data": [["a", "2day"]]}]]}}]]}
 ]

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import json
 import logging
 import sqlite3
 import textwrap
@@ -300,7 +301,7 @@ def _beside_own_values(d: DefaultDifference, read: dict[tuple[str, str], dict[By
 
 def _not_taken(d: DefaultDifference, definition) -> str:
     """Why the default cannot be a value of its parameter (``""``: it can)."""
-    from flextool.input_derivation._validators._value_types import _map_depths
+    from flextool.input_derivation._validators._value_types import _held_in_map, _map_depths
     from flextool.update_flextool.shipped_schema import shipped_schema
 
     if d.value is UNREADABLE:
@@ -313,9 +314,9 @@ def _not_taken(d: DefaultDifference, definition) -> str:
     types = schema.value_types.get(key, ())
     if kind == "map":
         raw = definition["default_value"]
-        depths = _map_depths(raw.encode() if isinstance(raw, str) else raw)
+        depths = _map_depths(raw)
         taken = all(("map", depth) in types for depth in depths) if depths else any(name == "map" for name, _r in types)
-        taken = taken and len(depths) <= 1
+        taken = taken and len(depths) <= 1 and all(held == "time_series" for held, _keys in _held_in_map(json.loads(raw)))
     elif kind == "time_series":                 # read as a map of its time stamps
         taken = ("map", 1) in types
     else:

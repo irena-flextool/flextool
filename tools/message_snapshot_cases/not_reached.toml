@@ -99,5 +99,9 @@ sites = [
 ]
 
 [[group]]
-reason = "the check of the value types stops the run first (err.series_repeat, err.duration_value); a caller that reads without the checks, as the calibration does, gets the message"
-sites = ["flextool/engine/input/_spinedb_reader/_unroll.py::_read"]
+reason = "the check of the value types stops the run first (err.series_repeat, err.duration_value, err.array_in_a_map); a caller that reads without the checks, as the calibration does, gets the message"
+sites = [
+  "flextool/engine/input/_spinedb_reader/_unroll.py::_read",
+  "flextool/engine/input/_input_steps.py::given_values",
+  "flextool/input_derivation/_input_frames.py::InputFrames.defaults.chosen",
+]

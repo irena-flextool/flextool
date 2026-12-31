@@ -15,7 +15,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
-from spinedb_api import Map, to_database
+from spinedb_api import Array, Map, to_database
 from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
 
 from flextool._child_python import quoted_for
@@ -541,10 +541,12 @@ def test_a_storage_without_a_method_follows_the_default_of_the_database(schema_d
 
 def test_defaults_that_are_no_value_of_the_parameter(schema_db_url, tmp_path) -> None:
     """A text for ``lifetime_technical`` and a map of two levels for ``payback_time``, which take a number or a map of one
-    level, and a default that cannot be read; ``unit.efficiency`` takes a period map."""
+    level, a map holding an array for ``availability``, which takes maps of one to three levels, and a default that cannot
+    be read; ``unit.efficiency`` takes a period map."""
     period = Map(["p2020"], [0.9])
     path = _model(schema_db_url, tmp_path, {("unit", "lifetime_technical"): "20", ("unit", "payback_time"): Map(["p2020"], [period]),
-                                            ("unit", "efficiency"): period, ("unit", "startup_cost"): 5.0}, TWO,
+                                            ("unit", "efficiency"): period, ("unit", "startup_cost"): 5.0,
+                                            ("unit", "availability"): Map(["p2020"], [Array([0.9, 0.8])])}, TWO,
                   {("unit", "u"): {"x": True}})
     with sqlite3.connect(path) as con:
         con.execute("UPDATE parameter_definition SET default_value = ? WHERE name = 'startup_cost' AND entity_class_id = "
@@ -556,7 +558,7 @@ def test_defaults_that_are_no_value_of_the_parameter(schema_db_url, tmp_path) ->
     outcome = reset_database(path)
     assert stored_values(url_of(path)) == {("unit", ("u",), "efficiency", "x"): period}
     assert {r.difference.parameter: [why for _e, why in r.left_out] for r in outcome.staged.resets} == {
-        "efficiency": [], "lifetime_technical": ["the parameter does not take a value of this type"],
+        "availability": ["the parameter does not take a value of this type"], "efficiency": [], "lifetime_technical": ["the parameter does not take a value of this type"],
         "payback_time": ["the parameter does not take a value of this type"], "startup_cost": ["the default cannot be read"]}
     assert all(r.can_change for r in outcome.staged.resets)
     _passes(path)

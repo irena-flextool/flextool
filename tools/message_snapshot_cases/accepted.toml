@@ -21,3 +21,12 @@ reason = "a value on the internal connection of a built-in storage names the alt
 cases = ["err.unmatched_input_stops_the_run.1/*"]
 removed = ["[error *] * connection 'battery_built_in|flow' parameter 'availability' (alternative None): *"]
 added = ["[error *] * connection 'battery_built_in|flow' parameter 'availability' (alternative 'storage_key_t9999'): *"]
+
+[[accepted]]
+reason = "an array inside a map is refused by the check of the value types, which names the alternative and the key"
+cases = ["err.array_in_a_map/*", "err.array_in_a_map_of_a_solve/*"]
+removed = ["[log ERROR] Input data found in a parameter not of supported type.",
+           "[error *] Input data found in a parameter not of supported type.", "    | Entity: coal_plant",
+           "    | Parameter: availability", "    | Supported types: ['map']", "    | Parameter type: map",
+           "[error *] solve 'y2020_2day_dispatch': invest_periods has a value of a type that FlexTool does not take."]
+added = ["[error *] Values of a type the parameter does not take:", "    |   * a map holding an array under the key 'p2020'; *"]
