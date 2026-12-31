@@ -1,5 +1,5 @@
 """What an import does when the database refuses some items of a workbook: the list of them (:func:`listing`), and the question
-whether the rest is written (:func:`rest_is_wanted`).  Nothing is written before the answer; the default is to write nothing."""
+whether the rest is written (:class:`RestQuestion`).  Nothing is written before the answer; the default is to write nothing."""
 
 from __future__ import annotations
 
@@ -65,24 +65,32 @@ def _lines(refused: Sequence[Refusal]) -> Iterator[str]:
             yield f"{first} and {len(refusals) - 1} more: {fault}"
 
 
-def rest_is_wanted(error: InputWriteError, *, skip_refused: bool) -> bool:
+class RestQuestion:
     """Whether the rest is to be written: yes with *skip_refused*, else the answer of the user in a terminal, else no."""
-    if not _something_is_left(error):
-        return False
-    if skip_refused:
-        print(f"{error}\nThe refused items are left out ({SKIP_REFUSED}).")
-        return True
-    if not (sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()):
-        return False
-    print(error)
-    try:
-        answer = input("Write the rest, without the refused items?  Otherwise nothing is written. [y/N] ")
-    except EOFError:
-        answer = ""
-    return answer.strip().lower() in ("y", "yes")
 
+    def __init__(self, *, skip_refused: bool) -> None:
+        self._skip_refused = skip_refused
+        self._answered: InputWriteError | None = None
 
-def nothing_written(error: InputWriteError) -> str:
-    """The last words of a command that wrote nothing because of the refused items."""
-    or_the_rest = f", or give {SKIP_REFUSED} to write the rest without them" if _something_is_left(error) else ""
-    return f"{error}\nNothing was written. Correct the workbook and import it again{or_the_rest}."
+    def __call__(self, error: InputWriteError) -> bool:
+        if not _something_is_left(error):
+            return False
+        if self._skip_refused:
+            print(f"{error}\nThe refused items are left out ({SKIP_REFUSED}).")
+            return True
+        if not (sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()):
+            return False
+        self._answered = error
+        print(error)
+        try:
+            answer = input("Write the rest, without the refused items?  Otherwise nothing is written. [y/N] ")
+        except EOFError:
+            answer = ""
+        return answer.strip().lower() in ("y", "yes")
+
+    def nothing_written(self, error: InputWriteError) -> str:
+        """The last words of a command that wrote nothing because of the refused items; the list, if the user has not seen it."""
+        if error is self._answered:
+            return "Nothing was written."
+        or_the_rest = f", or give {SKIP_REFUSED} to write the rest without them" if _something_is_left(error) else ""
+        return f"{error}\nNothing was written. Correct the workbook and import it again{or_the_rest}."

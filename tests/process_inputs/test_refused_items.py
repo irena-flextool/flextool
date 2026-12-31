@@ -101,7 +101,9 @@ def test_without_a_terminal_nothing_is_written_and_the_cells_are_named(tmp_path,
 def test_every_answer_but_yes_writes_nothing(tmp_path, filled, monkeypatch, capsys, answer):
     book, before = workbook(tmp_path / "odd.xlsx", ODD), filled.read_bytes()
     assert run(monkeypatch, cmd_read_self_describing_tabular_input.main, book, f"sqlite:///{filled}", answer=answer) == EXIT_REFUSED
-    assert QUESTION in capsys.readouterr().out
+    told = capsys.readouterr()
+    assert QUESTION in told.out
+    assert told.err == "Nothing was written.\n"         # (the list is on the screen already)
     assert filled.read_bytes() == before
 
 

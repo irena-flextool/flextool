@@ -21,8 +21,7 @@ from flextool.process_inputs.refused_items import (
     EXIT_REFUSED,
     SKIP_REFUSED,
     SKIP_REFUSED_HELP,
-    nothing_written,
-    rest_is_wanted,
+    RestQuestion,
 )
 from flextool.process_inputs.workbook_import import WorkbookVersionError, refuse_other_version
 from flextool.process_inputs.write_self_describing_to_db import import_sheets
@@ -73,6 +72,7 @@ def main() -> None:
             refuse_other_version(args.xlsx_path, info, args.target_db_url)
         except WorkbookVersionError as exc:
             sys.exit(str(exc))
+    question = RestQuestion(skip_refused=args.skip_refused)
     try:
         sheets = read_self_describing_excel(args.xlsx_path, skip_sheets={"navigate", "version"})
         total_records = sum(len(s.records) for s in sheets)
@@ -85,12 +85,12 @@ def main() -> None:
             markers=read_behaviour_markers(args.xlsx_path),
             # (the import plan builds the database of an older workbook from the v25 template)
             data_version=None if info.version is None else max(info.version, 25),
-            write_rest=lambda refused: rest_is_wanted(refused, skip_refused=args.skip_refused),
+            write_rest=question,
         )
     except InputWriteError as exc:
         if not exc.refused:
             sys.exit(str(exc))
-        print(nothing_written(exc), file=sys.stderr)
+        print(question.nothing_written(exc), file=sys.stderr)
         sys.exit(EXIT_REFUSED)
     except ValueError as exc:       # a sheet that cannot be read
         sys.exit(f"{exc}\nNothing was written.")
