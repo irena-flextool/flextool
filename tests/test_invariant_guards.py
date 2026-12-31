@@ -545,11 +545,14 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "the engine too.")
 
 
-#: The code of a run, and of the representative-period tools, that takes its input from ``InputData``, and in it the loader: the only files that may use
-#: the database.
+#: The code of a run, of the representative-period tools and of the workbook export that takes its input from ``InputData``, and in it the loader: the
+#: only files that may use the database.
 _RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/spinedb_backend",
              "flextool/cli/cmd_run_flextool.py", "flextool/representative_periods/netload_inputs.py",
-             "flextool/representative_periods/_built_in_storages.py")
+             "flextool/representative_periods/_built_in_storages.py", "flextool/export_to_tabular/db_reader.py",
+             "flextool/export_to_tabular/sheet_config.py", "flextool/export_to_tabular/index_names.py",
+             "flextool/export_to_tabular/formatting.py", "flextool/export_to_tabular/export_to_excel.py",
+             "flextool/export_to_tabular/excel_writer")
 _INPUT_LOADER = frozenset({"flextool/input_data/spine.py", "flextool/input_data/_time_series_maps.py",
                            "flextool/input_data/_database_checks.py"})
 #: Packages for databases, and FlexTool's own modules that read values from one.
@@ -559,11 +562,11 @@ _DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_m
                          "read_data_version_ro"})
 #: Methods of a ``DatabaseMapping``.  (Its ``item`` and ``entities`` are left out: a frame and the input object have them too.)
 _DB_READ = re.compile(r"find_[a-z_]+|get_[a-z_]*items?|fetch_all|query|entity|parameter_value")
-#: The one load of a run, the function itself, and the load of each function that a caller without the run's input may call.
+#: The one load of a run and of an export, the function itself, and the load of each function that a caller without the run's input may call.
 _LOADS_THE_INPUT = frozenset({
     "flextool/engine/solve/_orchestration/_entry.py", "flextool/input_data/__init__.py", "flextool/input_derivation/__init__.py",
     "flextool/engine/input/_db_loader.py", "flextool/engine/input/_solve_config.py", "flextool/engine/input/_timeline.py",
-    "flextool/engine/input/_spinedb_reader/__init__.py"})
+    "flextool/engine/input/_spinedb_reader/__init__.py", "flextool/export_to_tabular/db_reader.py"})
 
 
 def _called(node: ast.Call) -> str:

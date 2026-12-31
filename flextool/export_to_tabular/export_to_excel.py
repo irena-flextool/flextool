@@ -142,7 +142,7 @@ def _exact_number_formatter(original: Callable[[Any], str]) -> Callable[[Any], s
     """
     def exact_number_string(value: Any) -> str:
         if isinstance(value, float) and math.isfinite(value):
-            return repr(float(value))  # float() also turns a numpy float into a plain one (numpy's repr differs)
+            return repr(value)
         return original(value)
     return exact_number_string
 

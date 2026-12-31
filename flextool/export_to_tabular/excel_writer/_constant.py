@@ -400,7 +400,7 @@ def _collect_unpack_rows_v2(
                         markers.append((param_col_map[pname], marker))
                         continue
                     value = db_contents.parameter_values.get(key)
-                    if value is not None and _is_map(value) and len(value.indexes):
+                    if value is not None and _is_map(value) and value.size:
                         indexed.append((pname, _index_texts(value.indexes), [_leaf(v) for v in value.values]))
 
                 order, apart = merge_orders([texts for _pname, texts, _cells in indexed])

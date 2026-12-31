@@ -22,6 +22,7 @@ from flextool._errors import FlexToolConfigError
 from flextool.cli import cmd_export_to_tabular
 from flextool.export_to_tabular.db_reader import UnexportableValueError, read_database
 from flextool.export_to_tabular.export_to_excel import export_to_excel
+from flextool.input_data import ArrayValue, MapValue
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import new_db, plain, round_trip, stored_values
@@ -63,18 +64,61 @@ def test_values_have_the_form_that_the_sheet_writers_take(tmp_path) -> None:
         ("east", "inflow", "high", Map([], [], str)),
     ], raw=("7", "float"))
     values = _values(url)
-    assert {key: plain(value) for key, value in values.items()} == {
-        ("west", "penalty_up", "base"): ("time", ((hours[0], 1.0), (hours[1], None))),
-        ("west", "penalty_up", "high"): ("x", (("1h", 1.0), ("2h", 2.0))),
-        ("east", "penalty_up", "base"): ("load", (("1.0", 1.0), ("10.5", 2.0))),
-        ("east", "penalty_up", "high"): ("period", (("p2", ("time", (("t1", 3.0),))), ("p1", ("x", ())))),
-        ("west", "inflow", "base"): ("time", ((hours[0], 5.0), (hours[1], 6.0))),
+    assert values == {
+        ("west", "penalty_up", "base"): MapValue("time", "date_time", hours, [1.0, None]),
+        ("west", "penalty_up", "high"): MapValue("x", "duration", ["1h", "2h"], [1.0, 2.0]),
+        ("east", "penalty_up", "base"): MapValue("load", "float", [1.0, 10.5], [1.0, 2.0]),
+        ("east", "penalty_up", "high"): MapValue("period", "str", ["p2", "p1"], [
+            MapValue("time", "str", ["t1"], [3.0]), MapValue("x", "str", [], [])]),
+        ("west", "inflow", "base"): MapValue("time", "str", hours, [5.0, 6.0]),  # (a time series: its hours as texts)
         ("east", "inflow", "base"): None,
-        ("east", "inflow", "high"): ("x", ()),
+        ("east", "inflow", "high"): MapValue("x", "str", [], []),
         ("east", "penalty_down", "base"): 7.0,
     }
     assert type(values["east", "penalty_down", "base"]) is float
-    assert [values["west", "penalty_up", a].index_type for a in ("base", "high")] == [DateTime, Duration]
+
+
+def test_a_value_of_a_type_that_no_parameter_takes_stops_the_export(tmp_path) -> None:
+    """The message names each and says what it is; the value that a sheet can hold is not named."""
+    url = _database(tmp_path, [
+        ("west", "inflow", "base", Map(["p1", "p2"], [Array([1.0, 2.0]), Array([3.0])])),
+        ("west", "inflow", "high", Map(["p1"], [Duration("1h")])),
+        ("west", "penalty_up", "base", DateTime("2030-01-01T00:00")),
+        ("west", "penalty_up", "high", Array([Duration("1h")])),
+        ("east", "inflow", "base", 5.0),
+    ])
+    with pytest.raises(UnexportableValueError) as refused:
+        export_to_excel(url, str(tmp_path / "book.xlsx"), verbose=False)
+    message = str(refused.value)
+    assert message.startswith("The workbook cannot hold 4 values of the database")
+    for named in ("node west inflow in alternative base (a map that holds other values than numbers, texts and maps)",
+                  "node west inflow in alternative high (a map that holds other values than numbers, texts and maps)",
+                  "node west penalty_up in alternative base (a DateTime value)",
+                  "node west penalty_up in alternative high (an array of other values than numbers and texts)"):
+        assert named in message
+    assert "east" not in message and not (tmp_path / "book.xlsx").exists()
+
+
+def test_the_default_of_a_parameter_of_the_users_own_is_shown_as_text(tmp_path) -> None:
+    url = _database(tmp_path)
+    defaults = {
+        "my_whole": (5, "5.0"), "my_date": (DateTime("2030-01-01T00:00"), "2030-01-01T00:00:00"),
+        "my_span": (Duration("90m"), "90m"), "my_map": (Map([1.0, 2.0], [1, "a"]), "{1.0: 1.0, 2.0: a}"),
+        "my_dates": (Map([DateTime("2030-01-01T00:00")], [1]), "{2030-01-01T00:00:00: 1.0}"),
+        "my_array": (Array([1.0, 2.0]), "[1.0, 2.0]"), "my_empty": (Map([], [], str), "{}"),
+        "my_arrays": (Map(["p1"], [Array([1.0, 2.0])]), "{p1: [1.0, 2.0]}"),
+    }
+    with open_database_mapping(url) as db:
+        for name, (value, _text) in defaults.items():
+            stored, kind = to_database(value)
+            db.add_parameter_definition(entity_class_name="node", name=name, default_value=stored, default_type=kind)
+        db.commit_session("definitions")
+    export_to_excel(url, str(tmp_path / "book.xlsx"), verbose=False)
+    book = openpyxl.load_workbook(tmp_path / "book.xlsx")
+    rows = list(book["node_c"].iter_rows(values_only=True))
+    names = next(row for row in rows if "my_date" in row)
+    texts = next(row for row in rows if "default" in row)
+    assert {name: texts[names.index(name)] for name in defaults} == {name: text for name, (_, text) in defaults.items()}
 
 
 def test_what_the_database_has_besides_its_values(tmp_path) -> None:
@@ -211,4 +255,4 @@ def test_an_array_keeps_its_index_name(tmp_path) -> None:
                                    alternative_name="base", value=stored, type=kind)
         db.commit_session("arrays")
     found = {name: value for (_cls, _byname, name, _alt), value in read_database(url).parameter_values.items()}
-    assert found == {"realized_periods": Array(["p1", "p2"], index_name="mine"), "invest_periods": Array([], str)}
+    assert found == {"realized_periods": ArrayValue("mine", "str", ["p1", "p2"]), "invest_periods": ArrayValue("i", "str", [])}

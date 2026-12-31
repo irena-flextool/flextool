@@ -638,6 +638,40 @@ def key_text(key_type: str, key: Any) -> str:
         return str(key)
 
 
+def map_with_repeats(value: UnreadValue) -> MapValue | None:
+    """The map that is kept unread because a key stands twice in it, with every one of its rows; ``None`` for a value
+    that does not decode or that holds something that is neither a map, a number nor a text."""
+    try:
+        read = map_value(json.loads(value.stored))
+    except _DECODE_ERRORS:
+        return None
+    return None if read is None else _with_floats(read)
+
+
+def as_far_as_read(value: UnreadValue, kind: str | None) -> MapValue | ArrayValue | str | UnreadValue:
+    """What can be read of an unread map or array (it holds something that no parameter takes, or belongs to another
+    scenario and does not decode): its keys and the entries of an array in the form of the keys of a map that is read, a
+    date-time or duration as its text, its numbers; ``None`` for the rest."""
+
+    def read(node: Any, kind: str | None) -> Any:
+        if kind == "array":
+            value_type = node.get("value_type", "str")
+            return ArrayValue("i", "str", [key_text(value_type, entry) for entry in node["data"]])
+        data = node["data"]
+        if kind != "map":
+            return data if kind in ("date_time", "duration") else None
+        entries = list(data.items() if isinstance(data, dict) else data)
+        key_type = node.get("index_type", "str")
+        return MapValue(node.get("index_name") or "x", key_type, [key_text(key_type, key) for key, _ in entries], [
+            read(under, under.get("type")) if isinstance(under, dict) else float(under) if isinstance(under, int) else under
+            for _, under in entries])
+
+    try:
+        return read(json.loads(value.stored), kind) or value
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return value
+
+
 def _spine_error(stored: bytes, type_: str | None) -> Exception | None:
     """What spinedb-api says of a value that cannot be read, for the message."""
     try:

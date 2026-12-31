@@ -9,8 +9,6 @@ from typing import Any
 
 from openpyxl.worksheet.worksheet import Worksheet
 
-from spinedb_api import Map
-
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 from flextool.export_to_tabular.formatting import (
@@ -25,6 +23,7 @@ from flextool.export_to_tabular.index_names import (
     sheet_index_names,
 )
 from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.input_data import MapValue
 from flextool.process_inputs.read_self_describing_excel import ENTITY_DESCRIPTION, ENTITY_EXISTENCE
 from flextool.export_to_tabular.excel_writer._common import (
     _find_alternatives_for_entity,
@@ -121,7 +120,7 @@ def write_nested_periodic_sheet_v2(
             )
 
             for alt in alts:
-                nested_data: dict[str, Map] = {}
+                nested_data: dict[str, MapValue] = {}
                 for pname in nested_params:
                     key = (entity_class, entity_byname, pname, alt)
                     value = db_contents.parameter_values.get(key)
@@ -350,7 +349,7 @@ def write_periodic_sheet_v2(
                     if value is None:
                         continue
                     if _is_map(value):
-                        if not len(value.indexes) or any(_is_map(mv) for mv in value.values):
+                        if not value.size or any(_is_map(mv) for mv in value.values):
                             continue  # an empty Map is written on its home sheet, a nested one on solve_period_period
                         # Skip time-indexed maps on periodic sheets — unless
                         # the entity class defines time structure itself

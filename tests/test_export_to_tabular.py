@@ -1464,27 +1464,21 @@ class TestCellWritingShortcuts:
     """The shortcuts of the export's bulk work write the cells and classify the values as before."""
 
     def test_index_texts_are_the_per_index_conversion(self) -> None:
-        import numpy as np
-        from spinedb_api import Map
-        from flextool.export_to_tabular.excel_writer._common import _index_texts, _to_native
-        # spinedb_api holds a Map's text indexes as a NumPy text array; other indexes are converted one by one.
-        texts = Map(["t01", "t02"], [1.0, 2.0]).indexes
-        assert isinstance(texts, np.ndarray) and texts.dtype.kind == "U"
-        for indexes in (texts, [np.float64(1.5), 2, "p2030", np.str_("t3")]):
-            converted = _index_texts(indexes)
-            assert converted == [str(_to_native(i)) for i in indexes]
-            assert all(type(t) is str for t in converted)
+        from flextool.export_to_tabular.excel_writer._common import _index_texts
+        assert _index_texts(["t01", "t02"]) == ["t01", "t02"]
+        assert _index_texts([1.5, 2.0, float("inf"), "p2030", None]) == ["1.5", "2.0", "inf", "p2030", "None"]
+        assert _index_texts([]) == []
 
     def test_a_value_is_classified_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from types import SimpleNamespace
-        from spinedb_api import Map
         from flextool.export_to_tabular.excel_writer._common import IndexClassifier
+        from flextool.input_data import MapValue
         steps = [f"t{i:04d}" for i in range(1, 6)]
-        series = Map(steps, [1.0] * 5)
-        periods = Map(["p2030"], [1.0])
+        series = MapValue("x", "str", steps, [1.0] * 5)
+        periods = MapValue("x", "str", ["p2030"], [1.0])
         contents = SimpleNamespace(parameter_values={
-            ("timeline", ("tl",), "timestep_duration", "Base"): Map(steps, [1.0] * 5),
-            ("solve", ("s",), "years_represented", "Base"): Map(["p2030"], [1.0]),
+            ("timeline", ("tl",), "timestep_duration", "Base"): MapValue("x", "str", steps, [1.0] * 5),
+            ("solve", ("s",), "years_represented", "Base"): MapValue("x", "str", ["p2030"], [1.0]),
         })
         classifier = IndexClassifier(contents)
         calls: list[object] = []

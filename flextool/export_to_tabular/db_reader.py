@@ -10,16 +10,21 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
 
-import numpy as np
-from spinedb_api import Array, DateTime, Duration, Map, SpineDBAPIError, from_database
-
 from flextool._errors import FlexToolConfigError
-from flextool.input_data import ArrayValue, InputData, MapValue, SourceDetails, StoredValue, UnreadValue, load_input
+from flextool.input_data import ArrayValue, InputData, MapValue, SourceDetails, UnreadValue, load_input
 from flextool.update_flextool.db_handle import chooses_values, url_filters
 
 
 class UnexportableValueError(ValueError):
     """The database holds a value that the workbook has no place for, or that cannot be read; the message names it."""
+
+
+@dataclass(frozen=True)
+class OtherValue:
+    """A value of a type that no FlexTool parameter takes, such as a date or a map that holds an array: it gets no cell,
+    and the check of the workbook names it as *described*."""
+
+    described: str
 
 
 @dataclass
@@ -36,7 +41,9 @@ class DatabaseContents:
     """Keyed by entity_class_name -> list of param def dicts."""
 
     parameter_values: dict[tuple, Any] = field(default_factory=dict)
-    """(class_name, entity_byname, param_name, alt_name) -> parsed Python value."""
+    """(class_name, entity_byname, param_name, alt_name) -> a number, a text, a boolean, ``None``, a ``MapValue``, an
+    ``ArrayValue`` (:mod:`flextool.input_data`) or an :class:`OtherValue`.  The maps are read in place: ``indexes`` and
+    ``values`` make a list at each use, ``size`` and ``at`` do not."""
 
     alternatives: list[str] = field(default_factory=list)
     """Alternative names."""
@@ -71,7 +78,7 @@ class DatabaseContents:
     @cached_property
     def held_types(self) -> dict[tuple[str, str], set[str]]:
         """(class_name, param_name) -> the types of its values, named as in a definition's type list; a null or an
-        empty Map or Array has none."""
+        empty map or array has none."""
         held: dict[tuple[str, str], set[str]] = defaultdict(set)
         for (cls, _byname, pname, _alt), value in self.parameter_values.items():
             kind = value_type(value)
@@ -86,7 +93,7 @@ class DatabaseContents:
         texts: set[tuple[str, str]] = set()
         numbers: set[tuple[str, str]] = set()
         for (cls, _byname, pname, _alt), value in self.parameter_values.items():
-            if isinstance(value, Map):
+            if isinstance(value, MapValue):
                 for leaf in map_leaves(value):
                     if not isinstance(leaf, str):
                         numbers.add((cls, pname))
@@ -95,13 +102,14 @@ class DatabaseContents:
         return texts - numbers
 
 
-def map_leaves(value: Map) -> Iterator[Any]:
-    """The leaves of a (nested) Map without its nulls; of a series of numbers the first only."""
-    if isinstance(value.values, np.ndarray) and value.values.dtype.kind == "f":
-        yield from value.values[:1]
+def map_leaves(value: MapValue) -> Iterator[Any]:
+    """The leaves of a (nested) map without its nulls; of a series of numbers the first only."""
+    leaves = value.values
+    if set(map(type, leaves)) == {float}:
+        yield leaves[0]
         return
-    for leaf in value.values:
-        if isinstance(leaf, Map):
+    for leaf in leaves:
+        if isinstance(leaf, MapValue):
             yield from map_leaves(leaf)
         elif leaf is not None:
             yield leaf
@@ -117,21 +125,21 @@ def reads_as_number(text: str) -> bool:
 
 
 def map_depth(value: Any) -> int:
-    """The number of index levels of a (nested) Map, following its first values: 2 for period → time."""
+    """The number of index levels of a (nested) map, following its first values: 2 for period → time."""
     depth = 0
-    while isinstance(value, Map):
+    while isinstance(value, MapValue):
         depth += 1
-        value = value.values[0] if len(value.values) else None
+        value = value.at(0) if value.size else None
     return depth
 
 
 def value_type(value: Any) -> str | None:
-    """The type-list name of a parsed *value* (``float``, ``str``, ``array``, ``2d_map``); None for a null, an empty
-    Map or Array, and a value of a type no FlexTool parameter takes."""
-    if isinstance(value, Map):
-        return f"{map_depth(value)}d_map" if len(value.indexes) else None
-    if isinstance(value, Array):
-        return "array" if len(value.values) else None
+    """The type-list name of a *value* (``float``, ``str``, ``array``, ``2d_map``); None for a null, an empty map or
+    array, and a value of a type no FlexTool parameter takes."""
+    if isinstance(value, MapValue):
+        return f"{map_depth(value)}d_map" if value.size else None
+    if isinstance(value, ArrayValue):
+        return "array" if value.values else None
     if isinstance(value, str):
         return "str"
     return "float" if isinstance(value, (int, float)) and not isinstance(value, bool) else None
@@ -189,7 +197,7 @@ def read_database(db_url: str) -> DatabaseContents:
         param_to_group=dict(details.group_of),
         version=details.version,
         list_values={
-            name: [_spine_value(member, None, problems) for member in members]
+            name: [_usable(member, problems) for member in members]
             for name, members in data.value_lists.items() if members
         },
         metadata_rows=_metadata_rows(details),
@@ -209,17 +217,23 @@ _PROBLEMS_SHOWN = 5
 
 def _parameter_definitions(data: InputData, problems: list[str]) -> dict[str, list[dict]]:
     """The definitions that the database has, by class."""
+    from flextool.input_data.spine import as_far_as_read
+
     details = data.whole.details
     groups: dict[str, list[dict]] = defaultdict(list)
     for key, definition in data.definitions.items():
         if definition.installed:
+            where = f"the default of {definition.entity_class} {definition.name}"
+            default = _usable(definition.default, problems, definition.default_type, where)
+            if isinstance(default, UnreadValue):  # of a parameter of the user's own: the workbook shows it as a text
+                default = as_far_as_read(default, definition.default_type)
             groups[definition.entity_class].append(
                 {
                     "name": definition.name,
                     "description": definition.description,
                     "parameter_type_list": tuple(details.parameter_types.get(key, ())),
                     "parameter_value_list_name": definition.value_list,
-                    "default_value": _spine_value(definition.default, definition.default_type, problems),
+                    "default_value": None if isinstance(default, UnreadValue) else default,
                     "default_type": definition.default_type,
                     "parameter_group_name": details.group_of.get(key),
                 }
@@ -232,12 +246,16 @@ def _parameter_values(data: InputData, problems: list[str]) -> dict[tuple, Any]:
     values: dict[tuple, Any] = {}
     left_out: list[str] = []
     for (cls, name), table in data.tables.items():
-        for value in table.stored():
-            where = f"{cls} {'/'.join(value.entity)} {name} (alternative {value.alternative!r})"
-            if isinstance(value.value, UnreadValue) and value.value.problem is None and _is_series(value):
-                left_out.append(where)
-                continue
-            values[cls, value.entity, name, value.alternative] = _spine_value(value.value, value.type, problems, where)
+        for row, kind in enumerate(table.types):
+            entity, alternative = table.entity_names[table.entity[row]], table.alternative_names[table.alternative[row]]
+            where = f"{cls} {'/'.join(entity)} {name} (alternative {alternative!r})"
+            value = _usable(table.held(row), problems, kind, where)
+            if isinstance(value, UnreadValue):
+                if _is_series(value, kind):
+                    left_out.append(where)
+                    continue
+                value = OtherValue(_OTHER_TYPES[kind])
+            values[cls, entity, name, alternative] = value
     if left_out:
         print(f"Warning: {len(left_out)} value(s) stored as a Spine time series that repeats or ignores the year are "
               f"not exported (FlexTool cannot read them): {', '.join(left_out[:5])}"
@@ -249,9 +267,39 @@ def _parameter_values(data: InputData, problems: list[str]) -> dict[tuple, Any]:
 _NESTED_SERIES = re.compile(rb'"type"\s*:\s*"time_series"')
 
 
-def _is_series(value: StoredValue) -> bool:
-    """Whether an unread value is a time series, or a map that holds one."""
-    return value.type == "time_series" or value.type == "map" and bool(_NESTED_SERIES.search(value.value.stored))
+def _is_series(value: UnreadValue, kind: str | None) -> bool:
+    """Whether an unread value of the stored type *kind* is a time series, or a map that holds one."""
+    return kind == "time_series" or kind == "map" and bool(_NESTED_SERIES.search(value.stored))
+
+
+#: The :attr:`OtherValue.described` of a value by its stored type.
+_OTHER_TYPES = {
+    "array": "an array of other values than numbers and texts",
+    "map": "a map that holds other values than numbers, texts and maps",
+    "date_time": "a DateTime value",
+    "duration": "a Duration value",
+    "time_pattern": "a TimePattern value",
+}
+
+
+def _usable(value: Any, problems: list[str], kind: str | None = None, where: str = "") -> Any:
+    """The *value* of the stored type *kind*; ``None`` for one that cannot be used, which is added to the *problems*,
+    *where* it is included.  An ``UnreadValue`` that comes back is of a type that no parameter takes.  A map in which a
+    key stands twice has a row for each, so that the user sees both."""
+    if isinstance(value, ArrayValue) and value.value_type == "float" and None in value.values:
+        problems.append(f"An array of numbers has an entry without a value: {where}")
+        return None
+    if isinstance(value, UnreadValue) and value.problem is None and kind not in ("time_series", *_OTHER_TYPES):
+        problems.append(f"A value does not have the form of its type '{kind}': {where}")
+        return None
+    if isinstance(value, UnreadValue) and value.problem is not None:
+        from flextool.input_data.spine import map_with_repeats
+
+        read = map_with_repeats(value) if kind == "map" else None
+        if read is None:
+            problems.append(value.problem)
+        return read
+    return value
 
 
 def _metadata_rows(details: SourceDetails) -> list[tuple[str, str]]:
@@ -263,41 +311,3 @@ def _metadata_rows(details: SourceDetails) -> list[tuple[str, str]]:
         (str(name), str(value)) for name, value in details.metadata
         if str(name).startswith((BEHAVIOUR_CHANGE_MARKER_PREFIX, METADATA_PREFIX))
     )
-
-
-# -- the form of the values that the sheet writers take: spinedb-api's ---------------------------------------
-
-
-def _spine_value(value: Any, type_: str | None, problems: list[str], where: str = "") -> Any:
-    """A value of the input as spinedb-api's ``Map`` or ``Array``; a number, a text and ``None`` as they are.  What
-    cannot be read is added to the *problems*, *where* it is included."""
-    if isinstance(value, MapValue):
-        return _spine_map(value)
-    if isinstance(value, ArrayValue):
-        if value.value_type == "float" and None in value.values:
-            problems.append(f"An array of numbers has an entry without a value: {where}")
-            return None
-        return Array(value.values, float if value.value_type == "float" else str, value.index_name)
-    if isinstance(value, UnreadValue):
-        try:
-            decoded = from_database(value.stored, type_)
-        except SpineDBAPIError as exc:
-            problems.append(value.problem or f"{exc}: {where}")
-            return None
-        # A type that no parameter takes: the check of the workbook names it.  A map in which a key stands twice has a
-        # row for each, so that the user sees both.
-        if value.problem is None or isinstance(decoded, Map):
-            return decoded
-        problems.append(value.problem)
-        return None
-    return value
-
-
-_INDEX_TYPES = {"str": str, "float": float, "date_time": DateTime, "duration": Duration}
-
-
-def _spine_map(value: MapValue) -> Map:
-    index_type = _INDEX_TYPES[value.key_type]
-    indexes = value.indexes if value.key_type in ("str", "float") else [index_type(key) for key in value.indexes]
-    leaves = [_spine_map(leaf) if isinstance(leaf, MapValue) else leaf for leaf in value.values]
-    return Map(indexes, leaves, index_type, value.index_name)

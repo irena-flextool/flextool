@@ -804,7 +804,7 @@ Exports a Spine input DB to `.xlsx` in the self-describing (v2) format.
 | File | Purpose |
 |---|---|
 | `export_to_excel.py` | Orchestrator: reads the DB, builds the sheet specs, writes and saves the workbook. |
-| `db_reader.py` | `DatabaseContents`, filled by `read_database()` from one `load_input(..., alternatives="all")`; `_spine_value` gives the values the spinedb-api form that the sheet writers take. |
+| `db_reader.py` | `DatabaseContents`, filled by `read_database()` from one `load_input(..., alternatives="all")`; the sheet writers take its values as `input_data` has them (`MapValue` read in place, `ArrayValue`). |
 | `sheet_config.py` | `SheetSpec`, `build_sheet_specs()`. |
 | `workbook_check.py` | `WorkbookCheck`: reads each written sheet back as the import does; a value that does not come back stops the export and is named. |
 | `excel_writer/` | Sheet writers, one module per layout (`_constant`, `_periodic`, `_transposed`, `_ladder`, `_meta_sheets`), the v2 metadata (`_v2_metadata`) and shared value helpers (`_common`). |

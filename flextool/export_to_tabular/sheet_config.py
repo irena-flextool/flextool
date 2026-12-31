@@ -14,6 +14,7 @@ from typing import Any
 
 from flextool._yaml_file import load_yaml_file
 from flextool.export_to_tabular.db_reader import DatabaseContents, UnexportableValueError, map_depth
+from flextool.input_data import MapValue
 
 
 @dataclass
@@ -135,25 +136,23 @@ def is_ladder_value(entity_class: str, param_name: str, value: Any) -> bool:
     fees) is a ladder: its tier level is named ``tier`` (:func:`is_ladder_path`), as the model reads it.  Such a
     value goes to the parameter's ladder sheet, any other to the sheets of the number shapes."""
     from flextool.engine.input._param_shapes import LADDER_PARAMS, is_ladder_path
-    from spinedb_api import Map
 
-    if (entity_class, param_name) not in LADDER_PARAMS or not isinstance(value, Map):
+    if (entity_class, param_name) not in LADDER_PARAMS or not isinstance(value, MapValue):
         return False
     return is_ladder_path(_level_names(value))
 
 
 def _level_names(value: Any) -> tuple[str | None, ...]:
     """The index name of each level of *value*, along its first branch that holds a value, as the model's reader takes
-    them (a series or an array is one level without a name)."""
-    from spinedb_api import Array, Map, TimeSeries
-
+    them."""
     names: list[str | None] = []
-    while isinstance(value, Map):
+    while isinstance(value, MapValue):
         names.append(value.index_name or None)
-        if not len(value.values):
-            return tuple(names)
-        value = next((v for v in value.values if not (hasattr(v, "indexes") and len(v.values) == 0)), value.values[0])
-    return (*names, None) if isinstance(value, (Array, TimeSeries)) else tuple(names)
+        if not value.size:
+            break
+        under = map(value.at, range(value.size))
+        value = next((v for v in under if not (isinstance(v, MapValue) and not v.size)), value.at(0))
+    return tuple(names)
 
 
 def classify_param_types(
@@ -230,10 +229,9 @@ def _has_time_indexed_values(
     a simple index_name=='time' check.
     """
     from flextool.export_to_tabular.excel_writer import _is_time_indexed_map
-    from spinedb_api import Map
 
     for (cls, _byname, pname, _alt), value in db_contents.parameter_values.items():
-        if cls == entity_class and pname == param_name and isinstance(value, Map):
+        if cls == entity_class and pname == param_name and isinstance(value, MapValue):
             if _is_time_indexed_map(value) and not is_ladder_value(cls, pname, value):
                 return True
     return False
