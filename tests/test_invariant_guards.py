@@ -845,7 +845,8 @@ def _tracked_text_files() -> dict[str, str]:
     return texts
 
 
-@pytest.mark.parametrize("names, module", [(_NAMES_BEFORE_V90, "v90_names"), (_NAMES_BEFORE_V91, "v91")])
+@pytest.mark.parametrize("names, module", [(_NAMES_BEFORE_V90, "v90_names"), (_NAMES_BEFORE_V91, "v91")],
+                         ids=["v90_names", "v91"])
 def test_no_name_that_an_upgrade_replaced_is_left(names, module):
     left = {}
     for name, text in _tracked_text_files().items():
