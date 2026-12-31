@@ -10,3 +10,5 @@
 - The window reads an input database in one place, `input_facts.py`: a new fact is a function there that goes through
   `kept_fact` (one read per file state, any thread) with `load_input(..., classes=, parameters=, lock_timeout=)`.  Only
   the sqlite3 probes (version, frozen marker) are outside it.
+- What kind of source a file is, and what can be done with it, is said in `flextool/source_kinds.py`: ask `source.kind`
+  (`InputSourceInfo`, `ScenarioInfo`) or `kind_of(path)`, never test a suffix (`tests/test_invariant_guards.py`).

@@ -34,6 +34,8 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * Reads of the input database in a run outside the loader: ``flextool.input_data.spine.load_input`` reads the scenario once and
   closes the database; the rest of the run takes its input from the ``InputData`` it gives.  Another read is slow, and it is
   one more place to change for another database format.  The AI assistant reads its input databases the same way.
+* A test on the suffix of an input source in the FlexTool window, the project package or the AI assistant: what a file is, and
+  what can be done with it, is said in ``flextool/source_kinds.py``, so that a new kind of source is one new entry.
 * pandas or pyarrow in the program, which works on polars and requires neither (``pyproject.toml``).
 * ``from flextool.x import name`` where ``flextool.x`` has no ``name``: many modules import inside functions, so a rename
   that misses one shows only when a run gets there.
@@ -819,6 +821,44 @@ def _uses_of_pandas(tree: ast.Module) -> list[tuple[int, str]]:
             continue
         hits += [(node.lineno, name) for name in names if name.split(".")[0] in _NOT_OURS or name in _POLARS_WITH_THEM]
     return hits
+
+
+_SOURCE_SUFFIX = re.compile(r"\*?\.(sqlite|xlsx|xlsm|xls|ods|duckdb)( \*\.\w+)*")
+
+
+def _suffix_tests(tree: ast.AST) -> list[int]:
+    """The lines that compare with the suffix (or the ``file_type``) of an input source, keep a list of them or look files up by one."""
+    lines = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            parts = [node.left, *node.comparators]
+            if any(isinstance(part, ast.Attribute) and part.attr == "file_type" for part in parts):
+                lines.add(node.lineno)
+        elif isinstance(node, (ast.Set, ast.Tuple, ast.List)):
+            parts = node.elts
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("endswith", "glob", "rglob"):
+            parts = node.args
+        else:
+            continue
+        lines |= {part.lineno for part in parts if isinstance(part, ast.Constant) and isinstance(part.value, str)
+                  and _SOURCE_SUFFIX.fullmatch(part.value)}
+    return sorted(lines)
+
+
+def test_only_source_kinds_tests_the_suffix_of_an_input_source():
+    texts = _sources("flextool/gui") | _sources("flextool/assistant") | _sources("flextool/project_package")
+    texts["flextool/project_paths.py"] = (ROOT / "flextool/project_paths.py").read_text(encoding="utf-8")
+    hits = [f"{rel}:{line}" for rel, text in texts.items() for line in _suffix_tests(ast.parse(text))]
+    assert not hits, (f"The suffix of an input source is tested at {hits}.  Ask what the source can do: `source.kind` or "
+                      "`source_kinds.kind_of(path)`, with a new field of SourceKind when none says it.")
+
+
+@pytest.mark.parametrize("line, found", [
+    ('name.endswith(".sqlite")', True), ('name.endswith((".xlsx", ".ods"))', True), ('path.suffix != ".sqlite"', True),
+    ('ext in {".ods"}', True), ('source.file_type == "sqlite"', True), ('folder.glob("*.sqlite")', True), ('[("Excel files", "*.xlsx *.ods")]', True),
+    ('f"{stem}.sqlite"', False), ('path.with_suffix(".xlsx")', False), ('name.endswith(".opt")', False)])
+def test_a_test_on_the_suffix_of_an_input_source_is_found(line, found):
+    assert bool(_suffix_tests(ast.parse(line))) is found
 
 
 def test_the_program_does_not_use_pandas_or_pyarrow():
