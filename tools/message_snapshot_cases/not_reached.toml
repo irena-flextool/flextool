@@ -13,6 +13,7 @@ sites = [
   "flextool/input_data/_data.py::*",
   "flextool/input_data/spine.py::_wanted",
   "flextool/input_data/spine.py::_Wanted.among",
+  "flextool/input_data/spine.py::_Reader._classes_to_read",
   "flextool/engine/input/_axis_enums.py::*",
   "flextool/engine/input/_derived_solves.py::*",
   "flextool/engine/input/_input_steps.py::with_derived_solves",
@@ -56,6 +57,7 @@ sites = [
 reason = "an earlier check of the input derivation stops the run first (value types, index labels, time and period keys, value ranges, pairs of nodes, online units)"
 sites = [
   "flextool/input_derivation/_commodity_ladder.py::_ladders",
+  "flextool/input_derivation/_input_frames.py::InputFrames.values.chosen",
   "flextool/engine/input/_solve_config.py::SolveConfig.get_period_timesets",
   "flextool/engine/input/_solve_config.py::SolveConfig.periods_to_tuples",
   "flextool/engine/input/_market_config.py::read_market_parameters",
@@ -91,10 +93,14 @@ reason = "two guards against a wrong call, and a URL with a filter that changes 
 sites = ["flextool/input_data/spine.py::load_input"]
 
 [[group]]
+reason = "two classes or parameters of one name: only a URL with a filter that renames gives them, and the tool makes scenario filters only (tests/input_data/test_spine_loader.py has it)"
+sites = ["flextool/input_data/spine.py::_Reader._read_definitions"]
+
+[[group]]
 reason = "a stored value or default that neither FlexTool nor Spine writes; the run stops with the message of the other unreadable values (err.unreadable_map, err.unreadable_number), the default of a parameter that FlexTool does not know with a message of its own"
 sites = [
   "flextool/input_data/spine.py::stored_value",
-  "flextool/input_data/spine.py::_keys",
+  "flextool/input_data/spine.py::map_keys",
   "flextool/input_data/spine.py::_Reader._add_definitions",
 ]
 
@@ -103,5 +109,4 @@ reason = "the check of the value types stops the run first (err.series_repeat, e
 sites = [
   "flextool/engine/input/_spinedb_reader/_unroll.py::_read",
   "flextool/engine/input/_input_steps.py::given_values",
-  "flextool/input_derivation/_input_frames.py::InputFrames.defaults.chosen",
 ]
