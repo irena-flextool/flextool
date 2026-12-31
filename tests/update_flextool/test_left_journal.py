@@ -6,6 +6,8 @@ from __future__ import annotations
 import hashlib
 import os
 import sqlite3
+import subprocess
+import sys
 import threading
 from contextlib import closing
 from pathlib import Path
@@ -127,6 +129,33 @@ def test_what_cannot_be_taken_back_is_told(tmp_path, db, read_only):
     assert said.startswith(f"Could not open '{db}': a change that a program began to write to the file was not finished, and it ")
     assert f"keep {db.name}-journal beside it" in said and "SELECT" not in said
     assert west(db)
+
+
+@pytest.mark.parametrize("left", [
+    pytest.param(True, id="an unfinished commit in a read-only folder",
+                 marks=pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the rights of a POSIX folder")),
+    pytest.param(False, id="a missing file")])
+def test_a_run_says_only_why_the_database_cannot_be_opened(tmp_path, left):
+    """The message is whole, so no Python traceback comes with it."""
+    folder = tmp_path / "in"
+    folder.mkdir()
+    path = folder / "input.sqlite"
+    if left:
+        new_db(path, scenarios=[("s", True, "")])
+        leave_unfinished_commit(path)
+        folder.chmod(0o555)
+    try:
+        run = subprocess.run(
+            [sys.executable, "-m", "flextool.cli.cmd_run_flextool", str(path), "--scenario-name", "s",
+             "--work-folder", str(tmp_path / "work"), "--output-location", str(tmp_path / "out")],
+            capture_output=True, text=True, encoding="utf-8", timeout=300, cwd=str(tmp_path),
+            env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    finally:
+        folder.chmod(0o755)
+    said = run.stdout + run.stderr
+    assert run.returncode == 1 and "Traceback" not in said and "Native cascade" not in said, said
+    reason = "a change that a program began to write to the file was not finished" if left else "the database file does not exist"
+    assert said.count(f"Could not open '{path}': {reason}") == 1, said
 
 
 def test_the_window_does_not_take_a_journal_left_behind_for_a_file_being_edited(db):

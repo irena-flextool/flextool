@@ -38,6 +38,7 @@ from spinedb_api.spine_db_client import get_db_url_from_server
 from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.exc import DatabaseError
 
+from flextool._errors import FlexToolConfigError
 from flextool.sqlite_url import (
     SQLITE_PREFIX,
     is_sqlite_url,
@@ -52,7 +53,12 @@ from flextool.update_flextool.left_journal import JournalLeftError, is_left_behi
 _SELECTION_FILTERS = frozenset({SCENARIO_FILTER_TYPE, ALTERNATIVE_FILTER_TYPE})
 
 
-class DatabaseServerError(SpineDBAPIError):
+class DatabaseNotOpenedError(SpineDBAPIError, FlexToolConfigError):
+    """A database that cannot be opened: the file is missing, empty, damaged or of another program, or an unfinished change
+    of it cannot be taken back.  The message is whole, so a command shows it without a traceback."""
+
+
+class DatabaseServerError(DatabaseNotOpenedError):
     """The Spine DB server at an address does not answer."""
 
 
@@ -143,8 +149,8 @@ def open_read_only(
     parameter definition.  As a filter of the mapping they fail above 500 values (each is a SELECT of its own in one
     SQL statement), and the values of all alternatives count here.
 
-    A file that is missing, empty, damaged or no Spine database raises :class:`SpineDBAPIError`, and one of another Spine
-    schema ``SpineDBVersionError``, each with the path that the user knows.  An unfinished commit of a program that was
+    A file that is missing, empty, damaged or no Spine database raises :class:`DatabaseNotOpenedError`, and one of another
+    Spine schema ``SpineDBVersionError``, each with the path that the user knows.  An unfinished commit of a program that was
     stopped is taken back first (:mod:`flextool.update_flextool.left_journal`)."""
     if isinstance(url, str):
         url = database_url(url)
@@ -175,14 +181,14 @@ def _read_only_mapping(target: str | URL, path: Path | None, options: dict) -> D
     try:
         take_back(path, options.get("sqlite_timeout", 30.0))
     except JournalLeftError as exc:
-        raise SpineDBAPIError(f"Could not open '{path}': {exc}.") from exc
+        raise DatabaseNotOpenedError(f"Could not open '{path}': {exc}.") from exc
     return database_mapping(target, **options)
 
 
 @contextmanager
 def named_as_the_user_does(name: str) -> Iterator[None]:
-    """The errors of a file *name* that is no (sound) Spine database as :class:`SpineDBAPIError` with that name.  Spine names
-    the read-only address that it was given, and SQLite's errors no file at all.  A lock is an error of another kind."""
+    """The errors of a file *name* that is no (sound) Spine database as :class:`DatabaseNotOpenedError` with that name.  Spine
+    names the read-only address that it was given, and SQLite's errors no file at all.  A lock is an error of another kind."""
     try:
         yield
     except SpineDBVersionError as exc:
@@ -190,17 +196,17 @@ def named_as_the_user_does(name: str) -> Iterator[None]:
     except SpineDBAPIError as exc:
         if "Unable to determine db revision" not in str(exc):
             raise
-        raise SpineDBAPIError(f"Could not open '{name}': the file is not a database of FlexTool or Spine Toolbox.") from exc
+        raise DatabaseNotOpenedError(f"Could not open '{name}': the file is not a database of FlexTool or Spine Toolbox.") from exc
     except DatabaseError as exc:
         if type(exc.orig) is not sqlite3.DatabaseError:         # SQLITE_NOTADB and SQLITE_CORRUPT have no class of their own
             raise
         what = ("the file is not a database of FlexTool or Spine Toolbox" if "not a database" in str(exc.orig)
                 else f"the file is damaged ({exc.orig})")
-        raise SpineDBAPIError(f"Could not open '{name}': {what}.") from exc
+        raise DatabaseNotOpenedError(f"Could not open '{name}': {what}.") from exc
 
 
 def _refuse_missing_or_empty_sqlite_file(target: str | URL, *, create: bool) -> None:
-    """Raise :class:`SpineDBAPIError` for a SQLite file that does not exist or is empty when *create* is false.
+    """Raise :class:`DatabaseNotOpenedError` for a SQLite file that does not exist or is empty when *create* is false.
 
     ``DatabaseMapping`` would write to it before it finds no Spine database there: connecting creates an empty file
     at the path, and the transaction of its revision check turns an empty file into an empty SQLite database."""
@@ -210,9 +216,9 @@ def _refuse_missing_or_empty_sqlite_file(target: str | URL, *, create: bool) -> 
     if not database or database == ":memory:" or database.startswith("file:"):
         return
     if not os.path.exists(database):
-        raise SpineDBAPIError(f"Could not open '{database}': the database file does not exist.")
+        raise DatabaseNotOpenedError(f"Could not open '{database}': the database file does not exist.")
     if os.path.getsize(database) == 0:
-        raise SpineDBAPIError(f"Could not open '{database}': the database file is empty.")
+        raise DatabaseNotOpenedError(f"Could not open '{database}': the database file is empty.")
 
 
 def _close_engines_of_failed_open(exc: BaseException) -> None:

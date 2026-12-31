@@ -129,13 +129,13 @@ def json_scenarios(json_path: Path) -> list[str]:
 def db_scenarios(db_path: Path) -> list[str]:
     """Scenario names of a .sqlite input database, read without writing to it."""
     from flextool.input_data import load_input
+    from flextool.update_flextool.db_handle import DatabaseNotOpenedError
 
     try:
         return sorted(load_input(db_path, alternatives="all", parameters="names", classes=[], lock_timeout=5).whole.scenarios)
-    except FlexToolConfigError as exc:  # (a run of it would stop with this message)
-        raise SystemExit(f"{db_path}: {exc}") from None
     except Exception as exc:  # noqa: BLE001 - what the database library raises for a file that is no Spine database
-        raise SystemExit(f"{db_path}: not a FlexTool input database ({exc})") from None
+        of_a_run = isinstance(exc, FlexToolConfigError) and not isinstance(exc, DatabaseNotOpenedError)
+        raise SystemExit(f"{db_path}: {exc}" if of_a_run else f"{db_path}: not a FlexTool input database ({exc})") from None
 
 
 def _copy_db(path: Path, folder: Path, index: int) -> Path:

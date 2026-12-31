@@ -33,6 +33,7 @@ from flextool.input_writer._changes import ByName, Change, InputWriteError, Kept
 from flextool.input_writer._checks import Choice, Facts, Plan, PlannedValue, problems
 from flextool.sqlite_url import sqlite_file_path
 from flextool.update_flextool.db_handle import (
+    DatabaseNotOpenedError,
     database_url,
     named_as_the_user_does,
     open_database_mapping,
@@ -245,6 +246,8 @@ def _told(target: str | os.PathLike[str], wait: float, done: str) -> Iterator[_F
         file.find()
         file.waiting.start()
         yield file
+    except DatabaseNotOpenedError as exc:
+        raise InputWriteError(str(exc)) from exc
     except FlexToolConfigError:
         raise
     except SpineDBVersionError as exc:
