@@ -582,7 +582,7 @@ def map_value(node: dict) -> MapValue | None:
                     return None
                 leaves[at] = branch
     key_type = node["index_type"]
-    return MapValue(node.get("index_name") or "x", key_type, _keys(key_type, keys), leaves)
+    return MapValue(node.get("index_name") or "x", key_type, map_keys(key_type, keys), leaves)
 
 
 def _array_value(node: dict) -> ArrayValue | None:
@@ -595,7 +595,9 @@ def _array_value(node: dict) -> ArrayValue | None:
     )
 
 
-def _keys(key_type: str, keys: list) -> list:
+def map_keys(key_type: str, keys: list) -> list:
+    """The *keys* of one map as a :class:`~flextool.input_data._data.MapValue` has them; an error of :data:`_DECODE_ERRORS`
+    for one that is no *key_type*."""
     if key_type == "str":
         return keys if all(type(key) is str for key in keys) else [str(key) for key in keys]
     if key_type == "float":
@@ -607,10 +609,10 @@ def _keys(key_type: str, keys: list) -> list:
 
 
 def key_text(key_type: str, key: Any) -> str:
-    """One map key or array entry of a value that is kept unread, as a text in the form that :func:`_keys` gives it; as it
+    """One map key or array entry of a value that is kept unread, as a text in the form that :func:`map_keys` gives it; as it
     is stored when it is no *key_type*."""
     try:
-        return str(_keys(key_type, [key])[0])
+        return str(map_keys(key_type, [key])[0])
     except _DECODE_ERRORS:
         return str(key)
 

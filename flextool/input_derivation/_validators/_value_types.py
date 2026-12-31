@@ -16,7 +16,8 @@ from flextool.input_data._data import EMPTY, NULL
 from flextool.input_derivation._validators._common import value_label
 
 if TYPE_CHECKING:
-    from flextool.input_data import InputData, KeyList, ValueTable
+    from flextool.input_data import InputData, KeyList, StoredValue, ValueTable
+    from flextool.input_data._data import ParameterKey
 
 _HEADER = "Values of a type the parameter does not take:\n  "
 
@@ -162,11 +163,16 @@ def validate_value_types(data: InputData) -> None:
     offender with the types the parameter takes.  Runs first among the input checks (``input_derivation.run``),
     because the others read the values by their schema types.  A parameter the shipped schema does not define is not
     checked."""
+    if errors := [text for _key, _value, text in wrong_types(data)]:
+        raise FlexToolConfigError(_HEADER + "\n  ".join(errors))
+
+
+def wrong_types(data: InputData) -> Iterator[tuple[ParameterKey, StoredValue, str]]:
+    """The values that :func:`validate_value_types` refuses: the parameter, the value and the sentence about it."""
     from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
 
     types = shipped_schema().value_types
     map_depths = _MapDepths()
-    errors: list[str] = []
     for (cls, par), table in data.tables.items():
         allowed = types.get((cls, par))
         if not allowed:
@@ -176,13 +182,14 @@ def validate_value_types(data: InputData) -> None:
             if kind is None:
                 continue
             if row in table.problems:
-                errors.append(table.problems[row])
+                yield (cls, par), table.row(row), table.problems[row]
                 continue
             depths: set[int] | frozenset[int] | None = None
             if kind == "map":
                 if row in table.unread:
-                    errors.append(f"{value_label(cls, par, table.row(row))}: {_given_unread(table.unread[row])}; {par} "
-                                  f"takes {ranks_in_words(allowed)}.")
+                    yield (cls, par), table.row(row), (
+                        f"{value_label(cls, par, table.row(row))}: {_given_unread(table.unread[row])}; {par} takes "
+                        f"{ranks_in_words(allowed)}.")
                     continue
                 depths = map_depths.of(table, row, empty_branches=(cls, par) not in _LADDERS)
                 if not depths and "map" in names:
@@ -191,10 +198,9 @@ def validate_value_types(data: InputData) -> None:
                     continue
             elif kind in names:
                 if kind == "array" and _has_null_entry(table, row):
-                    errors.append(f"{value_label(cls, par, table.row(row))}: an array with a null entry; leave the "
-                                  "entry out of the array.")
+                    yield (cls, par), table.row(row), (
+                        f"{value_label(cls, par, table.row(row))}: an array with a null entry; leave the entry out of the "
+                        "array.")
                 continue
-            errors.append(f"{value_label(cls, par, table.row(row))}: {_given(kind, depths)}; {par} takes "
-                          f"{ranks_in_words(allowed)}.")
-    if errors:
-        raise FlexToolConfigError(_HEADER + "\n  ".join(errors))
+            yield (cls, par), table.row(row), (
+                f"{value_label(cls, par, table.row(row))}: {_given(kind, depths)}; {par} takes {ranks_in_words(allowed)}.")

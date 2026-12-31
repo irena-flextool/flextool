@@ -118,19 +118,12 @@ def kept_fact(path: Path, name: Hashable, read: Callable[[Path], T]) -> T:
             try:
                 kept.facts[name] = read(path)
             except Exception as exc:
-                if _is_locked(exc):
+                from flextool.update_flextool.frozen import is_locked
+
+                if is_locked(exc):
                     raise DatabaseBusy(path) from exc
                 raise
         return kept.facts[name]
-
-
-def _is_locked(exc: BaseException) -> bool:
-    seen: BaseException | None = exc
-    while seen is not None:
-        if "database is locked" in str(seen):
-            return True
-        seen = seen.__cause__ or seen.__context__
-    return False
 
 
 # -- the facts -----------------------------------------------------------------------------------------------

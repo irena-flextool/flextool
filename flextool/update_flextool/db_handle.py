@@ -151,7 +151,7 @@ def open_read_only(
         _refuse_missing_or_empty_sqlite_file(sqlite_url(path), create=False)
         target = read_only_sqlite_url_string(path)
     options = {} if lock_timeout is None else {"sqlite_timeout": lock_timeout}
-    with _named_as_the_user_does(path or shown_url(str(target))), open_database_mapping(target, **options) as db:
+    with named_as_the_user_does(path or shown_url(str(target))), open_database_mapping(target, **options) as db:
         instructions: dict[int, list[dict]] = {}
         for config in load_filters(configs):
             if config["type"] == VALUE_TRANSFORMER_TYPE:
@@ -164,7 +164,7 @@ def open_read_only(
 
 
 @contextmanager
-def _named_as_the_user_does(name: str) -> Iterator[None]:
+def named_as_the_user_does(name: str) -> Iterator[None]:
     """The errors of a file *name* that is no (sound) Spine database as :class:`SpineDBAPIError` with that name.  Spine names
     the read-only address that it was given, and SQLite's errors no file at all.  A lock is an error of another kind."""
     try:

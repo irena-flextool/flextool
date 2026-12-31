@@ -184,7 +184,17 @@ def locked_ro(path: str | Path) -> bool:
         finally:
             con.close()
     except sqlite3.Error as exc:
-        return "database is locked" in str(exc)
+        return is_locked(exc)
+    return False
+
+
+def is_locked(exc: BaseException) -> bool:
+    """Whether *exc*, or an error that it came from, is SQLite's of a database that another program has locked."""
+    seen: BaseException | None = exc
+    while seen is not None:
+        if "database is locked" in str(seen):
+            return True
+        seen = seen.__cause__ or seen.__context__
     return False
 
 

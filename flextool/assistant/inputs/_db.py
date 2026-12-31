@@ -372,15 +372,6 @@ def _behaviour_notices(markers: dict[str, str]) -> list[str]:
     return out
 
 
-def _is_locked(exc: BaseException) -> bool:
-    seen: BaseException | None = exc
-    while seen is not None:
-        if "database is locked" in str(seen):
-            return True
-        seen = seen.__cause__ or seen.__context__
-    return False
-
-
 def _first_line(exc: BaseException) -> str:
     text = str(exc).strip()
     return text.splitlines()[0] if text else type(exc).__name__
@@ -399,7 +390,9 @@ def load_uncached(path: Path) -> InputDB:
     except InputVersionError as exc:
         refusal = _version_refusal(exc, name)
     except Exception as exc:  # noqa: BLE001 — SQLAlchemy errors of a damaged or locked file
-        if _is_locked(exc):
+        from flextool.update_flextool.frozen import is_locked
+
+        if is_locked(exc):
             refusal = ToolError("busy")
         elif "not a database" in str(exc):
             refusal = ToolError("not_flextool", name=name)
