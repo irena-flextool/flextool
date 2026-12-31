@@ -88,7 +88,7 @@ def _period_key_finding(map_keys: KeyList, takes_time: bool, universe: set[str],
     value is its period level (the readers take it so) and every key of it is checked, also when none is a period
     (unless the inner level is a {price, quantity} facet level: a fee ladder).  ``any_name``: no shape check looks at the
     index names of the parameter, so one that is no axis counts as none.  A value of a time-capable parameter whose
-    first key is a time step is a time series, unless its only level is named ``period`` and none of its keys is one.  Codes:
+    first key is a time step is a time series, unless its only level is named ``period``.  Codes:
     ``unknown`` (keys that are no period), ``time`` (a time-step key on a parameter that cannot vary over time; a
     key that is also a period of the database is a period, #76), ``named_period`` (a one-level map of a time-capable
     parameter that is named ``period`` and has time steps for keys, none of them a period), ``number`` (numeric keys), ``nothing`` (a silent
@@ -105,7 +105,8 @@ def _period_key_finding(map_keys: KeyList, takes_time: bool, universe: set[str],
     of_numbers = map_keys.levels[0].key_type == "float"
     if takes_time and rank == 1 and time_steps_named_period(label, keys, universe, timesteps):
         return ("named_period", keys, keys)
-    if takes_time and not of_numbers and keys and keys[0] in timesteps:
+    named_period = rank == 1 and label == "period"  # whatever its first key: the readers go by the name
+    if takes_time and not of_numbers and not named_period and keys and keys[0] in timesteps:
         return None  # a time series (its off-timeline keys are validate_time_series_keys')
     if ladder and rank == 2 and (not takes_time or label == "tier"):
         # tier → {price, quantity}: no period level (a parameter that also takes a period + time map has its ladder

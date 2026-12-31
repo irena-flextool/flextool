@@ -54,7 +54,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   Results change only for a model with such a map, and FlexTool's own files have none.
   - **A map named *period* whose keys are time steps is now an input error**: for a `profile`, `availability`, `penalty_up` and every other parameter that can vary over time.  Its values were ignored without a message:
     the profile was 0, and the others had their defaults.  The message names the entity, the parameter and the alternative: name the index *time*, or leave the name out.  (A map named *time* with periods for keys was
-    an error already.)
+    an error already.)  A time step among the periods of such a map is an error too, whichever stands first; until now it was dropped without a message when it stood first.
   - `timeset_duration`, `timestep_duration` and `period_timeset`: any index name works.  With an unknown one (for example `t_start`) some result tables were wrong for a solve with forecasts only.
   - `profile` by period, or by period and time: with an index name other than *period*, *time* or none on a level, **the profile was 0**.  A two-level map is now always read as period and time; a one-level map
     with a name of your own is read by its keys, like one without a name.

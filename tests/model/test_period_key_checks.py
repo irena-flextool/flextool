@@ -629,3 +629,15 @@ def test_period_keys_under_an_index_named_period_are_no_error(tmp_path_factory, 
 def test_time_steps_under_another_index_name_are_a_time_series(tmp_path_factory, index_name) -> None:
     _silent(tmp_path_factory, f"named_{index_name}", [
         ["unit", "coal_plant", "availability", _map(FOUR_STEPS, index_name)]])
+
+
+@pytest.mark.parametrize("data", [[["t0001", 0.5], ["p2020", 0.5]], [["p2020", 0.5], ["t0001", 0.5]]],
+                         ids=["step_first", "period_first"])
+def test_a_time_step_among_periods_is_an_error_whatever_the_order(tmp_path_factory, data) -> None:
+    alt = f"mixed_{data[0][0]}"
+    url, scen = make_db(tmp_path_factory, alt=alt, base_chain=PLANT_CHAIN,
+                        values=[["unit", "coal_plant", "availability", _map(data, "period")]])
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scen)
+    assert str(err.value) == PREFIX + (
+        f"unit 'coal_plant', parameter 'availability' (alternative '{alt}'): map key 't0001' is not a period.") + ESCAPE
