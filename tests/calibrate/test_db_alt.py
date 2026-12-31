@@ -360,7 +360,7 @@ def test_restore_puts_back_the_earlier_calibration(db_url: str):
 
     write_calib_alt(db_url, SCENARIO, {}, clear=True)
     write_calib_alt(db_url, SCENARIO, {"north": 5.0})
-    restore_calib_alt(db_url, SCENARIO, earlier)
+    restore_calib_alt(db_url, SCENARIO, earlier, 1.0)
     assert _alt_values(db_url, alt) == before
     assert _materialized_map(db_url, SCENARIO, NODE) == pytest.approx(cells)
     assert _materialized(db_url, SCENARIO, "north", "energy_margin_adder") is None
@@ -382,7 +382,7 @@ def test_restore_gives_back_the_rows_as_they_were_stored(db_url: str):
     earlier = keep_calib_alt(db_url, SCENARIO)
     write_calib_alt(db_url, SCENARIO, {}, clear=True)
     write_calib_alt(db_url, SCENARIO, {"battery": {("y2020", "t0001"): 1.0}, "coal_market": 5.0})
-    restore_calib_alt(db_url, SCENARIO, earlier)
+    restore_calib_alt(db_url, SCENARIO, earlier, 1.0)
     after = database_rows(sqlite_file_path(db_url))
     assert after == before and _commits(db_url) == commits + 3
     assert after["values"]["node", ("battery",), "energy_margin_adder", alt] == short_map[::-1]

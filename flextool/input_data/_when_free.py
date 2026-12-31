@@ -87,7 +87,7 @@ class Waiting:
                 if not is_locked(exc) or now - self._begun >= self.seconds:
                     raise
                 if reason := self._wait.stop():
-                    raise WaitStopped(f"{reason}, while {self._name} was in use by another program") from exc
+                    raise WaitStopped(f"the wait for {self._name}, which another program is using, was stopped ({reason})") from exc
             if not self._said and now - self._begun >= SAY_AFTER:
                 self._said = True
                 _logger.warning(WAITING, self._name, self.seconds)

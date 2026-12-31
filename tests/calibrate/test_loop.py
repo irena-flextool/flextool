@@ -23,6 +23,7 @@ The trajectories pinned, by ``stop_reason``:
 
 from __future__ import annotations
 
+import signal
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,11 +31,14 @@ from types import SimpleNamespace
 import pytest
 
 import flextool.calibrate._loop as loop_mod
-from flextool.calibrate import _cli, _db_alt
+from flextool._errors import FlexToolConfigError
+from flextool.calibrate import _cli, _db_alt, _ending
 from flextool.calibrate._loop import CalibConfig, run_calibration
-from flextool.calibrate._margins_file import save_margins
+from flextool.calibrate._report import write_report
+from flextool.calibrate._rescue_files import save_margins
 from flextool.calibrate._sizing import size_timed
-from flextool.input_writer import InputWriteError, KeptValues
+from flextool.input_writer import InputWriteError, KeptValues, Wait
+from flextool.run_record import RUN_STOP_FILE_ENV
 from flextool.sqlite_url import sqlite_file_path
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests.db_utils import new_db
@@ -96,7 +100,7 @@ def _install_scripted_solve(monkeypatch, signals):
     monkeypatch.setattr(loop_mod, "invest_weight_W", fake_invest_weight_W)
     monkeypatch.setattr(loop_mod, "write_calib_alt", fake_write_calib_alt)
     monkeypatch.setattr(loop_mod, "keep_calib_alt", lambda url, scenario: state["earlier"])
-    monkeypatch.setattr(loop_mod, "restore_calib_alt", lambda url, scenario, kept: state["restored"].append(kept))
+    monkeypatch.setattr(loop_mod, "restore_calib_alt", lambda url, scenario, kept, wait: state["restored"].append(kept))
     monkeypatch.setattr(loop_mod, "run_solve", fake_run_solve)
     monkeypatch.setattr(loop_mod, "assess_solve", fake_assess_solve)
     monkeypatch.setattr(loop_mod, "read_residual_unserved", fake_read_residual)
@@ -437,7 +441,7 @@ def test_a_node_with_its_own_margin_gets_no_calibrated_margin(tmp_path, monkeypa
 def _stop_file(tmp_path, monkeypatch):
     stop_file = tmp_path / "stop" / "stop"
     stop_file.parent.mkdir()
-    monkeypatch.setenv(loop_mod.RUN_STOP_FILE_ENV, str(stop_file))
+    monkeypatch.setenv(RUN_STOP_FILE_ENV, str(stop_file))
     return stop_file
 
 
@@ -464,13 +468,13 @@ def test_a_stop_during_a_solve_ends_through_the_restore(tmp_path, monkeypatch):
 
 
 def test_a_stop_before_a_solve_starts_none(tmp_path, monkeypatch):
-    """A stop file already there: no solve starts, the alternative is restored."""
+    """A stop file already there: no solve starts, and there is nothing to restore."""
     state = _install_scripted_solve(monkeypatch, [{"residual": {"west": 1.0}, "curtailment": {}}])
     _stop_file(tmp_path, monkeypatch).write_text("project switched", encoding="utf-8")
-    with pytest.raises(loop_mod.CalibStopped):
+    with pytest.raises(loop_mod.CalibStopped, match="the database was not changed"):
         run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5))
     assert state["i"] == -1
-    assert state["restored"] == [state["earlier"]]
+    assert state["restored"] == []
 
 
 # --- the margins in a real database -----------------------------------------
@@ -520,7 +524,7 @@ def _calibrate_real_db(tmp_path, monkeypatch, url, sizing, shortages, ending=Non
     if ending is None:
         assert run_calibration(url, "scenA", config).stop_reason == "converged"
     else:
-        with pytest.raises(type(ending)):
+        with pytest.raises(loop_mod.CalibStopped if isinstance(ending, KeyboardInterrupt) else type(ending)):
             run_calibration(url, "scenA", config)
     return seen
 
@@ -581,7 +585,8 @@ _FIRST_MARGINS = {"timed": "node,period,time,energy_margin_adder\neast,d1,t1,20.
 def _locked_from(monkeypatch, url: str, iteration: int, *, freed_for_the_restore: bool) -> list[sqlite3.Connection]:
     """Another program begins to write to the database before the margins of *iteration* are written.  The calibration waits
     0.2 s and not ten minutes.  Returns the program's connection, for the test to close."""
-    monkeypatch.setattr(_db_alt, "WAIT_S", 0.2)
+    for module in (_db_alt, _ending):
+        monkeypatch.setattr(module, "LONG_WAIT", 0.2)
     write, restore, program, written = loop_mod.write_calib_alt, loop_mod.restore_calib_alt, [], []
 
     def write_step(*args, **kwargs):
@@ -628,18 +633,10 @@ def test_margins_that_cannot_be_written_are_saved_and_the_earlier_ones_put_back(
     assert str(error) == (
         "margins.sqlite is in use by another program (waited 0.2 s): close it, or let it finish, and run the step again.  "
         "It was not changed.\n"
-        f"The energy margins that 1 solve(s) gave could not be written to the database; they are in {saved}.")
+        f"The energy margins that 1 solve(s) gave are in {saved}.\n"
+        "The database holds the latest calibration that finished.")
     assert saved.read_text(encoding="utf-8") == _FIRST_MARGINS[sizing]
     assert now == earlier and {node for node, _ in now} == {"north"}
-
-
-def test_when_the_earlier_margins_cannot_be_put_back_the_error_says_so(tmp_path, monkeypatch):
-    """The database stays in use: it has what the first write of this calibration left, an alternative without margins."""
-    error, _, earlier, now = _calibrate_a_locked_db(tmp_path, monkeypatch, "timed", 1, freed_for_the_restore=False)
-    lines = str(error).splitlines()
-    assert lines[0].startswith("margins.sqlite is in use") and "margins_not_written.csv" in lines[1]
-    assert lines[2].startswith("The database could not be brought back to the latest calibration that finished: margins.sqlite is in use")
-    assert "'scenA_adeq_calib' holds" in lines[2] and earlier and now == {}
 
 
 def test_a_database_that_is_locked_from_the_start_is_not_changed(tmp_path, monkeypatch):
@@ -650,18 +647,139 @@ def test_a_database_that_is_locked_from_the_start_is_not_changed(tmp_path, monke
     assert not (tmp_path / "out" / "calibration_reports").exists()
 
 
-def test_a_stopped_calibration_does_not_claim_what_it_could_not_do(monkeypatch):
-    def refuse(url, scenario, kept):
-        raise InputWriteError("margins.sqlite is read-only.")
+def _calibrate_a_lost_db(tmp_path, monkeypatch, at: str, lose, *, solves=_TWO_SHORT_SOLVES, fail_solve: int | None = None) -> tuple:
+    """Calibrate, and then again, when *lose(path)* is called at the point *at*: "write" (of iteration 1), "read" (of the sizing
+    after the solve of iteration 1), or "solve" (of iteration 1).  The solve of *fail_solve* cannot be trusted.  Returns the
+    lines of the error, the margins before it, and the folder of the reports."""
+    url = _margin_db(tmp_path)
+    _calibrate_real_db(tmp_path, monkeypatch, url, "timed", [{"north": {("d1", "t2"): 100.0}}, {}])
+    earlier, path = _stored_margins(url), sqlite_file_path(url)
+    with monkeypatch.context() as patched:
+        _patch_real_db(patched, state := _install_scripted_solve(patched, _signals(solves)), solves)
+        for module in (_db_alt, _ending):
+            patched.setattr(module, "LONG_WAIT", Wait(0.2, _ending.stop_requested))
+        patched.setattr(_ending, "RESTORE_WAIT_S", 0.2)
+        name = {"write": "write_calib_alt", "read": "timed_increments", "solve": "run_solve"}[at]
+        call, calls = getattr(loop_mod, name), []
 
-    monkeypatch.setattr(loop_mod, "restore_calib_alt", refuse)
-    monkeypatch.setattr(loop_mod, "_stop_requested", lambda: "stopped from the FlexTool window")
-    with pytest.raises(loop_mod.CalibStopped) as stopped:
-        loop_mod._raise_if_stopped(2)
-    assert str(stopped.value).endswith("the database keeps the latest calibration that finished")
+        def losing(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 2:
+                lose(path)
+            return call(*args, **kwargs)
+
+        patched.setattr(loop_mod, name, losing)
+        if fail_solve is not None:
+            patched.setattr(loop_mod, "assess_solve", lambda assess_dir, *, exit_code: SimpleNamespace(
+                succeeded=state["i"] != fail_solve, reason="no result"))
+        config = _config(tmp_path, iterations=5)
+        config.sizing = "timed"
+        with pytest.raises(loop_mod.CalibError) as error:
+            run_calibration(url, "scenA", config)
+    return str(error.value).splitlines(), earlier, tmp_path / "out" / "calibration_reports" / "scenA"
+
+
+#: The margins of the calibration that finished: 100 MWh for north at d1 t2.
+_EARLIER_MARGINS = "node,parameter,period,time,value\nnorth,energy_margin_adder,d1,t2,100.0\nnorth,energy_margin_method,,,inflow_adder\n"
+_ALT = "The alternative 'scenA_adeq_calib'"
+
+
+@pytest.fixture
+def program():
+    """Another program that uses a database: ``program(statement)(path)``; it ends with the test."""
+    held: list[sqlite3.Connection] = []
+
+    def begins(statement: str):
+        def begin(path) -> None:
+            held.append(sqlite3.connect(path, isolation_level=None))
+            held[-1].execute(statement)
+        return begin
+
+    yield begins
+    for connection in held:
+        connection.close()
+
+
+@pytest.mark.parametrize("statement, holds", [
+    ("BEGIN IMMEDIATE", f"{_ALT} holds no energy margins now: the scenario runs without them."),
+    ("BEGIN EXCLUSIVE", "What the alternative 'scenA_adeq_calib' holds now is not known, as the database could not be read.  The last "
+                        "margins written to it were those of iteration 0 of this calibration (iteration 0 has none).")])
+def test_margins_that_cannot_be_put_back_are_in_a_file(tmp_path, monkeypatch, program, statement, holds):
+    """The first program lets others read, the second does not."""
+    lines, _, reports = _calibrate_a_lost_db(tmp_path, monkeypatch, "write", program(statement))
+    assert lines[1:] == [
+        f"The energy margins that 1 solve(s) gave are in {reports / 'margins_not_written.csv'}.",
+        "The database could not be brought back to the state before this calibration: margins.sqlite is in use by another program "
+        "(waited 0.2 s): close it, or let it finish, and run the step again.  It was not changed.",
+        f"The margins of the latest calibration that finished are in {reports / 'margins_before.csv'}.", holds]
+    assert (reports / "margins_before.csv").read_text(encoding="utf-8") == _EARLIER_MARGINS
+    assert (reports / "margins_not_written.csv").read_text(encoding="utf-8") == _FIRST_MARGINS["timed"]
+
+
+def test_the_message_names_the_iteration_that_the_database_holds(tmp_path, monkeypatch, program):
+    """Lost at the sizing after the solve of iteration 1: its margins are in the database."""
+    lines, _, _ = _calibrate_a_lost_db(
+        tmp_path, monkeypatch, "read", lambda path: (program("BEGIN IMMEDIATE")(path), (_ for _ in ()).throw(FlexToolConfigError("lost"))))
+    assert lines[0] == "lost" and lines[-1] == (
+        f"{_ALT} holds the margins of iteration 1 of this calibration, which did not finish: calibrate the scenario again before you use them.")
+
+
+def test_a_read_that_fails_after_a_solve_saves_its_margins(tmp_path, monkeypatch):
+    def fail(path) -> None:
+        raise FlexToolConfigError("the value is wrong")
+
+    lines, _, reports = _calibrate_a_lost_db(tmp_path, monkeypatch, "read", fail)
+    assert lines == ["the value is wrong", f"The energy margins that 2 solve(s) gave are in {reports / 'margins_not_written.csv'}.",
+                     "The database holds the latest calibration that finished."]
+    assert (reports / "margins_not_written.csv").read_text(encoding="utf-8") == _FIRST_MARGINS["timed"]
+
+
+def test_a_failed_solve_saves_the_margins_of_the_last_trusted_one(tmp_path, monkeypatch):
+    """Solve 1 has the margins of _FIRST_MARGINS and finds west short; solve 2, with a larger margin for west, fails."""
+    lines, _, reports = _calibrate_a_lost_db(
+        tmp_path, monkeypatch, "solve", lambda path: None, solves=[*_TWO_SHORT_SOLVES, {}], fail_solve=2)
+    assert lines == ["iteration 2 solve not trusted: no result",
+                     f"The energy margins of iteration 1, the last solve that can be trusted, are in {reports / 'margins_not_written.csv'}.",
+                     "The database holds the latest calibration that finished."]
+    assert (reports / "margins_not_written.csv").read_text(encoding="utf-8") == _FIRST_MARGINS["timed"]
+
+
+@pytest.mark.parametrize("stop", ["window", "ctrl-c"])
+def test_a_stop_during_a_wait_saves_and_tells(tmp_path, monkeypatch, program, stop):
+    """The database is in use when iteration 1 writes, for as long as the test lasts; the stop comes while it is waited for."""
+    stop_file = _stop_file(tmp_path, monkeypatch)
+
+    def lose(path) -> None:
+        program("BEGIN IMMEDIATE")(path)
+        if stop == "window":
+            stop_file.write_text("stopped from the FlexTool window", encoding="utf-8")
+            wait = Wait(3600.0, _ending.stop_requested)
+        else:
+            wait = Wait(3600.0, lambda: signal.raise_signal(signal.SIGINT))
+        monkeypatch.setattr(_db_alt, "LONG_WAIT", wait)
+
+    lines, _, reports = _calibrate_a_lost_db(tmp_path, monkeypatch, "write", lose)
+    assert lines[0] == {"ctrl-c": "stopped with Ctrl+C", "window": f"the wait for {tmp_path / 'margins.sqlite'}, which another program "
+                        "is using, was stopped (stopped from the FlexTool window)"}[stop]
+    assert (reports / "margins_not_written.csv").read_text(encoding="utf-8") == _FIRST_MARGINS["timed"]
+    assert (reports / "margins_before.csv").read_text(encoding="utf-8") == _EARLIER_MARGINS
+    assert lines[-1] == f"{_ALT} holds no energy margins now: the scenario runs without them."
+
+
+def test_a_file_of_an_earlier_run_is_set_aside_and_goes_when_one_finishes(tmp_path, monkeypatch):
+    reports = tmp_path / "out" / "calibration_reports" / "scenA"
+    reports.mkdir(parents=True)
+    for name in ("margins_not_written", "margins_before"):
+        (reports / f"{name}.csv").write_text(f"old {name}", encoding="utf-8")
+    state = _install_scripted_solve(monkeypatch, [{"residual": {}, "curtailment": {}}])
+    monkeypatch.setattr(loop_mod, "assess_solve", lambda *a, **k: SimpleNamespace(succeeded=False, reason="x"))
     with pytest.raises(loop_mod.CalibError) as error:
-        loop_mod._put_back("x", "scenA", KeptValues("node", "scenA_adeq_calib", {}), stopped.value)
-    assert str(error.value).splitlines()[0] == "stopped at iteration 2 (stopped from the FlexTool window)"
+        run_calibration("sqlite:///x", "scenA", _config(tmp_path, iterations=1))
+    assert ".csv" not in str(error.value) and state["i"] == 0
+    assert {path.name: path.read_text(encoding="utf-8") for path in reports.iterdir()} == {
+        "margins_not_written_previous.csv": "old margins_not_written", "margins_before_previous.csv": "old margins_before"}
+    write_report(loop_mod.CalibResult(0, {}, []), out_dir=reports)
+    assert not [path.name for path in reports.iterdir() if path.name.startswith("margins")]
 
 
 def test_margins_are_printed_when_no_file_can_be_written(tmp_path, capsys):

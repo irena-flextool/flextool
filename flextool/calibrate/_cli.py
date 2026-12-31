@@ -327,7 +327,7 @@ def main(argv: list[str] | None = None) -> int:
 
     Returns :data:`EXIT_OK` for a converged calibration (a stalled one ends with a
     line that gives the energy that stays unserved); :data:`EXIT_FAILED` on a
-    fail-closed solve or a stop (:class:`CalibError`, the reason on stderr);
+    fail-closed solve, a stop or Ctrl+C (:class:`CalibError`, the reason on stderr);
     :data:`EXIT_OUTPUT_FAILED` when the final outputs could not be regenerated;
     :data:`EXIT_NOT_CONVERGED` when it ran out of iterations or could place no
     margin.  Each non-zero exit says why on stderr.
@@ -350,6 +350,9 @@ def main(argv: list[str] | None = None) -> int:
         result: CalibResult = run_calibration(args.db, args.scenario, config)
     except (CalibError, FlexToolConfigError) as exc:    # the second: a database that cannot be run
         print(f"calibration failed: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    except KeyboardInterrupt:
+        print("calibration failed: stopped with Ctrl+C before it changed the database", file=sys.stderr)
         return EXIT_FAILED
 
     # Namespace the report CSVs by the result folder (matching output_parquet/<folder>/)
@@ -377,6 +380,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"Final outputs ({', '.join(written)}) regenerated from parquet "
                 f"under {config.out_root}/"
             )
+        except KeyboardInterrupt:
+            print("calibration outputs failed: stopped with Ctrl+C.  The calibration had finished: its margins are in the "
+                  "database.", file=sys.stderr)
+            return EXIT_OUTPUT_FAILED
         except Exception as exc:  # noqa: BLE001 — any failure of the regeneration fails the run, said
             print(
                 f"calibration outputs failed: could not regenerate "

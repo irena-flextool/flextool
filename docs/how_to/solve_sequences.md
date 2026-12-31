@@ -563,7 +563,7 @@ Each iteration runs an invest-only solve and feeds its invested capacities into 
 
 While it runs, the scenario also has the alternative `<alternative>_solves`, which chooses the solves of the moment. The iteration removes it at its end. When the iteration is killed, the alternative stays, and a run of the scenario solves only these solves: start the iteration again, which first removes it, or remove it yourself. If the iteration stops because it cannot tell such an alternative from one of yours, remove it or give yours another name.
 
-Do not write to the database while the iteration runs: it waits at most 10 minutes for another program. If it then has to stop, it saves what the iterations gave in `netload_reports/<result folder>/iterations_not_finished.csv` under the output location.
+Do not write to the database while the iteration runs: it waits at most 10 minutes for another program. Ctrl+C stops the iteration, also during such a wait: it then removes `<alternative>_solves`, for which it waits a few seconds when the database is in use, and says so when it could not. When the iteration ends early after its first solve (Ctrl+C, a failed solve, a database that stays in use), it saves what the iterations gave in `netload_reports/<result folder>/iterations_not_finished.csv` under the output location. The next iteration renames that file to `iterations_not_finished_previous.csv`, and one that finishes removes both.
 
 ### How to add an energy margin for investment adequacy
 

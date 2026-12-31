@@ -28,10 +28,13 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   representative periods, also when they put their alternative into a scenario or make a new scenario with it, and for the import of MATPOWER cases.  When a new selection cannot be written, the earlier one stays.
   - *A database that another program is using*: the tool says after 30 seconds which file it waits for.  If the file stays in use, the tool ends with a message that names it, and the database is not changed.  It waited half
     an hour without a word and then gave a Python error.  A calibration and a net-load iteration wait 10 minutes, as their solves may have taken hours.  The same holds when these tools read the database.
-  - *A calibration that cannot write its margins* saves them in `calibration_reports/<result folder>/margins_not_written.csv` (one row for each node, or for each of its time steps), and then puts the margins of the earlier
-    calibration back, as after any failure.  Until now the new margins were lost.  When the earlier ones cannot be put back either, the message says so.
-  - *A net-load iteration that cannot go on* because of the database saves the representative periods, the capacities and the full-year costs of the iterations so far in
+    Ctrl+C now ends the wait within about a second; it had no effect until the database was free.
+  - *A calibration that ends early* (a stop, Ctrl+C, a failed solve, a database that it cannot read or write) saves the margins that its solves gave in
+    `calibration_reports/<result folder>/margins_not_written.csv` (one row for each node, or for each of its time steps), and then puts the margins of the earlier calibration back.  Until now the new margins were lost.
+  - *When the earlier margins cannot be put back*, they are saved in `margins_before.csv` of the same folder, and the message says what the database holds now.  Until now they were lost.
+  - *A net-load iteration that ends early* saves the representative periods, the capacities and the full-year costs of the iterations so far in
     `netload_reports/<result folder>/iterations_not_finished.csv` of the output location.  The database keeps the last selection that was written.
+  - *These files of an earlier run* get `_previous` in their name when the next run starts, and a run that finishes removes them.
   - *A MATPOWER case that does not fit* (`flextool-read-matpower`): the message names the bus, the branch or the generator, for example a branch to a bus that is not in the file, or a number that is `NaN`, which was imported until
     now; for a fault in a row itself also the matrix and the row (see Fixes).  On Windows the target can be open in another program, such as Spine Toolbox: the import then writes the case into it.  It stopped with a Python error.
 - **The AI assistant needs a third of the memory for a large input database**: about 100 MiB instead of 300 for 1000 hourly series.
@@ -57,6 +60,10 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   fails.  On the command line, `python -m flextool.representative_periods.preprocess` has the new options `--add-to-scenario` and `--new-scenario NAME` for the same.
 - **Scenarios that share an alternative with representative periods**: a new selection for one scenario changed the periods of the others without a word.  Both commands now give a warning that names them.  The default names are
   the same as before; give each scenario its own with `--alternative-name`.  `preprocess` also warns when the scenario has the alternative but another one hides its periods.
+- **Stop or Ctrl+C while a calibration waited for a database that another program was using**: *Stop* in the FlexTool window ended the calibration after 20 seconds without a message, and the margins of the earlier calibration were gone from
+  the database.  Ctrl+C had no effect until the database was free, and then gave a Python error.  The calibration now ends by itself: it saves the new margins, tries for some seconds to put the earlier ones back, and says what the
+  database holds.
+- **Net-load iteration when no investment solve has representative periods to replace**, for example because a null in a higher alternative hides `period_timeset`: the command ended with a Python error.  It now gives a message.
 - **A net-load iteration that ended well was marked as failed** when a file of an earlier one (`iterations_not_finished.csv`) was open in Excel.  It now says that the file could not be deleted.
 - **AI assistant and a damaged value**: a value that cannot be read, or a map in which a key stands twice, is now shown as such, with the reason why a run refuses it.  Until now an unreadable one gave "a fault in the
   assistant tools", also for the other values of the entity.

@@ -14,7 +14,7 @@ from collections.abc import Collection, Mapping, Sequence
 
 from flextool._errors import FlexToolConfigError
 from flextool.input_data import InputData, MapValue, load_when_free
-from flextool.input_writer import AddToScenario, Change, SetScenario
+from flextool.input_writer import AddToScenario, Change, SetScenario, Wait
 
 #: Of a selection in the alternative X, the net-load iteration has the solves of its runs in ``X_solves`` while it runs.
 SOLVES_SUFFIX = "_solves"
@@ -59,7 +59,7 @@ def _is_only_a_selection(data: InputData, alternative: str) -> bool:
         isinstance(value, MapValue) and set(value.values) == {alternative} for value in given)
 
 
-def hidden_by(source: str, stack: Sequence[str], alternative: str, solves: Collection[str], *, wait: float,
+def hidden_by(source: str, stack: Sequence[str], alternative: str, solves: Collection[str], *, wait: float | Wait,
               also_selections: bool = False) -> dict[str, list[str]]:
     """The alternatives above *alternative* in the *stack* (the lowest first) that hide its selection for the *solves*, with what
     they set: ``{name: ["solve invest: period_timeset"]}``.  A null hides as well as a value.  Those of these tools are left out
@@ -79,7 +79,7 @@ def hidden_by(source: str, stack: Sequence[str], alternative: str, solves: Colle
 
 
 def place_on_top(source: str, scenarios: Mapping[str, Sequence[str]], scenario: str, alternative: str, solves: Collection[str], *,
-                 wait: float, new_scenario: str | None = None) -> Change:
+                 wait: float | Wait, new_scenario: str | None = None) -> Change:
     """The change that puts the selection *alternative* for the *solves* on top of the *scenario*, or of *new_scenario*: a copy of
     it, made if it is not there.  *scenarios* are those of the database *source*, with their alternatives.
 

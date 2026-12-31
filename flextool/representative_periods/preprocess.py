@@ -24,6 +24,7 @@ from flextool.input_writer import (
     RemoveValues,
     SetActivity,
     SetValue,
+    Wait,
     write_input,
 )
 from flextool.representative_periods import force_include
@@ -367,7 +368,7 @@ def _write_results_to_db(
     *,
     alternative_description: str | None = None,
     place: Change | None = None,
-    wait: float = WAIT_S,
+    wait: float | Wait = WAIT_S,
 ) -> None:
     """Write the selection to the alternative *alternative_name* and point the ``period_timeset`` of the solves at it: whole, in
     one commit, or not at all (``InputWriteError``; an earlier selection in the alternative then stays).
@@ -403,7 +404,7 @@ def _write_results_to_db(
 
 
 def _warn_of_the_alternative(db_url: str, data: InputData, alternative: str, solves: list[str], *, written_to: str | None,
-                             wait: float) -> None:
+                             wait: float | Wait) -> None:
     """Warn of what the write of a selection into an *alternative* that is there does elsewhere, or does not do: other scenarios
     get the new periods too, and the scenario that was read does not when it has the alternative below another selection.
     *written_to* is the scenario that the alternative goes on top of."""
@@ -440,7 +441,7 @@ def preprocess_representative_periods(
     add_to_scenario: bool = False,
     new_scenario: str | None = None,
     warn: bool = True,
-    wait: float = WAIT_S,
+    wait: float | Wait = WAIT_S,
 ) -> str:
     """Select representative periods and write results to database.
 
@@ -472,7 +473,7 @@ def preprocess_representative_periods(
             timeset. ``None`` (default): the scenario's investment solves (those
             with ``invest_periods``), or every solve with a ``period_timeset``
             when the scenario has no investment solve. A name not
-            present in the database raises ``ValueError``. The alternative's
+            with a ``period_timeset`` in the scenario raises ``FlexToolConfigError``. The alternative's
             earlier ``period_timeset`` values (of any solve) are removed first,
             so a rerun into the same alternative repoints only these solves.
         alternative_name: Optional override for the output alternative name. It
@@ -572,11 +573,11 @@ def preprocess_representative_periods(
     place = None if alternative_name is None else place_of(alternative_name)
     missing = [s for s in solves if s not in solve_period_timesets]
     if missing:
-        raise ValueError(
-            f"--solves named solve(s) with no period_timeset in the "
-            f"database: {missing}. Available solves: "
-            f"{sorted(solve_period_timesets)}."
-        )
+        with_periods = ", ".join(sorted(solve_period_timesets)) or "none"
+        raise FlexToolConfigError(
+            f"The representative periods are for the solve(s) {', '.join(missing)}, which have no period_timeset in the scenario "
+            f"'{data.scenario}': it is not set, the solve does not exist, or a higher alternative hides it with a null.  "
+            f"Solves of the scenario with a period_timeset: {with_periods}.  Nothing was changed.")
     solve_period_timesets = {
         s: solve_period_timesets[s] for s in solves
     }

@@ -66,7 +66,7 @@ from collections import defaultdict
 
 import polars as pl
 
-from flextool.calibrate._db_alt import WAIT_S
+from flextool.calibrate._ending import LONG_WAIT
 from flextool.engine.preprocess.params._derived import (
     p_timestep_weight_from_source,
 )
@@ -96,7 +96,7 @@ DEFAULT_SIZING = "timed"
 
 def _load(url: str, scenario: str) -> "tuple[SpineDbReader, SolveConfig, TimelineConfig]":
     """The engine's reader and configurations of *scenario*, on one read of the database."""
-    data = load_when_free(url, scenario, wait=WAIT_S, logger=_logger)
+    data = load_when_free(url, scenario, wait=LONG_WAIT, logger=_logger)
     return SpineDbReader(url, scenario, data=data), SolveConfig.load(data, _logger), TimelineConfig.load(data)
 
 

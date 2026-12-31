@@ -321,7 +321,7 @@ def test_a_wait_can_be_stopped(db, how):
 
     with closing(_held(db, how)), pytest.raises(WaitStopped) as error:
         write_input(db, [west("inflow", 1.0)], "stopped", wait=Wait(3600.0, stop))
-    assert str(error.value) == f"stopped by the test, while {db} was in use by another program"
+    assert str(error.value) == f"the wait for {db}, which another program is using, was stopped (stopped by the test)"
     assert (len(asked), digest(db)) == (2, before)
     can_be_renamed(db)
 

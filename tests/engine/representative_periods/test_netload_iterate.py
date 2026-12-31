@@ -28,6 +28,7 @@ import spinedb_api as api
 from spinedb_api import Array, Map
 
 import flextool.representative_periods.netload_iterate as ni
+from flextool.calibrate import _ending
 from flextool.calibrate._readers import (
     read_total_system_cost,
     read_unit_capacity_total,
@@ -49,6 +50,7 @@ from flextool.input_writer import (
     SetValue,
     write_input,
 )
+from flextool.run_record import RUN_STOP_FILE_ENV
 from flextool.scenario_solves import read_scenario_solves
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -75,7 +77,7 @@ class _SelectSpy:
         self.mapping = mapping
         self.calls: list = []
 
-    def __call__(self, url, config, solved_caps):
+    def __call__(self, url, config, solved_caps, *_):
         self.calls.append(None if solved_caps is None else dict(solved_caps))
         return self.mapping[_caps_key(solved_caps)]
 
@@ -127,7 +129,7 @@ def _install(
     monkeypatch.setattr(ni, "_full_chain_solves", lambda url, scen: list(full_chain))
     monkeypatch.setattr(ni, "_select", select)
     monkeypatch.setattr(ni, "_write_solves_override_alt", solves_override)
-    monkeypatch.setattr(ni, "_remove_solves_override_alt", lambda url, alt: None)
+    monkeypatch.setattr(ni, "_remove_solves_override_alt", lambda url, alt, wait: None)
     monkeypatch.setattr(ni, "run_solve", fake_run_solve)
     monkeypatch.setattr(ni, "assess_solve", fake_assess_solve)
     monkeypatch.setattr(ni, "read_unit_capacity_total", caps_reader)
@@ -584,7 +586,8 @@ def _iterate_a_busy_db(tmp_path, monkeypatch, other_program, *, busy_from_solve:
             other_program.end()
         remove(*args)
 
-    monkeypatch.setattr(ni, "WAIT_S", 0.2)
+    monkeypatch.setattr(ni, "LONG_WAIT", 0.2)
+    monkeypatch.setattr(_ending, "LONG_WAIT", 0.2)
     monkeypatch.setattr(ni, "_remove_solves_override_alt", remove_after)
     monkeypatch.setattr(ni, "run_solve", solve)
     monkeypatch.setattr(ni, "assess_solve", lambda *a, **k: SimpleNamespace(succeeded=True, reason=""))
@@ -606,7 +609,8 @@ def test_iterations_that_cannot_go_on_are_saved(tmp_path, monkeypatch, other_pro
     saved = tmp_path / "out" / "netload_reports" / "base" / "iterations_not_finished.csv"
     assert lines == ["busy.sqlite is in use by another program (waited 0.2 s): close it, or let it finish, and run the step again.  "
                      "It was not changed.",
-                     f"What the 1 iteration(s) so far gave (representative periods, capacities) is in {saved}."]
+                     f"What the 1 iteration(s) so far gave (representative periods, capacities) is in {saved}.",
+                     "The representative periods of iteration 0 were the last ones written to the alternative 'nl'."]
     starts = ni._read_rep_starts(url, "nl", "nl")
     assert len(starts) == 2
     assert saved.read_text(encoding="utf-8").splitlines() == [
@@ -630,7 +634,8 @@ def test_a_database_in_use_from_the_start_is_not_changed(tmp_path, other_program
     """The first write fails: the command says so once, and does not wait again to take back what it never wrote."""
     url = _build_iter_db(tmp_path / "start.sqlite")
     before = database_rows(tmp_path / "start.sqlite")
-    monkeypatch.setattr(ni, "WAIT_S", 0.2)
+    monkeypatch.setattr(ni, "LONG_WAIT", 0.2)
+    monkeypatch.setattr(_ending, "LONG_WAIT", 0.2)
     other_program.begin(url)
     code = ni.main([url, "base", "--n-rp", "2", "--period-length", "2", "--iterations", "1", "--output-location", str(tmp_path / "out")])
     other_program.end()
@@ -716,10 +721,9 @@ def test_the_override_of_a_killed_iteration_is_removed_first(tmp_path, monkeypat
     _with_a_dispatch(url)
     seen = _count_solves(monkeypatch)
     with monkeypatch.context() as killed:
-        killed.setattr(ni, "_remove_solves_override_alt", lambda url, alt: None)
+        killed.setattr(ni, "_remove_solves_override_alt", lambda url, alt, wait: None)
         killed.setattr(ni, "read_unit_capacity_total", lambda a: (_ for _ in ()).throw(KeyboardInterrupt()))
-        with pytest.raises(KeyboardInterrupt):
-            _main(url, tmp_path)
+        assert _main(url, tmp_path) == 1
     assert _stack(url, "base") == ["base", "netload_2rp_2h", "netload_2rp_2h_solves"]
     seen.clear(), capsys.readouterr()
     assert _main(url, tmp_path, n_rp=3) == 0
@@ -782,3 +786,42 @@ def test_a_rescue_file_that_cannot_be_deleted_does_not_fail_the_iteration(tmp_pa
     assert _main(url, tmp_path) == 0
     out = capsys.readouterr().out
     assert "Final full-year cost" in out and str(left) in out
+
+
+@pytest.mark.parametrize("ending", ["ctrl-c", "failed", "window"])
+def test_every_ending_after_a_solve_saves_the_iterations(tmp_path, monkeypatch, capsys, ending):
+    """The second solve is the final one, over the full year."""
+    url, solves = _build_iter_db(tmp_path / "ends.sqlite"), []
+    stop_file = tmp_path / "stop"
+    monkeypatch.setenv(RUN_STOP_FILE_ENV, str(stop_file))
+
+    def solve(u, scenario, *, out_root, **_):
+        solves.append(scenario)
+        if len(solves) == 2 and ending == "ctrl-c":
+            raise KeyboardInterrupt
+        if len(solves) == 2 and ending == "window":
+            stop_file.write_text("stopped by the test", encoding="utf-8")
+        return SimpleNamespace(assess_dir=Path(out_root), returncode=0, started_at=0.0)
+
+    monkeypatch.setattr(ni, "run_solve", solve)
+    monkeypatch.setattr(ni, "assess_solve", lambda *a, **k: SimpleNamespace(succeeded=len(solves) < 2, reason="no result"))
+    monkeypatch.setattr(ni, "read_unit_capacity_total", lambda a: {"wind": 5.0})
+    code = ni.main([url, "base", "--n-rp", "2", "--period-length", "2", "--iterations", "0", "--alternative-name", "nl",
+                    "--output-location", str(tmp_path / "out"), "--work-dir", str(tmp_path / "work")])
+    lines, saved = capsys.readouterr().err.splitlines(), tmp_path / "out" / "netload_reports" / "base" / "iterations_not_finished.csv"
+    assert code == 1 and {"ctrl-c": "stopped with Ctrl+C", "failed": "not trusted: no result",
+                          "window": "(stopped by the test)"}[ending] in lines[0]
+    assert lines[1] == f"What the 1 iteration(s) so far gave (representative periods, capacities) is in {saved}."
+    assert "0,capacity,wind,5.0" in saved.read_text(encoding="utf-8") and _stack(url, "base") == ["base", "nl"]
+
+
+def test_periods_that_a_null_hides_give_a_message(tmp_path, monkeypatch, capsys):
+    """A higher alternative of the user's clears the period_timeset of the only solve with one."""
+    url = _build_iter_db(tmp_path / "null.sqlite")
+    _write(url, AddAlternative("cleared"), AddToScenario("base", "cleared"),
+           SetValue("solve", ("invest_solve",), "period_timeset", "cleared", None))
+    before = database_rows(tmp_path / "null.sqlite")
+    assert _main(url, tmp_path, "--alternative-name", "new") == 1
+    error = capsys.readouterr().err
+    assert "invest_solve, which have no period_timeset in the scenario 'base'" in error and "hides it with a null" in error
+    assert database_rows(tmp_path / "null.sqlite") == before

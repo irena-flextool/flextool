@@ -10,13 +10,15 @@ node values of the alternative, so the margins of an earlier calibration do not 
 The earlier values are kept (:func:`keep_calib_alt`), and a calibration that fails puts them back as they were stored
 (:func:`restore_calib_alt`): the database holds the latest calibration that finished.
 
-A calibration is a long run, so a database that another program is using is waited for longer than usual (:data:`WAIT_S`).
+A calibration is a long run, so a database that another program is using is waited for longer than usual
+(:data:`~flextool.calibrate._ending.LONG_WAIT`).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 
+from flextool.calibrate._ending import LONG_WAIT
 from flextool.input_data import MapValue, MapView, load_when_free
 from flextool.input_writer import (
     AddAlternative,
@@ -26,6 +28,7 @@ from flextool.input_writer import (
     PutBack,
     RemoveValues,
     SetValue,
+    Wait,
     keep_values,
     write_input,
 )
@@ -33,9 +36,6 @@ from flextool.sqlite_url import as_db_url
 
 # Suffix appended to a scenario name to form its calibration alternative.
 _CALIB_ALT_SUFFIX = "_adeq_calib"
-
-#: How many seconds a write or a read of a long run waits for a database that another program is using: hours of solves are not given up for it.
-WAIT_S = 600.0
 
 #: The energy margin of a node: the MWh of every time step, or those for each ``(period, time)``.
 Adder = float | dict[tuple[str, str], float]
@@ -63,8 +63,9 @@ def write_calib_alt(url: str, scenario: str, per_node_adder: dict[str, Adder], *
     changed.  *clear* first removes the node values of the alternative (those of other classes stay): the first write of a
     calibration does so.
 
-    Raises :class:`~flextool.input_writer.InputWriteError` when the database cannot be written, also after :data:`WAIT_S`
-    of waiting for another program; the database is then as it was."""
+    Raises :class:`~flextool.input_writer.InputWriteError` when the database cannot be written, also after :data:`LONG_WAIT`
+    of waiting for another program, and :class:`~flextool.input_writer.WaitStopped` for a stop during the wait; the database is
+    then as it was."""
     alt = calib_alt_name(scenario)
     changes: list[Change] = [AddAlternative(alt), AddToScenario(scenario, alt)]
     if clear:
@@ -73,19 +74,19 @@ def write_calib_alt(url: str, scenario: str, per_node_adder: dict[str, Adder], *
         value = _adder_map(adder) if isinstance(adder, dict) else float(adder)
         changes += [SetValue("node", (node,), "energy_margin_method", alt, "inflow_adder"),
                     SetValue("node", (node,), "energy_margin_adder", alt, value)]
-    write_input(url, changes, f"Calibration of {scenario}: energy margins", wait=WAIT_S)
+    write_input(url, changes, f"Calibration of {scenario}: energy margins", wait=LONG_WAIT)
 
 
-def keep_calib_alt(url: str, scenario: str) -> KeptValues:
+def keep_calib_alt(url: str, scenario: str, wait: float | Wait | None = None) -> KeptValues:
     """The node values of *scenario*'s calibration alternative as they are stored, for :func:`restore_calib_alt`: what a new
-    calibration replaces.  Empty without the alternative."""
-    return keep_values(url, "node", calib_alt_name(scenario), wait=WAIT_S)
+    calibration replaces.  Empty without the alternative.  *wait* is :data:`LONG_WAIT` when it is not given."""
+    return keep_values(url, "node", calib_alt_name(scenario), wait=LONG_WAIT if wait is None else wait)
 
 
-def restore_calib_alt(url: str, scenario: str, kept: KeptValues) -> None:
+def restore_calib_alt(url: str, scenario: str, kept: KeptValues, wait: float | Wait) -> None:
     """Put the *kept* node values (:func:`keep_calib_alt`) back into *scenario*'s calibration alternative, exactly as they were
-    stored; those that a failed calibration wrote go."""
-    write_input(url, [PutBack(kept)], f"Calibration of {scenario} did not finish: the earlier energy margins", wait=WAIT_S)
+    stored; those that a failed calibration wrote go.  A database in use is waited for as *wait* says."""
+    write_input(url, [PutBack(kept)], f"Calibration of {scenario} did not finish: the earlier energy margins", wait=wait)
 
 
 def own_energy_margins(url: str, scenario: str) -> dict[str, str]:
@@ -98,7 +99,7 @@ def own_energy_margins(url: str, scenario: str) -> dict[str, str]:
     """
     wanted = ("energy_margin_method", "energy_margin_multiplier", "energy_margin_adder")
     values: dict[str, dict[str, object]] = defaultdict(dict)
-    data = load_when_free(as_db_url(url), scenario, wait=WAIT_S, parameters=[("node", name) for name in wanted], classes=["node"])
+    data = load_when_free(as_db_url(url), scenario, wait=LONG_WAIT, parameters=[("node", name) for name in wanted], classes=["node"])
     for name in wanted:
         for stored in data.values("node", name):
             values[stored.entity[0]][name] = stored.value
