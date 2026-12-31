@@ -25,6 +25,7 @@ The converter creates a DC-OPF-ready FlexTool database with:
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -109,7 +110,9 @@ def _strip_comments(text: str) -> str:
 def _extract_matrix(text: str, name: str) -> list[list[float]]:
     """Extract a matrix block ``mpc.<name> = [ ... ];`` and parse rows.
 
-    Each row is semicolon-terminated within the brackets.
+    Each row is semicolon-terminated within the brackets, its numbers apart by
+    spaces or commas.  A row that lacks columns (:data:`_COLUMNS`) or has a
+    text is a ``ValueError`` that names it.
     """
     # Match mpc.<name> = [ ... ];
     pattern = rf'mpc\.{name}\s*=\s*\[(.*?)\];'
@@ -122,9 +125,28 @@ def _extract_matrix(text: str, name: str) -> list[list[float]]:
         row_str = row_str.strip()
         if not row_str:
             continue
-        values = row_str.split()
-        rows.append([float(v) for v in values])
+        where, row = f"row {len(rows) + 1} of mpc.{name}", []
+        for value in row_str.replace(',', ' ').split():
+            try:
+                row.append(float(value))
+            except ValueError:
+                raise ValueError(f"{where}: '{value}' is no number") from None
+        if len(row) < _COLUMNS[name]:
+            raise ValueError(f"{where} has {len(row)} columns, and at least {_COLUMNS[name]} are needed")
+        rows.append(row)
     return rows
+
+
+#: How many columns the rows of each matrix have at least.
+_COLUMNS = {"bus": 4, "gen": 10, "gencost": 4, "branch": 11}
+
+
+def _check_row(name: str, number: int, numbers: dict[str, float], whole: dict[str, float], of: str = "") -> None:
+    """A ``ValueError`` that names row *number* of the matrix *name* (*of* says what it is) and its column when one of the *numbers* is ``NaN`` or infinite,
+    or one of the *whole* is no whole number."""
+    for column, value in (*whole.items(), *numbers.items()):
+        if not math.isfinite(value) or column in whole and not value.is_integer():
+            raise ValueError(f"row {number} of mpc.{name}{of}: {column} is {value:g}, which is no {'whole ' if column in whole else 'finite '}number")
 
 
 def _extract_scalar(text: str, name: str) -> float | None:
@@ -169,6 +191,9 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
     # Parse bus data
     # Columns: bus_i, type, Pd, Qd, Gs, Bs, area, Vm, Va, baseKV, zone, Vmax, Vmin
     bus_rows = _extract_matrix(text, 'bus')
+    for number, row in enumerate(bus_rows, 1):
+        _check_row("bus", number, {}, {"bus_i": row[0], "type": row[1]})
+        _check_row("bus", number, {"Pd": row[2]}, {}, f" (bus {row[0]:g})")
     buses = [
         MatpowerBus(
             bus_id=int(row[0]),
@@ -181,7 +206,13 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
 
     # Parse generator data
     # Columns: bus, Pg, Qg, Qmax, Qmin, Vg, mBase, status, Pmax, Pmin
+    # (the limits of a generator or a branch that is out of service are not used)
     gen_rows = _extract_matrix(text, 'gen')
+    for number, row in enumerate(gen_rows, 1):
+        _check_row("gen", number, {}, {"bus": row[0], "status": row[7]})
+        if row[7] != 0:
+            pmin = {} if row[9] == -math.inf else {"Pmin": row[9]}      # (a negative Pmin is not imported)
+            _check_row("gen", number, {"Pmax": row[8], **pmin}, {}, f" (gen_{number} at bus {row[0]:g})")
     generators = [
         MatpowerGen(
             bus=int(row[0]),
@@ -198,8 +229,14 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
     gencost_rows = _extract_matrix(text, 'gencost')
     for i, row in enumerate(gencost_rows):
         if i < len(generators):
+            _check_row("gencost", i + 1, {}, {"type": row[0], "n": row[3]})
             cost_type = int(row[0])
             n = int(row[3])
+            needed = 4 + n * (2 if cost_type == 1 else 1)
+            if len(row) < needed:
+                raise ValueError(f"row {i + 1} of mpc.gencost has {len(row)} columns, and its n = {n} needs {needed}")
+            if generators[i].status != 0:
+                _check_row("gencost", i + 1, {f"column {k + 1}": row[k] for k in range(4, needed)}, {}, f" (gen_{i + 1})")
             if cost_type == 2:
                 generators[i].cost_coeffs = row[4:4 + n]  # c(n-1), c(n-2), ..., c0
             elif cost_type == 1:
@@ -212,6 +249,11 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
     # Parse branch data
     # Columns: fbus, tbus, r, x, b, rateA, rateB, rateC, ratio, angle, status, angmin, angmax
     branch_rows = _extract_matrix(text, 'branch')
+    for number, row in enumerate(branch_rows, 1):
+        _check_row("branch", number, {}, {"fbus": row[0], "tbus": row[1], "status": row[10]})
+        if row[10] == 1:
+            _check_row("branch", number, {"x": row[3], "rateA": row[5], "rateB": row[6], "ratio": row[8], "angle": row[9]}, {},
+                       f" (bus {row[0]:g} to bus {row[1]:g})")
     branches = [
         MatpowerBranch(
             fbus=int(row[0]),

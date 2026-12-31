@@ -165,7 +165,6 @@ def test_failed_import_leaves_the_target_as_it_was(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(("old", "new", "said"), [
     ("];\n%% bus Pg", "\t2\t1\t70\t0\t0\t0\t1\t1\t0\t135\t1\t1.05\t0.95;\n];\n%% bus Pg", "more than one row of mpc.bus has the number 2"),
-    ("1\t2\t0\t0.1\t0\t60", "1\t2\t0\tNaN\t0\t60", "connection 'line_1_2', parameter 'reactance'"),
     ("2\t0\t0\t0\t0\t1\t100\t1\t50", "7\t0\t0\t0\t0\t1\t100\t1\t50", "'gen_3, bus_7': there is no node 'bus_7'"),
 ])
 def test_the_command_tells_a_fault_of_the_case_file(
@@ -183,6 +182,47 @@ def test_the_command_tells_a_fault_of_the_case_file(
     err = capsys.readouterr().err
     assert err.startswith("Error: new.sqlite was not changed: ") and said in err
     assert [p.name for p in tmp_path.iterdir()] == ["two_bus.m"]
+
+
+_G3 = "2\t0\t0\t0\t0\t1\t100\t1\t50\t5"
+_B1 = "1\t2\t0\t0.1\t0\t60\t60\t60\t0"
+
+
+@pytest.mark.parametrize(("old", "new", "said"), [
+    (_B1, _B1.replace("0.1", "NaN"), "row 1 of mpc.branch (bus 1 to bus 2): x is nan"),
+    (_B1, "1\t2\t0\t0.1\t0\t60\tNaN\t60\t0", "row 1 of mpc.branch (bus 1 to bus 2): rateB is nan"),
+    (_G3, _G3[:-1] + "NaN", "row 3 of mpc.gen (gen_3 at bus 2): Pmin is nan"),
+    (_G3, _G3.replace("50\t5", "Inf\t5"), "row 3 of mpc.gen (gen_3 at bus 2): Pmax is inf"),
+    (_G3, _G3.replace("100\t1\t50", "100\tNaN\t50"), "row 3 of mpc.gen: status is nan"),
+    (_G3, "2\t0\t0\t0\t0\t1\t100\t1", "row 3 of mpc.gen has 8 columns, and at least 10 are needed"),
+    (_G3, _G3[:-1] + "5x", "row 3 of mpc.gen: '5x' is no number"),
+    ("2\t1\t100", "2.5\t1\t100", "row 2 of mpc.bus: bus_i is 2.5, which is no whole number"),
+    ("2\t0\t0\t3\t0\t50\t0\t0\t0\t0", "2\t0\t0\t3\t0\t50", "row 2 of mpc.gencost has 6 columns, and its n = 3 needs 7"),
+    ("3\t0\t50", "3\t0\tNaN", "row 2 of mpc.gencost (gen_2): column 6 is nan"),
+])
+def test_a_row_that_cannot_be_read_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], old: str, new: str, said: str,
+) -> None:
+    """The matrix, the row and, where it is known, the column and the element; the target is not made."""
+    from flextool.cli import cmd_read_matpower
+
+    assert CASE.count(old) == 1
+    monkeypatch.setattr(sys, "argv", ["flextool-read-matpower", str(_case_file(tmp_path, CASE.replace(old, new))), str(tmp_path / "new.sqlite")])
+    with pytest.raises(SystemExit) as ended:
+        cmd_read_matpower.main()
+    assert ended.value.code == 1
+    err = capsys.readouterr().err
+    assert said in err and err.endswith("new.sqlite was not changed.\n")
+    assert [p.name for p in tmp_path.iterdir()] == ["two_bus.m"]
+
+
+def test_commas_are_spaces_and_what_is_out_of_service_may_lack_its_limits(tmp_path: Path) -> None:
+    case = read_matpower(_case_file(tmp_path))
+    text = CASE.replace("\t1\t100\t0\t0\t0\t1\t1\t0\t135", ", 1, 100,0 ,0\t0\t1\t1\t0\t135")
+    assert text != CASE
+    assert read_matpower(_case_file(tmp_path, text)) == case
+    off = read_matpower(_case_file(tmp_path, CASE.replace(_G3, "2\t0\t0\t0\t0\t1\t100\t0\tNaN\tNaN")))
+    assert [gen.status for gen in off.generators] == [1, 1, 0]
 
 
 def test_a_target_that_a_program_has_open_gets_the_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
