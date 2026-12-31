@@ -40,6 +40,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **Plot colors with an input source that cannot be read**: when one source of a project was damaged, no entity got its color at the start of a run, and *Plot settings* listed no names of a project without results.  Such a
   source is now left out, and the entities of the others get their colors.  When another program has a source locked, the window waits one second for it instead of standing still.  A source at another data version is left
   out too; the colors that its entities have stay in the settings.
+- **Conversion to a workbook that is open in Excel**: the message now names the workbook and says to close the programs that use it; it spoke of a database editor.
 - **A database of another Spine tool**: FlexTool advised to upgrade a database that has a class `model` but is not FlexTool's, for example one of SpineOpt, and the upgrade then failed.  It now says that this is no FlexTool
   database.
 - **A database that has lost its data version**: a database of a recent FlexTool without the parameter `version` of the class `model` was taken for one of FlexTool 3.0, and the upgrade could change its results: it wrote old

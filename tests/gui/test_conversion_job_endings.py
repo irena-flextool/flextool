@@ -246,6 +246,34 @@ def test_the_workbook_to_replace_stays_until_the_export_is_complete(
     assert not list((project / "intermediate").iterdir())
 
 
+def test_a_workbook_that_is_open_elsewhere_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows refuses to replace a file that Excel has open: the message names the workbook, and speaks of no database."""
+    project = tmp_path / "projects" / "P"
+    (project / "input_sources").mkdir(parents=True)
+    (project / "input_sources" / "model.sqlite").write_bytes(b"")
+    workbook = project / "input_sources" / "model.xlsx"
+    workbook.write_bytes(b"old")
+    monkeypatch.setattr(_conversion, "get_projects_dir", lambda: tmp_path / "projects")
+    monkeypatch.setattr(_conversion.message_box, "ask_with_option", lambda *_a, **_k: ("convert", False))
+
+    def in_use(_from, _to):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(_conversion.os, "replace", in_use)
+    manager = _Manager([0])
+    host = SimpleNamespace(current_project="P", execution_mgr=manager, execution_window=None,
+                           _ask_file_conflict=lambda _p: "overwrite", _ensure_execution_mgr=lambda: None,
+                           _show_job=lambda *_a: None, _refresh_input_sources=lambda: None,
+                           post_to_main=lambda fn, *args: fn(*args))
+    for name in ("_resolve_file_conflict", "_run_conversion_subprocess", "_conversion_finished", "_move_to_converted"):
+        setattr(host, name, getattr(ConversionMixin, name).__get__(host))
+    ConversionMixin._convert_sqlite_to_xlsx(host, "model.sqlite")
+    assert manager.lines[-1] == (
+        "\nmodel.xlsx could not be replaced and is as it was: close the programs that use it and convert again.")
+    assert manager.finished == [(7, False)] and workbook.read_bytes() == b"old"
+    assert not any("database" in line.lower() for line in manager.lines[-2:])
+
+
 def test_a_dropped_preconversion_ends_on_its_own_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A conversion of ``model.xlsx`` runs; "Stop and switch" drops the window's manager (``execution_mgr = None``)
     before the killed importer's output ends.  The worker finishes the job on the manager it started with (before:

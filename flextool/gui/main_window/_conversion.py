@@ -569,7 +569,11 @@ class ConversionMixin:
                     )
                     if version_note:
                         mgr.append_stdout(job.job_id, f"\n{version_note}")
-                elif failed_stage in ("migration", "publish"):
+                elif failed_stage == "publish":  # Windows: the file it replaces is open in another program
+                    assert publish_path is not None
+                    mgr.append_stdout(job.job_id, f"\n{publish_path.name} could not be replaced and is as it was: "
+                                                  "close the programs that use it and convert again.")
+                elif failed_stage == "migration":
                     mgr.append_stdout(
                         job.job_id,
                         "\nConversion failed after import. If the database might "
