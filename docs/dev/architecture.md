@@ -191,6 +191,7 @@ flextool/                          The installed Python package
 │                                    cli/_timing.py (TimingRecorder)
 ├── spinedb_backend/               Axis contract and names (axis-Enum mode).
 ├── input_data/                    The loader: Spine DB → `InputData`, once per run.
+├── input_writer/                  The writer of input data: checked changes, one commit.
 ├── input_derivation/              Once-per-run input checks and derivations.
 ├── engine/                        Optimization engine + cascade coordinator
 │                                    (engine.md; folder map in its README.md).
@@ -307,12 +308,21 @@ keeps small facts for each state of a file (`gui/input_facts.py`). A static guar
 
 - `update_flextool/`: migration and the tools that change a database, and the probes of the
   version, the frozen marker and the extensions, which must work for a database that the loader refuses;
-- the tools that write input data and the importers, with what they read for that;
+- the writer of input data and, until they use it, the tools that write by themselves, with what they read for that;
 - the data dictionary (`docs_build/parameters.py --input-db`), which takes older databases too;
 - copies of a whole file, the settings database, *Output info* and the results database.
 
 The code of a run, the export and the assistant uses no type of spinedb-api either, and
 the guard holds the list of the files among them that call `load_input`.
+
+**Writing** (`flextool/input_writer/`). `write_input(target, changes, message)` takes the changes in
+FlexTool's names and values (`_changes.py`: alternatives, scenarios, entities, activity, values, removals)
+and writes them in one commit or not at all: all are checked first, by the rules and in the words of a run
+(`_checks.py`, which knows no format), and one error lists everything that does not fit. A value replaces the
+stored one as a whole. `spine.py` is the only module there that knows Spine; it writes new values by id without
+the checks of spinedb-api, so whatever that would refuse has to be found in `_checks.py`. A database that another
+program is using is waited for 30 s, or as long as the tool says. The guard's list `_MAY_WRITE_A_DATABASE` names
+who else writes to a database, with the reason; the tools move to the writer one by one.
 
 A database without a version stamp is one of FlexTool 3.0–3.2 (version 0, to be upgraded) only if it has
 FlexTool's `model` class and time structure and nothing of a later version. With something of a later version

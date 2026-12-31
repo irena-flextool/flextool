@@ -1,0 +1,407 @@
+"""Write input data to a Spine database: :func:`write_input` and :func:`keep_values`.
+
+The database is opened once and locked for writing before anything of it is read, so that no other program changes it between
+the checks and the commit.  Everything is one SQLite transaction: an error, also one inside the commit, leaves the file byte for
+byte as it was.  The session and the engine are closed before the functions return or raise (Windows)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import sqlite3
+import threading
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from typing import Any
+
+from spinedb_api import DatabaseMapping, SpineDBAPIError, SpineDBVersionError
+from spinedb_api.exception import NothingToCommit
+from sqlalchemy import event
+
+from flextool._errors import FlexToolConfigError
+from flextool.input_data import ArrayValue, MapValue
+from flextool.input_data._builder import scalar_type
+from flextool.input_data._database_checks import check_version, schema_refusal
+from flextool.input_data.spine import map_keys
+from flextool.input_writer._changes import ByName, Change, InputWriteError, KeptValues, Written
+from flextool.input_writer._checks import Choice, Facts, Plan, PlannedValue, problems
+from flextool.sqlite_url import sqlite_file_path
+from flextool.update_flextool.db_handle import database_url, named_as_the_user_does, open_database_mapping, shown_url
+from flextool.update_flextool.extensions import install_into, with_dependencies
+from flextool.update_flextool.frozen import is_locked
+
+_logger = logging.getLogger(__name__)
+
+#: After how many seconds of a longer wait for another program the log says what is waited for.
+SAY_AFTER = 30.0
+
+#: A value as Spine stores it: its text and its type.
+Stored = tuple[bytes, str | None]
+_NULL: Stored = (b"null", None)
+#: The types of a stored scalar.
+_SCALARS = (None, "float", "str", "bool")
+
+
+def write_input(target: str | os.PathLike[str], changes: Iterable[Change], message: str, *,
+                extensions: Iterable[str], wait: float) -> Written:
+    """:func:`flextool.input_writer.write_input`."""
+    if not message:
+        raise ValueError("a write needs a message for the commit")
+    extensions = sorted(with_dependencies(extensions))
+    plan = Plan(changes, stored_form)
+    with _open(target, wait, "written") as (db, name, waiting):
+        added = install_into(db, extensions) if extensions else frozenset()
+        writer = _Writer(db, plan)
+        if found := problems(plan, writer.facts):
+            raise InputWriteError("\n  - ".join([
+                f"{name} was not changed: {len(found)} of the changes {'does' if len(found) == 1 else 'do'} not fit it.", *found]), found)
+        changed = writer.apply()
+        if not changed and not added:
+            return Written(0, ())
+        event.listen(db.engine, "commit", lambda _connection: waiting.start())      # (a program that reads stops the commit)
+        try:
+            db.commit_session(message)
+        except NothingToCommit:                 # what was taken away came back as it was
+            return Written(0, ())
+        return Written(changed, tuple(sorted(added)))
+
+
+def keep_values(target: str | os.PathLike[str], cls: str, alternative: str, *, wait: float) -> KeptValues:
+    """:func:`flextool.input_writer.keep_values`."""
+    with _open(target, wait, "read") as (db, _name, _waiting):
+        rows = {(tuple(item["entity_byname"]), item["parameter_definition_name"]): _planned((item["value"], item["type"]))
+                for item in db.find_parameter_values(entity_class_name=cls, alternative_name=alternative)}
+    return KeptValues(cls, alternative, rows)
+
+
+def _planned(stored: Stored) -> PlannedValue:
+    value, type_ = stored
+    return PlannedValue(stored, Choice(type_, json.loads(value)) if type_ in _SCALARS else None)
+
+
+# -- the stored form -----------------------------------------------------------------------------------------
+
+
+def stored_form(value: Any) -> Stored:
+    """The *value* of a parameter as Spine stores it, byte for byte (``spinedb_api.to_database``, which takes six times as long
+    for an hourly year).  ``ValueError`` for what is no value of a parameter."""
+    if isinstance(value, MapValue):
+        return _text(_map_node(value)), "map"
+    if isinstance(value, ArrayValue):
+        return _text(_array_node(value)), "array"
+    if value is not None and not isinstance(value, (bool, int, float, str)):
+        raise ValueError(f"a parameter cannot hold {type(value).__name__}")
+    return _text(value), scalar_type(value)
+
+
+def _text(node: Any) -> bytes:
+    try:
+        return json.dumps(node, allow_nan=False).encode()
+    except ValueError as exc:
+        raise ValueError("a number is infinite or not a number") from exc
+
+
+def _map_node(value: MapValue) -> dict:
+    if len(value.indexes) != len(value.values):
+        raise ValueError(f"a map has {len(value.indexes)} keys and {len(value.values)} values")
+    leaves, below = value.values, 0
+    if not set(map(type, leaves)) <= {float, int, str, bool, type(None)}:
+        leaves = list(leaves)
+        for at, leaf in enumerate(leaves):
+            if isinstance(leaf, MapValue):
+                leaves[at] = node = {"type": "map", **_map_node(leaf)}
+                below = max(below, node["rank"])
+            elif leaf is not None and not isinstance(leaf, (float, int, str)):
+                raise ValueError(f"a map holds numbers, texts and maps, not {type(leaf).__name__}")
+    return {"index_type": value.key_type, "rank": below + 1, "data": list(map(list, zip(_stored_keys(value), leaves))),
+            **_label_of(value.index_name, "x")}
+
+
+def _stored_keys(value: MapValue) -> list:
+    """The keys in their one stored form, whichever form of a date-time or duration they come in."""
+    if value.key_type == "float":
+        if not all(isinstance(key, (float, int)) and math.isfinite(key) for key in value.indexes):
+            raise ValueError("a key of the map is not a (finite) number")
+    elif not all(isinstance(key, str) for key in value.indexes):
+        raise ValueError("a key of the map is not a text")
+    try:
+        return map_keys(value.key_type, value.indexes)
+    except (SpineDBAPIError, ArithmeticError) as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def _array_node(value: ArrayValue) -> dict:
+    if value.value_type not in ("float", "str"):
+        raise ValueError(f"an array holds numbers (float) or texts (str), not {value.value_type}")
+    kinds = (float, int) if value.value_type == "float" else str
+    if not all(entry is None or isinstance(entry, kinds) for entry in value.values):
+        raise ValueError(f"an array of {'numbers' if value.value_type == 'float' else 'texts'} holds something else")
+    data = [entry if entry is None or value.value_type == "str" else float(entry) for entry in value.values]
+    return {"value_type": value.value_type, "data": data, **_label_of(value.index_name, "i")}
+
+
+def _label_of(name: str, default: str) -> dict[str, str]:
+    return {} if name in ("", default) else {"index_name": name}
+
+
+# -- the open database ---------------------------------------------------------------------------------------
+
+
+class _Waiting:
+    """Tells in the log that a database is waited for, when the wait may last longer than :data:`SAY_AFTER`."""
+
+    def __init__(self, name: str, wait: float) -> None:
+        self._name, self._wait, self._timer = name, wait, None
+
+    def start(self) -> None:
+        self.stop()
+        if self._wait > SAY_AFTER:
+            self._timer = threading.Timer(SAY_AFTER, _logger.warning, [
+                "Waiting for %s: another program is using it (at most %g s).", self._name, self._wait])
+            self._timer.daemon = True
+            self._timer.start()
+
+    def stop(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+
+@contextmanager
+def _open(target: str | os.PathLike[str], wait: float, done: str) -> Iterator[tuple[DatabaseMapping, str, _Waiting]]:
+    """The database *target* without the filters of its URL, locked for writing, at this FlexTool's data version; its short
+    name for messages; and what tells of a wait.  What goes wrong in the block is an :class:`InputWriteError`, in which the
+    database could not be *done* (``written``)."""
+    name = full_name = os.fspath(target)
+    waiting, opened = _Waiting(full_name, wait), False
+    try:
+        url = database_url(target) if isinstance(target, str) else target
+        path = sqlite_file_path(url)
+        full_name = str(path) if path is not None else shown_url(str(url))
+        name = path.name if path is not None else full_name
+        waiting = _Waiting(full_name, wait)
+        waiting.start()
+        with named_as_the_user_does(full_name), open_database_mapping(url, apply_filters=False, sqlite_timeout=wait) as db:
+            if db.engine.dialect.name == "sqlite":
+                db.session().connection().exec_driver_sql("BEGIN IMMEDIATE")
+            waiting.stop()
+            opened = True
+            check_version(db, _logger)
+            yield db, name, waiting
+    except FlexToolConfigError:
+        raise
+    except SpineDBVersionError as exc:
+        raise schema_refusal(str(url), exc) from None
+    except Exception as exc:
+        if is_locked(exc):
+            raise InputWriteError(f"{name} is in use by another program (waited {wait:g} s): close it, or let it finish, and run "
+                                  "the step again.  It was not changed.") from exc
+        raise InputWriteError(f"{name} could not be {done}: {_reason(exc)}.  It was not changed." if opened else str(exc)) from exc
+    finally:
+        waiting.stop()
+
+
+def _reason(exc: BaseException) -> str:
+    """What went wrong, in the words of SQLite if it was its error: those around it name tables and statements."""
+    seen: BaseException | None = exc
+    while seen is not None and not isinstance(seen, sqlite3.Error):
+        seen = seen.__cause__ or seen.__context__
+    if seen is None:
+        return str(exc).rstrip(".") or type(exc).__name__
+    return "the file is read-only" if "readonly" in str(seen) else str(seen)
+
+
+# -- writing -------------------------------------------------------------------------------------------------
+
+
+class _Writer:
+    """The :class:`Plan` against the open database *db*: what it has (:attr:`facts`), and the changes made in its session."""
+
+    def __init__(self, db: DatabaseMapping, plan: Plan) -> None:
+        self._db, self._plan = db, plan
+        classes = {item["name"]: item for item in db.find_entity_classes()}
+        dimensions = {name: tuple(item["dimension_name_list"]) for name, item in classes.items()}
+        superclasses = {item["superclass_name"] for item in db.find_superclass_subclasses()}
+        odd = superclasses | {name for name, of in dimensions.items() if of}
+        self._class_ids = {name: item["id"] for name, item in classes.items()}
+        self._definitions = {(item["entity_class_name"], item["name"]): item for item in db.find_parameter_definitions()}
+        self._lists: dict[str, dict[Choice, Stored]] = {item["name"]: {} for item in db.find_parameter_value_lists()}
+        for item in db.find_list_values():
+            stored = item["value"], item["type"]
+            choice = _planned(stored).choice
+            if choice is not None:
+                self._lists[item["parameter_value_list_name"]][choice] = stored
+        self._alternatives = {item["name"]: item for item in db.find_alternatives()}
+        self._scenarios = {item["name"]: item for item in db.find_scenarios()}
+        wanted = {of for cls in plan.classes for of in (cls, *dimensions.get(cls, ()))}
+        #: ``{class: {byname: ids}}``: one, but for entities that cannot be told apart.
+        self._entities: dict[str, dict[ByName, list]] = {cls: {} for cls in wanted}
+        for item in db.find_entities() if wanted else ():
+            if (cls := item["entity_class_name"]) in wanted:
+                self._entities[cls].setdefault(tuple(item["entity_byname"]), []).append(item["id"])
+        self.facts = Facts(
+            dimensions, superclasses | {name for name, of in dimensions.items() if odd.intersection(of)},
+            {key: item["parameter_value_list_name"] for key, item in self._definitions.items()}, self._lists,
+            self._alternatives, self._scenarios, self._entities,
+            {(cls, byname) for cls, there in self._entities.items() for byname, ids in there.items() if len(ids) > 1})
+
+    def apply(self) -> int:
+        """Make the changes in the session; how many items changed."""
+        rows = self._stored_rows()
+        changed = self._remove_values(rows) + self._remove_alternatives() + self._add_alternatives() + self._add_entities()
+        return changed + self._set_activity() + self._set_values(rows) + self._set_scenarios()
+
+    def _stored_rows(self) -> dict[tuple[int, int], dict[int, int]]:
+        """The ids of the stored values that the changes may concern: ``{(alternative, definition): {entity: value}}``."""
+        plan, sq = self._plan, self._db.parameter_value_sq.c
+        classes = {*(cls for cls, *_ in plan.values), *(removal.cls for removal in plan.removals)}
+        names = {*(alternative for *_, alternative in plan.values), *(removal.alternative for removal in plan.removals)}
+        alternatives = [id_ for name in names - set(plan.removed_alternatives) if (id_ := self._alternative_id(name)) is not None]
+        rows: dict[tuple[int, int], dict[int, int]] = defaultdict(dict)
+        if alternatives:
+            of_classes = [self._class_ids[cls].db_id for cls in classes if cls in self._class_ids and self._class_ids[cls].db_id is not None]
+            for id_, entity, definition, alternative in self._db.query(
+                    sq.id, sq.entity_id, sq.parameter_definition_id, sq.alternative_id).filter(
+                    sq.alternative_id.in_(alternatives), sq.entity_class_id.in_(of_classes)):
+                rows[alternative, definition][entity] = id_
+        return rows
+
+    def _alternative_id(self, name: str) -> int | None:
+        """The id in the file; ``None`` for an alternative that is not in it."""
+        return self._alternatives[name]["id"].db_id if name in self._alternatives else None
+
+    def _remove_values(self, rows: dict[tuple[int, int], dict[int, int]]) -> int:
+        """Remove what the plan does not write anew: a row that stays is updated."""
+        gone: set[int] = set()
+        for removal in self._plan.removals:
+            alternative = self._alternative_id(removal.alternative)
+            of_entity = None if removal.entity is None else {
+                id_.db_id for id_ in self._entities[removal.cls].get(removal.entity, ())}
+            for (cls, parameter), definition in self._definitions.items():
+                if cls == removal.cls and removal.parameter in (None, parameter):
+                    there = rows.get((alternative, definition["id"].db_id), {})
+                    gone.update(row for entity, row in there.items() if of_entity is None or entity in of_entity)
+        for cls, byname, parameter, alternative in self._plan.values if gone else ():
+            gone.discard(self._row(rows, cls, byname, parameter, alternative))
+        for row in gone:
+            self._db.remove_parameter_value(id=row)
+        return len(gone)
+
+    def _row(self, rows: dict[tuple[int, int], dict[int, int]], cls: str, byname: ByName, parameter: str, alternative: str) -> int | None:
+        ids = self._entities[cls].get(byname)
+        there = rows.get((self._alternative_id(alternative), self._definitions[cls, parameter]["id"].db_id))
+        return there.get(ids[0].db_id) if there and ids else None
+
+    def _remove_alternatives(self) -> int:
+        gone = [name for name in self._plan.removed_alternatives if name in self._alternatives]
+        if gone:                    # what is not read yet would not go along, and be taken for that of a new one of the same name
+            self._db.fetch_all("parameter_value", "entity_alternative", "scenario_alternative")
+        for name in gone:
+            self._db.remove_alternative(id=self._alternatives.pop(name)["id"])
+        return len(gone)
+
+    def _add_alternatives(self) -> int:
+        changed = 0
+        for name, description in self._plan.alternatives.items():
+            item = self._alternatives.get(name)
+            if item is None:
+                self._alternatives[name] = self._db.add_alternative(name=name, description=description)
+            elif description is not None and item["description"] != description:
+                self._db.update_alternative(id=item["id"], description=description)
+            else:
+                continue
+            changed += 1
+        return changed
+
+    def _add_entities(self) -> int:
+        changed = 0
+        for cls in sorted(self._plan.entities, key=lambda cls: len(self.facts.dimensions[cls])):
+            there = self._entities[cls]
+            for byname in self._plan.entities[cls]:
+                if byname not in there:
+                    there[byname] = [self._db.add_entity(entity_class_name=cls, entity_byname=byname)["id"]]
+                    changed += 1
+        return changed
+
+    def _set_activity(self) -> int:
+        changed = 0
+        for (cls, byname, alternative), active in self._plan.activity.items():
+            names = {"entity_class_name": cls, "entity_byname": byname, "alternative_name": alternative}
+            item = self._db.get_item("entity_alternative", **names)
+            if not item:
+                self._db.add_entity_alternative(**names, active=active)
+            elif item["active"] != active:
+                self._db.update_entity_alternative(id=item["id"], active=active)
+            else:
+                continue
+            changed += 1
+        return changed
+
+    def _set_values(self, rows: dict[tuple[int, int], dict[int, int]]) -> int:
+        changed = 0
+        for (cls, byname, parameter, alternative), planned in self._plan.values.items():
+            definition = self._definitions[cls, parameter]
+            stored = planned.stored
+            of_list = self.facts.definitions[cls, parameter]
+            if of_list is not None and stored != _NULL:
+                stored = self._lists[of_list][planned.choice]       # (as the list has it: 1 or 1.0)
+            value, type_ = stored
+            row = self._row(rows, cls, byname, parameter, alternative)
+            if row is not None:
+                changed += self._replace(row, value, type_)
+                continue
+            if of_list is None and alternative not in self._plan.removed_alternatives:
+                # Checked already (_checks), and Spine's own checks take twice as long as the rest.
+                self._db.add_item("parameter_value", check=False, entity_class_id=self._class_ids[cls], entity_id=self._entities[cls][byname][0],
+                                  parameter_definition_id=definition["id"], alternative_id=self._alternatives[alternative]["id"],
+                                  value=value, type=type_, list_value_id=None)
+            else:
+                self._db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=parameter,
+                                             alternative_name=alternative, value=value, type=type_)
+            changed += 1
+        self._plan.values.clear()           # (they are in the session now, and the commit needs memory)
+        return changed
+
+    def _replace(self, row: int, value: bytes, type_: str | None) -> bool:
+        item = self._db.get_item("parameter_value", id=row)
+        if (item["value"], item["type"]) == (value, type_):
+            return False
+        if self._db.update_parameter_value(id=row, value=value, type=type_) is None:
+            # Spine takes two forms of one value for equal and keeps the old one; a null between them does not let it.
+            self._db.update_parameter_value(id=row, value=_NULL[0], type=_NULL[1])
+            self._db.update_parameter_value(id=row, value=value, type=type_)
+        return True
+
+    def _set_scenarios(self) -> int:
+        plan, db, changed = self._plan, self._db, 0
+        ranks: dict[str, dict[str, Any]] = defaultdict(dict)
+        for link in db.find_scenario_alternatives() if plan.scenarios or plan.appended else ():
+            ranks[link["scenario_name"]][link["alternative_name"]] = link
+        for name, scenario in plan.scenarios.items():
+            item, was_so = self._scenarios.get(name), False
+            if item is None:
+                db.add_scenario(name=name, description=scenario.description)
+            elif scenario.description is not None and item["description"] != scenario.description:
+                db.update_scenario(id=item["id"], description=scenario.description)
+            else:
+                was_so = True
+            there = sorted(ranks[name], key=lambda alternative: ranks[name][alternative]["rank"])
+            if there != list(scenario.alternatives):
+                for link in ranks[name].values():
+                    db.remove_scenario_alternative(id=link["id"])
+                ranks[name] = {alternative: self._link(name, alternative, rank) for rank, alternative in enumerate(scenario.alternatives, 1)}
+                was_so = False
+            changed += not was_so
+        for change in plan.appended:
+            links = ranks[change.scenario]
+            if change.alternative not in links:
+                top = max((link["rank"] for link in links.values()), default=0)
+                links[change.alternative] = self._link(change.scenario, change.alternative, top + 1)
+                changed += 1
+        return changed
+
+    def _link(self, scenario: str, alternative: str, rank: int) -> Any:
+        return self._db.add_scenario_alternative(scenario_name=scenario, alternative_name=alternative, rank=rank)

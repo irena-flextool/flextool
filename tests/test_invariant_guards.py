@@ -545,9 +545,9 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "the engine too.")
 
 
-#: The code of a run, of the representative-period tools and of the workbook export that takes its input from ``InputData``:
-#: it uses neither a database nor a value type of spinedb-api.
-_RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/spinedb_backend",
+#: The code of a run, of the representative-period tools and of the workbook export that takes its input from ``InputData``, and
+#: what the writer of input data shares between formats: it uses neither a database nor a value type of spinedb-api.
+_RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/input_writer", "flextool/spinedb_backend",
              "flextool/cli/cmd_run_flextool.py", "flextool/representative_periods/netload_inputs.py",
              "flextool/representative_periods/_built_in_storages.py", "flextool/export_to_tabular/db_reader.py",
              "flextool/export_to_tabular/sheet_config.py", "flextool/export_to_tabular/index_names.py",
@@ -556,7 +556,7 @@ _RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_dat
 #: The AI assistant: neither, too.  Its own ``InputDB`` has methods named like those of a ``DatabaseMapping``, so only the
 #: imports and the openers count; without them there is no mapping to read.
 _ASSISTANT = "flextool/assistant"
-_WRITES = "writes input data, and reads what it needs for that, until there is one writer of input data"
+_WRITES = "writes input data, and reads what it needs for that, until it gives its changes to flextool.input_writer"
 _EXTENSIONS = "shows the extensions of a database, also of an older one, which the loader refuses"
 _COPIES = "copies a database file whole, without reading it"
 _SETTINGS = "reads the output settings database"
@@ -567,6 +567,7 @@ _MAY_OPEN_A_DATABASE = {
     "flextool/input_data/spine.py": "the input loader",
     "flextool/input_data/_time_series_maps.py": "the input loader",
     "flextool/input_data/_database_checks.py": "the input loader",
+    "flextool/input_writer/spine.py": "the writer of input data",
     "flextool/update_flextool/": "the migration and the other tools that change a database; the probes of the data version, the "
                                  "frozen marker and the extensions; the check of the migration history (W-0490, until 5.0.0)",
     "flextool/gui/db_version_check.py": "the upgrade in the window, with its probe of the version",
@@ -596,6 +597,28 @@ _MAY_OPEN_A_DATABASE = {
     "flextool/scenario_comparison/db_reader.py": _RESULTS,
     "flextool/scenario_key.py": _RESULTS,
 }
+_UNTIL_MOVED = "writes input data, until it gives its changes to flextool.input_writer"
+_OLD_FORMATS = "writes an old data version into a work file, which replaces the target only when all went well"
+#: The files, and the folders with all their files, that write to a Spine database, each with the reason.  Everything else in
+#: ``flextool/`` gives its changes to ``write_input``, which writes them whole or not at all.
+_MAY_WRITE_A_DATABASE = {
+    "flextool/input_writer/spine.py": "the writer of input data",
+    "flextool/update_flextool/": "the migration and the other tools that change a database's schema, version or extensions",
+    "flextool/process_outputs/write_spinedb.py": "the results database",
+    "flextool/scenario_key.py": "Output info",
+    "flextool/process_inputs/write_to_input_db.py": _OLD_FORMATS,
+    "flextool/process_inputs/write_old_flextool_to_db/": _OLD_FORMATS,
+    "flextool/representative_periods/preprocess.py": _UNTIL_MOVED,
+    "flextool/representative_periods/netload_iterate.py": _UNTIL_MOVED,
+    "flextool/representative_periods/scenario_stack.py": _UNTIL_MOVED,
+    "flextool/calibrate/_db_alt.py": _UNTIL_MOVED,
+    "flextool/process_inputs/read_matpower.py": _UNTIL_MOVED,
+    "flextool/model_builder/build_model.py": _UNTIL_MOVED,
+    "flextool/process_inputs/write_self_describing_to_db.py": _UNTIL_MOVED,
+}
+#: What a write to a Spine database cannot do without: nothing gets there without a commit, and these two commit or write much.
+#: What only adds items to an open mapping needs no rule.
+_DB_WRITERS = frozenset({"commit_session", "purge_items", "import_data", "purge_url"})
 #: Packages for databases, and FlexTool's own modules that read values from one.
 _DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "flextool.scenario_solves")
 #: Functions that open a database or read an open one.
@@ -676,8 +699,43 @@ def test_an_input_database_is_read_only_in_the_loader():
     assert not idle, f"Nothing here opens a database: take them off _MAY_OPEN_A_DATABASE: {idle}"
 
 
+def _database_writes(text: str) -> list[str]:
+    """Each mention of :data:`_DB_WRITERS` in the source *text*: imported, called or handed on."""
+    writes = []
+    for node in ast.walk(ast.parse(text)):
+        names = ([alias.name for alias in node.names] if isinstance(node, ast.ImportFrom)
+                 else [node.attr] if isinstance(node, ast.Attribute) else [])
+        writes += [f"{node.lineno}: {name}" for name in names if name in _DB_WRITERS]
+    return writes
+
+
+def test_an_input_database_is_written_only_by_the_writer():
+    writes = {path.relative_to(ROOT).as_posix(): found for path in _tracked_python("flextool")
+              if (found := _database_writes(path.read_text(encoding="utf-8")))}
+    outside = {file: found for file, found in writes.items() if not _in(file, *_MAY_WRITE_A_DATABASE)}
+    assert not outside, (
+        f"A Spine database is written outside the writer of input data: {outside}.  Give the changes to "
+        "flextool.input_writer.write_input: it replaces a value as a whole (import_data joins maps and arrays), checks them as a run "
+        "does, and writes all or nothing (docs/dev/architecture.md).  Something else than input data: _MAY_WRITE_A_DATABASE, with "
+        "the reason.")
+    idle = sorted(place for place in _MAY_WRITE_A_DATABASE if not any(_in(file, place) for file in writes))
+    assert not idle, f"Nothing here writes a database: take them off _MAY_WRITE_A_DATABASE: {idle}"
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ("def f(db):\n    db.commit_session('x')\n", ["2: commit_session"]),
+    ("def f(db):\n    db.purge_items('entity')\n", ["2: purge_items"]),
+    ("def f():\n    from spinedb_api import import_data as put\n", ["2: import_data"]),
+    ("import spinedb_api as api\n\n\ndef f(db):\n    return api.import_data(db)\n", ["5: import_data"]),
+    ("from flextool.input_writer import write_input\n\n\ndef f(db):\n    # No import_data.\n    db.add_entity(name='a')\n", []),
+])
+def test_a_write_to_a_database_is_found(text, found):
+    assert _database_writes(text) == found
+
+
 @pytest.mark.parametrize(("file", "text", "refused"), [
     ("flextool/gui/new.py", "from flextool.update_flextool.db_handle import open_database_mapping\n", True),
+    ("flextool/input_writer/new.py", "from spinedb_api import Map\n", True),
     ("flextool/gui/new.py", "def f(path):\n    import sqlite3\n", True),
     ("flextool/cli/new.py", "import spinedb_api as api\n\n\ndef f(url):\n    return api.DatabaseMapping(url)\n", True),
     ("flextool/gui/new.py", "from flextool.update_flextool.frozen import _connect_ro\n", True),

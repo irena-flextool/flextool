@@ -66,3 +66,4 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
    everything after it takes the run's `InputData`.  The exceptions, each with its reason (migration, version probes, writers,
    the W-0490 check of a run until 5.0.0), are the list `_MAY_OPEN_A_DATABASE` in `tests/test_invariant_guards.py`;
    `tests/input_data/test_run_input.py` (one open).
+   Input data is written only by `flextool/input_writer/` (`write_input`: one commit, all or nothing; exceptions: `_MAY_WRITE_A_DATABASE`).
