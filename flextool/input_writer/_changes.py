@@ -92,13 +92,17 @@ class SetScenario:
 
 @dataclass(frozen=True, slots=True)
 class AddToScenario:
-    """The alternative goes on top of the scenario, unless it is in it; the ranks of the others stay."""
+    """The alternative goes on top of the scenario, unless it is in it; the ranks of the others stay.  With *on_top* one that is
+    in it goes on top too.  Those of *below* that are in the scenario then stay above it."""
 
     scenario: str
     alternative: str
+    on_top: bool = False
+    below: Sequence[str] = ()
 
     def __post_init__(self) -> None:
         _texts(self, "scenario", "alternative")
+        _names(self, "below")
 
 
 @dataclass(frozen=True, slots=True)

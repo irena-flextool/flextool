@@ -69,11 +69,7 @@ from flextool.gui.dialogs._modal_base import retire_on_destroy
 from flextool.gui import input_facts
 from flextool.gui.hover_tooltip import attach_tooltip
 from flextool.sqlite_url import sqlite_file_path
-from flextool.representative_periods.scenario_stack import (
-    add_alternative_to_scenario,
-    create_scenario_with_alternative,
-    dedup_alternative_name,
-)
+from flextool.representative_periods.scenario_stack import dedup_alternative_name
 
 logger = logging.getLogger(__name__)
 
@@ -221,33 +217,13 @@ _TIPS = {
 }
 
 
-def _rp_on_success(
-    rp_mode: str, db_url: str, scenario_name: str, alt: str
-) -> Callable[[str], None] | None:
-    """Build the post-RP-subprocess hook for the chosen disposition.
-
-    Returns a ``scenario -> None`` callback run on the worker thread after the
-    RP preprocess succeeds, or ``None`` for the detached mode (nothing to do):
-
-    * ``"add"`` — append the RP alternative onto the scenario's stack;
-    * ``"new_scenario"`` — clone the scenario into ``<scenario>_<alt>`` carrying
-      the RP alternative, leaving the original untouched;
-    * anything else (``"detached"``) — no hook.
-
-    Kept at module scope (not a per-iteration lambda) so the captured
-    ``db_url`` / ``alt`` are bound explicitly rather than by late-binding a loop
-    variable.
-    """
-    if rp_mode == "add":
-        def _add(scenario: str) -> None:
-            add_alternative_to_scenario(db_url, scenario, alt)
-        return _add
-    if rp_mode == "new_scenario":
-        new_scen = f"{scenario_name}_{alt}"
-        def _new(scenario: str) -> None:
-            create_scenario_with_alternative(db_url, scenario, new_scen, alt)
-        return _new
-    return None
+def _rp_target(rp_mode: str, scenario_name: str, alt: str) -> dict[str, Any]:
+    """Where the RP alternative *alt* goes for the chosen disposition, as
+    ``RpJobSpec`` and ``build_rp_command`` take it: into the scenario
+    (``"add"``), into a copy ``<scenario>_<alt>`` of it (``"new_scenario"``),
+    or nowhere (``"detached"``)."""
+    return {"add_to_scenario": rp_mode == "add",
+            "new_scenario": f"{scenario_name}_{alt}" if rp_mode == "new_scenario" else None}
 
 
 class CalibrateDialog(tk.Toplevel):
@@ -1136,17 +1112,9 @@ class CalibrateDialog(tk.Toplevel):
     def _on_create_rp(self) -> None:
         """Launch one RP-preprocess job per runnable scenario.
 
-        Each job carries an ``on_success(scenario)`` hook whose behaviour
-        follows the disposition radio; it fires AFTER the RP subprocess
-        finishes successfully, on the worker thread:
-
-        * ``"detached"`` — no hook; the alternative is created but attached to
-          nothing.
-        * ``"add"`` — append the freshly written RP alternative onto that
-          scenario's stack so a subsequent calibration sees the new periods.
-        * ``"new_scenario"`` — clone the scenario into a new
-          ``"<scenario>_<alternative>"`` scenario carrying the RP alternative,
-          leaving the original untouched.
+        The disposition radio says where each job puts its alternative, in the
+        same write (:func:`_rp_target`); a calibration that is started while
+        such a job is not finished waits for it.
         """
         self._read_again()
         self._flush()
@@ -1159,7 +1127,6 @@ class CalibrateDialog(tk.Toplevel):
             return
         specs: list[RpJobSpec] = []
         for _sc, name, db_url, applicable, alt, desc in plan:
-            on_success = _rp_on_success(rp_mode, db_url, name, alt)
             specs.append(
                 RpJobSpec(
                     db_url=db_url,
@@ -1172,7 +1139,7 @@ class CalibrateDialog(tk.Toplevel):
                     solves=applicable,
                     alternative_name=alt,
                     alternative_description=desc,
-                    on_success=on_success,
+                    **_rp_target(rp_mode, name, alt),
                 )
             )
         launch_rp_jobs(
@@ -1248,6 +1215,7 @@ class CalibrateDialog(tk.Toplevel):
                 solves=applicable,
                 alternative_name=alt,
                 alternative_description=desc,
+                **_rp_target(self._var_rp_mode.get(), name, alt),
             )
             lines.append(command_to_display_string(argv))
         return "\n".join(lines)

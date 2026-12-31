@@ -513,6 +513,13 @@ python -m flextool.representative_periods.preprocess <db_url> <scenario> <n_rp> 
 
 The selection writes the representative timeset into an alternative (`--alternative-name`, default from `n_rp` and `period_length`) and points the `period_timeset` of the scenario's investment solves (those with `invest_periods`) at it, so a full-year dispatch solve after the investment keeps its own timeset; `--solves s1,s2` names the solves instead (a scenario without an investment solve gets every solve repointed).  A rerun into the same alternative replaces what the earlier run wrote there.
 
+The alternative has an effect only in a scenario that has it. These options put it there, in the same write as the selection:
+
+- `--add-to-scenario` — put it on top of the scenario, so that its periods are the ones that are used, also when the scenario has it already.
+- `--new-scenario NAME` — make a scenario `NAME` with the same alternatives and the new one on top; the scenario itself stays as it is.
+
+When the scenario has the alternative already, and one of your own above it sets the same (`period_timeset` of these solves, or the values of the timeset), nothing is written and the message names it. Without these options the scenario stays as it is, and the command warns when it has the alternative but another one hides its periods. It also names the other scenarios that have the alternative, as they get the new periods too: give each scenario its own `--alternative-name` to keep them apart.
+
 The force-include options (all off by default):
 
 - `--force-highest-net-load` — force-include the base period with the greatest *sustained* net load (Flag B, energy-adequacy — the main fix; rewards a whole low-VRE / high-demand week rather than one spiky hour).
@@ -552,7 +559,11 @@ python -m flextool.representative_periods.preprocess <db_url> <scenario> <n_rp> 
 python -m flextool.representative_periods.netload_iterate <db_url> <scenario> --n-rp 5 --period-length 168 --iterations 3 [--keep-best]
 ```
 
-Each iteration runs an invest-only solve and feeds its invested capacities into the next net-load selection; the loop stops early once the selected set stops changing. `--keep-best` additionally dispatches each mature iteration over the full year and keeps the representative set with the lowest full-year cost. Run `... netload_iterate --help` for the full flag list (`--invest-solves`, `--dispatch-solves`, `--vre-penetration`, `--work-dir`, `--output-location`, `--alternative-name`, `--warm-start`). Do not write to the database while the iteration runs: it waits at most 10 minutes for another program. If it then has to stop, it saves what the iterations gave in `netload_reports/<result folder>/iterations_not_finished.csv` under the output location.
+Each iteration runs an invest-only solve and feeds its invested capacities into the next net-load selection; the loop stops early once the selected set stops changing. `--keep-best` additionally dispatches each mature iteration over the full year and keeps the representative set with the lowest full-year cost. Run `... netload_iterate --help` for the full flag list (`--invest-solves`, `--dispatch-solves`, `--vre-penetration`, `--work-dir`, `--output-location`, `--alternative-name`, `--warm-start`). The iteration puts its alternative on top of the scenario, as `--add-to-scenario` above, and does not start when one of your own above it sets the periods of the investment solves.
+
+While it runs, the scenario also has the alternative `<alternative>_solves`, which chooses the solves of the moment. The iteration removes it at its end. When the iteration is killed, the alternative stays, and a run of the scenario solves only these solves: start the iteration again, which first removes it, or remove it yourself. If the iteration stops because it cannot tell such an alternative from one of yours, remove it or give yours another name.
+
+Do not write to the database while the iteration runs: it waits at most 10 minutes for another program. If it then has to stop, it saves what the iterations gave in `netload_reports/<result folder>/iterations_not_finished.csv` under the output location.
 
 ### How to add an energy margin for investment adequacy
 

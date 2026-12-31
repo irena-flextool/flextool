@@ -7,6 +7,7 @@ clustering, computes convex weights, and writes results back to the database.
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 
 import numpy as np
@@ -19,7 +20,6 @@ from flextool.input_writer import (
     WAIT_S,
     AddAlternative,
     AddEntity,
-    AddToScenario,
     Change,
     RemoveValues,
     SetActivity,
@@ -36,10 +36,13 @@ from flextool.representative_periods.netload import (
 from flextool.representative_periods._built_in_storages import BuiltInStorages, built_in_storages
 from flextool.representative_periods._scenario_input import read_scenario
 from flextool.representative_periods.netload_inputs import read_netload_inputs, split_series
+from flextool.representative_periods.scenario_stack import hidden_by, other_scenarios, place_on_top
 from flextool.representative_periods.weights import compute_weight_matrix
 from flextool.scenario_solves import solves_of
 from flextool.sqlite_url import as_db_url
 from flextool.update_flextool.extensions import shipped_tags
+
+_logger = logging.getLogger(__name__)
 
 
 def _read_time_series(
@@ -363,7 +366,7 @@ def _write_results_to_db(
     solve_period_timesets: dict[str, list],
     *,
     alternative_description: str | None = None,
-    add_to_scenario: str | None = None,
+    place: Change | None = None,
     wait: float = WAIT_S,
 ) -> None:
     """Write the selection to the alternative *alternative_name* and point the ``period_timeset`` of the solves at it: whole, in
@@ -371,7 +374,7 @@ def _write_results_to_db(
 
     The timeset gets its values anew, and the ``period_timeset`` values that an earlier run gave other solves in the alternative
     go: this run writes the ones it was asked for.  The database gets the extension *complex solves*, which has the weights, when
-    it lacks it.  With *add_to_scenario* the alternative goes on top of that scenario too, unless it is in it.
+    it lacks it.  *place* is the change that puts the alternative into a scenario, if it goes into one.
     *alternative_description* is the text of the alternative; ``None`` gives ``Representative periods: <timeset>``."""
     periods_of = {solve: list(dict.fromkeys(str(entry[0]) for entry in rows))
                   for solve, rows in solve_period_timesets.items() if isinstance(rows, list)}
@@ -389,14 +392,30 @@ def _write_results_to_db(
         changes += [SetActivity("solve", (solve,), alternative_name, True),
                     SetValue("solve", (solve,), "period_timeset", alternative_name,
                              MapValue("x", "str", periods, [timeset_name] * len(periods)))]
-    if add_to_scenario is not None:
-        changes.append(AddToScenario(add_to_scenario, alternative_name))
+    if place is not None:
+        changes.append(place)
     written = write_input(db_url, changes, f"Representative periods: {timeset_name}", extensions=["complex_solves"], wait=wait)
     for name in written.extensions:
         print(f"Installed the extension {shipped_tags().titles[name]} ({name}): the representative periods need it.")
     for solve, periods in periods_of.items():
         print(f"  Updated solve '{solve}' period_timeset -> '{timeset_name}' for periods {periods}")
     print(f"Wrote {written.changed} items to database")
+
+
+def _warn_of_the_alternative(db_url: str, data: InputData, alternative: str, solves: list[str], *, written_to: str | None,
+                             wait: float) -> None:
+    """Warn of what the write of a selection into an *alternative* that is there does elsewhere, or does not do: other scenarios
+    get the new periods too, and the scenario that was read does not when it has the alternative below another selection.
+    *written_to* is the scenario that the alternative goes on top of."""
+    scenarios = data.whole.scenarios
+    if others := other_scenarios(scenarios, alternative, data.scenario, written_to):
+        _logger.warning("The alternative '%s' is also in other scenarios, which get the new representative periods too, whatever they had: "
+                        "%s.  To keep theirs, give another name with --alternative-name.", alternative, ", ".join(others))
+    if written_to != data.scenario and (
+            hiding := hidden_by(db_url, scenarios[data.scenario], alternative, solves, wait=wait, also_selections=True)):
+        _logger.warning("Scenario '%s' has the alternative '%s', but does not use its representative periods: %s above it in the scenario "
+                        "sets the same.  To put it on top, use --add-to-scenario.", data.scenario, alternative,
+                        ", ".join(f"'{name}'" for name in hiding))
 
 
 def preprocess_representative_periods(
@@ -419,6 +438,8 @@ def preprocess_representative_periods(
     vre_penetration: float = 1.0,
     solved_caps: dict[str, float] | None = None,
     add_to_scenario: bool = False,
+    new_scenario: str | None = None,
+    warn: bool = True,
     wait: float = WAIT_S,
 ) -> str:
     """Select representative periods and write results to database.
@@ -484,7 +505,14 @@ def preprocess_representative_periods(
             solve-iteration driver (``netload_iterate``) feeds each iteration's
             invested caps back through this argument.
         add_to_scenario: Put the output alternative on top of the scenario too,
-            in the same commit; one that is in the scenario stays where it is.
+            in the same commit, also when it is in the scenario already
+            (``scenario_stack.place_on_top``, which refuses when an alternative
+            of the user's above it sets the periods of the solves).
+        new_scenario: Put it on top of a copy of the scenario with this name,
+            in the same commit, in place of *add_to_scenario*; the scenario
+            itself stays as it is.  A repeated call finds the copy.
+        warn: Warn of the other scenarios that have the alternative, and when
+            the scenario has it but does not use it.
         wait: How many seconds a database that another program is using is
             waited for, by the read and by the write.
 
@@ -495,6 +523,8 @@ def preprocess_representative_periods(
     the selected ``rep_indices`` and the emitted Maps are byte-identical to the
     pure-hull path — this is the opt-in byte-parity contract.
     """
+    if add_to_scenario and new_scenario is not None:
+        raise ValueError("a selection goes into the scenario or into a new one, not both")
     # ------------------------------------------------------------------
     # 1. Read the scenario
     # ------------------------------------------------------------------
@@ -528,6 +558,18 @@ def preprocess_representative_periods(
                   if info.has_invest_periods and info.name in solve_period_timesets]
         if not solves:
             solves = sorted(solve_period_timesets)
+    chosen_solves = solves
+
+    def place_of(alternative: str) -> Change | None:
+        target = data.scenario if add_to_scenario else new_scenario
+        place = None if target is None else place_on_top(
+            db_url, data.whole.scenarios, data.scenario, alternative, chosen_solves, wait=wait, new_scenario=new_scenario)
+        if warn:
+            _warn_of_the_alternative(db_url, data, alternative, chosen_solves, written_to=target, wait=wait)
+        return place
+
+    # (before the selection; without a name it is known only after it)
+    place = None if alternative_name is None else place_of(alternative_name)
     missing = [s for s in solves if s not in solve_period_timesets]
     if missing:
         raise ValueError(
@@ -684,6 +726,7 @@ def preprocess_representative_periods(
     if alternative_name is None:
         # Byte-parity default: derive both names from n_rp/period_length.
         alternative_name = default_name
+        place = place_of(alternative_name)
     # Tie the timeset ENTITY name to the alternative so distinct callers never
     # collide on the entity either (the entity is not alternative-scoped).
     timeset_name = alternative_name
@@ -721,7 +764,7 @@ def preprocess_representative_periods(
         weights_map,
         solve_period_timesets,
         alternative_description=alternative_description,
-        add_to_scenario=scenario_name if add_to_scenario else None,
+        place=place,
         wait=wait,
     )
 
@@ -842,6 +885,20 @@ def main() -> None:
         "--netload-clustering (1.0 = full-energy match; default 1.0). Ignored "
         "without --netload-clustering.",
     )
+    place = parser.add_mutually_exclusive_group()
+    place.add_argument(
+        "--add-to-scenario",
+        action="store_true",
+        help="Put the alternative on top of the scenario too, also when it is in it already, in one write with the selection. "
+        "Refused when an alternative of yours above it sets the periods of the solves.",
+    )
+    place.add_argument(
+        "--new-scenario",
+        metavar="NAME",
+        default=None,
+        help="Make a scenario of this name with the alternatives of the scenario and the new one on top, in one write with the "
+        "selection; the scenario itself stays as it is.",
+    )
 
     args = parser.parse_args()
     region_groups = (
@@ -873,6 +930,8 @@ def main() -> None:
             alternative_description=args.alternative_description,
             netload_clustering=args.netload_clustering,
             vre_penetration=args.vre_penetration,
+            add_to_scenario=args.add_to_scenario,
+            new_scenario=args.new_scenario,
         )
     except (ValueError, RuntimeError, FlexToolConfigError, SpineDBAPIError) as e:
         # The preprocessor's own refusals (and a database it cannot read): the message is the whole story.  Any

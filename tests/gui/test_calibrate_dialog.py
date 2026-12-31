@@ -137,6 +137,11 @@ def test_dialog_cli_previews_and_rp_naming(tk_root, tmp_path: Path):
 
         # The disposition radio mirrors the (default "add") setting.
         assert dialog._var_rp_mode.get() == "add"
+        assert rp_text.endswith("--add-to-scenario")
+        dialog._var_rp_mode.set("new_scenario")
+        assert dialog._rp_cli_text.get("1.0", "end").strip().endswith(f"--new-scenario {SCENARIO}_{SCENARIO}_rp_40rp_54h")
+        dialog._var_rp_mode.set("detached")
+        assert "-scenario" not in dialog._rp_cli_text.get("1.0", "end").split("--alternative-description")[1]
 
         # A second (post-launch) allocation would advance to _2 once the first
         # name is reserved; simulate the reservation the launch performs.
@@ -296,7 +301,8 @@ def test_launch_reveals_execution_window(tk_root, tmp_path: Path, monkeypatch):
     import flextool.gui.dialogs.calibrate_dialog as cd
 
     # Stub the actual launchers so no subprocess/thread work happens.
-    monkeypatch.setattr(cd, "launch_rp_jobs", lambda *a, **k: None)
+    rp_jobs = []
+    monkeypatch.setattr(cd, "launch_rp_jobs", lambda *a, jobs, **k: rp_jobs.extend(jobs))
     monkeypatch.setattr(cd, "launch_calibration_jobs", lambda *a, **k: None)
 
     url = _build_db(str(tmp_path / "calib.sqlite"))
@@ -319,6 +325,7 @@ def test_launch_reveals_execution_window(tk_root, tmp_path: Path, monkeypatch):
     try:
         dialog._on_create_rp()
         assert revealed["n"] == 1
+        assert [(job.add_to_scenario, job.new_scenario) for job in rp_jobs] == [(True, None)]
         dialog._on_run()
         assert revealed["n"] == 2
     finally:

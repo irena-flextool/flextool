@@ -946,7 +946,9 @@ CI-enforced verify chain (`tests.yml::template-check`):
 - **`representative_periods`** — greedy convex-hull clustering used at the
   input-preparation stage to pick representative weeks / days.
   `preprocess.preprocess_representative_periods` is the entry point.  It writes the selection, the extension
-  *complex solves* and, for the iteration, the place in the scenario in one commit.
+  *complex solves* and, when asked (`--add-to-scenario`, `--new-scenario`, the iteration), the place in the scenario in one commit.
+  `scenario_stack.place_on_top` gives that place: on top, also when the scenario has the alternative.  It refuses when an alternative above sets
+  the same and is not a selection of the tools (all its `period_timeset` name the timeset of its own name, which has its weights there).
 
 #### Net-load clustering mode
 
@@ -989,7 +991,9 @@ realised investments (sharper than the demand-match default about which periods 
 - **Subset runs via `model.solves`.** `cmd_run_flextool` has no `--solves` flag; the driver writes a dedicated
   `model.solves` OVERRIDE alternative at the top of the stack (as `calibrate._db_alt` does) — the invest solve(s)
   for an invest-only pass, the dispatch solves (or the scenario's full chain) for a dispatch pass.  The override
-  alternative is removed at the end (also on a failure): afterwards the scenario runs its own chain.
+  alternative is removed at the end (also on a failure): afterwards the scenario runs its own chain.  A killed run leaves
+  it; the next one removes it first (`_remove_left_overrides`): its description says that the tool made it.  One without a
+  description (FlexTool 4.9.0) is in doubt and stops the start.
 - **Fail-closed guards.** `_guard_no_timed_energy_margin` refuses a node whose `energy_margin_method` is
   `inflow_adder` with a timed (2-D) `energy_margin_adder` (exclusive with the cap feedback). Every iteration solve is
   `assess_solve`-gated (exit 0, a run record that says succeeded with its parquet written, the required outputs

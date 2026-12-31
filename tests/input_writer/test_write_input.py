@@ -408,6 +408,18 @@ def test_an_alternative_goes_on_top_and_the_other_ranks_stay(db):
     assert digest(db) == before
 
 
+def test_an_alternative_of_the_scenario_goes_on_top_when_it_is_told_to(db):
+    """Below those that are named; the others keep their ranks, and what is in its place is no change."""
+    write_input(db, [*(AddAlternative(name) for name in "abc"), SetScenario("s", ["base", "a", "b", "c"])], "first")
+    assert write_input(db, [AddToScenario("s", "a", on_top=True, below=["c", "absent"])], "up").changed == 1
+    assert ranks(db) == [("s", "base", 1), ("s", "b", 3), ("s", "a", 4), ("s", "c", 5)]
+    before = digest(db)
+    assert write_input(db, [AddToScenario("s", "a", on_top=True, below=["c"]), AddToScenario("s", "c", on_top=True)], "same").changed == 0
+    assert digest(db) == before
+    write_input(db, [AddToScenario("s", "a", on_top=True), AddAlternative("d"), AddToScenario("s", "d", on_top=True, below=["a"])], "top")
+    assert [name for _, name, _ in ranks(db)] == ["base", "b", "c", "d", "a"]
+
+
 def test_the_alternatives_of_a_scenario_are_set_as_a_whole(db):
     write_input(db, [AddAlternative("a"), AddAlternative("b"), SetScenario("s", ["base", "a", "b"], "text")], "first")
     write_input(db, [SetScenario("s", ["b", "base"]), AddAlternative("c"), AddToScenario("s", "c"),

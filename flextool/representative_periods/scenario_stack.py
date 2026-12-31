@@ -1,25 +1,26 @@
-"""Append an alternative onto a scenario's alternative stack.
+"""The place of a representative-period selection among the alternatives of a scenario.
 
-A FlexTool scenario is defined by an *ordered* list of alternatives via the
-``scenario_alternative`` relationship: each link carries a ``rank`` (integer,
-higher = applied later, so a higher-rank alternative overrides the values of
-lower-rank ones).  The representative-periods pre-processor writes its results
-into a fresh RP alternative, but that alternative only influences a solve once
-it is part of the scenario's alternative stack.
+A scenario is an ordered list of alternatives; a later one overrides the values of those below it.  A selection (the timeset with
+its weights, and the ``period_timeset`` of the solves that use it) is in an alternative of its own, so it has an effect only when
+the scenario has that alternative and none above it sets the same.
 
-:func:`add_alternative_to_scenario` appends the RP alternative at the TOP of a
-scenario's stack (the highest rank, so it wins over the baseline
-``period_timeset``), computing the next rank from the scenario's existing max.
-It is idempotent — an alternative already in the stack is left untouched.  The
-net-load iteration does the same within the write of its selection
-(``preprocess_representative_periods(add_to_scenario=True)``).
+:func:`place_on_top` gives the change that puts a selection into a scenario, for the write of the selection itself, so that both
+are in the database or none.  It goes on top, also when it is in the scenario already: the selection that was made last is the one
+that is used.  An alternative above it that the user made is not overruled: the caller gets an error that names it.
 """
-
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping, Sequence
+
 from flextool._errors import FlexToolConfigError
-from flextool.input_data import load_when_free
-from flextool.input_writer import WAIT_S, AddToScenario, Change, SetScenario, write_input
+from flextool.input_data import InputData, MapValue, load_when_free
+from flextool.input_writer import AddToScenario, Change, SetScenario
+
+#: Of a selection in the alternative X, the net-load iteration has the solves of its runs in ``X_solves`` while it runs.
+SOLVES_SUFFIX = "_solves"
+
+_TIMESET = ("timeline", "timeset_duration", "representative_period_weights")
+_PARAMETERS = (("solve", "period_timeset"), *(("timeset", name) for name in _TIMESET))
 
 
 def dedup_alternative_name(base: str, taken: set[str]) -> str:
@@ -45,76 +46,68 @@ def dedup_alternative_name(base: str, taken: set[str]) -> str:
     return f"{base}_{n}"
 
 
-def add_alternative_to_scenario(
-    db_url: str,
-    scenario_name: str,
-    alternative_name: str,
-) -> None:
-    """Append *alternative_name* to *scenario_name*'s stack at the top rank.
-
-    The alternative is added with ``rank = max(existing ranks) + 1`` so it is
-    applied last and overrides the alternatives already in the scenario.
-
-    Idempotent: if *alternative_name* is already in the scenario's stack, the
-    function does nothing (no duplicate link, no rank churn, no error).
-
-    Args:
-        db_url: Spine database URL (e.g. ``'sqlite:///path.sqlite'``).
-        scenario_name: Name of the scenario whose stack to extend. Must exist.
-        alternative_name: Name of the alternative to append. Must exist.
-
-    Raises:
-        InputWriteError: If the scenario or the alternative does not exist, or the database cannot be written; it is then
-            as it was.
-    """
-    write_input(db_url, [AddToScenario(scenario_name, alternative_name)],
-                f"Append alternative '{alternative_name}' to scenario '{scenario_name}'")
+def has_selection(data: InputData, alternative: str) -> bool:
+    """Whether the *alternative* holds a selection of these tools: the timeset of its own name, with its weights."""
+    return any((value.entity, value.alternative) == ((alternative,), alternative)
+               for value in data.values("timeset", "representative_period_weights"))
 
 
-def create_scenario_with_alternative(
-    db_url: str,
-    base_scenario_name: str,
-    new_scenario_name: str,
-    alternative_name: str,
-) -> None:
-    """Clone *base_scenario_name* into *new_scenario_name* + append *alternative_name*.
-
-    Creates *new_scenario_name* as a copy of *base_scenario_name*'s ordered
-    alternative stack (same alternatives in the same order) and then appends
-    *alternative_name* on top, unless the stack has it, so the RP alternative overrides the
-    baseline ``period_timeset``. The base scenario is left completely
-    untouched, so the original and the representative-period runs can be
-    compared side by side.
-
-    Idempotent: if *new_scenario_name* already exists it is not recreated — the
-    function only ensures *alternative_name* is present at the top of its stack
-    (mirroring :func:`add_alternative_to_scenario`), so a repeated launch is a
-    no-op rather than an error.
-
-    Args:
-        db_url: Spine database URL (e.g. ``'sqlite:///path.sqlite'``).
-        base_scenario_name: Scenario to clone. Must exist.
-        new_scenario_name: Name of the scenario to create / extend.
-        alternative_name: Alternative to append on top. Must exist.
-
-    Raises:
-        FlexToolConfigError: If the base scenario or the alternative does not exist, or the database cannot be read or
-            written; it is then as it was.
-    """
-    data = load_when_free(db_url, wait=WAIT_S, alternatives="all", parameters="names", classes=[])
-    stacks = data.whole.scenarios
-    if base_scenario_name not in stacks:
-        raise FlexToolConfigError(f"Scenario '{base_scenario_name}' does not exist in the database.")
-    if new_scenario_name in stacks:     # a repeated launch
-        change: Change = AddToScenario(new_scenario_name, alternative_name)
-    else:
-        change = SetScenario(new_scenario_name, tuple(dict.fromkeys((*stacks[base_scenario_name], alternative_name))))
-    write_input(db_url, [change],
-                f"Create scenario '{new_scenario_name}' from '{base_scenario_name}' with alternative '{alternative_name}'")
+def _is_only_a_selection(data: InputData, alternative: str) -> bool:
+    """Whether these tools made the periods that the *alternative* gives solves: all of them are its own selection."""
+    given = [value.value for value in data.values("solve", "period_timeset") if value.alternative == alternative]
+    return has_selection(data, alternative) and all(
+        isinstance(value, MapValue) and set(value.values) == {alternative} for value in given)
 
 
-__all__ = [
-    "add_alternative_to_scenario",
-    "create_scenario_with_alternative",
-    "dedup_alternative_name",
-]
+def hidden_by(source: str, stack: Sequence[str], alternative: str, solves: Collection[str], *, wait: float,
+              also_selections: bool = False) -> dict[str, list[str]]:
+    """The alternatives above *alternative* in the *stack* (the lowest first) that hide its selection for the *solves*, with what
+    they set: ``{name: ["solve invest: period_timeset"]}``.  A null hides as well as a value.  Those of these tools are left out
+    but for *also_selections*.  The database *source* is read only when something is above."""
+    above = stack[stack.index(alternative) + 1:] if alternative in stack else ()
+    if not above:
+        return {}
+    data = load_when_free(source, wait=wait, alternatives="all", parameters=_PARAMETERS, classes=["solve", "timeset"])
+    found: dict[str, list[str]] = {}
+    for cls, parameter in _PARAMETERS:
+        for value in data.values(cls, parameter).stored():      # (nulls too)
+            [entity] = value.entity
+            if value.alternative in above and (entity in solves if cls == "solve" else entity == alternative):
+                found.setdefault(value.alternative, []).append(f"{cls} {entity}: {parameter}")
+    return {name: found[name] for name in above
+            if name in found and (also_selections or not _is_only_a_selection(data, name))}
+
+
+def place_on_top(source: str, scenarios: Mapping[str, Sequence[str]], scenario: str, alternative: str, solves: Collection[str], *,
+                 wait: float, new_scenario: str | None = None) -> Change:
+    """The change that puts the selection *alternative* for the *solves* on top of the *scenario*, or of *new_scenario*: a copy of
+    it, made if it is not there.  *scenarios* are those of the database *source*, with their alternatives.
+
+    Raises ``FlexToolConfigError`` when an alternative that the user made is above the selection in that scenario and sets the
+    periods of the solves or the timeset, and when *new_scenario* is another scenario than a copy."""
+    target, stack = scenario, scenarios[scenario]
+    if new_scenario is not None:
+        there = scenarios.get(new_scenario)
+        if there is not None and [a for a in there if a != alternative] != [a for a in stack if a != alternative]:
+            raise FlexToolConfigError(
+                f"There is a scenario '{new_scenario}' already, with other alternatives than '{scenario}' and the new one.  It was not "
+                "changed: give the new scenario another name.")
+        target, stack = new_scenario, stack if there is None else there
+    if hiding := hidden_by(source, stack, alternative, solves, wait=wait):
+        raise FlexToolConfigError(
+            f"Scenario '{scenario if target not in scenarios else target}' has the alternative '{alternative}' for the representative "
+            "periods, but above it in the scenario are alternatives of yours that set the same, so the new periods would not be used:\n"
+            + "\n".join(f"  - '{name}' ({'; '.join(what)})" for name, what in hiding.items())
+            + "\nNothing was written.  Move them below it in the scenario, or take them out of the scenario or these values out of them.  "
+              "Or give another name with --alternative-name: a new alternative goes on top of all.")
+    if target in scenarios:
+        return AddToScenario(target, alternative, on_top=True, below=(f"{alternative}{SOLVES_SUFFIX}",))
+    return SetScenario(target, (*(name for name in stack if name != alternative), alternative))
+
+
+def other_scenarios(scenarios: Mapping[str, Sequence[str]], alternative: str, *own: str | None) -> list[str]:
+    """The scenarios that have the *alternative*, but for the *own* ones."""
+    return [name for name, stack in scenarios.items() if alternative in stack and name not in own]
+
+
+__all__ = ["SOLVES_SUFFIX", "dedup_alternative_name", "has_selection", "hidden_by", "other_scenarios", "place_on_top"]

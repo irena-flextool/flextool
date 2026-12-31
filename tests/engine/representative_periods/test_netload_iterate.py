@@ -38,6 +38,18 @@ from flextool.representative_periods.netload_iterate import (
     NetloadIterError,
     run_netload_iteration,
 )
+from flextool.calibrate._db_alt import write_calib_alt
+from flextool.input_data import ArrayValue, MapValue, load_input
+from flextool.input_writer import (
+    AddAlternative,
+    AddEntity,
+    AddToScenario,
+    SetActivity,
+    SetScenario,
+    SetValue,
+    write_input,
+)
+from flextool.scenario_solves import read_scenario_solves
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import database_rows, new_db
@@ -111,6 +123,7 @@ def _install(
         return SimpleNamespace(succeeded=True, reason="")
 
     monkeypatch.setattr(ni, "_guard_no_timed_energy_margin", lambda url, scen: None)
+    monkeypatch.setattr(ni, "_remove_left_overrides", lambda url, config: None)
     monkeypatch.setattr(ni, "_full_chain_solves", lambda url, scen: list(full_chain))
     monkeypatch.setattr(ni, "_select", select)
     monkeypatch.setattr(ni, "_write_solves_override_alt", solves_override)
@@ -625,3 +638,147 @@ def test_a_database_in_use_from_the_start_is_not_changed(tmp_path, other_program
         "net-load iteration failed: start.sqlite is in use by another program (waited 0.2 s): close it, or let it finish, and run the "
         "step again.  It was not changed.\n"))
     assert database_rows(tmp_path / "start.sqlite") == before and not (tmp_path / "out").exists()
+
+
+# The place of the selection in the scenario, and what a stopped iteration left
+# ---------------------------------------------------------------------------
+
+
+def _write(url: str, *changes) -> None:
+    write_input(url, changes, "test")
+
+
+def _count_solves(monkeypatch) -> list[tuple[list[str], list[str]]]:
+    """Solves that succeed; each is recorded as the scenario's alternatives and the solves it would run."""
+    seen: list[tuple[list[str], list[str]]] = []
+
+    def solve(u, scenario, *, out_root, **_):
+        seen.append((_stack(u, scenario), [info.name for info in read_scenario_solves(u, scenario)]))
+        return SimpleNamespace(assess_dir=Path(out_root), returncode=0, started_at=0.0)
+
+    monkeypatch.setattr(ni, "run_solve", solve)
+    monkeypatch.setattr(ni, "assess_solve", lambda *a, **k: SimpleNamespace(succeeded=True, reason=""))
+    monkeypatch.setattr(ni, "read_unit_capacity_total", lambda a: {"wind": 5.0})
+    monkeypatch.setattr(ni, "read_total_system_cost", lambda a: 1.0)
+    return seen
+
+
+def _main(url: str, tmp_path, *options: str, n_rp: int = 2) -> int:
+    return ni.main([url, "base", "--n-rp", str(n_rp), "--period-length", "2", "--iterations", "0",
+                    "--work-dir", str(tmp_path / "work"), "--output-location", str(tmp_path / "out"), *options])
+
+
+def _with_a_dispatch(url: str) -> None:
+    """The scenario runs the investment solve and then a dispatch, which has the timeset of the whole timeline."""
+    _write(url, AddEntity("solve", ("dispatch",)), SetActivity("solve", ("dispatch",), "base", True),
+           SetValue("solve", ("dispatch",), "period_timeset", "base", MapValue("x", "str", ["p2025"], ["baseline_timeset"])),
+           SetValue("model", ("m1",), "solves", "base", ArrayValue("i", "str", ["invest_solve", "dispatch"])))
+
+
+def test_earlier_settings_that_are_used_again_come_on_top(tmp_path, monkeypatch):
+    """Two periods, three, two again: the last selection is above the second one, and only its override is above it.  So is it with
+    the alternative of a calibration, whose margins stay in the scenario."""
+    url, seen = _build_iter_db(tmp_path / "again.sqlite"), _count_solves(monkeypatch)
+    assert [_main(url, tmp_path), _main(url, tmp_path, n_rp=3)] == [0, 0]
+    write_calib_alt(url, "base", {"n1": 5.0})
+    seen.clear()
+    assert _main(url, tmp_path) == 0
+    on_top = ["base", "netload_3rp_2h", "base_adeq_calib", "netload_2rp_2h"]
+    assert [stack for stack, _ in seen] == [[*on_top, "netload_2rp_2h_solves"]] * 2
+    assert _stack(url, "base") == on_top
+    data = load_input(url, "base", parameters=[("solve", "period_timeset"), ("node", "energy_margin_adder")], classes=["solve", "node"])
+    assert [list(v.value.values) for v in data.values("solve", "period_timeset")] == [["netload_2rp_2h"]]
+    assert [v.value for v in data.values("node", "energy_margin_adder")] == [5.0]
+
+
+@pytest.mark.parametrize("value", [MapValue("x", "str", ["p2025"], ["mine"]), None], ids=["another timeset", "a null"])
+def test_the_users_own_periods_above_the_selection_stop_the_start(tmp_path, monkeypatch, capsys, value):
+    url, seen = _build_iter_db(tmp_path / "mine.sqlite"), _count_solves(monkeypatch)
+    assert _main(url, tmp_path) == 0
+    _write(url, AddAlternative("my periods"), AddToScenario("base", "my periods"),
+           SetValue("solve", ("invest_solve",), "period_timeset", "my periods", value))
+    before = database_rows(tmp_path / "mine.sqlite")
+    seen.clear(), capsys.readouterr()
+    assert _main(url, tmp_path) == 1
+    error = capsys.readouterr().err
+    assert "'my periods'" in error and "invest_solve" in error and "--alternative-name" in error
+    assert seen == [] and database_rows(tmp_path / "mine.sqlite") == before
+    if value is None:       # (the scenario has no periods at all then, which a selection needs)
+        return
+    # A new alternative goes on top of the user's, as one that is put into the scenario for the first time.
+    assert _main(url, tmp_path, "--alternative-name", "new") == 0
+    assert _stack(url, "base") == ["base", "netload_2rp_2h", "my periods", "new"]
+
+
+def test_the_override_of_a_killed_iteration_is_removed_first(tmp_path, monkeypatch, capsys):
+    """Killed: nothing is taken back.  Another number of periods next: the left override is gone, and the last solve is the whole chain."""
+    url = _build_iter_db(tmp_path / "killed.sqlite")
+    _with_a_dispatch(url)
+    seen = _count_solves(monkeypatch)
+    with monkeypatch.context() as killed:
+        killed.setattr(ni, "_remove_solves_override_alt", lambda url, alt: None)
+        killed.setattr(ni, "read_unit_capacity_total", lambda a: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with pytest.raises(KeyboardInterrupt):
+            _main(url, tmp_path)
+    assert _stack(url, "base") == ["base", "netload_2rp_2h", "netload_2rp_2h_solves"]
+    seen.clear(), capsys.readouterr()
+    assert _main(url, tmp_path, n_rp=3) == 0
+    assert [solves for _, solves in seen] == [["invest_solve"], ["invest_solve", "dispatch"]]
+    assert "Removed the alternative 'netload_2rp_2h_solves'" in capsys.readouterr().out
+    assert _stack(url, "base") == ["base", "netload_2rp_2h", "netload_3rp_2h"]
+    assert "netload_2rp_2h_solves" not in database_rows(tmp_path / "killed.sqlite")["alternatives"]
+
+
+@pytest.mark.parametrize("name, description, n_rp, stops", [
+    ("netload_2rp_2h_solves", None, 3, True),                   # as FlexTool 4.9.0 left it
+    ("netload_2rp_2h_solves", None, 2, True),
+    ("netload_2rp_2h_solves", "my order of solves", 3, False),
+    ("netload_2rp_2h_solves", "my order of solves", 2, True),   # the name that the iteration writes
+    ("other_solves", None, 3, False),                           # no selection has the name 'other'
+])
+def test_an_alternative_that_may_be_the_users_is_not_removed(tmp_path, monkeypatch, capsys, name, description, n_rp, stops):
+    url = _build_iter_db(tmp_path / "doubt.sqlite")
+    _with_a_dispatch(url)
+    seen = _count_solves(monkeypatch)
+    assert _main(url, tmp_path) == 0
+    _write(url, AddAlternative(name, description), AddToScenario("base", name),
+           SetValue("model", ("m1",), "solves", name, ArrayValue("i", "str", ["invest_solve"])))
+    before = database_rows(tmp_path / "doubt.sqlite")
+    seen.clear(), capsys.readouterr()
+    assert _main(url, tmp_path, n_rp=n_rp) == int(stops)
+    after = database_rows(tmp_path / "doubt.sqlite")
+    assert after["alternatives"][name] == description
+    if stops:
+        assert f"'{name}'" in capsys.readouterr().err
+        assert seen == [] and after == before
+
+
+def test_the_other_scenarios_of_the_alternative_are_named_once(tmp_path, monkeypatch, caplog):
+    url = _build_iter_db(tmp_path / "shared.sqlite")
+    _count_solves(monkeypatch)
+    assert _main(url, tmp_path) == 0
+    assert not [r for r in caplog.records if "other scenario" in r.getMessage()]
+    _write(url, SetScenario("clone", ("base", "netload_2rp_2h")), SetScenario("apart", ("base",)))
+    assert _main(url, tmp_path, "--iterations", "2") == 0
+    [warning] = [r.getMessage() for r in caplog.records if "other scenario" in r.getMessage()]
+    assert "clone" in warning and "apart" not in warning and "--alternative-name" in warning
+
+
+def test_a_rescue_file_that_cannot_be_deleted_does_not_fail_the_iteration(tmp_path, monkeypatch, capsys):
+    """Windows does not delete a file that Excel has open."""
+    url = _build_iter_db(tmp_path / "open.sqlite")
+    _count_solves(monkeypatch)
+    left = tmp_path / "out" / "netload_reports" / "base" / "iterations_not_finished.csv"
+    left.parent.mkdir(parents=True)
+    left.write_text("old", encoding="utf-8")
+    unlink = Path.unlink
+
+    def refuse(self, missing_ok=False):
+        if self.name == left.name:
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    assert _main(url, tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "Final full-year cost" in out and str(left) in out

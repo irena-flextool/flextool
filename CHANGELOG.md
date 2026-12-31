@@ -33,10 +33,31 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   - *A net-load iteration that cannot go on* because of the database saves the representative periods, the capacities and the full-year costs of the iterations so far in
     `netload_reports/<result folder>/iterations_not_finished.csv` of the output location.  The database keeps the last selection that was written.
   - *A MATPOWER case that does not fit* (`flextool-read-matpower`): the message names the bus, the branch or the generator, for example a branch to a bus that is not in the file, or a number that is `NaN`, which was imported until
-    now.  On Windows the target can be open in another program, such as Spine Toolbox: the import then writes the case into it.  It stopped with a Python error.
+    now; for a fault in a row itself also the matrix and the row (see Fixes).  On Windows the target can be open in another program, such as Spine Toolbox: the import then writes the case into it.  It stopped with a Python error.
 - **The AI assistant needs a third of the memory for a large input database**: about 100 MiB instead of 300 for 1000 hourly series.
 
 ### Fixes
+- **Net-load iteration with settings that you had used before: it solved with the representative periods of other settings.**  This concerns the command `python -m flextool.representative_periods.netload_iterate`, also in 4.9.0.
+  - *When*: you ran it for a scenario, then with another `--n-rp`, `--period-length` or `--alternative-name` for the same scenario, and then with the first settings again.  The log named the right periods, but the investment
+    solves, the capacities, the convergence and the cost were those of the second run's periods, and later runs of the scenario used them too.  The same happened when an alternative of your own above that of the iteration set
+    `period_timeset` of the investment solves.
+  - *How to see it*: look at the alternatives of the scenario in the database editor.  The one that is last in the list wins.  When the alternative of your latest iteration (`netload_<n>rp_<h>h`, if you gave no name) is not below the
+    other alternatives with representative periods, the scenario does not use it.  Run the iteration again.
+  - *Now* the iteration puts its alternative last, also when the scenario has it already.  When an alternative of your own after it sets the periods of the investment solves, the iteration does not start; the message names it and says
+    what to do.
+- **Net-load iteration after one that was stopped by force: it took the investment solve for the whole model.**  Also in 4.9.0.
+  - *When*: an iteration was killed during a solve (Stop in Spine Toolbox, the task manager, a power cut).  It left an alternative `<name>_solves` in the scenario, which chooses only the solves of that moment.  Until an iteration of the same
+    name ended, every run of the scenario solved only those, and the next iteration gave the cost of the investment solve as the full-year cost, without a warning.
+  - *How to see it*: the scenario has an alternative whose name ends with `_solves` and that you did not make, or the results of the scenario lack the periods or the full year of its dispatch solve.  Remove the alternative, and run
+    the scenario again.
+  - *Now* the next iteration for the scenario removes what a stopped one left, before it reads the solves, and says so.  An alternative that 4.9.0 left cannot be told from one of your own with certainty: the iteration then stops, names it
+    and says what to do.  Until the next iteration a run of the scenario still solves only the investment, so start the iteration again, or remove the alternative, after a forced stop.
+- **Representative periods from the calibration window that did not get into the scenario**: when another program held the database for more than 30 seconds at the end, the job was shown as succeeded, and a calibration after it ran without
+  the periods.  The periods and their place in the scenario are now written together or not at all, and the job fails when they are not.  A calibration that you start while such a job is not finished waits for it, and does not run when it
+  fails.  On the command line, `python -m flextool.representative_periods.preprocess` has the new options `--add-to-scenario` and `--new-scenario NAME` for the same.
+- **Scenarios that share an alternative with representative periods**: a new selection for one scenario changed the periods of the others without a word.  Both commands now give a warning that names them.  The default names are
+  the same as before; give each scenario its own with `--alternative-name`.  `preprocess` also warns when the scenario has the alternative but another one hides its periods.
+- **A net-load iteration that ended well was marked as failed** when a file of an earlier one (`iterations_not_finished.csv`) was open in Excel.  It now says that the file could not be deleted.
 - **AI assistant and a damaged value**: a value that cannot be read, or a map in which a key stands twice, is now shown as such, with the reason why a run refuses it.  Until now an unreadable one gave "a fault in the
   assistant tools", also for the other values of the entity.
 - **Excel export of a damaged value**: a value that cannot be read stopped the export with a Python error that did not say where it was.  The message now names the entity, the parameter and the alternative.

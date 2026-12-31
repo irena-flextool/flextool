@@ -475,10 +475,18 @@ class _Writer:
             changed += not was_so
         for change in plan.appended:
             links = ranks[change.scenario]
-            if change.alternative not in links:
-                top = max((link["rank"] for link in links.values()), default=0)
-                links[change.alternative] = self._link(change.scenario, change.alternative, top + 1)
-                changed += 1
+            if change.alternative in links and not change.on_top:
+                continue
+            order = sorted(links, key=lambda alternative: links[alternative]["rank"])
+            top = [change.alternative, *(name for name in order if name in change.below and name != change.alternative)]
+            if order[-len(top):] == top:
+                continue
+            for name in top:
+                if name in links:
+                    db.remove_scenario_alternative(id=links.pop(name)["id"])
+            first = max((link["rank"] for link in links.values()), default=0) + 1
+            links |= {name: self._link(change.scenario, name, rank) for rank, name in enumerate(top, first)}
+            changed += 1
         return changed
 
     def _link(self, scenario: str, alternative: str, rank: int) -> Any:
