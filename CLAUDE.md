@@ -13,13 +13,15 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 
 ## Tools
 - Python: `~/venv-spi/bin/python`.  `ruff check .` (rules in `pyproject.toml`; CI runs it).
-- `tools/related_tests.py [--run]`: the test modules that import what you changed or name its equations.  Run those
-  (and single tests of the heavy ones it lists), not sweeps.
+- Tests of a task: your new tests, the test files that directly cover the functions you changed, and ruff.  No sweep at
+  the end; the full gate (whole suite, LP corpus, message snapshot) is a task of its own, after a whole feature.
+- `tools/related_tests.py` (without `--run`): lists the test modules that import what you changed or name its equations.
+  They are candidates to choose from, not a list to run.
 - `tools/lp_snapshot.py`: proves what a change does to the LP (byte-identical for refactors; every diff explained).
   It builds the engine of the checkout it sits in (it sets `PYTHONPATH` and checks the import); run the tool of the
   tree you changed.  Other `tools/*.py` and `python -c` in a worktree still need `PYTHONPATH=<worktree>`.
 - `tools/message_snapshot.py`: the same for what a run says up to its first LP (warnings, log lines, errors), for a
-  change of the input reading or checks; `--fast` for everyday use (CONTRIBUTING.md "Message snapshot gate").
+  change of the input reading or checks; in a task only the cases of the changed message (`--cases a,b`).
 - Hooks (`.claude/settings.json`): a Stop hook runs ruff and the static guard tests on the dirty tree you work in; a
   Bash hook refuses full-suite pytest runs and more than 8 workers (pass `-n 8` or fewer: the addopts default is
   `-n auto`); deny rules block destructive git.  A refusal explains itself.
