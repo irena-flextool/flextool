@@ -271,9 +271,22 @@ version…* in the FlexTool window).
 
 Sheets of your own (calculations, notes) can stay in the workbook: the import leaves out every sheet that is not a
 FlexTool sheet and names them in one line of its log.  If a sheet you meant to import is named there, its
-definition rows (the rows above the data that the export wrote) were changed.  When the database
-refuses a value (a parameter name it does not have, say after a header was edited, or a row without an
-alternative), the import writes everything else and then ends with an error that lists each refused value.
+definition rows (the rows above the data that the export wrote) were changed.  
+The import checks the whole workbook before it writes anything.  When the database refuses some items (a parameter name it
+does not have, say after a header was edited, a row without an alternative, a time step that stands twice in a series, or a
+`NaN`), it lists them with their sheets and cells and says how much the rest is:
+
+```text
+The database refuses 12 items of the workbook:
+  - sheet 'node_c', cells H5 to H29: node has no parameter 'penalty_upp' (did you mean 'penalty_up'?) (11 items)
+  - sheet 'node_c', cell F7: node 'west', parameter 'node_type' (alternative 'base'): 'ballance' is not in the list of node_type: balance, balance_within_period, commodity
+The rest that can be written: 585 values, 226 entities, 22 alternatives and 40 scenarios.
+Write the rest, without the refused items?  Otherwise nothing is written. [y/N]
+```
+
+Only `y` writes the rest.  Otherwise the database stays as it was, also with its old data.  In the FlexTool window a dialog
+asks the same.  Where nobody can answer (Spine Toolbox, a script), nothing is written and the command ends with the list
+and exit status 3; the option `--skip-refused` writes the rest without asking.
 
 For a workbook of any format — v2 of any version, v1 specification-driven, or a FlexTool 2.x `.xlsm` —
 `cmd_read_tabular_input` does what the FlexTool window does: it builds the database from the matching template,

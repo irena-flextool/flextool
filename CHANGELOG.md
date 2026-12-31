@@ -14,6 +14,11 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   The command also refuses an address with a scenario or alternative filter; it exported that scenario only.
 - **The AI assistant reads only a database at this FlexTool's data version**: for an older or newer one it says which version the file has and what to do (upgrade the database, or update FlexTool).  Until now it showed the
   values and scenarios that it found, some under old parameter names.  It still reads a database whose parameter defaults were changed, and says that a run refuses it and why.
+- **The import of a workbook asks before it leaves anything out** (`flextool-read-self-describing-tabular-input`): when the database refuses some items, for example a parameter that it does not have, nothing is written until you
+  answer.  The command lists the refused items with their sheets and cells and asks whether to write the rest; the default is to write nothing.  Until now it wrote the rest and then listed what was missing.  Where it cannot ask, as in
+  Spine Toolbox or a script, it writes nothing and ends with exit status 3; add `--skip-refused` to write the rest.  `flextool-read-tabular-input` and `flextool-execute-workflow` do the same, and in the window a dialog asks.
+  Refused are now also a `NaN`, a value of a type that the parameter does not take, a key that stands twice in a map, numbers and texts mixed as the keys of `delay` or a part-load curve, and `(null)` in an array.  They were written,
+  and a run stopped later at a wrong type or a doubled key.  Of a key that stood twice in a map of several levels, the import took one value without a message.
 
 ### Improvements
 - **The export to Excel reads the database faster**: 6 seconds instead of 11 for 1000 hourly series, with a quarter less memory.  The workbook is the same.
@@ -25,7 +30,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   database as well as its address (`sqlite:///...`).
 - **A tool that writes to the input database makes its change whole or not at all.**  When a write fails, for example because of a full disk, the database is as it was, and one message lists everything that does not
   fit it.  Until now a tool that was stopped in the middle could leave a part of the change behind.  This holds for the investment calibration (energy margins), for the tools for
-  representative periods, also when they put their alternative into a scenario or make a new scenario with it, and for the import of MATPOWER cases.  When a new selection cannot be written, the earlier one stays.
+  representative periods, also when they put their alternative into a scenario or make a new scenario with it, for the import of MATPOWER cases, and for the import of
+  Excel and ODS workbooks: the old data goes in the same change, while an import that stopped could leave the database empty.  When a new selection cannot be written, the earlier one stays.
   - *A database that another program is using*: the tool says after 30 seconds which file it waits for.  If the file stays in use, the tool ends with a message that names it, and the database is not changed.  It waited half
     an hour without a word and then gave a Python error.  A calibration and a net-load iteration wait 10 minutes, as their solves may have taken hours.  The same holds when these tools read the database.
     Ctrl+C now ends the wait within about a second; it had no effect until the database was free.

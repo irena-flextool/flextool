@@ -1,14 +1,9 @@
-"""Write SheetData objects (from read_self_describing_excel) to a SpineDB.
+"""What a workbook (the SheetData objects of read_self_describing_excel) changes in an input database, given to the writer
+of input data (:mod:`flextool.input_writer`), which writes it in one commit or not at all.
 
-The writer uses a two-pass import strategy:
-  1. First pass  — sheets with 1-dimensional entity classes (node, unit, …)
-  2. Second pass — sheets with multi-dimensional entity classes (unit__inputNode, …)
-
-This guarantees that base entities exist before relationship entities reference them.
-
-Entity classes and parameter definitions are assumed to already exist in the
-target database (initialized from the FlexTool template).  This module only
-adds entities, alternatives, entity_alternatives, and parameter_values.
+The classes and the parameters are those of the database (made from the FlexTool template); a workbook brings entities,
+alternatives, activities, values and scenarios.  What does not fit the database is listed with its cell, and the caller says
+whether the rest is written (:mod:`flextool.process_inputs.refused_items`).
 """
 
 from __future__ import annotations
@@ -16,15 +11,27 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict
-from typing import Any, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
+from typing import Any, NamedTuple
 
-from spinedb_api import Asterisk, DatabaseMapping, SpineDBAPIError
-from flextool.update_flextool.db_handle import open_database_mapping
-from spinedb_api.exception import NothingToCommit
-
-from flextool.input_data import ArrayValue, MapValue
-from flextool.process_inputs.alternative_sheet import is_alternative_sheet_data, write_alternatives
-from flextool.process_inputs.write_to_input_db import IncompleteImport, add_or_report
+from flextool.input_data import ArrayValue, MapValue, StoredValue
+from flextool.input_writer import (
+    AddAlternative,
+    AddEntity,
+    CannotWrite,
+    Change,
+    InputWriteError,
+    Refusal,
+    RemoveAll,
+    SetActivity,
+    SetMetadata,
+    SetScenario,
+    SetValue,
+    Written,
+    write_input,
+)
+from flextool.process_inputs.alternative_sheet import is_alternative_sheet_data
+from flextool.process_inputs.refused_items import listing
 from flextool.process_inputs.read_self_describing_excel import (
     EMPTY_MARKER,
     ENTITY_DESCRIPTION,
@@ -32,6 +39,7 @@ from flextool.process_inputs.read_self_describing_excel import (
     LADDER_ROW,
     NULL_MARKER,
     SCENARIO_DESCRIPTION,
+    Cell,
     SheetData,
 )
 
@@ -89,25 +97,36 @@ def _float_index_parameters() -> frozenset[tuple[str, str]]:
 
 
 def _map_value(index_name: str, indexes: list, values: list) -> MapValue:
-    """The map of some rows, in their order.  The first index tells the type of the keys.  Where only some indexes of a
-    float index are numbers, all keys are texts; with a number first the type stays ``float``, and a run refuses the map."""
-    key_type = "float" if indexes and isinstance(indexes[0], float) else "str"
+    """The map of some rows, in their order.  ``ValueError`` where only some indexes of a float index are numbers."""
     if len(set(map(type, indexes))) > 1:
-        indexes = [str(i) for i in indexes]
-    return MapValue(index_name or "x", key_type, indexes, values)
+        number, text = (next(i for i in indexes if isinstance(i, kind)) for kind in (float, str))
+        raise ValueError(f"the keys of the map are numbers and texts, for example {number:g} and '{text}'")
+    return MapValue(index_name or "x", "float" if indexes and isinstance(indexes[0], float) else "str", indexes, values)
 
 
-def _array_value(rec: dict[str, Any], index_name: str, values: list) -> ArrayValue:
-    """The array of the cells *values* of the record *rec*: of numbers when the first is one, else of texts."""
-    if values and (values[0] is None or isinstance(values[0], float) and None in values):
-        raise ValueError(f"The array {rec['entity_class']}.{rec['param_name']} of {_named(rec['entity_byname'])} in alternative "
-                         f"{rec['alternative']!r} has a cell {NULL_MARKER}: an array cannot hold a null.")
+def _array_value(index_name: str, values: list) -> ArrayValue:
+    """The array of the cells *values*: of numbers when the first is one, else of texts."""
+    if None in values:
+        raise ValueError(f"the array has a cell {NULL_MARKER}, and an array cannot hold a null")
     if values and not isinstance(values[0], float):
         return ArrayValue(index_name, "str", [str(v) for v in values])
     try:
         return ArrayValue(index_name, "float", [float(v) for v in values])
     except ValueError as exc:
-        raise ValueError("Not all array's values are of the same type.") from exc
+        raise ValueError("the array has numbers and texts") from exc
+
+
+class _Unusable(NamedTuple):
+    """In the place of a value: why the cells make none."""
+
+    fault: str
+
+
+def _made(make: Callable[..., Any], *args: Any) -> Any:
+    try:
+        return make(*args)
+    except ValueError as exc:
+        return _Unusable(str(exc))
 
 
 def _float_load_levels(value: MapValue) -> MapValue:
@@ -217,6 +236,8 @@ def _combine_facet_records(
     group_axes: dict[tuple[str, tuple, str], tuple[str, ...]] = {}
 
     drop_indices: set[int] = set()
+    #: The first key that a ladder has twice.
+    doubled: dict[tuple[str, tuple, str, str], str] = {}
     out: list[dict[str, Any]] = []
 
     for i, rec in enumerate(records):
@@ -285,6 +306,8 @@ def _combine_facet_records(
             buckets[bkey] = bucket
             bucket_indices[bkey] = []
         if pname in fkeys:
+            if pname in bucket["facet_values"]:
+                doubled.setdefault((ec, ent, alt, canonical_name), ", ".join(key for _axis, key in idx_pairs))
             bucket["facet_values"][pname] = rec.get("value")
             bucket_indices[bkey].append(i)
             drop_indices.add(i)
@@ -361,7 +384,7 @@ def _combine_facet_records(
         template = entries[0][1]["template"]
         combined = dict(template)
         combined["param_name"] = canonical_name
-        combined["value"] = top_map
+        combined["value"] = _Unusable(_twice(doubled[gkey])) if gkey in doubled else top_map
         combined["index_value"] = None
         combined["index_name"] = None
         combined.pop("extra_index_values", None)
@@ -375,6 +398,10 @@ def _combine_facet_records(
         out.append(rec)
     out.extend(template_alt.values())
     return out
+
+
+def _twice(key: str) -> str:
+    return f"the key '{key}' stands twice, so FlexTool cannot tell which value to use"
 
 
 def _build_nested_map(
@@ -391,11 +418,12 @@ def _build_nested_map(
     ``1,2,…,10`` rather than the lexical ``1,10,…,2``).
 
     The leaf scalar values are inserted verbatim — the reader has already
-    coerced them to the declared leaf dtype (e.g. ``float``).
+    coerced them to the declared leaf dtype (e.g. ``float``).  ``ValueError`` for a leaf that is there twice.
     """
     # Recursive grouping on the first axis, preserving insertion order.
     def _recurse(
         rows: list[tuple[tuple[tuple[str, str], ...], Any]],
+        above: tuple[str, ...] = (),
     ) -> MapValue:
         axis_name = rows[0][0][0][0]
         # Group rows by this level's value, keeping first-seen order.
@@ -424,9 +452,11 @@ def _build_nested_map(
             indexes.append(key)
             if child_rows and child_rows[0][0]:
                 # Deeper levels remain — recurse.
-                values.append(_recurse(child_rows))
+                values.append(_recurse(child_rows, (*above, key)))
             else:
                 # Leaf level — single value per key.
+                if len(child_rows) > 1:
+                    raise ValueError(_twice(", ".join((*above, key))))
                 values.append(child_rows[0][1])
         return _map_value(axis_name, indexes, values)
 
@@ -482,11 +512,10 @@ def _group_multi_index_records(
     nested: list[dict[str, Any]] = []
     load_params = _load_axis_parameters()
     for key, entries in groups.items():
-        top_map = _build_nested_map(entries)
-        if (key[0], key[2]) in load_params:
-            top_map = _float_load_levels(top_map)
         rec = dict(templates[key])
-        rec["value"] = top_map
+        rec["value"] = _made(_build_nested_map, entries)
+        if (key[0], key[2]) in load_params and isinstance(rec["value"], MapValue):
+            rec["value"] = _made(_float_load_levels, rec["value"])
         rec["index_value"] = None
         rec["index_name"] = None
         rec.pop("extra_index_values", None)
@@ -566,13 +595,13 @@ def _group_map_records(
             # The marker of an empty Array or Map: an explicit empty override (solve.contains_solves = [],
             # solve.fixes = {}) is a value, not "no value", which would inherit a lower-ranked alternative's.
             if is_array_dtype:
-                value = _array_value(rec, index_name, [])
+                value = _array_value(index_name, [])
             else:
                 value = _map_value(index_name, [], [])
         elif is_array_dtype:
-            value = _array_value(rec, index_name, values)
+            value = _made(_array_value, index_name, values)
         else:
-            value = _map_value(index_name, indexes, values)
+            value = _made(_map_value, index_name, indexes, values)
         rec["value"] = value
         rec["index_value"] = None  # no longer individual
         collapsed.append(rec)
@@ -582,82 +611,8 @@ def _group_map_records(
 
 
 # ---------------------------------------------------------------------------
-# Core writing logic for one sheet
+# The changes for the writer of input data
 # ---------------------------------------------------------------------------
-
-
-def _named(byname) -> str:
-    """An entity's name for a message: its element names joined by ``/``."""
-    return "/".join(map(str, byname)) if isinstance(byname, tuple) else str(byname)
-
-
-def _add_entity(db: DatabaseMapping, class_name: str, byname: tuple[str, ...], problems: list[str],
-                where: str) -> None:
-    add_or_report(
-        problems,
-        lambda: db.add_entity(entity_class_name=class_name, entity_byname=byname),
-        lambda: db.get_item("entity", entity_class_name=class_name, entity_byname=byname),
-        f"{class_name} {_named(byname)} ({where})",
-    )
-
-
-def _add_alternative(db: DatabaseMapping, name: str, problems: list[str]) -> None:
-    add_or_report(problems, lambda: db.add_alternative(name=name),
-                  lambda: db.get_item("alternative", name=name), f"alternative {name!r}")
-
-
-def _add_value(db: DatabaseMapping, rec: dict[str, Any], problems: list[str], sheet_name: str) -> None:
-    """Add the parameter value of the record *rec*; one the database already has (``--no-purge``) is kept."""
-    from flextool.input_writer.spine import stored_form  # here: it loads the engine, which purge_database does without
-
-    keys = dict(entity_class_name=rec["entity_class"], entity_byname=rec["entity_byname"],
-                parameter_definition_name=rec["param_name"], alternative_name=rec["alternative"])
-    (value, type_), _ = stored_form(rec["value"], checked=False)
-    what = (f"{rec['entity_class']}.{rec['param_name']} of {_named(rec['entity_byname'])} in alternative "
-            f"{rec['alternative']!r}")
-    add_or_report(
-        problems,
-        lambda: db.add_parameter_value(**keys, value=value, type=type_),
-        lambda: rec["alternative"] is not None and db.get_item("parameter_value", **keys),
-        f"{what} (sheet '{sheet_name}')",
-        kept=f"The database already has {what}: kept, the workbook's value is not imported.",
-    )
-
-
-def _known_parameters(db: DatabaseMapping, records: list[dict[str, Any]],
-                      unknown: dict[tuple[str, str], int]) -> list[dict[str, Any]]:
-    """*records* without the values of a parameter the database does not define for their entity class (a
-    misspelled column header): those are counted in *unknown* ``{(class, parameter): values}`` and reported once
-    per column by :func:`_report_unknown_parameters`, not once per cell.  A class the database does not have is
-    left to the entity's own error."""
-    defined: dict[str, frozenset[str] | None] = {}
-    kept = []
-    for rec in records:
-        name, cls = rec.get("param_name"), rec.get("entity_class")
-        if not name or not cls or name in (ENTITY_EXISTENCE, ENTITY_DESCRIPTION):
-            kept.append(rec)
-            continue
-        if cls not in defined:
-            defined[cls] = (frozenset(d["name"] for d in db.find_parameter_definitions(entity_class_name=cls))
-                            if db.get_item("entity_class", name=cls) else None)
-        if defined[cls] is None or name in defined[cls]:
-            kept.append(rec)
-        else:
-            unknown[(cls, name)] = unknown.get((cls, name), 0) + 1
-    return kept
-
-
-def _report_unknown_parameters(db: DatabaseMapping, unknown: dict[tuple[str, str], int], sheet_name: str,
-                               problems: list[str]) -> None:
-    """One problem per column of *sheet_name* whose header is not a parameter of its class, with the closest
-    defined name: "sheet 'unit_c' column 'exisitng' is not a parameter of unit (did you mean 'existing'?); 29
-    values not imported"."""
-    from flextool.common_utils.did_you_mean import did_you_mean
-
-    for (cls, name), count in unknown.items():
-        names = [d["name"] for d in db.find_parameter_definitions(entity_class_name=cls)]
-        problems.append(f"sheet '{sheet_name}' column '{name}' is not a parameter of {cls}{did_you_mean(name, names)}; "
-                        f"{count} value{'' if count == 1 else 's'} not imported")
 
 
 def _values_of_records(sheet: SheetData) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -670,198 +625,103 @@ def _values_of_records(sheet: SheetData) -> tuple[list[dict[str, Any]], list[dic
         _combine_facet_records(sheet.records, sheet.metadata.ladder_parameter, sheet.sheet_name))
 
 
+def _key_of(rec: dict[str, Any]) -> tuple[str, tuple[str, ...], str, str | None]:
+    return rec["entity_class"], rec["entity_byname"], rec["param_name"], rec["alternative"]
+
+
+def _what(rec: dict[str, Any]) -> str:
+    """The value of the record *rec* in a message, as the writer names it."""
+    from flextool.input_derivation._validators._common import value_label   # here: it loads the engine
+
+    cls, byname, parameter, alternative = _key_of(rec)
+    if not alternative:
+        return f"{cls} '{', '.join(byname)}', parameter '{parameter}'"
+    return value_label(cls, parameter, StoredValue(byname, alternative, None, None))
+
+
+def _of_values(sheet: SheetData) -> Iterator[dict[str, Any]]:
+    """The records of the values of parameters in *sheet*, one for each value: constants first."""
+    for records in _values_of_records(sheet):
+        yield from (rec for rec in records if rec["param_name"] and rec["param_name"] not in (ENTITY_EXISTENCE, ENTITY_DESCRIPTION))
+
+
 def sheet_values(sheet: SheetData) -> dict[tuple[str, tuple[str, ...], str, str], Any]:
     """The parameter values an import takes from *sheet*: ``{(class, entity_byname, parameter, alternative):
-    value}``, the first where the sheet gives several (:func:`_write_sheet`)."""
+    value}``, the first where the sheet gives several.  ``ValueError`` for cells that make no value."""
     values: dict[tuple[str, tuple[str, ...], str, str], Any] = {}
-    for records in _values_of_records(sheet):
-        for rec in records:
-            if rec["param_name"] and rec["param_name"] not in (ENTITY_EXISTENCE, ENTITY_DESCRIPTION):
-                values.setdefault((rec["entity_class"], rec["entity_byname"], rec["param_name"], rec["alternative"]),
-                                  rec["value"])
+    for rec in _of_values(sheet):
+        if isinstance(rec["value"], _Unusable):
+            raise ValueError(f"{_what(rec)}: {rec['value'].fault}")
+        values.setdefault((rec["entity_class"], rec["entity_byname"], rec["param_name"], rec["alternative"]), rec["value"])
     return values
 
 
-def _write_sheet(
-    sheet: SheetData,
-    db: DatabaseMapping,
-    alternatives_added: set[str],
-    entities_added: set[tuple[str, tuple[str, ...]]],
-    entity_alts_added: set[tuple[str, tuple[str, ...], str]],
-    param_values_added: set[tuple[str, tuple[str, ...], str, str]],
-    problems: list[str],
-) -> None:
-    """Write a single SheetData into *db*.
+def workbook_changes(sheets: Iterable[SheetData]) -> Iterator[Change]:
+    """The changes that write the *sheets*, each with its cell.  An item that several rows or sheets give comes once, as the
+    first gives it: a parameter that is a constant or a map by period stands on two sheets, and workbooks of older versions
+    have its constant on both."""
+    sheets = list(sheets)
+    seen: set[tuple] = set()
 
-    The caller-owned sets track what has already been added so that
-    duplicates are silently skipped.  A write the database refuses is
-    appended to *problems* (:func:`add_or_report`); an item the database
-    already has is used as it is, and a value or an entity's activity it
-    already has (an import with ``--no-purge``) is kept with a notice.
+    def is_new(*item: Any) -> bool:
+        if item in seen:
+            return False
+        seen.add(item)
+        return True
 
-    ``param_values_added`` keys on
-    ``(entity_class, entity_byname, param_name, alternative)`` — the unique
-    identity of a Spine parameter_value.  A parameter that can be either
-    constant or period-indexed (e.g. ``node.existing``) is split across a
-    ``*_c`` constant sheet and a ``*_p`` periodic sheet by the exporter;
-    older workbooks emitted the scalar value on BOTH.  The constant sheet is
-    written first (pass-1 workbook order), so first-writer-wins keeps the
-    correctly-typed float and silently drops the periodic-sheet duplicate
-    instead of surfacing an alarming "already a parameter_value" warning.
-    """
-    # -- Link sheets (entity relationships only, no parameters) -------------
-    if sheet.link_entities:
-        for ec in sheet.metadata.entity_classes:
-            for byname in sheet.link_entities:
-                key = (ec.class_name, byname)
-                if key not in entities_added:
-                    entities_added.add(key)
-                    _add_entity(db, ec.class_name, byname, problems, f"sheet '{sheet.sheet_name}'")
-        if not sheet.records:
-            return
-        # A link sheet's records are its entity existence rows: written below like any sheet's.
-
-    if not sheet.records:
-        return
-
-    # -- Alternatives -------------------------------------------------------
-    for rec in sheet.records:
-        alt = rec.get("alternative")
-        if alt and alt not in alternatives_added:
-            alternatives_added.add(alt)
-            _add_alternative(db, alt, problems)
-
-    # -- Entities -----------------------------------------------------------
-    for rec in sheet.records:
-        ec_name = rec.get("entity_class")
-        byname = rec.get("entity_byname")
-        if ec_name and byname:
-            key = (ec_name, byname)
-            if key not in entities_added:
-                entities_added.add(key)
-                _add_entity(db, ec_name, byname, problems, f"sheet '{sheet.sheet_name}'")
-
-    scalars, maps = _values_of_records(sheet)
-    unknown: dict[tuple[str, str], int] = {}
-    scalars = _known_parameters(db, scalars, unknown)
-    maps = _known_parameters(db, maps, unknown)
-    _report_unknown_parameters(db, unknown, sheet.sheet_name, problems)
-
-    # -- Entity existence (entity_alternative) ------------------------------
-    for rec in scalars:
-        if rec["param_name"] != ENTITY_EXISTENCE:
-            continue
-        ec_name = rec["entity_class"]
-        byname = rec["entity_byname"]
-        alt = rec["alternative"]
-        active = bool(rec["value"])
-        ea_key = (ec_name, byname, alt)
-        if ea_key not in entity_alts_added:
-            entity_alts_added.add(ea_key)
-            add_or_report(
-                problems,
-                lambda: db.add_entity_alternative(entity_class_name=ec_name, entity_byname=byname,
-                                                  alternative_name=alt, active=active),
-                lambda: db.get_item("entity_alternative", entity_class_name=ec_name, entity_byname=byname,
-                                    alternative_name=alt),
-                f"activity of {ec_name} {_named(byname)} in alternative {alt!r} (sheet '{sheet.sheet_name}')",
-                kept=f"The database already has the activity of {ec_name} {_named(byname)} in alternative "
-                     f"{alt!r}: kept, the workbook's is not imported.",
-            )
-
-    # -- Entity descriptions ------------------------------------------------
-    for rec in scalars:
-        if rec["param_name"] != ENTITY_DESCRIPTION:
-            continue
-        add_or_report(  # also an entity the template already has
-            problems,
-            lambda: db.update_entity(entity_class_name=rec["entity_class"], entity_byname=rec["entity_byname"],
-                                     description=rec["value"]),
-            lambda: False,
-            f"description of {rec['entity_class']} {_named(rec['entity_byname'])} (sheet '{sheet.sheet_name}')",
-        )
-
-    # -- Scalar parameter values --------------------------------------------
-    for rec in scalars:
-        if rec["param_name"] in (ENTITY_EXISTENCE, ENTITY_DESCRIPTION):
-            continue
-        if not rec["param_name"]:
-            continue  # entity-only record — no param to write
-        pv_key = (
-            rec["entity_class"], rec["entity_byname"],
-            rec["param_name"], rec["alternative"],
-        )
-        if pv_key in param_values_added:
-            continue  # already written by a sibling sheet (constant wins)
-        param_values_added.add(pv_key)
-        _add_value(db, rec, problems, sheet.sheet_name)
-
-    # -- Map parameter values -----------------------------------------------
-    for rec in maps:
-        pv_key = (
-            rec["entity_class"], rec["entity_byname"],
-            rec["param_name"], rec["alternative"],
-        )
-        if pv_key in param_values_added:
-            continue  # already written by a sibling sheet
-        param_values_added.add(pv_key)
-        _add_value(db, rec, problems, sheet.sheet_name)
-
-
-# ---------------------------------------------------------------------------
-# Ensure 0-dimensional entities referenced by multi-dim sheets
-# ---------------------------------------------------------------------------
-
-
-def _ensure_dimension_entities(
-    data_sheets_nd: list[SheetData],
-    db: DatabaseMapping,
-    entities_added: set[tuple[str, tuple[str, ...]]],
-    problems: list[str],
-) -> None:
-    """Create any missing 0-dim entities referenced as dimensions in multi-dim sheets.
-
-    Entity classes like ``reserve``, ``upDown``, ``model``, ``group``, ``commodity``
-    may have entities that only appear as dimension elements in multi-dimensional
-    relationship entities (e.g. ``reserve__upDown__unit__node``).  They never get
-    their own sheet, so they would be missing after pass 1.
-
-    This function scans all multi-dim SheetData records *and* link_entities and
-    adds the missing 0-dim entities before pass 2 creates the relationships.
-    """
-    for sheet in data_sheets_nd:
-        for ec in sheet.metadata.entity_classes:
-            if len(ec.dimensions) <= 1:
+    of_data, scenarios = [], []
+    for sheet in sheets:
+        if is_alternative_sheet_data(sheet):        # in the workbook's order, with their descriptions
+            yield from (AddAlternative(rec["alternative"], rec["value"] or "", Cell(sheet.sheet_name, *rec["cell"]))
+                        for rec in sheet.records if is_new("alternative", rec["alternative"]))
+        elif _is_scenario_sheet(sheet):
+            scenarios.append(sheet)
+        else:
+            of_data.append(sheet)
+    # A value that a sheet of plain entities gives counts before that of a sheet of links.
+    for sheet in sorted(of_data, key=_is_multidimensional):
+        name, records = sheet.sheet_name, sheet.records
+        for alternative, cell in ((rec["alternative"], rec["cell"]) for rec in records if rec["alternative"]):
+            if is_new("alternative", alternative):
+                yield AddAlternative(alternative, where=Cell(name, *cell))
+        dimensions = {ec.class_name: ec.dimensions for ec in sheet.metadata.entity_classes}
+        entities = [(cls, byname, (row, 0)) for cls in dimensions for byname, row in zip(sheet.link_entities, sheet.link_rows)]
+        entities += [(rec["entity_class"], rec["entity_byname"], rec["cell"]) for rec in records
+                     if rec["entity_class"] and rec["entity_byname"]]
+        for cls, byname, cell in entities:
+            if not is_new("entity", cls, byname):
                 continue
+            of = dimensions.get(cls, ())
+            # What a link is made of may have no sheet of its own.
+            for of_cls, element in zip(of, byname) if len(of) > 1 and len(of) == len(byname) else ():
+                if element and is_new("entity", of_cls, (element,)):
+                    yield AddEntity(of_cls, (element,), where=Cell(name, *cell))
+            yield AddEntity(cls, byname, where=Cell(name, *cell))
+        for rec in records:
+            cls, byname, kind, alternative = _key_of(rec)
+            where = Cell(name, *rec["cell"])
+            if kind == ENTITY_DESCRIPTION:
+                yield AddEntity(cls, byname, rec["value"], where)
+            elif kind == ENTITY_EXISTENCE and is_new("activity", cls, byname, alternative):
+                if alternative:
+                    yield SetActivity(cls, byname, alternative, bool(rec["value"]), where)
+                else:
+                    yield CannotWrite(f"the activity of {cls} '{', '.join(byname)}'", _NO_ALTERNATIVE, where)
+        for rec in _of_values(sheet):
+            if not is_new(*_key_of(rec)):
+                continue
+            where = Cell(name, *rec["cell"])
+            if not rec["alternative"]:
+                yield CannotWrite(_what(rec), _NO_ALTERNATIVE, where)
+            elif isinstance(rec["value"], _Unusable):
+                yield CannotWrite(_what(rec), rec["value"].fault, where)
+            else:
+                yield SetValue(*_key_of(rec), rec["value"], where)
+    for sheet in scenarios:
+        yield from _scenario_changes(sheet, is_new)
 
-            # From regular records
-            for rec in sheet.records:
-                if rec.get("entity_class") != ec.class_name:
-                    continue
-                byname = rec.get("entity_byname")
-                if not byname or len(byname) != len(ec.dimensions):
-                    continue
-                for dim_name, elem_name in zip(ec.dimensions, byname):
-                    if not elem_name:
-                        continue
-                    key = (dim_name, (elem_name,))
-                    if key not in entities_added:
-                        entities_added.add(key)
-                        _add_entity(db, dim_name, (elem_name,), problems,
-                                    f"a member of {ec.class_name} on sheet '{sheet.sheet_name}'")
 
-            # From link_entities
-            for byname in sheet.link_entities:
-                if len(byname) != len(ec.dimensions):
-                    continue
-                for dim_name, elem_name in zip(ec.dimensions, byname):
-                    if not elem_name:
-                        continue
-                    key = (dim_name, (elem_name,))
-                    if key not in entities_added:
-                        entities_added.add(key)
-                        _add_entity(db, dim_name, (elem_name,), problems,
-                                    f"a member of {ec.class_name} on sheet '{sheet.sheet_name}'")
+_NO_ALTERNATIVE = "the row names no alternative"
 
 
 # ---------------------------------------------------------------------------
@@ -869,115 +729,31 @@ def _ensure_dimension_entities(
 # ---------------------------------------------------------------------------
 
 
-def _write_scenarios(
-    sheet: SheetData,
-    db: DatabaseMapping,
-    alternatives_added: set[str],
-    problems: list[str],
-) -> None:
-    """Handle a scenario sheet.
-
-    Scenario sheets have records where entity_class == 'scenario'.
-    Record structure (from parse_scenario_sheet):
-      entity_class: 'scenario'
-      entity_byname: ('scenario_name',)
-      param_name: row label (e.g. 'base_alternative', 'alternative_1')
-      alternative: the alternative name
-      value: rank (int)
-    """
-    if not sheet.records:
-        return
-
-    # Group records by scenario name → list of (alternative_name, rank); the description row's texts
-    scenario_alts: dict[str, list[tuple[str, int]]] = defaultdict(list)
+def _scenario_changes(sheet: SheetData, is_new: Callable[..., bool]) -> Iterator[Change]:
+    """The scenarios of a scenario sheet (:func:`~flextool.process_inputs.read_self_describing_excel.parse_scenario_sheet`): a
+    record has the scenario's name in ``entity_byname``, an alternative and its rank as ``value``, or the description."""
+    stacks: dict[str, dict[str, int]] = {}
     descriptions: dict[str, str] = {}
-
+    cells: dict[str, Cell] = {}
     for rec in sheet.records:
-        scenario_name = rec.get("entity_byname")
-        if scenario_name and isinstance(scenario_name, tuple):
-            scenario_name = scenario_name[0]
-
-        if not scenario_name:
-            continue
-
-        if rec.get("param_name") == SCENARIO_DESCRIPTION:
+        (name, *_), alternative, where = rec["entity_byname"], rec["alternative"], Cell(sheet.sheet_name, *rec["cell"])
+        stack = stacks.setdefault(name, {})
+        cells.setdefault(name, where)
+        if rec["param_name"] == SCENARIO_DESCRIPTION:
             if rec["value"]:
-                descriptions[scenario_name] = rec["value"]
-            scenario_alts.setdefault(scenario_name, [])
-            continue
-
-        # The 'alternative' field holds the actual alternative name
-        alt_name = rec.get("alternative")
-        value = rec.get("value")
-
-        if not alt_name or alt_name == ENTITY_EXISTENCE:
-            continue
-
-        if isinstance(value, (int, float)):
-            rank = int(value)
-        else:
-            rank = 0
-
-        scenario_alts[scenario_name].append((alt_name, rank))
-
-    # Write scenarios and their alternatives
-    for scenario_name, alt_ranks in scenario_alts.items():
-        description = descriptions.get(scenario_name)
-
-        def add_scenario(name=scenario_name, description=description):
-            if db.get_scenario_item(name=name):  # (an import without purging into a database that has it)
-                if description:
-                    db.update_scenario(name=name, description=description)
-            else:
-                db.add_scenario(name=name, description=description)
-
-        add_or_report(problems, add_scenario, lambda: False, f"scenario {scenario_name!r}")
-
-        # Sort by rank before adding
-        alt_ranks.sort(key=lambda x: x[1])
-        # Ranks from 1, as the Spine DB editor and the other importers number them.
-        for rank, (alt_name, _original_rank) in enumerate(alt_ranks, start=1):
-            # Ensure the alternative exists
-            if alt_name not in alternatives_added:
-                alternatives_added.add(alt_name)
-                _add_alternative(db, alt_name, problems)
-            add_or_report(
-                problems,
-                lambda: db.add_scenario_alternative(scenario_name=scenario_name, alternative_name=alt_name,
-                                                    rank=rank),
-                lambda: db.get_item("scenario_alternative", scenario_name=scenario_name, alternative_name=alt_name),
-                f"alternative {alt_name!r} at rank {rank} of scenario {scenario_name!r}",
-            )
+                descriptions[name] = rec["value"]
+        elif alternative and alternative != ENTITY_EXISTENCE:
+            stack.setdefault(alternative, rec["value"])
+            if is_new("alternative", alternative):
+                yield AddAlternative(alternative, where=where)
+    for name, stack in stacks.items():
+        yield SetScenario(name, sorted(stack, key=stack.__getitem__), descriptions.get(name), cells[name])
 
 
 def _is_scenario_sheet(sheet: SheetData) -> bool:
     """Whether *sheet* is the scenario sheet: the reader gives it the one entity class ``scenario``
     (:func:`~flextool.process_inputs.read_self_describing_excel.parse_scenario_sheet`)."""
     return [ec.class_name for ec in sheet.metadata.entity_classes] == ["scenario"]
-
-
-# ---------------------------------------------------------------------------
-# Purge helper
-# ---------------------------------------------------------------------------
-
-
-def purge_database(db: DatabaseMapping, keep_entities: bool = False,
-                   message: str = "Purged database before import") -> None:
-    """Remove the data from the database before an import (the workbook and the FlexTool 2 importers): the
-    parameter values, alternatives and scenarios, and the entities unless *keep_entities* (a fresh template's
-    structural entities such as ``upDown``); the entity classes and parameter definitions stay.  One commit with
-    *message* (none when there was nothing to remove)."""
-    try:
-        db.remove_parameter_value(id=Asterisk)
-        if not keep_entities:
-            db.remove_entity(id=Asterisk)
-        db.remove_alternative(id=Asterisk)
-        db.remove_scenario(id=Asterisk)
-        db.commit_session(message)
-    except NothingToCommit:
-        pass
-    except SpineDBAPIError as exc:
-        raise RuntimeError(f"Failed to purge database: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -1006,32 +782,15 @@ def merge_behaviour_marker_values(stored: str, restored: str) -> str:
     return json.dumps(merged)
 
 
-def settle_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], listed: Iterable[str] | None,
-                               *, new_target: bool = False) -> frozenset[str]:
-    """Give the database *db_url* the extensions that the workbook lists (*listed*: the workbook's installed list,
-    ``None`` for a workbook from before the list) or whose classes, parameters or value-list entries (a choice its
-    sheets give) its sheets hold.
-
-    - A database at this FlexTool's data version gets those it lacks (installed; a database below data version 88
-      has every extension).
-    - With *new_target* (the import plan built the database for this import, :mod:`workbook_import`) and a list in
-      the workbook, a database at data version 88 or later leaves out the other extensions: a workbook of an
-      earlier data version than this FlexTool's is imported into the v25 template migrated up to its version, which
-      has every extension, and gets its own extensions here.
-
-    Prints one line per extension the database gets because of the workbook; returns the extensions installed or
-    kept so."""
-    from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.data_version import db_data_version
-    from flextool.update_flextool.extensions import (
-        FIRST_VERSION, install_into, items_by_extension, read_installed, remove_from_new, shipped_tags,
-        with_dependencies,
-    )
+def _extensions_with_data(sheets: Iterable[SheetData]) -> dict[str, list[str]]:
+    """The extensions whose classes, parameters or value-list entries (a choice that a sheet gives) the *sheets* hold, with
+    the names of these."""
+    from flextool.update_flextool.extensions import items_by_extension
 
     classes: set[str] = set()
     definitions: set[tuple[str, str]] = set()
     choices: set[tuple[str, str, str]] = set()
-    for sheet in sheet_data_list:
+    for sheet in sheets:
         for record in sheet.records:
             cls = record.get("entity_class")
             if not cls:
@@ -1043,26 +802,36 @@ def settle_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], li
                     choices.add((cls, record["param_name"], record["value"]))
         if sheet.link_entities:
             classes.update(ec.class_name for ec in sheet.metadata.entity_classes)
-    needed = items_by_extension(classes, definitions, choices)
-    known = set(shipped_tags().dependencies)
-    listed = None if listed is None else set(listed) & known
-    if not needed and not listed and not (new_target and listed is not None):
-        return frozenset()
-    with open_database_mapping(db_url, create=False) as db:
-        version = db_data_version(db, db_url)
-        if version < FIRST_VERSION:
-            return frozenset()
-        have = read_installed(db)
-        wanted = set(needed) | (listed or set())
-        added = install_into(db, wanted - have) if version == FLEXTOOL_DB_VERSION and wanted - have else frozenset()
-        kept = removed = frozenset()
-        if new_target and listed is not None:
-            removed = remove_from_new(db, have - with_dependencies(wanted))
-            kept = (have - removed) - with_dependencies(listed)
-        if added or removed:
-            db.commit_session("The extensions of the workbook: " + (", ".join(sorted(read_installed(db))) or "none"))
+    return items_by_extension(classes, definitions, choices)
+
+
+def import_sheets(sheets: list[SheetData], db_url: str, *, listed: Iterable[str] | None = None, new_target: bool = False,
+                  **options: Any) -> None:
+    """:func:`write_sheet_data_to_db` (with its *options*) into a database that also gets the extensions that the workbook lists
+    (*listed*; ``None`` for a workbook from before the list) or has data of.
+
+    - A database at this FlexTool's data version gets those it lacks, in the same commit (a database below data version 88 has
+      every extension).
+    - With *new_target* (the import plan built the database for this import, :mod:`workbook_import`) and a list in
+      the workbook, a database at data version 88 or later leaves out the other extensions first: a workbook of an
+      earlier data version than this FlexTool's is imported into the v25 template migrated up to its version, which
+      has every extension, and gets its own extensions here.
+
+    Prints one line per extension the database gets because of the workbook."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.extensions import leave_out_of_new, shipped_tags, with_dependencies
+
+    needed = _extensions_with_data(sheets)
+    listed = None if listed is None else set(listed) & set(shipped_tags().dependencies)
+    wanted = set(needed) | (listed or set())
+    got: frozenset[str] = frozenset()
+    if new_target and listed is not None:
+        got = leave_out_of_new(db_url, wanted) - with_dependencies(listed)
+    if options.get("data_version") in (None, FLEXTOOL_DB_VERSION):
+        options["extensions"] = wanted
+    got |= write_sheet_data_to_db(sheets, db_url, **options)
     titles = shipped_tags().titles
-    for name in sorted(added | kept):
+    for name in sorted(got):
         if name in needed:
             why = "the workbook has data of " + ", ".join(needed[name])
         elif listed and name in listed:
@@ -1070,39 +839,6 @@ def settle_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], li
         else:
             why = "an extension the workbook uses needs it"
         print(f"Installed the extension {titles.get(name, name)} ({name}): {why}.")
-    return added | kept
-
-
-def restore_behaviour_markers(db_url: str, markers: list[tuple[str, str]]) -> None:
-    """Write behaviour-change markers read from a workbook back into the
-    database metadata (see :func:`read_behaviour_markers`).
-
-    Markers are matched by name, so a name stays unique: a marker the
-    database already has (e.g. written by the import's own upgrade) is
-    updated with :func:`merge_behaviour_marker_values`, and any duplicates
-    of that name are removed."""
-    if not markers:
-        return
-    with open_database_mapping(db_url, create=False) as db:
-        changed = False
-        for name, value in markers:
-            same = [md for md in db.get_items("metadata") if md["name"] == name]
-            if not same:
-                db.add_item("metadata", name=name, value=value)
-                changed = True
-                continue
-            merged = same[0]["value"]
-            for md in same[1:]:
-                merged = merge_behaviour_marker_values(merged, md["value"])
-            merged = merge_behaviour_marker_values(merged, value)
-            if merged != same[0]["value"]:
-                db.update_item("metadata", id=same[0]["id"], value=merged)
-                changed = True
-            if len(same) > 1:
-                db.remove_items("metadata", *[md["id"] for md in same[1:]])
-                changed = True
-        if changed:
-            db.commit_session("Restored behaviour-change markers from the workbook")
 
 
 def write_sheet_data_to_db(
@@ -1110,97 +846,53 @@ def write_sheet_data_to_db(
     db_url: str,
     purge_first: bool = True,
     keep_entities: bool = False,
-) -> None:
-    """Write parsed SheetData objects into a SpineDB.
+    *,
+    markers: Iterable[tuple[str, str]] = (),
+    extensions: Collection[str] = (),
+    data_version: int | None = None,
+    write_rest: Callable[[InputWriteError], bool] = lambda refused: False,
+) -> frozenset[str]:
+    """Write parsed SheetData objects into an input database, in one commit or not at all.
 
-    Everything the database accepts is written and committed.  Then, when the database refused any of it (a
-    parameter the schema does not have, an entity of an unknown class, a row without an alternative, ...),
-    :class:`~flextool.process_inputs.write_to_input_db.IncompleteImport` is raised listing each refused item.
-
-    Uses a two-pass strategy so that 1-dimensional entities are created
-    before multi-dimensional (relationship) entities that reference them.
+    When the database refuses some of it (a parameter it does not have, an entity of an unknown class, a row without an
+    alternative, ...), *write_rest* is asked, with an ``InputWriteError`` that lists what is refused, whether the rest is to be
+    written.  If not, this error is raised, and nothing is written.
 
     Args:
         sheet_data_list: Output of :func:`read_self_describing_excel`.
-        db_url: SQLAlchemy-style database URL, e.g.
-            ``sqlite:///path/to/db.sqlite``.
-        purge_first: If True, remove existing data from the database
-            before writing (keeps entity classes and parameter definitions).
-        keep_entities: If True (and purge_first is True), keep existing
-            entities during purge.  Useful when importing into a fresh
-            template DB that has structural entities (like upDown).
-    """
-    with open_database_mapping(db_url, create=False, upgrade=True) as db:
+        db_url: The database (a URL or a path).
+        purge_first: Take the data of the database away (the classes and the parameters stay).  If not, a value or an activity
+            that the database has is kept, with a warning in the log.
+        keep_entities: Keep the entities when purging: those of a new database (like ``upDown``).
+        markers: The behaviour-change markers of the workbook (:func:`read_behaviour_markers`) for the metadata.  A name stays
+            unique: one that the database has is joined with it (:func:`merge_behaviour_marker_values`).
+        extensions: Extensions that the database gets, if it lacks them.
+        data_version: The version of a new database for an older workbook.
+
+    Returns the extensions that the database got."""
+    joined: dict[str, str] = {}
+    for name, value in markers:
+        joined[name] = merge_behaviour_marker_values(joined[name], value) if name in joined else value
+
+    def changes() -> Iterator[Change]:
         if purge_first:
-            purge_database(db, keep_entities=keep_entities)
+            yield RemoveAll(keep_entities)
+        yield from workbook_changes(sheet_data_list)
+        yield from (SetMetadata(name, value, merge_behaviour_marker_values) for name, value in joined.items())
 
-        # Tracking sets to avoid duplicate add calls
-        alternatives_added: set[str] = set()
-        entities_added: set[tuple[str, tuple[str, ...]]] = set()
-        entity_alts_added: set[tuple[str, tuple[str, ...], str]] = set()
-        param_values_added: set[tuple[str, tuple[str, ...], str, str]] = set()
-        problems: list[str] = []
+    def write(without: Collection[Refusal] = ()) -> Written:
+        return write_input(db_url, changes(), "Imported data from self-describing Excel", extensions=extensions,
+                           keep_existing=not purge_first, without=without, data_version=data_version)
 
-        # Separate the alternative and scenario sheets from data sheets
-        scenario_sheets: list[SheetData] = []
-        data_sheets_1d: list[SheetData] = []
-        data_sheets_nd: list[SheetData] = []
-
-        # Pass 0: the alternatives, in the workbook's order, with their descriptions
-        for sheet in sheet_data_list:
-            if is_alternative_sheet_data(sheet):
-                write_alternatives(sheet, db, alternatives_added, problems)
-
-        for sheet in sheet_data_list:
-            if is_alternative_sheet_data(sheet):
-                continue
-            if _is_scenario_sheet(sheet):
-                scenario_sheets.append(sheet)
-            elif _is_multidimensional(sheet):
-                data_sheets_nd.append(sheet)
-            else:
-                data_sheets_1d.append(sheet)
-
-        # Pass 1: 1-dimensional entity classes
-        for sheet in data_sheets_1d:
-            logger.info(
-                "Pass 1 — writing sheet '%s' (%d records, %d links)",
-                sheet.sheet_name, len(sheet.records), len(sheet.link_entities),
-            )
-            _write_sheet(
-                sheet, db, alternatives_added, entities_added,
-                entity_alts_added, param_values_added, problems,
-            )
-
-        # Pass 1.5: ensure 0-dim entities referenced by multi-dim sheets
-        _ensure_dimension_entities(data_sheets_nd, db, entities_added, problems)
-
-        # Pass 2: multi-dimensional entity classes
-        for sheet in data_sheets_nd:
-            logger.info(
-                "Pass 2 — writing sheet '%s' (%d records, %d links)",
-                sheet.sheet_name, len(sheet.records), len(sheet.link_entities),
-            )
-            _write_sheet(
-                sheet, db, alternatives_added, entities_added,
-                entity_alts_added, param_values_added, problems,
-            )
-
-        # Pass 3: scenario sheets
-        for sheet in scenario_sheets:
-            logger.info(
-                "Writing scenario sheet '%s' (%d records)",
-                sheet.sheet_name, len(sheet.records),
-            )
-            _write_scenarios(sheet, db, alternatives_added, problems)
-
-        # Commit everything
-        try:
-            db.commit_session("Imported data from self-describing Excel")
-            logger.info("Successfully committed all imported data")
-        except NothingToCommit:
-            logger.info("No new data to commit")
-        except SpineDBAPIError as exc:
-            raise RuntimeError(f"Failed to commit imported data: {exc}") from exc
-    if problems:
-        raise IncompleteImport.listing(problems)
+    try:
+        written = write()
+    except InputWriteError as exc:
+        if not exc.refused:
+            raise
+        refused = InputWriteError(listing(exc), exc.refused, exc.rest)
+        if not write_rest(refused):
+            raise refused from None
+        written = write(exc.refused)        # (it stops if the database has changed so that more is refused now)
+    for kept in written.kept:
+        logger.warning("The database already has %s: kept, the workbook's is not imported.", kept)
+    return frozenset(written.extensions)

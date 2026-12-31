@@ -555,7 +555,7 @@ _RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_dat
 #: The AI assistant: neither, too.  Its own ``InputDB`` has methods named like those of a ``DatabaseMapping``, so only the
 #: imports and the openers count; without them there is no mapping to read.
 _ASSISTANT = "flextool/assistant"
-_WRITES = "writes input data, and reads what it needs for that, until it gives its changes to flextool.input_writer"
+_WRITES = "writes input data of an old version, and reads what it needs for that"
 _EXTENSIONS = "shows the extensions of a database, also of an older one, which the loader refuses"
 _COPIES = "copies a database file whole, without reading it"
 _SETTINGS = "reads the output settings database"
@@ -575,9 +575,8 @@ _MAY_OPEN_A_DATABASE = {
     "flextool/gui/dialogs/extensions_dialog.py": _EXTENSIONS,
     "flextool/gui/dialogs/source_properties_dialog.py": _EXTENSIONS,
     "flextool/docs_build/parameters.py": "lists the parameters that a database uses, also an older one, which the loader refuses",
-    "flextool/process_inputs/alternative_sheet.py": _WRITES,
-    "flextool/process_inputs/workbook_import.py": f"checks the version of the database that it imports into; {_WRITES}",
-    "flextool/process_inputs/write_self_describing_to_db.py": f"checks the version of the database that it imports into; {_WRITES}",
+    "flextool/process_inputs/workbook_import.py": "checks the version of the database that it imports into, and puts a finished database "
+                                                  "into the place of another",
     "flextool/process_inputs/write_to_input_db.py": f"checks the version of the database that it imports into; {_WRITES}",
     "flextool/process_inputs/write_old_flextool_to_db/": f"checks the version of the database that it imports into; {_WRITES}",
     "flextool/cli/cmd_time_runs.py": _COPIES,
@@ -590,7 +589,6 @@ _MAY_OPEN_A_DATABASE = {
     "flextool/scenario_comparison/db_reader.py": _RESULTS,
     "flextool/scenario_key.py": _RESULTS,
 }
-_UNTIL_MOVED = "writes input data, until it gives its changes to flextool.input_writer"
 _OLD_FORMATS = "writes an old data version into a work file, which replaces the target only when all went well"
 #: The files, and the folders with all their files, that write to a Spine database, each with the reason.  Everything else in
 #: ``flextool/`` gives its changes to ``write_input``, which writes them whole or not at all.
@@ -601,7 +599,6 @@ _MAY_WRITE_A_DATABASE = {
     "flextool/scenario_key.py": "Output info",
     "flextool/process_inputs/write_to_input_db.py": _OLD_FORMATS,
     "flextool/process_inputs/write_old_flextool_to_db/": _OLD_FORMATS,
-    "flextool/process_inputs/write_self_describing_to_db.py": _UNTIL_MOVED,
 }
 #: What a write to a Spine database cannot do without: nothing gets there without a commit, and these two commit or write much.
 #: What only adds items to an open mapping needs no rule.

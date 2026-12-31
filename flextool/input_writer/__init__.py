@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from flextool.input_data._when_free import Wait, WaitStopped
 from flextool.input_writer._changes import (
@@ -17,13 +17,18 @@ from flextool.input_writer._changes import (
     AddEntity,
     AddToScenario,
     ByName,
+    CannotWrite,
     Change,
     InputWriteError,
     KeptValues,
     PutBack,
+    Refusal,
+    RemoveAll,
     RemoveAlternative,
     RemoveValues,
+    Rest,
     SetActivity,
+    SetMetadata,
     SetScenario,
     SetValue,
     Written,
@@ -33,13 +38,18 @@ __all__ = [
     "AddAlternative",
     "AddEntity",
     "AddToScenario",
+    "CannotWrite",
     "Change",
     "InputWriteError",
     "KeptValues",
     "PutBack",
+    "Refusal",
+    "RemoveAll",
     "RemoveAlternative",
     "RemoveValues",
+    "Rest",
     "SetActivity",
+    "SetMetadata",
     "SetScenario",
     "SetValue",
     "Wait",
@@ -55,7 +65,8 @@ WAIT_S = 30.0
 
 
 def write_input(target: str | os.PathLike[str], changes: Iterable[Change], message: str, *,
-                extensions: Iterable[str] = (), wait: float | Wait = WAIT_S) -> Written:
+                extensions: Iterable[str] = (), wait: float | Wait = WAIT_S, keep_existing: bool = False,
+                without: Collection[Refusal] = (), data_version: int | None = None) -> Written:
     """Write the *changes* to the input database *target* (a path, a URL or the address of a Spine DB server; a filter of the
     URL is left out), with the *extensions* that it lacks, in one commit with the text *message*.
 
@@ -64,6 +75,15 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
     another program is using is waited for; a wait that may last longer than half a minute is told in the log.  Other programs
     can read meanwhile, but not during a large commit, nor while the commit waits for one that is still reading (at most *wait*).
     A :class:`Wait` also says when to stop waiting: :class:`WaitStopped`.  Ctrl+C is heard within about a second.
+
+    With *keep_existing* a value or an activity that the database has stays, and so do the alternatives of a scenario: those of a
+    :class:`SetScenario` come beside them, at the ranks of its list.  ``Written.kept`` names the values and activities.
+
+    *without* are the refusals of an earlier call with the same changes (``InputWriteError.refused``): the changes that do not fit for
+    just these reasons are left out, with those that need one of them, and the rest is written.
+
+    *data_version* is for a file that is built at the version of an older workbook and upgraded after: the database must be at that
+    version, and the types of the values, which are those of the current version, are not checked.
 
     A parameter that FlexTool does not have is written with a value of any type, also of one that its definition does not
     allow: a run does not check it either.
@@ -75,7 +95,8 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
     a number) is a ``ValueError``."""
     from flextool.input_writer import spine
 
-    return spine.write_input(target, changes, message, extensions=extensions, wait=wait)
+    return spine.write_input(target, changes, message, extensions=extensions, wait=wait, keep_existing=keep_existing,
+                             without=without, data_version=data_version)
 
 
 def keep_values(target: str | os.PathLike[str], cls: str, alternative: str, *, wait: float | Wait = WAIT_S) -> KeptValues:

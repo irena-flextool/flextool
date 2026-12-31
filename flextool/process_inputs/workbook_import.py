@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from flextool.process_inputs import CURRENT_FLEXTOOL_DB_VERSION, ExcelFormat, ExcelFormatInfo, detect_excel_format
+from flextool.process_inputs.refused_items import EXIT_REFUSED, SKIP_REFUSED
 from flextool.update_flextool.extensions import extension_names
 
 #: The v25 schema the older workbooks import into (migrated up from there).
@@ -110,10 +111,11 @@ class WorkbookImportPlan:
     #: The extensions the database is initialised with from the current template (``None``: every extension).
     extensions: frozenset[str] | None = None
 
-    def import_args(self, source: Path | str, db_url: str, *, csv: bool = False) -> list[str]:
-        """The import module's arguments for *source* (a workbook, or with *csv* a folder of 3.x CSV files)."""
+    def import_args(self, source: Path | str, db_url: str, *, csv: bool = False, skip_refused: bool = False) -> list[str]:
+        """The import module's arguments for *source* (a workbook, or with *csv* a folder of 3.x CSV files).
+        *skip_refused* (a self-describing workbook): write what the database takes."""
         if self.module.endswith("cmd_read_self_describing_tabular_input"):
-            return [str(source), db_url, "--keep-entities", "--new-target"]
+            return [str(source), db_url, "--keep-entities", "--new-target", *([SKIP_REFUSED] if skip_refused else [])]
         if self.module.endswith("cmd_read_tabular_input"):
             flag = "--csv-directory-path" if csv else "--tabular-file-path"
             return [db_url, flag, str(source), "--migration-follows"]
@@ -216,7 +218,7 @@ def replace_database(work: Path, target: Path) -> None:
                            "that use it and run the step again; it was not changed.") from exc
 
 
-def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False) -> None:
+def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False, skip_refused: bool = False) -> None:
     """Replace the database *target* (created when missing) by the workbook *source* (or with *csv* a folder of
     FlexTool 3.x CSV files) at the current data version, as the window's conversion makes it: the plan's template,
     the pre-migration, the import, the migration.  The database is built next to *target* and moved over it only
@@ -224,7 +226,9 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
     built.  The database's metadata is the new one's (its behaviour-change markers describe the data it now holds).
     A workbook of no format FlexTool recognises is read as a FlexTool 3.x specification workbook (what this command
     always read; such a workbook may lack its ``version`` sheet).  A FlexTool workbook whose data version cannot be
-    read or is newer than this FlexTool's is refused, and so is a workbook of the old-format export.  Raises ``RuntimeError`` naming the step that failed (a :class:`FrozenTarget` for a frozen target)."""
+    read or is newer than this FlexTool's is refused, and so is a workbook of the old-format export.  When the
+    database refuses items of a self-describing workbook, the import asks in a terminal whether to write the rest;
+    *skip_refused* writes it without asking (:mod:`~flextool.process_inputs.refused_items`).  Raises ``RuntimeError`` naming the step that failed (a :class:`FrozenTarget` for a frozen target)."""
     from flextool._child_python import child_env, python_module_argv
     from flextool.sqlite_url import sqlite_url_string
     from flextool.update_flextool.db_migration import migrate_database
@@ -247,8 +251,10 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
     work.unlink(missing_ok=True)        # a leftover of an earlier failed import
     try:
         prepare_import_database(plan, work)
-        argv = python_module_argv(plan.module, *plan.import_args(source, sqlite_url_string(work), csv=csv))
+        argv = python_module_argv(plan.module, *plan.import_args(source, sqlite_url_string(work), csv=csv, skip_refused=skip_refused))
         done = subprocess.run(argv, env=child_env(), check=False)
+        if done.returncode == EXIT_REFUSED and plan.module == _SELF_DESCRIBING:     # (it has listed them)
+            raise RuntimeError(f"{target.name} was not changed.")
         if done.returncode != 0:
             raise RuntimeError(f"The import of {Path(source).name} failed (exit code {done.returncode}); "
                                f"{target.name} was not changed.")

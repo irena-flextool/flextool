@@ -20,6 +20,7 @@ import sys
 
 from flextool.cli._console import run_tool
 from flextool._child_python import child_env, python_module_argv
+from flextool.process_inputs.refused_items import SKIP_REFUSED, SKIP_REFUSED_HELP
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
 
 
@@ -79,6 +80,7 @@ Examples:
     input_group = parser.add_mutually_exclusive_group()
     input_group.add_argument('--tabular-file-path', help='Path to Excel/ODS input file')
     input_group.add_argument('--csv-directory-path', help='Path to directory containing CSV input files')
+    parser.add_argument(SKIP_REFUSED, action='store_true', help=f'{SKIP_REFUSED_HELP}. Not for FlexTool 2.x and 3.x inputs.')
 
     # Output controls — forwarded to cmd_run_flextool, which writes
     # outputs inline using the live in-memory flex_data + solution.
@@ -146,6 +148,8 @@ def main():
             cmd.extend(['--tabular-file-path', args.tabular_file_path])
         else:
             cmd.extend(['--csv-directory-path', args.csv_directory_path])
+        if args.skip_refused:
+            cmd.append(SKIP_REFUSED)
 
         result = subprocess.run(cmd, env=child_env())
         if result.returncode != 0:

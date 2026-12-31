@@ -931,6 +931,7 @@ class TestLadderReaderUnit:
         for tier, price, quantity in [("1", 20.0, 1.0), ("2", 30.0, float("inf"))]:
             for facet, val in (("price", price), ("quantity", quantity)):
                 sheet.records.append({
+                    "cell": (3, 4),
                     "alternative": "base",
                     "entity_class": "commodity",
                     "entity_byname": ("coal",),
@@ -1207,6 +1208,7 @@ class TestGenericNestedMapRoundTrip:
         }
         for (branch, tval), leaf in leaves.items():
             sheet.records.append({
+                "cell": (3, 4),
                 "alternative": "Base", "entity_class": "profile",
                 "entity_byname": ("w1",), "param_name": "profile",
                 "value": leaf, "index_value": tval, "index_name": "time",
@@ -1270,6 +1272,7 @@ class TestGenericNestedMapRoundTrip:
         # Outer axis given out of order: 2, 10, 1.
         for branch in ("2", "10", "1"):
             sheet.records.append({
+                "cell": (3, 4),
                 "alternative": "Base", "entity_class": "profile",
                 "entity_byname": ("w1",), "param_name": "profile",
                 "value": float(branch), "index_value": "t01",

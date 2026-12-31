@@ -57,9 +57,9 @@ description a database gets names (in backticks) an item that database lacks.
 
 A self-describing workbook of data version 88 or later keeps its extensions on import whatever the import path:
 the import plan tells the importer its target is new (`--new-target`), and
-`write_self_describing_to_db.settle_workbook_extensions` installs what the workbook lists or holds data of into a
+`write_self_describing_to_db.import_sheets` installs what the workbook lists or holds data of into a
 target at the current version, and leaves the rest out of a target the v25 template and the pre-migration through 88
-gave every extension (`extensions.remove_from_new`, which refuses an extension whose items hold data).  Without
+gave every extension (`extensions.leave_out_of_new`, which refuses an extension whose items hold data).  Without
 `--new-target` the importer refuses a workbook that is not at the data version of its target
 (`workbook_import.refuse_other_version`).
 

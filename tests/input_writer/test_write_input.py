@@ -30,9 +30,11 @@ from flextool.input_writer import (
     AddToScenario,
     InputWriteError,
     PutBack,
+    RemoveAll,
     RemoveAlternative,
     RemoveValues,
     SetActivity,
+    SetMetadata,
     SetScenario,
     SetValue,
     Wait,
@@ -601,7 +603,7 @@ def test_an_extension_comes_in_the_same_commit_as_its_values(tmp_path):
     assert ("timeset", "representative_period_weights") in rows["definitions"]
     assert "flextool_extension:complex_solves" in dict(rows["metadata"])
     assert list(rows["values"]) == [("timeset", ("rp",), "representative_period_weights", "base")]
-    assert write_input(path, changes, "again", extensions=["complex_solves"]) == (0, ())
+    assert write_input(path, changes, "again", extensions=["complex_solves"]) == (0, (), ())
 
 
 def test_a_failed_write_takes_back_the_extension_too(tmp_path):
@@ -862,3 +864,87 @@ def test_a_map_that_was_read_is_written_as_it_was(tmp_path):
     before = digest(db)
     assert write_input(db, [west("inflow", value.value)], "again").changed == 0
     assert digest(db) == before
+
+
+def test_all_data_goes_and_the_new_comes_in_one_commit(tmp_path):
+    """The same names as before, so nothing of the old rows may stay with them; what is refused takes nothing away."""
+    db = tmp_path / "old.sqlite"
+    new_db(db, entities=[("node", "west"), ("node", "old")], alternatives=["base", "c"], scenarios=["s"], scenario_alternatives=[("s", "base", "c"), ("s", "c")],
+           parameter_values=[("node", "west", "penalty_up", 5.0, "base"), ("node", "west", "inflow", 1.0, "base"),
+                             ("node", "west", "node_type", "balance", "c")])
+    new = [RemoveAll(), AddAlternative("base"), AddEntity("node", WEST), west("penalty_up", 7.0), SetScenario("s", ["base"])]
+    before = digest(db)
+    assert len(refused(db, *new, west("penalty_upp", 1.0)).problems) == 1
+    assert digest(db) == before
+    write_input(db, new, "new")
+    rows = database_rows(db)
+    assert rows["values"] == {("node", WEST, "penalty_up", "base"): ("float", b"7.0")}
+    assert [entity for entity in rows["entities"] if entity[0] == "node"] == [("node", WEST)]
+    assert (list(rows["alternatives"]), rows["scenarios"]) == (["base"], {"s": (None, ("base",))})
+    write_input(db, [RemoveAll(keep_entities=True)], "empty")
+    rows = database_rows(db)
+    assert (rows["values"], list(rows["alternatives"])) == ({}, [])
+    assert [entity for entity in rows["entities"] if entity[0] == "node"] == [("node", WEST)]
+
+
+def test_the_rest_goes_without_what_needs_a_refused_change(tmp_path):
+    """The unit west has the name of a node, whose class shares its names: with it go its activity, its link and the value of that."""
+    db = tmp_path / "own.sqlite"
+    new_db(db)
+    with open_database_mapping(db) as mapping:
+        mapping.add_entity_class(name="place")
+        for cls in ("node", "unit"):
+            mapping.add_superclass_subclass(superclass_name="place", subclass_name=cls)
+        mapping.commit_session("own superclass")
+    write_input(db, [AddAlternative("base"), AddEntity("node", WEST)], "a node")
+    link = ("west", "west")
+    changes = [AddEntity("unit", WEST, where="here"), SetActivity("unit", WEST, "base", True), AddEntity("unit__outputNode", link),
+               SetValue("unit__outputNode", link, "other_operational_cost", "base", 1.0), west("inflow", 2.0),
+               SetValue("node", WEST, "penalty_up", "base", float("nan"), where="there")]
+    error = refused(db, *changes)
+    assert [str(refusal) for refusal in error.refused] == [
+        "node 'west', parameter 'penalty_up' (alternative 'base'): a number is not a number (NaN) (there)",
+        "unit 'west': the name is taken by node 'west', and the classes of the superclass 'place' share their names (here)"]
+    assert error.rest == (1, 0, 0, 0, 3)
+    with pytest.raises(InputWriteError):                # one that was not accepted
+        write_input(db, changes, "rest", without=error.refused[:1])
+    assert write_input(db, changes, "rest", without=error.refused).changed == 1
+    assert database_rows(db)["values"] == {("node", WEST, "inflow", "base"): ("float", b"2.0")}
+
+
+def test_what_the_database_has_is_kept_and_named(tmp_path):
+    db = tmp_path / "kept.sqlite"
+    new_db(db, entities=[("node", "west")], alternatives=["base", "b", "x"], scenarios=["s", "t"],
+           scenario_alternatives=[("s", "base"), ("t", "base", "x"), ("t", "x")],
+           parameter_values=[("node", "west", "inflow", 1.0, "base")])
+    write_input(db, [SetActivity("node", WEST, "base", False)], "activity")
+    changes = [west("inflow", 2.0), west("penalty_up", 3.0), SetActivity("node", WEST, "base", True), SetScenario("s", ["base", "b"])]
+    clash = SetScenario("t", ["base", "b"])             # x is second there
+    with pytest.raises(InputWriteError) as raised:
+        write_input(db, [*changes, clash], "add", keep_existing=True)
+    assert raised.value.problems == [
+        "scenario 't': the database has 'x' as alternative 2 of the scenario, where 'b' would come"]
+    written = write_input(db, changes, "add", keep_existing=True)
+    assert written.kept == ("node 'west', parameter 'inflow' (alternative 'base')", "the activity of node 'west' (alternative 'base')")
+    rows = database_rows(db)
+    assert rows["values"] == {("node", WEST, "inflow", "base"): ("float", b"1.0"), ("node", WEST, "penalty_up", "base"): ("float", b"3.0")}
+    assert {name: stack for name, (_text, stack) in rows["scenarios"].items()} == {"s": ("base", "b"), "t": ("base", "x")}
+
+
+def test_descriptions_and_metadata(tmp_path):
+    db = tmp_path / "texts.sqlite"
+    new_db(db, entities=[("node", "west")])
+    write_input(db, [AddEntity("node", WEST, "a node"), AddEntity("node", ("east",), "new"), SetMetadata("m", "1")], "texts")
+    assert write_input(db, [AddEntity("node", WEST)], "none").changed == 0
+    write_input(db, [SetMetadata("m", "2", lambda stored, new: stored + new)], "joined")
+    with open_database_mapping(db) as mapping:
+        assert {item["name"]: item["description"] for item in mapping.find_entities(entity_class_name="node")} == {
+            "west": "a node", "east": "new"}
+        assert [item["value"] for item in mapping.get_items("metadata") if item["name"] == "m"] == ["12"]
+
+
+def test_a_database_at_the_version_of_an_older_workbook(tmp_path):
+    db = tmp_path / "now.sqlite"
+    new_db(db)
+    with pytest.raises(InputWriteError, match="is at data version .*, not 89.  It was not changed."):
+        write_input(db, [AddEntity("node", WEST)], "old", data_version=89)

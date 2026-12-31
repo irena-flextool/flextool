@@ -355,7 +355,7 @@ def create_flextool_db_from_matpower(
         except ValueError as exc:               # (a fault of the case file: a bus that is there twice, a NaN)
             raise InputWriteError(f"{target.name} was not changed: {exc}.") from exc
         except InputWriteError as exc:
-            raise InputWriteError(_refusal(target.name, exc), exc.problems) from exc
+            raise InputWriteError(_refusal(target.name, exc), exc.refused) from exc
         logger.info("Imported %d items into FlexTool DB", written.changed)
         replace_database(work, target)
     finally:

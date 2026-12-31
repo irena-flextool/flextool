@@ -15,7 +15,7 @@ from flextool.process_inputs.read_self_describing_excel import (
     read_behaviour_markers,
 )
 from flextool.process_inputs.write_self_describing_to_db import (
-    restore_behaviour_markers,
+    write_sheet_data_to_db,
 )
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -88,7 +88,7 @@ def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list,
                             entity_alternatives=[("storage", ("bat",), "base", True)],
                             parameter_values=[(*row, "base") for row in VALUES], metadata=[MARKER]), folder)
     xlsx = str(folder / "book.xlsx")
-    restore_behaviour_markers(url, read_behaviour_markers(xlsx))
+    write_sheet_data_to_db([], url, purge_first=False, markers=read_behaviour_markers(xlsx))
 
     result: dict = stored_values(url)
     with open_database_mapping(url) as db:
@@ -150,7 +150,7 @@ def test_restored_markers_keep_one_item_per_name(tmp_path) -> None:
         db.add_item("metadata", name=rewritten, value=json.dumps(stored))
         db.add_item("metadata", name=MARKER[0], value="76")
         db.commit_session("markers of the import's own upgrade")
-    restore_behaviour_markers(url, [(rewritten, json.dumps(restored)), MARKER])
+    write_sheet_data_to_db([], url, purge_first=False, markers=[(rewritten, json.dumps(restored)), MARKER])
     with open_database_mapping(url) as db:
         items = [(m["name"], m["value"]) for m in db.get_items("metadata")
                  if m["name"] in (rewritten, MARKER[0])]

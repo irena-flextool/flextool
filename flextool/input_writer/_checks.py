@@ -21,11 +21,16 @@ from flextool.input_writer._changes import (
     AddEntity,
     AddToScenario,
     ByName,
+    CannotWrite,
     Change,
     PutBack,
+    Refusal,
+    RemoveAll,
     RemoveAlternative,
     RemoveValues,
+    Rest,
     SetActivity,
+    SetMetadata,
     SetScenario,
     SetValue,
 )
@@ -47,26 +52,35 @@ class Choice(NamedTuple):
 
 class PlannedValue(NamedTuple):
     """A value to write: its stored form, which only the writer of the format reads, and what it is in a value list
-    (``None`` for a map or an array that a tool gives)."""
+    (``None`` for a map or an array that a tool gives); and where it stands in the user's file."""
 
     stored: Any
     choice: Choice | None
+    where: object = None
 
 
 ValueKey = tuple[str, ByName, str, str]
+#: A change that does not fit, as :meth:`Plan.leave_out` finds it: the mapping of the plan that holds it, and its key there.
+Place = tuple[str, Any]
 
 
 class Plan:
     """The *changes*, read once.  Each value is turned into its stored form as it comes (*stored_form*, which also gives the
     value with its keys as they are stored, for the checks), and only that is kept;
-    the rule of a run about types is asked of an input object that shares the keys of the maps.  Raises ``ValueError`` for what only
-    a fault of the calling tool can give."""
+    the rule of a run about *types* is asked of an input object that shares the keys of the maps.  Raises ``ValueError`` for what only
+    a fault of the calling tool can give; a value of a user's file (a change with *where*) is refused instead."""
 
-    def __init__(self, changes: Iterable[Change], stored_form: Callable[[Any], tuple[Any, Any]]) -> None:
+    def __init__(self, changes: Iterable[Change], stored_form: Callable[[Any], tuple[Any, Any]], *, types: bool = True) -> None:
+        self.remove_all: RemoveAll | None = None
+        self.metadata: dict[str, SetMetadata] = {}
+        self.cannot: list[CannotWrite] = []
+        #: ``{(mapping, key): where}`` of the changes other than values that come from a user's file.
+        self.where: dict[Place, object] = {}
         self.removed_alternatives: dict[str, None] = {}
         self.removals: list[RemoveValues] = []
         self.alternatives: dict[str, str | None] = {}
-        self.entities: dict[str, dict[ByName, None]] = {}
+        #: ``{class: {byname: description}}``.
+        self.entities: dict[str, dict[ByName, str | None]] = {}
         self.activity: dict[tuple[str, ByName, str], bool] = {}
         self.values: dict[ValueKey, PlannedValue] = {}
         self.scenarios: dict[str, SetScenario] = {}
@@ -76,14 +90,15 @@ class Plan:
         self._inputs: dict[str, tuple[InputBuilder, dict[str, set[ByName]]]] = {}
         take = {AddAlternative: self._alternative, RemoveAlternative: self._remove_alternative, SetScenario: self._scenario,
                 AddToScenario: self._append, AddEntity: self._entity, SetActivity: self._activity, SetValue: self._value,
-                RemoveValues: self.removals.append, PutBack: self._put_back}
+                RemoveValues: self.removals.append, PutBack: self._put_back, CannotWrite: self.cannot.append,
+                RemoveAll: self._remove_all, SetMetadata: self._metadata}
         for change in changes:
             if type(change) not in take:
                 raise ValueError(f"no change of input data: {change!r}")
             take[type(change)](change)
         while self._inputs:
             alternative, (builder, _) = self._inputs.popitem()
-            for (cls, parameter), value, text in wrong_types(builder.build()):
+            for (cls, parameter), value, text in wrong_types(builder.build()) if types else ():
                 key = cls, value.entity, parameter, alternative
                 self.wrong[key] = text.removeprefix(f"{_label(key)}: ")
 
@@ -93,24 +108,39 @@ class Plan:
         return {*self.entities, *(cls for cls, *_ in self.activity), *(cls for cls, *_ in self.values),
                 *(removal.cls for removal in self.removals)}
 
+    def _remove_all(self, change: RemoveAll) -> None:
+        self.remove_all = change
+
+    def _metadata(self, change: SetMetadata) -> None:
+        _once(self.metadata, change.name, change, f"the metadata '{change.name}'")
+
     def _alternative(self, change: AddAlternative) -> None:
         self.alternatives[change.name] = self.alternatives.get(change.name) if change.description is None else change.description
+        self._stands(("alternatives", change.name), change.where)
+
+    def _stands(self, place: Place, where: object) -> None:
+        if where is not None:
+            self.where.setdefault(place, where)
 
     def _remove_alternative(self, change: RemoveAlternative) -> None:
         self.removed_alternatives[change.name] = None
 
     def _scenario(self, change: SetScenario) -> None:
         _once(self.scenarios, change.name, change, f"the scenario '{change.name}'")
+        self._stands(("scenarios", change.name), change.where)
 
     def _append(self, change: AddToScenario) -> None:
         self.appended[change] = None
 
     def _entity(self, change: AddEntity) -> None:
-        self.entities.setdefault(change.cls, {})[change.byname] = None
+        of_class = self.entities.setdefault(change.cls, {})
+        of_class[change.byname] = of_class.get(change.byname) if change.description is None else change.description
+        self._stands(("entities", (change.cls, change.byname)), change.where)
 
     def _activity(self, change: SetActivity) -> None:
         _once(self.activity, (change.cls, change.byname, change.alternative), change.active,
               f"the activity of {_entity_label(change.cls, change.byname)} (alternative '{change.alternative}')")
+        self._stands(("activity", (change.cls, change.byname, change.alternative)), change.where)
 
     def _put_back(self, change: PutBack) -> None:
         kept = change.kept
@@ -127,8 +157,11 @@ class Plan:
         try:
             stored, value = self._stored_form(value)
         except ValueError as exc:
-            raise ValueError(f"{_label(key)}: {exc}") from exc
-        _once(self.values, key, PlannedValue(stored, None if whole else Choice(type_, value)), _label(key))
+            if change.where is None:
+                raise ValueError(f"{_label(key)}: {exc}") from exc
+            self.cannot.append(CannotWrite(_label(key), str(exc), change.where))
+            return
+        _once(self.values, key, PlannedValue(stored, None if whole else Choice(type_, value), change.where), _label(key))
         builder, entities = self._input_of(change.alternative)
         if change.cls not in entities:
             builder.add_class(change.cls)
@@ -142,6 +175,39 @@ class Plan:
             self.wrong[key] = str(twice).splitlines()[0]
         except OverflowError as exc:
             raise ValueError(f"{_label(key)}: {exc}") from exc
+
+    def leave_out(self, places: Iterable[Place], facts: Facts) -> Rest:
+        """Take the changes at *places* out, and those that need one of them: a link of an entity, and its values and activity.  What
+        the plan then holds."""
+        gone: dict[str, set] = {}
+        for kind, key in places:
+            gone.setdefault(kind, set()).add(key)
+        self.cannot.clear()
+        for name in gone.get("alternatives", ()):
+            del self.alternatives[name]
+        for name in gone.get("scenarios", ()):
+            del self.scenarios[name]
+        refused = gone.get("entities", set())
+        left_out = -len(refused)
+
+        def lacks(cls: str, byname: ByName) -> bool:
+            return byname not in self.entities.get(cls, ()) and byname not in facts.entities.get(cls, ())
+
+        for cls in sorted(self.entities, key=lambda cls: len(facts.dimensions.get(cls, ()))):
+            of = facts.dimensions.get(cls, ())
+            for byname in [byname for byname in self.entities[cls] if (cls, byname) in refused
+                           or of and any(lacks(of_, (name,)) for of_, name in zip(of, byname))]:
+                del self.entities[cls][byname]
+                left_out += 1
+        for of_kind, changes in (("activity", self.activity), ("values", self.values)):
+            itself = gone.get(of_kind, set())
+            for key in [key for key in changes if key in itself or refused and lacks(key[0], key[1])]:
+                del changes[key]
+                left_out += key not in itself
+        return self.rest(left_out)
+
+    def rest(self, left_out: int = 0) -> Rest:
+        return Rest(len(self.values), sum(map(len, self.entities.values())), len(self.alternatives), len(self.scenarios), left_out)
 
     def _input_of(self, alternative: str) -> tuple[InputBuilder, dict[str, set[ByName]]]:
         if alternative not in self._inputs:
@@ -169,46 +235,57 @@ class Facts:
     #: The superclass of each class that has one: the entities of its classes share their names.
     superclasses: Mapping[str, str]
     alternatives: Collection[str]
-    scenarios: Collection[str]
+    #: The alternatives of each scenario by their ranks, lowest first.
+    scenarios: Mapping[str, Mapping[str, int]]
     #: The entities of the classes of the changes, of the classes that these are made of, and of those that share the names of a
     #: class with new entities.
     entities: Mapping[str, Collection[ByName]]
     #: ``(class, byname)`` of entities that are there twice.
     doubled: Container[tuple[str, ByName]]
+    #: Whether the database is at the data version of this FlexTool: only then its schema is the shipped one.
+    current: bool = True
 
 
-def problems(plan: Plan, facts: Facts) -> list[str]:
-    """A line for each change that does not fit."""
-    return list(_Checks(plan, facts).lines())
+def problems(plan: Plan, facts: Facts, *, keep_existing: bool = False) -> dict[Place, Refusal]:
+    """The changes that do not fit."""
+    return dict(_Checks(plan, facts, keep_existing).found())
 
 
 class _Checks:
-    def __init__(self, plan: Plan, facts: Facts) -> None:
-        self._plan, self._facts = plan, facts
+    def __init__(self, plan: Plan, facts: Facts, keep_existing: bool) -> None:
+        self._plan, self._facts, self._keep_existing = plan, facts, keep_existing
         self._alternatives = (set(facts.alternatives) - set(plan.removed_alternatives)) | set(plan.alternatives)
         self._class_faults: dict[str, str | None] = {}
         self._parameter_faults: dict[tuple[str, str], str | None] = {}
         self._suggested: dict[tuple[str, str], str] = {}
 
-    def lines(self) -> Iterator[str]:
+    def found(self) -> Iterator[tuple[Place, Refusal]]:
         plan = self._plan
-        for removal in plan.removals:
+
+        def refused(kind: str, key: Any, what: str, fault: str, where: object = None) -> tuple[Place, Refusal]:
+            return (kind, key), Refusal(what, fault, where or plan.where.get((kind, key)))
+
+        for number, change in enumerate(plan.cannot):
+            yield refused("cannot", number, change.what, change.fault, change.where)
+        for number, removal in enumerate(plan.removals):
             if fault := self._of_removal(removal):
-                yield f"{removal.cls}: {fault}"
+                yield refused("removals", number, removal.cls, fault)
         if "" in plan.alternatives:
-            yield "alternative '': a name is empty"
+            yield refused("alternatives", "", "alternative ''", "a name is empty")
         for cls, bynames in plan.entities.items():
             for byname in bynames:
                 if fault := self._class(cls) or self._new_entity(cls, byname):
-                    yield f"{_entity_label(cls, byname)}: {fault}"
+                    yield refused("entities", (cls, byname), _entity_label(cls, byname), fault)
         for cls, byname, alternative in plan.activity:
             faults = [self._class(cls)] if self._class(cls) else [self._entity(cls, byname), self._alternative(alternative)]
             if any(faults):
-                yield f"{_entity_label(cls, byname)} (alternative '{alternative}'): {'; '.join(filter(None, faults))}"
+                yield refused("activity", (cls, byname, alternative), f"{_entity_label(cls, byname)} (alternative '{alternative}')",
+                              "; ".join(filter(None, faults)))
         for key, value in plan.values.items():
             if faults := self._of_value(key, value):
-                yield f"{_label(key)}: {faults}"
-        yield from self._of_scenarios()
+                yield refused("values", key, _label(key), faults, value.where)
+        for kind, name, faults in self._of_scenarios():
+            yield refused(kind, name, f"scenario '{name}'", "; ".join(faults))
 
     def _of_removal(self, removal: RemoveValues) -> str | None:
         """Only a name that FlexTool does not know either: nothing is there of an extension that the database lacks."""
@@ -223,23 +300,29 @@ class _Checks:
         if fault := self._class(cls):
             return fault
         parameter_fault = self._parameter(cls, parameter)
-        value_fault = None if parameter_fault else self._choice(cls, parameter, value.choice) or self._plan.wrong.get(key)
+        value_fault = None
+        if not parameter_fault:
+            value_fault = self._choice(cls, parameter, value.choice) or self._plan.wrong.get(key)
         return "; ".join(filter(None, (self._entity(cls, byname), parameter_fault, self._alternative(alternative), value_fault)))
 
-    def _of_scenarios(self) -> Iterator[str]:
+    def _of_scenarios(self) -> Iterator[tuple[str, str, list[str]]]:
         plan = self._plan
         for name, scenario in plan.scenarios.items():
             faults = [] if name else ["a name is empty"]
             faults += [fault for alternative in dict.fromkeys(scenario.alternatives) if (fault := self._alternative(alternative))]
             faults += [f"the alternative '{alternative}' is in the list twice" for alternative in dict.fromkeys(scenario.alternatives)
                        if scenario.alternatives.count(alternative) > 1]
+            there = self._facts.scenarios.get(name, {}) if self._keep_existing else {}
+            at_rank = {rank: alternative for alternative, rank in there.items()}
+            faults += [f"the database has '{at_rank[rank]}' as alternative {rank} of the scenario, where '{alternative}' would come"
+                       for rank, alternative in enumerate(scenario.alternatives, 1) if alternative not in there and rank in at_rank]
             if faults:
-                yield f"scenario '{name}': {'; '.join(faults)}"
+                yield "scenarios", name, faults
         known = {*self._facts.scenarios, *plan.scenarios}
         for name, alternative in ((change.scenario, change.alternative) for change in plan.appended):
             no_scenario = None if name in known else f"there is no scenario '{name}'{self._similar('scenario', name, known)}"
             if faults := [fault for fault in (no_scenario, self._alternative(alternative)) if fault]:
-                yield f"scenario '{name}': {'; '.join(faults)}"
+                yield "appended", name, faults
 
     # Each of these gives what is wrong with one name, or None.
 
@@ -247,7 +330,7 @@ class _Checks:
         if cls not in self._class_faults:
             fault = None
             if cls not in self._facts.dimensions:
-                fault = _of_extension(items_by_extension([cls], ())) or (
+                fault = self._of_extension([cls]) or (
                     f"there is no class '{cls}'{did_you_mean(cls, self._facts.dimensions)}")
             elif cls in self._facts.not_written:
                 fault = "FlexTool does not write to a superclass, or to a class that is made of one or of links"
@@ -258,7 +341,7 @@ class _Checks:
         key = cls, parameter
         if key not in self._parameter_faults:
             self._parameter_faults[key] = None if key in self._facts.definitions else (
-                _of_extension(items_by_extension((), [key]))
+                self._of_extension((), [key])
                 or f"{cls} has no parameter '{parameter}'"
                    f"{did_you_mean(parameter, [name for of, name in self._facts.definitions if of == cls])}")
         return self._parameter_faults[key]
@@ -308,8 +391,14 @@ class _Checks:
             return None
         if choice is None:
             return f"{parameter} takes one of its list: {_shown(self._facts.lists[name])}"
-        return (_of_extension(items_by_extension((), (), [(cls, parameter, choice.value)]), f"the choice '{choice.value}' ")
+        return (self._of_extension((), (), [(cls, parameter, choice.value)], what=f"the choice '{choice.value}' ")
                 or f"'{_member(choice)}' is not in the list of {parameter}: {_shown(self._facts.lists[name])}")
+
+    def _of_extension(self, classes: Iterable[str] = (), parameters: Iterable[tuple[str, str]] = (), choices: Iterable[tuple] = (),
+                      what: str = "") -> str | None:
+        """The words for something of the shipped schema that is missing because its extension is."""
+        names = items_by_extension(classes, parameters, choices) if self._facts.current else ()
+        return next((f"{what}belongs to the extension {_TITLES[name]} ({name}), which the database does not have" for name in names), None)
 
     def _similar_entity(self, cls: str, byname: ByName) -> str:
         """A suggestion for an entity without elements, and for a link none: its elements are named on their own."""
@@ -333,11 +422,6 @@ def _label(key: ValueKey) -> str:
 
 def _entity_label(cls: str, byname: ByName) -> str:
     return f"{cls} '{', '.join(byname)}'"
-
-
-def _of_extension(items: Mapping[str, list[str]], what: str = "") -> str | None:
-    """The words for something of the shipped schema that is missing because its extension is (*items* by extension)."""
-    return next((f"{what}belongs to the extension {_TITLES[name]} ({name}), which the database does not have" for name in items), None)
 
 
 def _shown(members: Collection[Choice]) -> str:

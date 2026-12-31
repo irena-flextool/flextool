@@ -557,10 +557,10 @@ def test_round_trip_reads_back_the_database(
 
 
 def _reader_records(path: Path) -> dict[str, list[str]]:
-    """The reader's records per sheet, as sorted reprs (formatting and column order must not change them)."""
+    """The reader's records per sheet, as sorted reprs without their cells (formatting and column order must not change them)."""
     out = {}
     for sheet in read_self_describing_excel(str(path), skip_sheets={"navigate", "version"}):
-        rows = [repr(sorted((k, repr(v)) for k, v in rec.items())) for rec in sheet.records]
+        rows = [repr(sorted((k, repr(v)) for k, v in rec.items() if k != "cell")) for rec in sheet.records]
         out[sheet.sheet_name] = sorted(rows) + sorted(repr(e) for e in sheet.link_entities)
     return out
 

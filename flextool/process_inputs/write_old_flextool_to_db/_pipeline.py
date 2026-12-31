@@ -5,11 +5,10 @@ Part of :mod:`flextool.process_inputs.write_old_flextool_to_db` (see the package
 
 from __future__ import annotations
 
-from spinedb_api import SpineDBAPIError
+from spinedb_api import Asterisk, DatabaseMapping, SpineDBAPIError
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 
-from flextool.process_inputs.write_self_describing_to_db import purge_database
 from flextool.process_inputs.read_old_flextool import (
     OldFlexToolData,
     SensitivityOverride,
@@ -64,6 +63,25 @@ from flextool.process_inputs.write_old_flextool_to_db._sensitivities import (
 # ---------------------------------------------------------------------------
 
 
+def purge_database(db: DatabaseMapping, keep_entities: bool = False,
+                   message: str = "Purged database before old FlexTool import") -> None:
+    """Remove the data from the database before the import: the
+    parameter values, alternatives and scenarios, and the entities unless *keep_entities* (a fresh template's
+    structural entities such as ``upDown``); the entity classes and parameter definitions stay.  One commit with
+    *message* (none when there was nothing to remove)."""
+    try:
+        db.remove_parameter_value(id=Asterisk)
+        if not keep_entities:
+            db.remove_entity(id=Asterisk)
+        db.remove_alternative(id=Asterisk)
+        db.remove_scenario(id=Asterisk)
+        db.commit_session(message)
+    except NothingToCommit:
+        pass
+    except SpineDBAPIError as exc:
+        raise RuntimeError(f"Failed to purge database: {exc}") from exc
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -99,7 +117,7 @@ def write_old_flextool_to_db(
     with open_database_mapping(db_url, create=False, upgrade=True) as db:
         if purge:
             logger.info("Purging existing data...")
-            purge_database(db, message="Purged database before old FlexTool import")
+            purge_database(db)
 
         # Tracking sets to avoid duplicate add calls
         entities_added: set[tuple[str, tuple[str, ...]]] = set()

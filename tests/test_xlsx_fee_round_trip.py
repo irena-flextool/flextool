@@ -305,7 +305,7 @@ def test_ladder_without_its_parameter_name_is_refused(tmp_path) -> None:
     for facet, val in (("price", 10.0), ("quantity", 100.0)):
         sheet.records.append({"alternative": "base", "entity_class": "constraint", "entity_byname": ("c1",),
                               "param_name": facet, "value": val, "index_value": "1", "index_name": "tier",
-                              "data_type": "float"})
+                              "data_type": "float", "cell": (3, 4)})
     with pytest.raises(ValueError, match="fee_above or fee_below"):
         write_sheet_data_to_db([sheet], f"sqlite:///{db_path}", purge_first=False, keep_entities=True)
 
@@ -323,7 +323,7 @@ def test_ladder_row_naming_another_parameter_is_refused(tmp_path) -> None:
     for facet, val in (("price", 10.0), ("quantity", 100.0)):
         sheet.records.append({"alternative": "base", "entity_class": "commodity", "entity_byname": ("coal",),
                               "param_name": facet, "value": val, "index_value": "1", "index_name": "tier",
-                              "extra_index_values": [("period", "p2030")], "data_type": "float"})
+                              "extra_index_values": [("period", "p2030")], "data_type": "float", "cell": (3, 4)})
     with pytest.raises(ValueError, match="names 'price', .* can only be price_ladder_annual or price_ladder_cumulative"):
         write_sheet_data_to_db([sheet], f"sqlite:///{db_path}", purge_first=False, keep_entities=True)
 

@@ -13,25 +13,28 @@ import math
 import os
 import sqlite3
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from spinedb_api import DatabaseMapping, SpineDBAPIError, SpineDBVersionError
+from spinedb_api import Asterisk, DatabaseMapping, SpineDBAPIError, SpineDBVersionError
 from spinedb_api.exception import NothingToCommit
 from spinedb_api.filters.tools import clear_filter_configs
 from sqlalchemy import event
 
 from flextool._errors import FlexToolConfigError
-from flextool.input_data import ArrayValue, MapValue
+from flextool.input_data import ArrayValue, MapValue, StoredValue
 from flextool.input_data._builder import scalar_type
 from flextool.input_data._database_checks import check_version, schema_refusal
 from flextool.input_data._when_free import TURN, Wait, Waiting, in_use
 from flextool.input_data.spine import map_keys, map_value
-from flextool.input_writer._changes import ByName, Change, InputWriteError, KeptValues, Value, Written
+from flextool.input_derivation._validators._common import value_label
+from flextool.input_writer._changes import ByName, Change, InputWriteError, KeptValues, Refusal, Value, Written
 from flextool.input_writer._checks import Choice, Facts, Plan, PlannedValue, problems
 from flextool.sqlite_url import sqlite_file_path
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
+from flextool.update_flextool.data_version import stored_data_version
 from flextool.update_flextool.db_handle import (
     DatabaseNotOpenedError,
     closed_after,
@@ -55,29 +58,37 @@ _SCALARS = (None, "float", "str", "bool")
 
 
 def write_input(target: str | os.PathLike[str], changes: Iterable[Change], message: str, *,
-                extensions: Iterable[str], wait: float | Wait) -> Written:
+                extensions: Iterable[str], wait: float | Wait, keep_existing: bool, without: Collection[Refusal],
+                data_version: int | None) -> Written:
     """:func:`flextool.input_writer.write_input`."""
     if not message:
         raise ValueError("a write needs a message for the commit")
     extensions = sorted(with_dependencies(extensions))
-    plan = Plan(changes, stored_form)
+    current = data_version in (None, FLEXTOOL_DB_VERSION)
+    plan = Plan(changes, stored_form, types=current)
     done = Written(0, ())
-    with _told(target, wait, "written") as file, _open_for_writing(file) as db:
+    with _told(target, wait, "written") as file, _open_for_writing(file, data_version) as db:
         added = install_into(db, extensions) if extensions else frozenset()
-        writer = _Writer(db, plan)
-        if found := problems(plan, writer.facts):
-            raise InputWriteError("\n  - ".join([
-                f"{file.name} was not changed: {len(found)} of the changes {'does' if len(found) == 1 else 'do'} not fit it.", *found]), found)
+        writer = _Writer(db, plan, current)
+        kept = writer.keep_existing() if keep_existing else ()
+        done = Written(0, (), kept)
+        if found := problems(plan, writer.facts, keep_existing=keep_existing):
+            rest = plan.leave_out(found, writer.facts)
+            refused = list(found.values())
+            if not set(refused) <= set(without):
+                raise InputWriteError("\n  - ".join([
+                    f"{file.name} was not changed: {len(refused)} of the changes {'does' if len(refused) == 1 else 'do'} not fit it.",
+                    *map(str, refused)]), refused, rest)
         changed = writer.apply()
         if changed or added:
-            done = Written(changed, tuple(sorted(added)))
+            done = Written(changed, tuple(sorted(added)), kept)
             if db.engine.dialect.name == "sqlite":
                 event.listen(db.engine, "commit", lambda connection: _commit_when_free(connection, file.waiting))
             event.listen(db.session(), "after_commit", file.is_committed)
             try:
                 db.commit_session(message)
             except NothingToCommit:                 # what was taken away came back as it was
-                done = Written(0, ())
+                done = Written(0, (), kept)
     return done
 
 
@@ -124,27 +135,23 @@ def _planned(stored: Stored) -> PlannedValue:
 # -- the stored form -----------------------------------------------------------------------------------------
 
 
-def stored_form(value: Any, *, checked: bool = True) -> tuple[Stored, Value]:
+def stored_form(value: Any) -> tuple[Stored, Value]:
     """The *value* of a parameter as Spine stores it, byte for byte (``spinedb_api.to_database``, which takes six times as long
     for an hourly year), and the value itself with the keys of its maps as they are stored: two forms of one time are one key.
-    ``ValueError`` for what is no value of a parameter.
-
-    Without *checked* (the workbook import, until it writes through :func:`write_input`) NaN is written, and a map with the keys
-    it has, whether they fit its key type or not."""
+    ``ValueError`` for what is no value of a parameter."""
     if isinstance(value, MapValue):
-        if checked:
-            value = _with_stored_keys(value)
-        return (_text(_map_node(value), checked), "map"), value
+        value = _with_stored_keys(value)
+        return (_text(_map_node(value)), "map"), value
     if isinstance(value, ArrayValue):
-        return (_text(_array_node(value), checked), "array"), value
+        return (_text(_array_node(value)), "array"), value
     if value is not None and not isinstance(value, (bool, int, float, str)):
         raise ValueError(f"a parameter cannot hold {type(value).__name__}")
-    return (_text(value, checked), scalar_type(value)), value
+    return (_text(value), scalar_type(value)), value
 
 
-def _text(node: Any, checked: bool) -> bytes:
+def _text(node: Any) -> bytes:
     try:
-        return json.dumps(node, allow_nan=not checked).encode()
+        return json.dumps(node, allow_nan=False).encode()
     except ValueError:                      # an infinite number (a limit that is left out) or NaN: which, is seen in the text
         text = json.dumps(node)
         json.loads(text, parse_constant=_refuse_nan)
@@ -271,8 +278,8 @@ def _told(target: str | os.PathLike[str], wait: float | Wait, done: str) -> Iter
 
 
 @contextmanager
-def _open_for_writing(file: _File) -> Iterator[DatabaseMapping]:
-    """The database without the filters of its URL, locked for writing, at this FlexTool's data version."""
+def _open_for_writing(file: _File, data_version: int | None) -> Iterator[DatabaseMapping]:
+    """The database without the filters of its URL, locked for writing, at the *data_version* (``None``: this FlexTool's)."""
     with (named_as_the_user_does(file.full_name),
           closed_after(file.waiting.turns(lambda seconds: database_mapping(file.source, apply_filters=False, sqlite_timeout=seconds))) as db):
         if db.engine.dialect.name == "sqlite":
@@ -282,7 +289,10 @@ def _open_for_writing(file: _File) -> Iterator[DatabaseMapping]:
             # while another program reads.
             _wait_at_most(sqlite, 0)
         file.locked = True
-        check_version(db, _logger)
+        if data_version in (None, FLEXTOOL_DB_VERSION):
+            check_version(db, _logger)
+        elif (found := stored_data_version(db, "The input database")) != data_version:
+            raise InputWriteError(f"{file.name} is at data version {found}, not {data_version}.  It was not changed.")
         yield db
 
 
@@ -321,13 +331,20 @@ def _reason(exc: BaseException) -> str:
 class _Writer:
     """The :class:`Plan` against the open database *db*: what it has (:attr:`facts`), and the changes made in its session."""
 
-    def __init__(self, db: DatabaseMapping, plan: Plan) -> None:
+    def __init__(self, db: DatabaseMapping, plan: Plan, current: bool) -> None:
         self._db, self._plan = db, plan
+        #: Whether the file has values that are removed in this write: then Spine takes a new one of the same names for theirs.
+        self._replaces_all = plan.remove_all is not None and db.query(db.parameter_value_sq.c.id).first() is not None
+        if plan.remove_all is not None:     # first, so that nothing of it is among the facts; without a commit it is undone
+            for remove in (db.remove_parameter_value, *(() if plan.remove_all.keep_entities else (db.remove_entity,)),
+                           db.remove_alternative, db.remove_scenario):
+                remove(id=Asterisk)
         classes = {item["name"]: item for item in db.find_entity_classes()}
         dimensions = {name: tuple(item["dimension_name_list"]) for name, item in classes.items()}
         superclass_of = {item["subclass_name"]: item["superclass_name"] for item in db.find_superclass_subclasses()}
         superclasses = set(superclass_of.values())
         odd = superclasses | {name for name, of in dimensions.items() if of}
+        self._beside: set[str] = set()      # the scenarios that keep their alternatives (keep_existing)
         self._class_ids = {name: item["id"] for name, item in classes.items()}
         self._definitions = {(item["entity_class_name"], item["name"]): item for item in db.find_parameter_definitions()}
         self._lists: dict[str, dict[Choice, Stored]] = {item["name"]: {} for item in db.find_parameter_value_lists()}
@@ -336,6 +353,9 @@ class _Writer:
             self._lists[item["parameter_value_list_name"]][_planned(stored).choice] = stored
         self._alternatives = {item["name"]: item for item in db.find_alternatives()}
         self._scenarios = {item["name"]: item for item in db.find_scenarios()}
+        ranks: dict[str, dict[str, int]] = {name: {} for name in self._scenarios}
+        for link in db.find_scenario_alternatives() if plan.scenarios else ():
+            ranks[link["scenario_name"]][link["alternative_name"]] = link["rank"]
         grown = {superclass_of[cls] for cls in plan.entities if cls in superclass_of}
         wanted = {of for cls in plan.classes for of in (cls, *dimensions.get(cls, ()))} | {
             cls for cls, superclass in superclass_of.items() if superclass in grown}
@@ -347,14 +367,30 @@ class _Writer:
         self.facts = Facts(
             dimensions, superclasses | {name for name, of in dimensions.items() if odd.intersection(of)},
             {key: item["parameter_value_list_name"] for key, item in self._definitions.items()}, self._lists,
-            superclass_of, self._alternatives, self._scenarios, self._entities,
-            {(cls, byname) for cls, there in self._entities.items() for byname, ids in there.items() if len(ids) > 1})
+            superclass_of, self._alternatives, ranks, self._entities,
+            {(cls, byname) for cls, there in self._entities.items() for byname, ids in there.items() if len(ids) > 1}, current)
+
+    def keep_existing(self) -> tuple[str, ...]:
+        """Take the values and the activities that the database has out of the plan; what they are.  The scenarios keep the
+        alternatives that they have."""
+        rows, plan, kept = self._stored_rows(), self._plan, []
+        for key in [key for key in plan.values if (key[0], key[2]) in self._definitions and self._row(rows, *key) is not None]:
+            del plan.values[key]
+            kept.append(value_label(key[0], key[2], StoredValue(key[1], key[3], None, None)))
+        for cls, byname, alternative in list(plan.activity):
+            if cls in self.facts.dimensions and self._db.get_item(
+                    "entity_alternative", entity_class_name=cls, entity_byname=byname, alternative_name=alternative):
+                del plan.activity[cls, byname, alternative]
+                kept.append(f"the activity of {cls} '{', '.join(byname)}' (alternative '{alternative}')")
+        self._beside = plan.scenarios.keys() & self.facts.scenarios.keys()
+        return tuple(kept)
 
     def apply(self) -> int:
         """Make the changes in the session; how many items changed."""
         rows = self._stored_rows()
         changed = self._remove_values(rows) + self._remove_alternatives() + self._add_alternatives() + self._add_entities()
-        return changed + self._set_activity() + self._set_values(rows) + self._set_scenarios()
+        changed += self._set_activity() + self._set_values(rows) + self._set_scenarios() + self._set_metadata()
+        return changed + (self._plan.remove_all is not None)
 
     def _stored_rows(self) -> dict[tuple[int, int], dict[int, int]]:
         """The ids of the stored values that the changes may concern: ``{(alternative, definition): {entity: value}}``."""
@@ -363,7 +399,7 @@ class _Writer:
         names = {*(alternative for *_, alternative in plan.values), *(removal.alternative for removal in plan.removals)}
         alternatives = [id_ for name in names - set(plan.removed_alternatives) if (id_ := self._alternative_id(name)) is not None]
         rows: dict[tuple[int, int], dict[int, int]] = defaultdict(dict)
-        if alternatives:
+        if alternatives and plan.remove_all is None:
             of_classes = [self._class_ids[cls].db_id for cls in classes if cls in self._class_ids and self._class_ids[cls].db_id is not None]
             for id_, entity, definition, alternative in self._db.query(
                     sq.id, sq.entity_id, sq.parameter_definition_id, sq.alternative_id).filter(
@@ -422,10 +458,14 @@ class _Writer:
         changed = 0
         for cls in sorted(self._plan.entities, key=lambda cls: len(self.facts.dimensions[cls])):
             there = self._entities[cls]
-            for byname in self._plan.entities[cls]:
+            for byname, description in self._plan.entities[cls].items():
                 if byname not in there:
-                    there[byname] = [self._db.add_entity(entity_class_name=cls, entity_byname=byname)["id"]]
-                    changed += 1
+                    there[byname] = [self._db.add_entity(entity_class_name=cls, entity_byname=byname, description=description)["id"]]
+                elif description is not None and self._db.get_item("entity", id=there[byname][0])["description"] != description:
+                    self._db.update_entity(id=there[byname][0], description=description)
+                else:
+                    continue
+                changed += 1
         return changed
 
     def _set_activity(self) -> int:
@@ -455,7 +495,7 @@ class _Writer:
             if row is not None:
                 changed += self._replace(row, value, type_)
                 continue
-            if of_list is None and alternative not in self._plan.removed_alternatives:
+            if of_list is None and not self._replaces_all and alternative not in self._plan.removed_alternatives:
                 # Checked already (_checks), and Spine's own checks take twice as long as the rest.
                 self._db.add_item("parameter_value", check=False, entity_class_id=self._class_ids[cls], entity_id=self._entities[cls][byname][0],
                                   parameter_definition_id=definition["id"], alternative_id=self._alternatives[alternative]["id"],
@@ -491,7 +531,12 @@ class _Writer:
             else:
                 was_so = True
             there = sorted(ranks[name], key=lambda alternative: ranks[name][alternative]["rank"])
-            if there != list(scenario.alternatives):
+            if name in self._beside:
+                links = {alternative: self._link(name, alternative, rank)
+                         for rank, alternative in enumerate(scenario.alternatives, 1) if alternative not in ranks[name]}
+                ranks[name] |= links
+                was_so = was_so and not links
+            elif there != list(scenario.alternatives):
                 for link in ranks[name].values():
                     db.remove_scenario_alternative(id=link["id"])
                 ranks[name] = {alternative: self._link(name, alternative, rank) for rank, alternative in enumerate(scenario.alternatives, 1)}
@@ -511,6 +556,28 @@ class _Writer:
             first = max((link["rank"] for link in links.values()), default=0) + 1
             links |= {name: self._link(change.scenario, name, rank) for rank, name in enumerate(top, first)}
             changed += 1
+        return changed
+
+    def _set_metadata(self) -> int:
+        changed = 0
+        for name, change in self._plan.metadata.items():
+            first, *others = [item for item in self._db.get_items("metadata") if item["name"] == name] or [None]
+            value = change.value
+            if first is None:
+                self._db.add_metadata(name=name, value=value)
+                changed += 1
+                continue
+            if change.joined is not None:
+                stored = first["value"]
+                for item in others:
+                    stored = change.joined(stored, item["value"])
+                value = change.joined(stored, value)
+            for item in others:
+                self._db.remove_metadata(id=item["id"])
+            was_so = value == first["value"]
+            if not was_so:
+                self._db.update_metadata(id=first["id"], value=value)
+            changed += bool(others) or not was_so
         return changed
 
     def _link(self, scenario: str, alternative: str, rank: int) -> Any:

@@ -7,8 +7,6 @@ definition row that reader knows).
 """
 from __future__ import annotations
 
-from spinedb_api import DatabaseMapping
-
 from flextool.process_inputs.read_self_describing_excel import (
     EntityClassDef,
     SheetData,
@@ -16,7 +14,6 @@ from flextool.process_inputs.read_self_describing_excel import (
     SheetMetadata,
     _cell_value,
 )
-from flextool.process_inputs.write_to_input_db import add_or_report
 
 #: Cell B1 of the alternative sheet: how the reader recognises it.
 ALTERNATIVE_SHEET_MARKER = "Alternative names"
@@ -46,6 +43,7 @@ def parse_alternative_sheet(ws: SheetGrid) -> SheetData:
             "value": _cell_value(ws, r, 1) or None,
             "index_value": None,
             "index_name": None,
+            "cell": (r, 0),
         })
     return data
 
@@ -53,17 +51,3 @@ def parse_alternative_sheet(ws: SheetGrid) -> SheetData:
 def is_alternative_sheet_data(sheet: SheetData) -> bool:
     """Whether *sheet* was parsed by :func:`parse_alternative_sheet`."""
     return [ec.class_name for ec in sheet.metadata.entity_classes] == ["alternative"]
-
-
-def write_alternatives(sheet: SheetData, db: DatabaseMapping, alternatives_added: set[str],
-                       problems: list[str]) -> None:
-    """Add the alternatives of the sheet, in its order, with their descriptions (one already added, or one the
-    database has, is skipped); a refused one is appended to *problems*."""
-    for rec in sheet.records:
-        name = rec["alternative"]
-        if name in alternatives_added:
-            continue
-        alternatives_added.add(name)
-        add_or_report(problems, lambda: db.add_alternative(name=name, description=rec.get("value") or ""),
-                      lambda: db.get_item("alternative", name=name),
-                      f"alternative {name!r} (sheet '{sheet.sheet_name}')")

@@ -15,6 +15,7 @@ from pathlib import Path
 from spinedb_api import SpineDBAPIError
 
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
+from flextool.process_inputs.refused_items import SKIP_REFUSED, SKIP_REFUSED_HELP
 from flextool.process_inputs.write_to_input_db import write_to_flextool_input_db
 
 
@@ -42,6 +43,8 @@ def main():
     parser.add_argument('--migration-follows', action='store_true',
                         help="The database was prepared by the caller, which migrates it after the import: read a "
                              "FlexTool 3.x specification workbook into it as it is")
+    parser.add_argument(SKIP_REFUSED, action='store_true',
+                        help=f"{SKIP_REFUSED_HELP}. Not for FlexTool 2.x and 3.x inputs.")
 
     args = parser.parse_args()
 
@@ -74,7 +77,7 @@ def main():
         sys.exit(f"The input database must be a local sqlite file: {args.target_db_url}")
     source = args.tabular_file_path or args.csv_directory_path
     try:
-        import_workbook(source, target, csv=args.csv_directory_path is not None)
+        import_workbook(source, target, csv=args.csv_directory_path is not None, skip_refused=args.skip_refused)
     except (RuntimeError, FileNotFoundError) as exc:     # a failed step, a frozen or busy target
         sys.exit(str(exc))
     print(f"{target.name} now holds the data of {Path(source).name} at the current FlexTool data version.")

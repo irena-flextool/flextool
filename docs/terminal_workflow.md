@@ -406,12 +406,15 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 | `xlsx_path` | Path to the self-describing Excel file |
 | `target_db_url` | Target database URL |
 | `--keep-entities` | Keep existing entities during purge (default: purge all) |
-| `--no-purge` | Do not purge existing data before importing |
+| `--no-purge` | Do not purge existing data before importing: a value that the database has is kept |
+| `--skip-refused` | When the database refuses some items of the workbook, write the rest without asking |
 
 The workbook must be at the data version of the database: otherwise the command changes nothing and says what to do
 (`flextool-read-tabular-input`, below, takes a workbook of any version).
 A sheet that is not a FlexTool sheet (a calculation sheet of your own, say) is left out and named in one line of the
-log.  Values the database refuses are listed after everything else is written, and the command exits with status 1.
+log.  When the database refuses some items, they are listed with their cells, and in a terminal the command asks whether to
+write the rest.  Without a yes, and where it cannot ask, nothing is written and it exits with status 3 (see
+[Excel interface](excel_interface.md#from-the-terminal)).
 
 ### Import a workbook of any format
 
@@ -419,8 +422,9 @@ log.  Values the database refuses are listed after everything else is written, a
 one: it reads a self-describing workbook of any version, a FlexTool 3.x specification workbook (or a folder of its
 CSV files) and a FlexTool 2.x `.xlsm`, builds the database from the matching template, migrates it to the current
 data version and only then puts it in place of the target (a missing target is created; after a failed step the
-target is unchanged; a frozen target is refused).  A value or entity of the workbook that cannot be imported
-is a failed step: the command lists it and exits with an error.  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
+target is unchanged; a frozen target is refused).  When the database refuses
+items of a self-describing workbook, the command lists them and asks in a terminal whether to write the rest; elsewhere it exits with an
+error, unless `--skip-refused` is given.  In FlexTool 3.x and 2.x inputs a value that cannot be imported is a failed step.  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
 --tabular-file-path` run it.
 
 ```bash
@@ -434,6 +438,7 @@ python -m flextool.cli.cmd_read_tabular_input \
 | `target_db_url` | The input database (a local sqlite file) |
 | `--tabular-file-path PATH` | A FlexTool workbook (xlsx, ods, or a FlexTool 2.x xlsm) |
 | `--csv-directory-path PATH` | A folder of input CSV files in the FlexTool 3.x format |
+| `--skip-refused` | When the database refuses some items of a self-describing workbook, write the rest without asking |
 | `--migration-follows` | For the FlexTool window: the target is a prepared v25 database that the caller migrates after; only the 3.x specification reader runs |
 
 ### Import old FlexTool v2 files
