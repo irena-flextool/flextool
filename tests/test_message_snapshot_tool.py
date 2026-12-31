@@ -194,6 +194,35 @@ def test_another_exception_with_the_same_text_is_seen(tool, run_of, tmp_path: Pa
 # -- the comparison -----------------------------------------------------------------------------------------------
 
 
+_MOVED = """[log ERROR] stopped
+    with a._old.AnError: "no node"
+[error a._old.AnError] no such node
+    | [error a._old.AnError] as a text
+[end] x
+"""
+
+
+def test_an_exception_class_that_only_moved_is_no_difference(tool, tmp_path: Path) -> None:
+    new = _MOVED.replace("with a._old.", "with b.").replace("\n[error a._old.", "\n[error b.")
+    code, said = _compare(tool, tmp_path, _MOVED, new)
+    assert code == 0 and "2 identical, 0 accepted, 0 different" in said
+
+
+@pytest.mark.parametrize("old, new", [
+    ("[error a._old.AnError] no such", "[error b.Another] no such"),
+    ("with a._old.AnError", "with b.Another"),
+    ("[error a._old.AnError] no such node", "[error b.AnError] no such unit"),
+    ("| [error a._old.AnError]", "| [error b.AnError]"),            # a line of the message's own text
+    ("[end] x", "[end] y")])
+def test_a_moved_exception_class_hides_no_other_difference(tool, tmp_path: Path, old: str, new: str) -> None:
+    """Every class of the new record has moved, and one line differs otherwise too: the diff has that line only, in full."""
+    moved = _MOVED.replace(old, new).replace("with a._old.", "with b.").replace("\n[error a._old.", "\n[error b.")
+    code, said = _compare(tool, tmp_path, _MOVED, moved)
+    changed = [line[4:] for line in said.splitlines() if line.startswith(("    -", "    +"))]
+    assert code == 1 and len(changed) == 2
+    assert old in changed[0] and new in changed[1]
+
+
 def test_a_case_on_one_side_only_is_a_difference(tool, tmp_path: Path) -> None:
     _compare(tool, tmp_path, "[end] x\n", "[end] x\n")
     (tmp_path / "new" / "case" / "toolbox.txt").unlink()

@@ -167,7 +167,7 @@ python tools/message_snapshot.py snapshot _audit_reports/msg_base -j 4          
 python tools/message_snapshot.py tally _audit_reports/msg_base -v               # which codes, raise statements and texts no case reached
 ```
 
-- **A message changed on purpose** goes into `tools/message_snapshot_cases/accepted.toml` with its reason. An entry that matches no difference any more fails the comparison: delete it once the change is in both snapshots.
+- **A message changed on purpose** goes into `tools/message_snapshot_cases/accepted.toml` with its reason. An entry that matches no difference any more fails the comparison: delete it once the change is in both snapshots. An exception class that only moved to another module needs none.
 - **A new check or message** gets a case in the error corpus. `tally` fails for a `raise` or a code of these packages that no case reaches, unless `not_reached.toml` gives the reason.
 - **Not covered**: messages of the LP build, of later solves and of the outputs; and a wrong value that no message shows, which `lp_snapshot` is for.
 
