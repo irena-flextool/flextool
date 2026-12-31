@@ -301,10 +301,10 @@ def test_a_stray_key_under_a_period_stops_the_run(tmp_path_factory, value, off) 
             f"keys {verb} of any timeline ({', '.join(off)}).") in str(err.value), str(err.value)
 
 
-@pytest.mark.parametrize("index_name", ["time", None])
+@pytest.mark.parametrize("index_name", ["time", None, "t_start"])
 @pytest.mark.parametrize("key", ["time", "period", "t", "data"])
 def test_a_stray_key_among_the_time_steps_stops_the_run(tmp_path_factory, key, index_name) -> None:
-    """The 72 hourly steps and one key more: 1 of 73, whether the level has a name or not."""
+    """The 72 hourly steps and one key more: 1 of 73, whether the level has a name or not, and whatever the name."""
     alt = f"b205_stray_{key}_{index_name}"
     with pytest.raises(FlexToolConfigError) as err:
         _validate(*_db(tmp_path_factory, alt, [["node", "west", "inflow", _map([*HOURLY, [key, 1.0]], index_name)]]))

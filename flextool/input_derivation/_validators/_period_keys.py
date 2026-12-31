@@ -77,28 +77,29 @@ def _shown(keys: list[str]) -> str:
 
 
 def _period_key_finding(map_keys: KeyList, takes_time: bool, universe: set[str], timesteps: set[str], step_forms=None,
-                        ladder: bool = False, period_time: bool = False):
+                        ladder: bool = False, period_time: bool = False, any_name: bool = False):
     """``(code, level keys, offending keys)`` of the keys of one map of a period-axis parameter, or None when its keys
     are fine (or not period keys; rank 3 and deeper are not checked, except the period level of a per-period
     ladder: ``ladder``, a parameter that takes period → tier → {price, quantity}, whose rank-3 value has its
-    outer level, unnamed or named ``period``, checked as periods; its rank-2 value, when the parameter takes no time
+    outer level checked as periods, whatever its name; its rank-2 value, when the parameter takes no time
     map or the outer level is named ``tier``, is tier → {price, quantity} and has no period level).  ``period_time``:
     the parameter takes a period x time map (``Shape.MAP_PERIOD_TIME``), so the unnamed outer level of a rank-2
     value is its period level (the readers take it so) and every key of it is checked, also when none is a period
-    (unless the inner level is a {price, quantity} facet level: a fee ladder).  A value of a time-capable parameter whose
+    (unless the inner level is a {price, quantity} facet level: a fee ladder).  ``any_name``: no shape check looks at the
+    index names of the parameter, so one that is no axis counts as none.  A value of a time-capable parameter whose
     first key is a time step is a time series.  Codes:
     ``unknown`` (keys that are no period), ``time`` (a time-step key on a parameter that cannot vary over time; a
     key that is also a period of the database is a period, #76), ``number`` (numeric keys), ``nothing`` (a silent
     map of a time-capable parameter whose keys are neither periods nor time steps but look like time steps,
     :func:`_looks_like_time_keys` against ``step_forms``; keys that do not are ``unknown``).  See
     :func:`validate_period_keys`."""
-    from flextool.engine.input._param_shapes import _normalise_label
+    from flextool.engine.input._param_shapes import _normalise_label, axis_of_label
 
     levels = value_levels(map_keys)
     rank = len(levels)
     if rank not in (1, 2) and not (ladder and rank == 3):
         return None
-    label, keys = _normalise_label(levels[0][0]), levels[0][1]
+    label, keys = (axis_of_label if any_name else _normalise_label)(levels[0][0]), levels[0][1]
     of_numbers = map_keys.levels[0].key_type == "float"
     if takes_time and not of_numbers and keys and keys[0] in timesteps:
         return None  # a time series (its off-timeline keys are validate_time_series_keys')
@@ -115,10 +116,8 @@ def _period_key_finding(map_keys: KeyList, takes_time: bool, universe: set[str],
         bad = [k for k in keys if k not in universe]
         return ("unknown", keys, bad) if bad else None
 
-    if label == "period" or (rank == 3 and label is None):
+    if label == "period" or rank == 3:
         return unknown()
-    if rank == 3:
-        return None
     if rank == 2:
         # The outer level of a period x time map: for a parameter that takes one, the readers take an unnamed outer
         # level for the period level whatever its keys (keys that are no period are dropped); otherwise a silent
@@ -149,7 +148,8 @@ def _period_key_finding(map_keys: KeyList, takes_time: bool, universe: set[str],
 def _profile_period_finding(map_keys: KeyList, universe: set[str], timesteps: set[str], solve_periods: set[str]):
     """``(code, keys)`` or None for the keys of one map of ``profile.profile`` (items 73, 223).
 
-    A profile map without an index name (Spine's ``x``) on its outer level is read by its keys
+    A profile map whose outer level is named neither ``period`` nor ``time`` (Spine's ``x``, or any text of the user; a 2-D
+    map also when it is named ``time``, as its outer level is the period by its position) is read by its keys
     (``_profiles._silent_map_tier``): a 1-D map is a period map when its keys are periods and a time series when
     they are time steps; a 2-D map is a period x time map when its outer keys are periods (else it would be read
     as a stochastic map, which has three levels, and give 0).  Codes:
@@ -159,21 +159,23 @@ def _profile_period_finding(map_keys: KeyList, universe: set[str], timesteps: se
     * ``time``: the outer keys of a 2-D map are time steps (none a period);
     * ``unknown``: the outer keys of a 2-D map are neither periods nor time steps (the keys are returned);
     * ``inner_period``: the inner level of a period x time map (outer level labelled ``period`` or read as periods)
-      has no index name and its keys are periods, none a time step (the keys that are periods are returned);
+      is not named as an axis and its keys are periods, none a time step (the keys that are periods are returned);
     * ``missing``: a period map (labelled ``period``, the outer level of a period x time map labelled ``period``
-      or without a label, or a silent 1-D map read as periods) without a value for some of ``solve_periods``;
+      or by its keys, or a 1-D map read as periods by its keys) without a value for some of ``solve_periods``;
       the profile is 0 in those periods.
 
     A 1-D map naming no period of ``universe`` is a time series or has keys that are no period
     (:func:`_period_key_finding` reports those).  Rank 3 and deeper (stochastic maps) are not checked."""
-    from flextool.engine.input._param_shapes import _normalise_label
+    from flextool.engine.input._param_shapes import axis_of_label
 
     levels = value_levels(map_keys)
     if len(levels) not in (1, 2) or map_keys.levels[0].key_type == "float":
         return None
     if len(levels) == 1 and universe.isdisjoint(levels[0][1]):
         return None
-    label = _normalise_label(levels[0][0])
+    label = axis_of_label(levels[0][0])
+    if len(levels) == 2 and label == "time":
+        label = None  # the outer level is the period, by its position
     keys = set(levels[0][1])
     if not keys:
         return None
@@ -188,8 +190,8 @@ def _profile_period_finding(map_keys: KeyList, universe: set[str], timesteps: se
             return None
     elif label != "period":
         return None
-    if len(levels) == 2 and _normalise_label(levels[1][0]) is None:
-        # The inner level of a period x time map without an index name is read as the time step (whatever the
+    if len(levels) == 2 and axis_of_label(levels[1][0]) is None:
+        # The inner level of a period x time map whose index name is no axis is read as the time step (whatever the
         # outer level's label).  Inner keys that are not time steps either are reported by
         # validate_time_series_keys; inner keys that are periods (the levels swapped, or a period map nested in a
         # period map) are not, because that check takes an unnamed level keyed by periods for a period level.
@@ -201,12 +203,10 @@ def _profile_period_finding(map_keys: KeyList, universe: set[str], timesteps: se
 
 
 def _ladder_periods(keys: KeyList) -> set[str] | None:
-    """The periods that a per-period ladder value (period → tier → {price, quantity}: three levels, the outer one
-    unnamed or named ``period``) gives a tier for, None for a ladder without a period level (tier → {price,
+    """The periods that a per-period ladder value (period → tier → {price, quantity}: three levels, whatever their
+    names) gives a tier for, None for a ladder without a period level (tier → {price,
     quantity})."""
-    from flextool.engine.input._param_shapes import _normalise_label
-
-    if len(keys.levels) != 3 or _normalise_label(keys.levels[0].label) not in (None, "period"):
+    if len(keys.levels) != 3:
         return None
     with_tiers = keys.keys.filter(keys.keys.get_column("k2").is_not_null())
     return set(map(str, with_tiers.get_column("k0").unique()))
@@ -343,9 +343,10 @@ def validate_period_keys(data: InputData, facts: TimeFacts) -> None:
                     else:
                         run_warnings.warn("W-0310", entity, details={
                             entity: f"alternative '{value.alternative}': no value for {', '.join(names)}"})
-            cache_key = (this, takes_time, ladder, period_time)
+            cache_key = (this, takes_time, ladder, period_time, not shapes)
             if cache_key not in seen:
-                seen[cache_key] = _period_key_finding(map_keys, takes_time, universe, timesteps, step_forms, ladder, period_time)
+                seen[cache_key] = _period_key_finding(map_keys, takes_time, universe, timesteps, step_forms, ladder, period_time,
+                                                       any_name=not shapes)
             finding = seen[cache_key]
             if (cls, par) in _EVERY_PERIOD:
                 method, readers = _EVERY_PERIOD[(cls, par)]

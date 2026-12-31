@@ -113,15 +113,14 @@ def _classify_profile_rows(source: "InputSource",
     dispatches on Python type:
 
     * ``float`` / ``str`` / ``bool`` → tier ``scalar`` (``p_profile.csv``).
-    * Map with ``index_name=='time'`` → tier ``time`` (``pt_profile.csv``).
-    * Map with ``index_name=='period'`` → tier ``period``.
-    * 1-D Map without an index name (Spine's silent ``x``) → classified by
+    * 1-D Map named ``time`` (or ``t``) → tier ``time`` (``pt_profile.csv``).
+    * 1-D Map named ``period`` → tier ``period``.
+    * 1-D Map without an index name (Spine's silent ``x``) or with any other one → classified by
       its keys (:func:`_silent_map_tier`, item 73): ``period`` when they hit
       the solve's periods and none of its time steps, else ``time``.
     * 3-deep Map → tier ``stochastic`` (``pbt_profile.csv``).
-    * 2-D Map → ``period_time`` when the outer level is ``period``, or has no
-      index name and its keys are periods by the silent-map rule (item 223),
-      else ``stochastic``.
+    * 2-D Map → ``period_time`` when the outer level is named ``period``, or its
+      keys are periods by the silent-map rule (item 223), else ``stochastic``.
 
     *dt* is the solve's ``(d, t)`` frame: the period / time-step vocabulary of
     the silent-map rule (:func:`~flextool.engine.input._param_shapes._period_time_vocab`,
@@ -142,7 +141,7 @@ def _classify_profile_rows(source: "InputSource",
 
 def _silent_map_tier(keys: "object", periods: "set[str] | None",
                      timesteps: "set[str] | None") -> str:
-    """Tier of a 1-D profile map without an index name (item 73): ``period`` when its keys hit the solve's
+    """Tier of a 1-D profile map whose index name is neither ``period`` nor ``time`` (item 73): ``period`` when its keys hit the solve's
     periods and none of its time steps, else ``time``.
 
     A key that is not a period of this solve (a period of another roll / sub-solve, or of no solve) does not
@@ -165,15 +164,15 @@ def _tier_for_value(v: object, periods: "set[str] | None" = None,
     """Classify a single value of ``profile.profile`` as the reader holds it.
 
     Mirror of the input-writer dispatch logic.  *periods* / *timesteps*: the
-    solve's vocabulary for a 1-D map without an index name
+    solve's vocabulary for a map whose index name is no axis
     (:func:`_silent_map_tier`); ``None`` keeps such a map ``time``.
     """
-    from flextool.engine.input._param_shapes import _normalise_label
+    from flextool.engine.input._param_shapes import axis_of_label
     from flextool.input_data import ArrayValue, MapValue
     if not isinstance(v, (MapValue, ArrayValue)):
         return "scalar"
     if isinstance(v, MapValue):
-        # Walk to find depth + outer index name.
+        # Walk to find the depth.
         depth = 0
         cur: object = v
         while isinstance(cur, MapValue):
@@ -181,24 +180,13 @@ def _tier_for_value(v: object, periods: "set[str] | None" = None,
             if cur.size == 0:
                 break
             cur = cur.at(0)
-        outer_idx = (v.index_name or "").lower()
+        axis = axis_of_label(v.index_name)
         if depth == 1:
-            if outer_idx == "period":
-                return "period"
-            if outer_idx == "time":
-                return "time"
-            if _normalise_label(v.index_name) is None:
-                # Spine's silent ``x`` (or no name): read by the keys (item 73).
-                return _silent_map_tier(v.indexes, periods, timesteps)
-            # Any other explicit name — assume time-axis (the typical
-            # flextool 1d_map default).
-            return "time"
+            # Without a name that tells the axis: read by the keys (item 73).
+            return axis or _silent_map_tier(v.indexes, periods, timesteps)
         if depth == 2:
-            if outer_idx == "period":
-                return "period_time"
-            if (_normalise_label(v.index_name) is None
-                    and _silent_map_tier(v.indexes, periods, timesteps) == "period"):
-                # Unnamed outer level keyed by periods (item 223, item 73's rule): period x time.
+            if axis == "period" or _silent_map_tier(v.indexes, periods, timesteps) == "period":
+                # Outer level named ``period`` or keyed by periods (item 223, item 73's rule): period x time.
                 return "period_time"
             # Any other 2d_map: stochastic (the per-solve pbt_profile frame, which only a
             # 3-level map fills; validate_period_keys stops the run on such a 2-D profile).
@@ -231,6 +219,12 @@ def _profile_rows(source: "InputSource", names: list[str]) -> pl.DataFrame:
     return raw.filter(pl.col("name").is_in(names))
 
 
+def _key_columns(raw: pl.DataFrame) -> list[str]:
+    """The key columns of the profile rows *raw*, the outer level first, whatever the index names of the maps.  A column
+    without a key on these rows belongs to a profile of another shape."""
+    return [c for c in raw.columns if c not in ("name", "value") and raw.get_column(c).null_count() < raw.height]
+
+
 # ---------------------------------------------------------------------------
 # Tier-3 / tier-4 / tier-5 builders (deterministic)
 # ---------------------------------------------------------------------------
@@ -255,9 +249,7 @@ def _profile_time_lf(source: "InputSource",
     to the raw Spine ``profile.profile`` parameter when the provider
     lacks the frame (e.g. tests that bypass the runner).
 
-    The Spine fallback path: the source column may be ``t`` (when
-    ``index_name='time'``) or ``i`` / ``x`` (no index name).  Either way
-    the column maps 1:1 to t.  Mirrors how ``pdtNodeInflow`` already
+    The Spine fallback path: the one key column is t (:func:`_key_columns`).  Mirrors how ``pdtNodeInflow`` already
     sources averaged values from ``solve_data/pt_node_inflow.csv``.
     """
     empty_schema = {
@@ -296,14 +288,8 @@ def _profile_time_lf(source: "InputSource",
         return pl.LazyFrame(schema=empty_schema)
     if raw.height == 0:
         return pl.LazyFrame(schema=empty_schema)
-    cols = raw.columns
-    # Find the time-axis column.  Prefer 't' (canonical) over 'i' / 'x'
-    # (a map without an index name) when both are present.
-    t_col = next((c for c in ("t", "i", "time", "x") if c in cols), None)
-    if t_col is None:
-        return pl.LazyFrame(schema=empty_schema)
+    t_col, = _key_columns(raw)
     raw_lf = (raw.lazy()
-                  .filter(pl.col("name").is_in(time_profiles))
                   .select(alias_to_axis("name", "f"),
                           alias_to_axis(pl.col(t_col).cast(pl.Utf8), "t"),
                           pl.col("value").cast(pl.Float64, strict=False)))
@@ -337,28 +323,13 @@ def _profile_period_time_lf(source: "InputSource",
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
         })
-    cols = raw.columns
-    # The outer (period) key: ``period``, or ``x`` of a map whose outer level has no index name (item 223).
-    # The inner (time) key: ``t`` (or ``i``) of a labelled inner level; ``x_2`` of an unnamed inner level under
-    # an unnamed outer one; ``x`` of an unnamed inner level under an outer level labelled ``period`` (the reader
-    # names the first unnamed level ``x``, whatever its depth).  A frame holding several shapes has the other
-    # columns null on each row, so ``x`` is the time key exactly on the rows whose ``period`` is set.
-    period_cols = [c for c in ("period", "x") if c in cols]
-    t_exprs = [pl.col(c).cast(pl.Utf8) for c in ("t", "i", "x_2") if c in cols]
-    if "period" in cols and "x" in cols:
-        t_exprs.append(pl.when(pl.col("period").is_not_null()).then(pl.col("x").cast(pl.Utf8)))
-    if not period_cols or not t_exprs:
-        return pl.LazyFrame(schema={
-            "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
-        })
+    # The outer level is the period and the inner one the time step, whatever their index names.
+    period_col, step_col = _key_columns(raw)
     t_col = "t"
-    raw = raw.select("name",
-                     pl.coalesce([pl.col(c).cast(pl.Utf8) for c in period_cols]).alias("period"),
-                     pl.coalesce(t_exprs).alias(t_col),
+    raw = raw.select("name", pl.col(period_col).cast(pl.Utf8).alias("period"), pl.col(step_col).cast(pl.Utf8).alias(t_col),
                      "value")
     # Branch periods get their anchor period's curve (this reader bypasses _param_shapes).
-    raw = inherit_active_branch_periods(raw.filter(pl.col("name").is_in(pt_profiles)),
-                                        group_keys=("name",), period_col="period")
+    raw = inherit_active_branch_periods(raw, group_keys=("name",), period_col="period")
     # A solve with new_stepduration: one value per solve step, the step mean (_solve_step_aggregation).
     raw = aggregate_if_active(
         raw.select("name", "period", t_col, pl.col("value").cast(pl.Float64, strict=False)),
@@ -377,9 +348,9 @@ def _profile_period_only_lf(source: "InputSource",
                                   ) -> pl.LazyFrame:
     """Lazy ``[f, d, t, value]`` for 1d_map(period) profiles.
 
-    A map labelled ``period`` and a map without an index name whose keys
-    are periods (:func:`_silent_map_tier`, item 73) both land here: the
-    silent map's key column (Spine's ``x``) is read as the period.
+    A map named ``period`` and a map whose keys are periods and whose name is
+    no axis (:func:`_silent_map_tier`, item 73) both land here: the one key
+    column is the period.
     Broadcast across t of the matching period; a period the map does not
     name has no row (the profile is 0 there, the zero tier).
     """
@@ -397,19 +368,10 @@ def _profile_period_only_lf(source: "InputSource",
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
         })
-    # The period key: the ``period`` column of a labelled map, else the one key column of a map without an
-    # index name (``x``); a frame holding both kinds has the other column null on each row.
-    key_cols = [c for c in raw.columns if c not in ("name", "value", "t", "time")]
-    if "period" in key_cols:
-        key_cols = ["period"] + [c for c in key_cols if c != "period"]
-    if not key_cols:
-        return pl.LazyFrame(schema={
-            "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
-        })
-    raw = raw.select("name", pl.coalesce([pl.col(c).cast(pl.Utf8) for c in key_cols]).alias("period"), "value")
+    period_col, = _key_columns(raw)
+    raw = raw.select("name", pl.col(period_col).cast(pl.Utf8).alias("period"), "value")
     # Branch periods get their anchor period's value (this reader bypasses _param_shapes).
-    raw = inherit_active_branch_periods(raw.filter(pl.col("name").is_in(period_profiles)),
-                                        group_keys=("name",), period_col="period")
+    raw = inherit_active_branch_periods(raw, group_keys=("name",), period_col="period")
     raw_lf = (raw.lazy()
                   .select(alias_to_axis("name", "f"),
                           alias_to_axis(pl.col("period").cast(pl.Utf8), "d"),

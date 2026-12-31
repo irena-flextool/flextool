@@ -69,8 +69,10 @@ def test_mistyped_existing_period_stops_the_run(tmp_path_factory) -> None:
         "Did you mean 'p2020'?") + ESCAPE
 
 
-def test_mistyped_existing_period_silent_index(tmp_path_factory) -> None:
-    msg = _error(tmp_path_factory, "b46_x", [["unit", "coal_plant", "existing", _map([["y2020", 500.0]])]])
+@pytest.mark.parametrize("index_name", [None, "year"])
+def test_mistyped_existing_period_silent_index(tmp_path_factory, index_name) -> None:
+    """Without an index name, or with one of the user's own (the readers take the level for the period either way)."""
+    msg = _error(tmp_path_factory, "b46_x", [["unit", "coal_plant", "existing", _map([["y2020", 500.0]], index_name)]])
     assert msg == PREFIX + (
         "unit 'coal_plant', parameter 'existing' (alternative 'b46_x'): map key 'y2020' is not a period. "
         "Did you mean 'p2020'?") + ESCAPE
@@ -403,13 +405,19 @@ def _wind_run(tmp_path_factory, alt: str, profile: list):
     return list(run(tmp_path_factory, url, scen).values())[-1]
 
 
-# The three spellings of one period x time map: outer level unnamed (Spine's ``x``) and inner unnamed, outer
-# labelled ``period`` and inner unnamed (the reader names that inner level ``x``), both labelled (the reference).
+# The spellings of one period x time map: outer level unnamed (Spine's ``x``) and inner unnamed, outer
+# labelled ``period`` and inner unnamed (the reader names that inner level ``x``), both labelled (the reference), and
+# with index names of the user's own, also ones that are columns of the reader's frame.  Before 4.10.0 a name other than
+# ``period`` / ``time`` / none on either level made the profile 0, without a message.
 SHAPES_2D = {
     "unnamed": lambda outer: _map2(outer),
     "period_outer": lambda outer: _map2(outer, "period"),
     "labelled": lambda outer: _map2(outer, "period", "time"),
+    "own_inner": lambda outer: _map2(outer, "period", "t_start"),
+    "own_outer": lambda outer: _map2(outer, "year", "time"),
+    "own_both": lambda outer: _map2(outer, "name", "value"),
 }
+OWN_2D = ["own_inner", "own_outer", "own_both"]
 
 
 @pytest.fixture(scope="module")
@@ -418,7 +426,7 @@ def wind_2d(tmp_path_factory):
             for name, shape in SHAPES_2D.items()}
 
 
-@pytest.mark.parametrize("shape", ["unnamed", "period_outer"])
+@pytest.mark.parametrize("shape", ["unnamed", "period_outer", *OWN_2D])
 def test_unnamed_2d_profile_fixes_the_flows(wind_2d, shape) -> None:
     from tests.engine._unit_db import flow
 
@@ -438,9 +446,28 @@ def _assert_same_lp(step, ref) -> None:
     assert a.sort(a.columns[:-1]).equals(b.sort(b.columns[:-1]))
 
 
-@pytest.mark.parametrize("shape", ["unnamed", "period_outer"])
+@pytest.mark.parametrize("shape", ["unnamed", "period_outer", *OWN_2D])
 def test_unnamed_2d_profile_equals_the_labelled_map(wind_2d, shape) -> None:
     _assert_same_lp(wind_2d[shape], wind_2d["labelled"])
+
+
+@pytest.mark.parametrize("index_name", ["period", "year", "value"])
+def test_profile_by_period_with_any_index_name(tmp_path_factory, index_name) -> None:
+    """{p2020: 0.3} on the fixed profile of 100 MW: 30 MW in every step, whatever the index name.  Before 4.10.0 a
+    name other than ``period`` or none was taken for a time series, and the flow was 0."""
+    from tests.engine._unit_db import flow
+
+    step = _wind_run(tmp_path_factory, f"own_1d_{index_name}", _map([["p2020", 0.3]], index_name))
+    flows = flow(step, "wind_plant", "wind_plant", "west").to_list()
+    assert min(flows) == pytest.approx(30.0, abs=1e-6) and max(flows) == pytest.approx(30.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("index_name", [None, "year"])
+def test_profile_keys_are_checked_with_any_index_name(tmp_path_factory, index_name) -> None:
+    """A key that is no period is an error, with an index name of the user's own as without one."""
+    msg = _error(tmp_path_factory, f"own_keys_{index_name}",
+                 [["profile", "wind_profile", "profile", _map([["p2020", 0.3], ["p2o2o", 0.3]], index_name)]])
+    assert "'p2o2o'" in msg and msg.startswith(PREFIX)
 
 
 def test_2d_profile_with_period_inner_keys_is_an_error(tmp_path_factory) -> None:

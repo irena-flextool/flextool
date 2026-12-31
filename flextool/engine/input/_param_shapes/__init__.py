@@ -165,6 +165,7 @@ from flextool.engine.input._param_shapes._labels import (
     _infer_silent_default_labels as _infer_silent_default_labels,
     _label_path_problem as _label_path_problem,
     _normalise_label as _normalise_label,
+    axis_of_label as axis_of_label,
     _period_time_vocab as _period_time_vocab,
     _shape_from_indices as _shape_from_indices,
 )

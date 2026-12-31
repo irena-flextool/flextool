@@ -188,7 +188,7 @@ def _time_levels(levels: list[tuple[str, list[str]]], allowed, periods: set[str]
 
     - 3 levels: a stochastic map (branch, analysis time, time) by position; the branch level is never checked.
     - A level labelled ``period`` is not checked, one labelled ``time`` / ``t`` is; another label is left to the
-      shape checks (not checked).
+      shape checks (not checked), or says nothing where the parameter has none (*allowed* is None).
     - An unnamed level takes the allowed shapes' unique label at that depth and position; otherwise it is a period
       level when its keys hit the periods and no time step, or (``all_periods``, a callable giving the periods of
       the whole database) hit no time step but a period of another scenario: such an entity gets no value in this
@@ -200,7 +200,7 @@ def _time_levels(levels: list[tuple[str, list[str]]], allowed, periods: set[str]
     from flextool.engine.input._param_shapes import (
         _FACET_SHAPES,
         _infer_silent_default_labels,
-        _normalise_label,
+        axis_of_label,
         is_ladder_path,
     )
 
@@ -211,9 +211,8 @@ def _time_levels(levels: list[tuple[str, list[str]]], allowed, periods: set[str]
         return [1, 2]
     if depth not in (1, 2):
         return []
-    labels = [_normalise_label(name) for name, _keys in levels]
-    if allowed:
-        labels = _infer_silent_default_labels(labels, allowed)
+    names = [name for name, _keys in levels]
+    labels = _infer_silent_default_labels(names, allowed) if allowed else [axis_of_label(name) for name in names]
     out: list[int] = []
     for pos, (label, (_name, keys)) in enumerate(zip(labels, levels)):
         if label in ("time", "t"):

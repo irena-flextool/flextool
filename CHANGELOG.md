@@ -11,6 +11,12 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **How-to on N-1 security**: a day of the IEEE 118-node network with ten plants as outages takes about 6 seconds, as said under 4.9.0, not 10.
 - **Error for a storage's time series that is off the timeline**: for a built-in storage the message named "alternative None" for some parameters (`efficiency`, `other_operational_cost`, `inflow`, the
   fees of a charge or discharge profile).  It now names the alternative of the value, and says when it is stored as a Spine time series.
+- **Index names of maps**: some maps with an index name that FlexTool does not use were ignored, partly or whole, without a message.  They are now read as with the usual name.
+  Results change only for a model with such a map, and FlexTool's own files have none.
+  - `timeset_duration`, `timestep_duration` and `period_timeset`: any index name works.  With an unknown one (for example `t_start`) some result tables were wrong for a solve with forecasts only.
+  - `profile` by period, or by period and time: with an index name other than *period*, *time* or none on a level, **the profile was 0**.  A two-level map is now always read as period and time; a one-level map
+    with a name of your own is read by its keys, like one without a name.
+  - Keys that are no period or time step are now an input error in maps with such names too (`profile`, `existing`, `inflow` and others, and the periods of a price ladder).
 
 ## Release 4.9.0 (31.12.2026) — N-1 security of the network (security-constrained unit commitment); new lines in whole units; the input is read once, so runs start much faster; fixes in retirements, units with several outputs, DC power flow and inertia (data version 91)
 

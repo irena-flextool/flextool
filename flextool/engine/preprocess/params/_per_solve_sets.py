@@ -113,25 +113,15 @@ def timeline_steps_lf(source: "InputSource") -> pl.LazyFrame | None:
     read in the value's own order (:func:`_try_param_in_map_order`), never sorted by name.  The one rank of a raw
     timeline for the DB-direct readers (the timeset blocks ``start_step, count`` count along it).
 
-    Returns ``None`` when the parameter is absent or has an unexpected
-    schema.  The Spine source emits the index column under
-    ``t`` / ``step`` / ``timestep`` / ``x`` depending on the underlying
-    Map index_name; the helper auto-discovers the column.
+    Returns ``None`` when the parameter is absent.  The reader names the index column ``t``, whatever the index
+    name of the map (``_spinedb_reader._unroll._FIXED_INDEX_COLS``).
     """
     tl_dur = _try_param_in_map_order(source, "timeline", "timestep_duration")
     if tl_dur is None:
         return None
-    cols = tl_dur.columns
-    step_col = next(
-        (c for c in ("t", "step", "timestep", "x")
-         if c in cols and c not in ("name", "value")),
-        None,
-    )
-    if step_col is None:
-        return None
     return (tl_dur.lazy().select(
         pl.col("name").alias("timeline"),
-        alias_to_axis(step_col, "t"),
+        alias_to_axis("t", "t"),
         pl.col("value").cast(pl.Float64).alias("step_duration"),
     ).with_columns(rank=pl.int_range(1, pl.len() + 1, dtype=pl.Int64).over("timeline")))
 
@@ -162,9 +152,8 @@ def time_structure_from_source(source: "InputSource") -> TimeStructure:
     """The :class:`~flextool.engine.input._timeline_rules.TimeStructure` of *source*'s scenario."""
     period_timeset: dict[str, list[tuple[str, str]]] = {}
     p_ts = _try_param(source, "solve", "period_timeset")
-    period_col = next((c for c in ("period", "x") if p_ts is not None and c in p_ts.columns), None)
-    if p_ts is not None and period_col is not None:
-        for name, d, ts in p_ts.select("name", period_col, "value").iter_rows():
+    if p_ts is not None:
+        for name, d, ts in p_ts.select("name", "period", "value").iter_rows():
             period_timeset.setdefault(str(name), []).append((str(d), str(ts)))
     ts_dur = _try_param(source, "timeset", "timeset_duration")
     tl_dur = _try_param(source, "timeline", "timestep_duration")
@@ -196,11 +185,8 @@ def solve_period_timeset_frame(source: "InputSource", active_solve: str) -> pl.D
     """
     p_ts = _try_param(source, "solve", "period_timeset")
     if p_ts is not None:
-        period_col = next((c for c in ("period", "x") if c in p_ts.columns), None)
-        if period_col is None:
-            return None
         authored = (p_ts.filter(pl.col("name") == active_solve)
-                        .select(pl.col(period_col).alias("d"), pl.col("value").alias("ts")))
+                        .select(pl.col("period").alias("d"), pl.col("value").alias("ts")))
         if authored.height > 0:
             return authored
     pairs = solve_period_timesets(active_solve, time_structure_from_source(source))
@@ -233,24 +219,14 @@ def timeset_duration_lf(
     ``first_step`` here is the sole timeline's first step in its list
     (``rank`` 1), as in ``_timeline.py``'s CSV-side Rule 2.
 
-    Returns ``None`` when *source* has an authored ``timeset.
-    timeset_duration`` with no recognisable step column, or when no value
-    is authored at all and the scenario does not have exactly one
-    timeline (nothing to default to).
+    Returns ``None`` when no value is authored at all and the scenario
+    does not have exactly one timeline (nothing to default to).
     """
     ts_dur = _try_param(source, "timeset", "timeset_duration")
     if ts_dur is not None:
-        cols = ts_dur.columns
-        step_col = next(
-            (c for c in ("t", "x", "step", "timestep")
-             if c in cols and c not in ("name", "value")),
-            None,
-        )
-        if step_col is None:
-            return None
         return (ts_dur.lazy()
                       .select(pl.col("name").cast(pl.Utf8).alias("ts"),
-                              pl.col(step_col).cast(pl.Utf8).alias("start_step"),
+                              pl.col("t").cast(pl.Utf8).alias("start_step"),
                               pl.col("value").cast(pl.Float64).alias("count")))
     # Rule 2: no timeset_duration value anywhere in the scenario.
     tl_steps = tl_lf.select("timeline", "t", "rank").collect()
