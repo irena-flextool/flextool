@@ -16,7 +16,7 @@ rows of value tables.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, NamedTuple
@@ -699,25 +699,56 @@ class SourceDetails:
     group_of: Mapping[ParameterKey, str] = field(default_factory=dict)
 
 
+class WhatWasRead(dict):
+    """A dict that knows which keys were *read* (``None``: all): to look another one up, also with :meth:`get`, is a
+    ``KeyError``, not "there is none"."""
+
+    def __init__(self, found: Mapping, what: str, read: Collection | None) -> None:
+        super().__init__(found)
+        self._what, self._read = what, read
+
+    def __missing__(self, key: str | ParameterKey) -> Any:
+        if self._read is not None and key not in self._read:
+            name = key if isinstance(key, str) else ".".join(key)
+            raise KeyError(f"the {self._what} of '{name}' were not read")
+        raise KeyError(key)
+
+    def get(self, key: str | ParameterKey, default: Any = None) -> Any:
+        return self[key] if key in self or self._read is not None and key not in self._read else default
+
+
 @dataclass(frozen=True)
 class WholeDatabase:
     """The facts of the source that do not depend on the scenario: the names of all entities and what the input checks
-    ask about every alternative."""
+    ask about every alternative.  To ask for something that a limited load did not read is a ``KeyError``, as in
+    :class:`InputData`."""
 
     metadata: Mapping[str, str]
     #: The alternatives of each scenario, the lowest rank first.
     scenarios: Mapping[str, Sequence[str]]
     #: Every entity, active or not, of the classes that were read.
     entities: Mapping[str, Sequence[ByName]]
-    #: The values of :data:`~flextool.input_data._builder.WHOLE_PARAMETERS` in every alternative; empty after a load
-    #: of names only.
+    #: The values of :data:`~flextool.input_data._builder.WHOLE_PARAMETERS` in every alternative.
     values: Mapping[ParameterKey, ValueTable]
-    #: The alternatives in which ``profile.profile`` of a profile has a value.
-    profile_alternatives: Mapping[ByName, Sequence[str]]
-    #: The alternatives in which a storage has a value, or a null, of any parameter.
-    storage_alternatives: Mapping[ByName, Sequence[str]]
+    #: (``None`` in these two: not read)
+    _profile_alternatives: Mapping[ByName, Sequence[str]] | None
+    _storage_alternatives: Mapping[ByName, Sequence[str]] | None
     #: ``None`` after the load of a scenario, which does not read them.
     details: SourceDetails | None = None
+
+    @property
+    def profile_alternatives(self) -> Mapping[ByName, Sequence[str]]:
+        """The alternatives in which ``profile.profile`` of a profile has a value."""
+        if self._profile_alternatives is None:
+            raise KeyError("the values of 'profile' were not read")
+        return self._profile_alternatives
+
+    @property
+    def storage_alternatives(self) -> Mapping[ByName, Sequence[str]]:
+        """The alternatives in which a storage has a value, or a null, of any parameter."""
+        if self._storage_alternatives is None:
+            raise KeyError("the values of 'storage' were not read")
+        return self._storage_alternatives
 
 
 @dataclass(frozen=True, eq=False)

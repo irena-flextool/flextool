@@ -38,6 +38,27 @@ def test_the_classes_and_what_they_are_made_of(database: Path) -> None:
         data.values("commodity", "price")
 
 
+@pytest.mark.parametrize("ask", [
+    lambda whole: whole.entities.get("storage", ()),
+    lambda whole: whole.entities["storage"],
+    lambda whole: whole.values.get(("timeline", "timestep_duration")),
+    lambda whole: whole.storage_alternatives,
+    lambda whole: whole.profile_alternatives,
+], ids=["get", "item", "values", "storage", "profile"])
+def test_what_was_not_read_of_the_whole_database_is_refused(database: Path, ask) -> None:
+    """Each was empty, as if the database had none."""
+    with pytest.raises(KeyError, match="of '.*' were not read"):
+        ask(load_input(database, "s", classes=["node"], parameters="names").whole)
+    with pytest.raises(KeyError, match="of '.*' were not read"):
+        ask(load_input(database, alternatives="all", classes=["node"]).whole)
+
+
+def test_what_the_whole_database_lacks_is_empty(database: Path) -> None:
+    whole = load_input(database, "s").whole
+    assert whole.entities.get("storage", ()) == () and whole.values.get(("timeline", "timestep_duration")) is None
+    assert whole.storage_alternatives == {} and whole.profile_alternatives == {}
+
+
 def test_with_every_alternative_the_details_are_of_these_classes(database: Path) -> None:
     data = load_input(database, alternatives="all", parameters=[("node", "penalty_up")], classes=["node"])
     assert [v.value for v in data.values("node", "penalty_up")] == [1.0, 2.0]

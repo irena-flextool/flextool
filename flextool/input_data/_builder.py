@@ -43,6 +43,7 @@ from flextool.input_data._data import (
     SourceDetails,
     UnreadValue,
     ValueTable,
+    WhatWasRead,
     WholeDatabase,
 )
 
@@ -427,13 +428,17 @@ class InputBuilder:
         self._add_shipped()
         read = self._entities if self._read_classes is None else self._read_classes
         entities = {cls: tuple(names) for cls, names in self._entities.items() if cls in read}
+        # (a load of names reads no value of any alternative; another one those of its classes)
+        with_values = frozenset(cls for cls in (*(cls for cls, _ in WHOLE_PARAMETERS), "profile", "storage")
+                                if (self._read is None or self._read) and (self._read_classes is None or cls in self._read_classes))
         whole = WholeDatabase(
             self._metadata,
             self._scenarios,
-            entities,
-            self._tables(self._whole_values, entities),
-            self._profile_alternatives,
-            self._storage_alternatives,
+            WhatWasRead(entities, "entities", self._read_classes),
+            WhatWasRead(self._tables(self._whole_values, entities), "values",
+                        [key for key in WHOLE_PARAMETERS if key[0] in with_values]),
+            self._profile_alternatives if "profile" in with_values else None,
+            self._storage_alternatives if "storage" in with_values else None,
             self._details,
         )
         return InputData(
