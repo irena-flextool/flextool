@@ -39,6 +39,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   out too; the colors that its entities have stay in the settings.
 - **A database of another Spine tool**: FlexTool advised to upgrade a database that has a class `model` but is not FlexTool's, for example one of SpineOpt, and the upgrade then failed.  It now says that this is no FlexTool
   database.
+- **A database that has lost its data version**: a database of a recent FlexTool without the parameter `version` of the class `model` was taken for one of FlexTool 3.0, and the upgrade could change its results: it wrote old
+  defaults as values.  It is now refused, also by the upgrade, and the message says what to do.  A real database of FlexTool 3.0 to 3.2, which never had a version, is still upgraded.
 - **`flextool-time-runs --db`** with a database that needs an upgrade stops at once with the message of a run; it started every scenario, and each one failed.
 - **How-to on N-1 security**: a day of the IEEE 118-node network with ten plants as outages takes about 6 seconds, as said under 4.9.0, not 10.
 - **Error for a storage's time series that is off the timeline**: for a built-in storage the message named "alternative None" for some parameters (`efficiency`, `other_operational_cost`, `inflow`, the

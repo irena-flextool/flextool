@@ -343,6 +343,58 @@ def test_the_advice_to_upgrade_is_given_only_where_the_upgrade_works(tmp_path: P
             assert fz.sha256_of(other) == digest
 
 
+def _without_version(path: Path) -> None:
+    with closing(sqlite3.connect(path)) as con:
+        con.execute("PRAGMA foreign_keys = ON")
+        con.execute("DELETE FROM parameter_definition WHERE name = 'version' AND "
+                    "entity_class_id = (SELECT id FROM entity_class WHERE name = 'model')")
+        con.commit()
+
+
+def _before_version_25(path: Path) -> None:
+    """The class names of FlexTool 3.x and a parameter of data version 13."""
+    with open_database_mapping(f"sqlite:///{path}", create=True) as db:
+        for name in ("model", "timeblockSet", "group"):
+            db.add_entity_class(name=name)
+        db.add_parameter_definition(entity_class_name="group", name="share_loss_of_load")
+        db.commit_session("FlexTool 3.x layout")
+
+
+@pytest.mark.parametrize("current, what", [(True, "the class timeset"), (False, "the parameter group.share_loss_of_load")])
+def test_a_lost_stamp_is_refused_and_not_taken_for_version_0(tmp_path: Path, current_db_template: Path, capsys, current,
+                                                             what) -> None:
+    """A database of a later version whose ``model.version`` is gone: the steps from 0 on would write old defaults as
+    values (without its own ``max_share`` values, a unit gave no reserve after them).  The loader, the export and the
+    migration refuse it, none advises to migrate it, and the file stays as it is."""
+    from flextool._errors import InputVersionError
+    from flextool.cli import cmd_migrate_database
+    from flextool.input_data import load_input
+
+    path = tmp_path / "lost.sqlite"
+    if current:
+        _copy(current_db_template, tmp_path, path.name)
+        _without_version(path)
+    else:
+        _before_version_25(path)
+    digest = fz.sha256_of(path)
+    lost = (f"has lost its FlexTool data version: it has no parameter 'version' in the class 'model', but it has {what}, "
+            "which only databases with a version have.")
+    with pytest.raises(dv.LostDataVersionError) as refused:
+        dv.read_data_version_ro(path)
+    assert str(refused.value).startswith(f"{path} {lost}")
+    with open_database_mapping(f"sqlite:///{path}") as db, pytest.raises(dv.LostDataVersionError):
+        dv.db_data_version(db)
+    with pytest.raises(InputVersionError) as refused:
+        load_input(path, alternatives="all")
+    assert str(refused.value).startswith(f"The input database {lost}") and refused.value.state == "unreadable"
+    assert "migrate" not in str(refused.value).lower()
+    with pytest.raises(dv.LostDataVersionError):
+        migrate_database(str(path))
+    assert cmd_migrate_database.main([str(path)]) == 1
+    assert lost in capsys.readouterr().err
+    assert fz.sha256_of(path) == digest and [p.name for p in tmp_path.glob("*.bak")] == []
+
+
 # ── 5. a workbook whose version cannot be read, or is newer, is not imported ─────────────────────────────────────
 
 

@@ -13,7 +13,7 @@ class FlexToolConfigError(FlexToolError):
 class InputVersionError(FlexToolConfigError):
     """An input database that is not at this FlexTool's data version or Spine schema. *state* says how, for a program
     that words the refusal itself: ``older`` and ``newer`` (with the data version *found*), ``schema`` (another Spine
-    schema), ``no_version`` (not a FlexTool database) and ``unreadable`` (a version that is no whole number)."""
+    schema), ``no_version`` (not a FlexTool database) and ``unreadable`` (a version that is no whole number, or is lost)."""
 
     def __init__(self, message: str, state: str, found: int | None = None) -> None:
         super().__init__(message)

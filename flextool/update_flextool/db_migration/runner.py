@@ -575,12 +575,12 @@ VERSION_TEXT = "[version number] Data version of the database.\n- Constant."
 
 
 def _template_step_superseded(db, version: int) -> bool:
-    """Steps 1-11 import whole old templates.  On content from v12 on (``group.output_aggregate_flows`` from v12 to
-    v41, ``group.share_loss_of_load`` from v13 to v86, ``solve.stochastic_branches`` from v17 on; in no older
-    template) they would bring back what later steps removed or renamed: skip them (owner decision).  A stamp 0-10 there
-    comes from a hand edit or a lost ``model.version``."""
-    for cls, name in (("group", "share_loss_of_load"), ("group", "output_aggregate_flows"),
-                      ("solve", "stochastic_branches")):
+    """Steps 1-11 import whole old templates.  On content from v12 on (``data_version.LATER_DEFINITIONS``) they would
+    bring back what later steps removed or renamed: skip them (owner decision).  A stamp 0-10 there comes from a hand
+    edit; a database without a stamp is refused there."""
+    from flextool.update_flextool.data_version import LATER_DEFINITIONS
+
+    for cls, name in LATER_DEFINITIONS:
         if db.get_item("parameter_definition", entity_class_name=cls, name=name):
             return _already_applied(version, f"{cls}.{name} (content from v12 on) is there")
     return False

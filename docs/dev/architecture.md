@@ -314,9 +314,10 @@ keeps small facts for each state of a file (`gui/input_facts.py`). A static guar
 The code of a run, the export and the assistant uses no type of spinedb-api either, and
 the guard holds the list of the files among them that call `load_input`.
 
-A database without a version stamp is one of FlexTool 3.0–3.1 (version 0, to be upgraded) only if it has
-FlexTool's `model` class and time structure; another tool's Spine database is refused as no FlexTool
-database (`update_flextool/data_version.py`).
+A database without a version stamp is one of FlexTool 3.0–3.2 (version 0, to be upgraded) only if it has
+FlexTool's `model` class and time structure and nothing of a later version. With something of a later version
+it has lost its stamp and is refused, also by the migration: the steps from 0 on would write old defaults as
+values. Another tool's Spine database is refused as no FlexTool database (`update_flextool/data_version.py`).
 
 **The object** (`_data.py`)
 
