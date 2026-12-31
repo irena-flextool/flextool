@@ -282,9 +282,8 @@ class ExecutionMixin:
     def _migrate_sources_before_run(self, scenarios: list[ScenarioInfo]) -> list[ScenarioInfo]:
         """Migrate the sqlite sources of *scenarios* that are not current; returns the scenarios that can run.
 
-        A source changed after the last refresh (a file copied in, an external
-        source whose migration was cancelled) is migrated here through the
-        refresh, with its consent dialogs.  Scenarios of a source that is still
+        A source changed after the last refresh (an older file copied over it) is
+        migrated here through the refresh, with its consent dialogs.  Scenarios of a source that is still
         not current (declined, frozen, failed, unreadable) are left out with a
         message.
         """

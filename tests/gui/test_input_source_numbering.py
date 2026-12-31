@@ -33,6 +33,7 @@ from flextool.gui.settings_io import (
     load_project_settings,
     save_project_settings,
 )
+from tests.db_utils import new_db
 
 
 def _project(tmp_path: Path) -> Path:
@@ -443,25 +444,27 @@ def test_jobs_of_two_same_named_workbooks_read_their_own_conversion(tmp_path: Pa
 
 
 def test_a_database_without_scenarios_lists_none_not_its_alternatives(tmp_path: Path) -> None:
-    """The engine runs scenarios only: a Spine database with alternatives ``Base`` and ``extra`` but no scenario
-    lists ``[]`` (not the alternatives, whose runs would fail "Scenario 'Base' not found"); with one scenario
-    ``s1`` it lists ``["s1"]``; a file that is no database reads as ``None`` (the row's error status)."""
+    """The engine runs scenarios only: a database with alternatives ``Base`` and ``extra`` but no scenario is
+    ``empty`` (it does not list the alternatives, whose runs would fail "Scenario 'Base' not found"); with one scenario
+    ``s1`` it lists ``["s1"]``; a file that is no database has the row's error status."""
     from flextool.sqlite_url import sqlite_url_string
     from flextool.update_flextool.db_handle import open_database_mapping
 
-    db_file = tmp_path / "plain.sqlite"
-    with open_database_mapping(sqlite_url_string(db_file), create=True) as db:
-        db.add_alternative(name="extra")
-        db.commit_session("alternatives")
+    folder = tmp_path / "input_sources"
+    folder.mkdir()
+    db_file = folder / "plain.sqlite"
+    new_db(db_file, alternatives=[("extra", "")])
+    (folder / "broken.sqlite").write_text("not a database", encoding="utf-8")
     mgr = InputSourceManager(tmp_path, ProjectSettings())
-    assert mgr.read_scenarios_sqlite(db_file) == []
+
+    def rows() -> dict[str, tuple[str, list[str]]]:
+        return {s.name: (s.status, s.scenarios) for s in mgr.refresh()}
+
+    assert rows() == {"plain.sqlite": ("empty", []), "broken.sqlite": ("error", [])}
     with open_database_mapping(sqlite_url_string(db_file)) as db:
         db.add_scenario(name="s1")
         db.commit_session("scenario")
-    assert mgr.read_scenarios_sqlite(db_file) == ["s1"]
-    broken = tmp_path / "broken.sqlite"
-    broken.write_text("not a database", encoding="utf-8")
-    assert mgr.read_scenarios_sqlite(broken) is None
+    assert rows() == {"plain.sqlite": ("ok", ["s1"]), "broken.sqlite": ("error", [])}
 
 
 def test_an_ods_workbook_lists_the_scenarios_of_its_scenario_sheet(tmp_path: Path) -> None:

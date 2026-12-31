@@ -1,0 +1,182 @@
+"""What the FlexTool window knows of an input database: the one place in the window that reads one.
+
+Each fact is read through :func:`flextool.input_data.load_input`, with options that limit the read to it, when it is
+first asked for, and kept while the file has the same modification time and size.  So a fact is read once for each
+state of a file, whoever asks, and from any thread (:func:`kept_fact`).  Only small things are kept: names, and the
+numbers of the network graph, never the loaded input.
+
+A read that fails is not kept, and its error goes to the caller: ``FlexToolConfigError`` for a database that a run would
+refuse too (:func:`other_version` says whether it is at another version), :class:`DatabaseBusy` for one that another
+program has locked, else what the database library raises for a file that is no Spine database.
+
+The probes of the data version and of the frozen marker are not here: they read with sqlite3, before an upgrade too.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable, Hashable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, NamedTuple, TypeVar
+
+from flextool.gui.solve_reader import SolveInfo, read_scenario_solves
+from flextool.input_data import InputData, UnreadValue, load_input
+
+T = TypeVar("T")
+
+#: Seconds to wait for a file that another program has locked: the reads may be on the window's thread.
+LOCK_TIMEOUT_S = 1.0
+
+#: The node parameters that hold a node's location (either name of each pair).  FlexTool does not define them.
+LATITUDE = ("latitude", "lat")
+LONGITUDE = ("longitude", "lon")
+
+
+class DatabaseBusy(Exception):
+    """The database file is locked by another program."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path.name} is being written by another program. Try again in a moment.")
+
+
+class Network(NamedTuple):
+    """The network of a database.  Without a node that has a location nothing but the names of the *nodes* is read."""
+
+    nodes: tuple[str, ...]
+    #: ``{node: (latitude, longitude)}`` of the nodes that have both.
+    located: dict[str, tuple[float, float]]
+    units: tuple[str, ...] = ()
+    #: ``(unit, node)`` pairs.
+    unit_inputs: tuple[tuple[str, str], ...] = ()
+    unit_outputs: tuple[tuple[str, str], ...] = ()
+    #: ``(connection, node, node)``.
+    connections: tuple[tuple[str, str, str], ...] = ()
+
+
+@dataclass
+class _Kept:
+    """The facts of one state (modification time, size) of a file."""
+
+    lock: threading.RLock = field(default_factory=threading.RLock)
+    state: tuple[int, int] | None = None
+    facts: dict[Hashable, Any] = field(default_factory=dict)
+
+
+_kept: dict[Path, _Kept] = {}
+_kept_lock = threading.Lock()
+
+
+def kept_fact(path: Path, name: Hashable, read: Callable[[Path], T]) -> T:
+    """The fact *name* of the database file *path*: as kept for the file's present state, else from *read* (which gets
+    the resolved path).  *read* should load with :data:`LOCK_TIMEOUT_S` and return something small.  An error of *read*
+    is raised, and the next call reads again."""
+    path = Path(path).resolve()
+    with _kept_lock:
+        kept = _kept.setdefault(path, _Kept())
+    with kept.lock:
+        stat = path.stat()  # (before the read: a file that changes meanwhile is read again next time)
+        state = (stat.st_mtime_ns, stat.st_size)
+        if kept.state != state:
+            kept.state, kept.facts = state, {}
+        if name not in kept.facts:
+            try:
+                kept.facts[name] = read(path)
+            except Exception as exc:
+                if _is_locked(exc):
+                    raise DatabaseBusy(path) from exc
+                raise
+        return kept.facts[name]
+
+
+def _is_locked(exc: BaseException) -> bool:
+    seen: BaseException | None = exc
+    while seen is not None:
+        if "database is locked" in str(seen):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
+# -- the facts -----------------------------------------------------------------------------------------------
+
+
+def scenarios(path: Path) -> tuple[str, ...]:
+    """The names of the scenarios, in the order of the database."""
+    return _names(path)[0]
+
+
+def scenario_solves(path: Path, scenario: str) -> tuple[SolveInfo, ...]:
+    """The solves that *scenario* runs, in their order.  As a run, this refuses a database whose shipped defaults were
+    changed."""
+    return kept_fact(path, ("solves", scenario),
+                     lambda p: tuple(read_scenario_solves(p, scenario, lock_timeout=LOCK_TIMEOUT_S)))
+
+
+def network(path: Path) -> Network:
+    """The nodes with their locations, the units and the connections, of all alternatives."""
+    return kept_fact(path, "network", _read_network)
+
+
+def other_version(path: Path) -> tuple[str, int] | None:
+    """``("old", version)`` for a database older than this FlexTool or with an older Spine schema, ``("newer",
+    version)`` for a newer one, ``None`` for one at this version and one whose version cannot be read (sqlite3
+    probes; not kept)."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.frozen import read_db_version_ro, schema_outdated_ro
+
+    version = read_db_version_ro(path)
+    if version is None:
+        return None
+    if version > FLEXTOOL_DB_VERSION:
+        return "newer", version
+    if version < FLEXTOOL_DB_VERSION or schema_outdated_ro(path):
+        return "old", version
+    return None
+
+
+def _names(path: Path) -> tuple[tuple[str, ...], frozenset[str]]:
+    """The scenarios, and which of the location parameters the database defines: one read without entities and values."""
+
+    def read(p: Path) -> tuple[tuple[str, ...], frozenset[str]]:
+        data = load_input(p, alternatives="all", parameters="names", classes=[], lock_timeout=LOCK_TIMEOUT_S)
+        return tuple(data.whole.scenarios), frozenset(
+            name for name in LATITUDE + LONGITUDE if ("node", name) in data.definitions)
+
+    return kept_fact(path, "names", read)
+
+
+def _read_network(path: Path) -> Network:
+    defined = _names(path)[1]
+
+    def load(parameters: Any, classes: list[str]) -> InputData:
+        return load_input(path, alternatives="all", parameters=parameters, classes=classes,
+                          lock_timeout=LOCK_TIMEOUT_S)
+
+    data = load([("node", name) for name in LATITUDE + LONGITUDE if name in defined], ["node"])
+    nodes = tuple(name for (name,) in data.entities("node"))
+    latitudes = _numbers(data, [name for name in LATITUDE if name in defined])
+    longitudes = _numbers(data, [name for name in LONGITUDE if name in defined])
+    located = {name: (latitudes[name], longitudes[name]) for name in nodes
+               if name in latitudes and name in longitudes}
+    if not located:
+        return Network(nodes, {})
+    data = load("names", ["unit", "unit__inputNode", "unit__outputNode", "connection__node__node"])
+    return Network(nodes, located, tuple(name for (name,) in data.entities("unit")),
+                   tuple(data.entities("unit__inputNode")), tuple(data.entities("unit__outputNode")),
+                   tuple(data.entities("connection__node__node")))
+
+
+def _numbers(data: InputData, parameters: list[str]) -> dict[str, float]:
+    found: dict[str, float] = {}
+    for parameter in parameters:
+        for stored in data.values("node", parameter):
+            (node,), value = stored.entity, stored.value
+            if isinstance(value, UnreadValue):
+                value.refuse()
+            if value is not None:
+                try:
+                    found[node] = float(value)
+                except (TypeError, ValueError):
+                    raise ValueError(f"the {parameter} of node '{node}' is no number") from None
+    return found

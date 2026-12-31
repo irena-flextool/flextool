@@ -1,35 +1,24 @@
-"""Read-only helper: enumerate a scenario's solves and flag investment solves.
+"""The solves that a scenario of an input database runs, and which of them are investment solves.
 
-The Calibrate-investments GUI needs, for a given input DB + scenario, the
-ordered list of solves that scenario runs and — for each — whether it is an
-*investment solve*.  A solve is an investment solve when its ``invest_periods``
-Array parameter is present and non-empty ("Array of periods where investments
-are allowed."); an empty or absent ``invest_periods`` marks a dispatch-style
-solve.
+The solve list is ``model.solves`` ("Sequence of solves in the model. Array."), the ordered list of the solves that the
+model runs, in the scenario.  Only ``solve`` entities that are active in the scenario count, so a dangling name in
+``model.solves`` gives no row.  As in ``SolveConfig.load``, when no ``model.solves`` is set and exactly one ``solve``
+exists, that solve is the model's.
 
-The scenario's solve list is read from ``model.solves`` (schema: "Sequence of
-solves in the model. Array."), the authoritative ordered list of solves a model
-runs, resolved under the scenario's alternative stack.  It is intersected with
-the ``solve`` entities that actually exist so a dangling name in ``model.solves``
-cannot fabricate a checklist row.  This mirrors ``SolveConfig.load``:
-when no ``model.solves`` is defined and exactly one ``solve`` exists, that solve
-is auto-wired as the model's single solve.
+A solve is an investment solve when its ``invest_periods`` ("Array of periods where investments are allowed.") is there
+and not empty.
 
-The DB is opened scenario-filtered and never written to.
+The FlexTool window asks :func:`flextool.gui.input_facts.scenario_solves`, which keeps the answer.
 """
 
 from __future__ import annotations
 
+import os
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
-import spinedb_api as api
-from flextool.update_flextool.db_handle import open_database_mapping
-
-from flextool.update_flextool.db_values import (
-    DictMode,
-    get_single_entities,
-    params_to_dict,
-)
+from flextool.input_data import ArrayValue, InputData, MapValue, UnreadValue, load_input
 
 
 @dataclass(frozen=True)
@@ -47,57 +36,26 @@ class SolveInfo:
     has_invest_periods: bool
 
 
-def read_scenario_solves(db_url: str, scenario_name: str) -> list[SolveInfo]:
-    """Return the solves *scenario_name* runs, flagged by investment status.
+def read_scenario_solves(
+    source: str | os.PathLike[str], scenario_name: str, *, lock_timeout: float | None = None
+) -> list[SolveInfo]:
+    """The solves that *scenario_name* runs, in the order of its ``model.solves``.
 
-    Args:
-        db_url: URL of a FlexTool input database (e.g. ``sqlite:///path.sqlite``).
-        scenario_name: Name of the scenario to resolve.
+    *source* is the path or the URL of a FlexTool input database; *lock_timeout* as in
+    :func:`flextool.input_data.load_input`, whose ``FlexToolConfigError`` this raises for an unknown scenario, a database
+    at another data version and one whose shipped defaults were changed."""
+    data = load_input(source, scenario_name, parameters=[("model", "solves"), ("solve", "invest_periods")],
+                      classes=["model", "solve"], lock_timeout=lock_timeout)
+    existing = [name for (name,) in data.entities("solve")]
+    of_model = dict(_lists(data, "model", "solves"))
+    listed = [name for names in of_model.values() for name in names] if of_model or len(existing) != 1 else existing
+    investing = {solve for solve, periods in _lists(data, "solve", "invest_periods") if periods}
+    return [SolveInfo(name, name in investing) for name in dict.fromkeys(listed) if name in set(existing)]
 
-    Returns:
-        One :class:`SolveInfo` per solve the scenario runs, in the order the
-        scenario's ``model.solves`` lists them (dangling names dropped).
 
-    Raises:
-        ValueError: If *scenario_name* is not a scenario in the database.
-    """
-    scen_config = api.filters.scenario_filter.scenario_filter_config(scenario_name)
-    with open_database_mapping(db_url) as db:
-        # Existence check before filtering: an unknown scenario would otherwise
-        # silently resolve to an empty stack rather than a loud error.
-        scenario_names = {s["name"] for s in db.find_scenarios()}
-        if scenario_name not in scenario_names:
-            raise ValueError(
-                f"No scenario named {scenario_name!r} in the database. "
-                f"Available scenarios: {sorted(scenario_names)}."
-            )
-
-        api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
-        db.fetch_all("parameter_value")
-
-        # Authoritative ordered solve list per model (Array → list of names).
-        model_solves: dict = params_to_dict(
-            db=db, cl="model", par="solves", mode=DictMode.DEFAULTDICT
-        )
-        existing_solves = get_single_entities(db=db, entity_class_name="solve")
-
-        # Auto-wire the single-solve case exactly as SolveConfig.load.
-        if len(model_solves) == 0 and len(existing_solves) == 1:
-            model_solves = {"flextool": [existing_solves[0]]}
-
-        # invest_periods Array per solve (Array → list of period names).
-        invest_periods: dict = params_to_dict(
-            db=db, cl="solve", par="invest_periods", mode=DictMode.DEFAULTDICT
-        )
-
-    existing = set(existing_solves)
-    result: list[SolveInfo] = []
-    seen: set[str] = set()
-    for solve_names in model_solves.values():
-        for solve_name in solve_names:
-            if solve_name in seen or solve_name not in existing:
-                continue
-            seen.add(solve_name)
-            has_invest = bool(invest_periods.get(solve_name))
-            result.append(SolveInfo(name=solve_name, has_invest_periods=has_invest))
-    return result
+def _lists(data: InputData, entity_class: str, parameter: str) -> Iterator[tuple[str, list[Any]]]:
+    """``(entity, the entries)`` of each value of a parameter that holds a list; a single text is a list of one."""
+    for stored in data.values(entity_class, parameter):
+        value = stored.value
+        if value is not None and not isinstance(value, UnreadValue):
+            yield stored.entity[0], list(value.values) if isinstance(value, ArrayValue | MapValue) else [value]

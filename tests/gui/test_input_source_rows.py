@@ -19,7 +19,9 @@ Run headless:  env -u DISPLAY xvfb-run -a ~/venv-spi/bin/python -m pytest tests/
 """
 from __future__ import annotations
 
+import contextlib
 import shutil
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime
@@ -28,9 +30,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from flextool.gui import input_facts
 from flextool.gui import main_window as main_window_module
+from flextool.gui.data_models import ProjectSettings
 from flextool.gui.dialogs import message_box
-from flextool.gui.main_window import CHECK_OFF, CHECK_ON
+from flextool.gui.input_sources import InputSourceManager
+from flextool.gui.main_window import CHECK_ON
 from flextool.gui.platform_utils import SPINE_DB_EDITOR_MODULE
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
@@ -172,41 +177,60 @@ def test_an_editor_left_open_over_a_restart_is_found(window, tmp_path, shown):
     assert all(main.available_tree.item(iid, "tags") == "" for iid in _rows(main, 2))
 
 
-def test_a_newer_database_is_red_and_its_scenarios_cannot_be_checked(window, tmp_path, shown):
+def test_databases_at_another_version_are_red_and_list_no_scenarios(window, tmp_path, shown):
+    """newer.sqlite is at version 999; old.sqlite, outside the project, at 90, and its upgrade is cancelled (the box
+    answers ``None``).  Only tests.sqlite lists its scenarios.  The ticks and the order saved for the others are kept."""
     main = window
+    shutil.copy2(tmp_path / "built.sqlite", tmp_path / "old.sqlite")
+    _set_version(tmp_path / "old.sqlite", 90)
     _open_with_new_sources(main, tmp_path)
+    main.input_source_mgr.add_external_ref(tmp_path / "old.sqlite")
+    main._refresh_input_sources()
     tree, sources = main.available_tree, main.input_sources_tree
-    assert sources.item(NEWER, "tags") == ("error",)
-    assert sources.set(NEWER, "status") == "✗"
+    old = main.input_source_mgr._sources[-1]
+    assert (old.name, old.status, old.number, old.scenarios) == ("old.sqlite", "old", 3, [])
+    sources.set(old.key, "check", CHECK_ON)
+    main._update_available_scenarios()
+    for iid in (NEWER, old.key):
+        assert sources.item(iid, "tags") == ("error",)
+        assert sources.set(iid, "status") == "✗"
     assert _input_tip(main, NEWER) == (
         f"newer.sqlite is at FlexTool data version 999, newer than this FlexTool (version {FLEXTOOL_DB_VERSION}). "
         "Update FlexTool (flextool-update, or pip install --upgrade flextool) to run it. "
-        "Its scenarios cannot be checked.")
+        "Its scenarios are not listed.")
+    assert _input_tip(main, old.key).startswith(
+        f"old.sqlite is at FlexTool data version 90; this FlexTool needs version {FLEXTOOL_DB_VERSION}. It was not "
+        "upgraded, so its scenarios are not listed. Press Refresh to upgrade it.")
 
-    newer, runnable = _rows(main, 1), _rows(main, 2)
-    assert (len(newer), len(runnable)) == (SCENARIOS, SCENARIOS)
-    assert {tree.set(iid, "check") for iid in newer} == {CHECK_OFF}
-    assert {tree.item(iid, "tags") for iid in newer} == {("newer_source",)}
-    assert {tree.set(iid, "check") for iid in runnable} == {CHECK_ON}
-    assert _available_tip(main, newer[0]) == _input_tip(main, NEWER)
+    assert [len(_rows(main, number)) for number in (1, 2, 3)] == [0, SCENARIOS, 0]
+    assert {tree.set(iid, "check") for iid in tree.get_children()} == {CHECK_ON}
     assert main.add_to_execution_btn.cget("text") == f"Add {SCENARIOS} checked scenarios to\nthe execution list [F9]"
 
-    # A click in the check column, and space over every row (all the checkable ones are checked: uncheck, then
-    # check again), leave the newer database's rows unchecked.
-    assert main._available_check_ctrl._on_click(_event_on(tree, newer[0], "check")) == "break"
-    assert tree.set(newer[0], "check") == CHECK_OFF
-    tree.selection_set(tree.get_children())
-    main._available_check_ctrl.toggle_selected()
-    assert {tree.set(iid, "check") for iid in tree.get_children()} == {CHECK_OFF}
-    main._available_check_ctrl.toggle_selected()
-    assert {tree.set(iid, "check") for iid in newer} == {CHECK_OFF}
-    assert {tree.set(iid, "check") for iid in runnable} == {CHECK_ON}
-    # A checked state saved for one of them is not restored.
-    first = tree.set(newer[0], "scenario_name")
-    main.project_settings.checked_available_scenarios.append(f"1|{first}")
-    main._update_available_scenarios()
-    assert {tree.set(iid, "check") for iid in _rows(main, 1)} == {CHECK_OFF}
-    assert main.add_to_execution_btn.cget("text") == f"Add {SCENARIOS} checked scenarios to\nthe execution list [F9]"
+    settings = main.project_settings
+    settings.checked_available_scenarios.append("3|wind")
+    settings.scenario_order += ["3|wind", "9|gone"]
+    main._save_checked_available_scenarios()
+    assert settings.checked_available_scenarios[-1] == "3|wind"
+    main._prune_dangling_scenario_state()
+    assert settings.checked_available_scenarios[-1] == "3|wind"
+    assert "3|wind" in settings.scenario_order and "9|gone" not in settings.scenario_order
+
+
+def test_a_database_that_another_program_has_locked_shows_as_open_and_stops_nothing(tmp_path, monkeypatch):
+    """An exclusive lock, held for the whole refresh: the row is ``editing`` after the time limit, not after Spine's half an
+    hour; when the lock is gone the next refresh lists the scenarios."""
+    monkeypatch.setattr(input_facts, "LOCK_TIMEOUT_S", 0.1)
+    folder = tmp_path / "input_sources"
+    folder.mkdir()
+    new_db(folder / "a.sqlite", scenarios=[("s", True, "")])
+    manager = InputSourceManager(tmp_path, ProjectSettings())
+    with contextlib.closing(sqlite3.connect(folder / "a.sqlite", isolation_level=None)) as con:
+        con.execute("BEGIN EXCLUSIVE")
+        (row,) = manager.refresh()
+        assert (row.status, row.scenarios) == ("editing", [])
+        con.execute("ROLLBACK")
+    (row,) = manager.refresh()
+    assert (row.status, row.scenarios) == ("ok", ["s"])
 
 
 def test_the_newer_database_box_shows_once_in_a_session(window, tmp_path, shown):

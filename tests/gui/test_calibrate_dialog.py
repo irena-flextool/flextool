@@ -347,3 +347,21 @@ def test_dialog_disabled_for_xlsx_scenario(tk_root, tmp_path: Path):
         assert dialog._solve_order == []
     finally:
         dialog.destroy()
+
+
+def test_dialog_says_why_the_solves_of_a_scenario_could_not_be_read(tk_root, tmp_path: Path):
+    """``node.penalty_up`` has the default 5 instead of FlexTool's: a run stops for it, so the buttons are off."""
+    path = tmp_path / "changed.sqlite"
+    url = new_db(path, scenarios=[(SCENARIO, True, "")], scenario_alternatives=[(SCENARIO, "base")],
+                 alternatives=[("base", "")], parameter_definitions=[("node", "penalty_up", 5.0)])
+    dialog = CalibrateDialog(
+        tk_root, scenarios=[types.SimpleNamespace(name=SCENARIO, is_xlsx=False, source_number=1)],
+        project_path=tmp_path, settings=ProjectSettings(), execution_mgr=None, python_exe=sys.executable,
+        resolve_db_url=lambda _sc: url, save_settings=lambda: None)
+    try:
+        reason = dialog._reason_var.get()
+        assert reason.startswith(f"Disabled: the solves of scenario {SCENARIO} could not be read. ")
+        assert "penalty_up" in reason
+        assert str(dialog._run_button.cget("state")) == str(dialog._rp_button.cget("state")) == "disabled"
+    finally:
+        dialog.destroy()

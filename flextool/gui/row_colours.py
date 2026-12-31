@@ -35,14 +35,13 @@ def _bg(light: str, dark: str) -> dict[str, dict[str, str]]:
 #: ``{tag: {theme: tag options}}``.
 ROW_TAG_STYLES: dict[str, dict[str, dict[str, str]]] = {
     # Input sources.
-    "error": _bg("#f5cdc9", "#6b2020"),          # FlexTool cannot use the file (or it is newer than FlexTool)
+    "error": _bg("#f5cdc9", "#6b2020"),          # FlexTool cannot use the file (or it is at another data version)
     "empty": _bg("#f8eab0", "#5c4a00"),          # no scenarios
     "retired": _fg(_GREY),                       # input file gone, results remain; or frozen at an older version
     "flash_open": _bg("#ec9c9c", "#aa3333"),     # an open refused: the file is open elsewhere (a brief flash)
     "external": {LIGHT: {}, DARK: {}},           # outside the project folder: the "→ path" after the name says it
     # Available scenarios.
     "editing_source": _bg("#cde0f5", "#1f3d5c"),  # the source is open in the database editor
-    "newer_source": _fg(_GREY),                   # the database is newer than this FlexTool
     # Executed scenarios.
     "warned": _fg(_ORANGE),
     "run_failed": _fg(_RED),

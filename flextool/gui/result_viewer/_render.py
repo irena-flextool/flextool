@@ -15,7 +15,6 @@ from flextool.gui.network_graph import NetworkGraphUnavailable, build_network_fi
 from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.gui.settings_io import save_project_settings
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
-from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.result_viewer._helpers import (
     _DISPATCH_VIEWS, _is_dispatch_iid, _scenario_unit_context, logger,
 )
@@ -694,7 +693,7 @@ class RenderMixin:
             return
 
         try:
-            fig = build_network_figure(sqlite_url_string(db_path), Path(db_path).name)
+            fig = build_network_figure(Path(db_path))
         except NetworkGraphUnavailable as why:
             self._plot_canvas.show_message(str(why))
             return

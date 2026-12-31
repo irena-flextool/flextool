@@ -24,8 +24,6 @@ STATUS_RETIRED = "\u2298" # ghost row: input file gone, only results remain
 # Available scenarios rows of a source open for editing: blue, not the red of a file FlexTool cannot use
 # (its colours: ``row_colours.ROW_TAG_STYLES``).
 EDITING_SOURCE_TAG = "editing_source"
-# Available scenarios rows of a database newer than this FlexTool: listed in grey, never checkable.
-NEWER_SOURCE_TAG = "newer_source"
 # Frozen sqlite (``flextool-freeze``; a snowflake, as Tk 8.6 cannot show the
 # non-BMP lock emoji): at the current version and runnable, or older and not.
 STATUS_FROZEN = "\u2744"

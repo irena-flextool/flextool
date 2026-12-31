@@ -226,7 +226,7 @@ class SourceActionsMixin:
                     src_num = int(values[1])  # source_number column
                 except (ValueError, IndexError):
                     continue
-                if src_num in new_source_numbers and self._available_row_checkable(item):
+                if src_num in new_source_numbers:
                     self.available_tree.set(item, "check", CHECK_ON)
 
         # 5. Persist the updated check states; the run button counts them
@@ -509,7 +509,7 @@ class SourceActionsMixin:
             else:
                 check_char = CHECK_ON
 
-            if source.status in ("error", "newer"):
+            if source.status in ("error", "old", "newer"):
                 tags = ("error",)
             elif source.status == "frozen_old":
                 tags = ("retired",)

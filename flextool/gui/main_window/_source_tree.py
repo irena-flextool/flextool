@@ -59,12 +59,17 @@ def old_workbook_tip(source: InputSourceInfo) -> str:
             f"a converted copy each time; the file stays as it is.\n{then}")
 
 
-def newer_database_tip(source: InputSourceInfo) -> str:
-    """The tooltip of a database newer than this FlexTool (its row and its scenarios' rows): both data versions."""
+def other_version_tip(source: InputSourceInfo) -> str:
+    """The tooltip of a database that is not at this FlexTool's data version (status ``old`` or ``newer``)."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.data_version import newer_version_message
 
-    assert source.newer_version is not None
-    return newer_version_message(source.newer_version, subject=source.name) + " Its scenarios cannot be checked."
+    assert source.other_version is not None
+    if source.status == "newer":
+        return newer_version_message(source.other_version, subject=source.name) + " Its scenarios are not listed."
+    found = (f"is at FlexTool data version {source.other_version}; this FlexTool needs version {FLEXTOOL_DB_VERSION}"
+             if source.other_version != FLEXTOOL_DB_VERSION else "has an older SpineDB schema than this FlexTool needs")
+    return f"{source.name} {found}. It was not upgraded, so its scenarios are not listed. Press Refresh to upgrade it."
 
 
 def editing_tip(name: str) -> str:
@@ -454,8 +459,8 @@ class SourceTreeMixin:
             )
         elif status_char == STATUS_EMPTY:
             tip_lines.append("No scenarios found in this file.")
-        elif live is not None and live.newer_version is not None:
-            tip_lines.append(newer_database_tip(live))
+        elif live is not None and live.status in ("old", "newer") and status_char != STATUS_EDITING:
+            tip_lines.append(other_version_tip(live))
         elif status_char == STATUS_ERR:
             messages = getattr(self, "_messages", None)
             subject = self._row_message_subject(item)

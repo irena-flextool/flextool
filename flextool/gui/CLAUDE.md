@@ -7,3 +7,6 @@
   dialog silently does nothing.  A modal dialog takes its grab through `ModalGrab` (`dialogs/_modal_base.py`: once
   viewable, handed back to the dialog underneath at close); `tests/gui/test_dialog_grabs.py` keeps `grab_set` there.
 - No native message boxes (`tests/gui/test_no_native_messagebox.py`).
+- The window reads an input database in one place, `input_facts.py`: a new fact is a function there that goes through
+  `kept_fact` (one read per file state, any thread) with `load_input(..., classes=, parameters=, lock_timeout=)`.  Only
+  the sqlite3 probes (version, frozen marker) are outside it.

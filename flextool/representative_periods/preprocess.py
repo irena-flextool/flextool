@@ -16,6 +16,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.input_data._time_series_maps import read_time_series_as_maps
 
 from flextool.update_flextool.db_values import DictMode, params_to_dict
+from flextool._errors import FlexToolConfigError
 from flextool.gui.solve_reader import read_scenario_solves
 from flextool.representative_periods import force_include
 from flextool.representative_periods.clustering import greedy_convex_hull_clustering
@@ -976,7 +977,7 @@ def main() -> None:
             netload_clustering=args.netload_clustering,
             vre_penetration=args.vre_penetration,
         )
-    except (ValueError, RuntimeError, api.SpineDBAPIError) as e:
+    except (ValueError, RuntimeError, FlexToolConfigError, api.SpineDBAPIError) as e:
         # The preprocessor's own refusals (and a database it cannot read): the message is the whole story.  Any
         # other exception is a bug and keeps its traceback.
         print(f"Error: {e}", file=sys.stderr)

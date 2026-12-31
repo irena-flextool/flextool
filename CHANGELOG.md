@@ -6,6 +6,12 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **A stray key in a time series stops the run**: a key such as `time`, `period`, the index name or the period above it, among keys that are valid time steps or as the only key, is now an
   input error, like any other key that is no time step.  Until now its value was left out without a message, so a model that ran can stop.  The message names
   the entity, the parameter, the alternative and the key: remove the key, or rename it to the time step that it stands for.
+- **The FlexTool window lists no scenarios of a database at another data version**: an external database whose upgrade you cancelled, one whose upgrade failed, and one from a newer FlexTool.  Such a database cannot be run.  Its
+  row in *Input sources* is red and the tooltip says why.  Press *Refresh* to upgrade an older one: its scenarios are then listed with the check marks that they had.
+
+### Improvements
+- **Calibrate investments and the network view open faster**: the solve list and the network are read without the rest of the database, once until the file changes.
+  When the solves of a scenario cannot be read, for example because parameter defaults were changed, the calibration window now says why.
 
 ### Fixes
 - **How-to on N-1 security**: a day of the IEEE 118-node network with ten plants as outages takes about 6 seconds, as said under 4.9.0, not 10.

@@ -14,7 +14,7 @@ from flextool.gui.row_colours import DARK, ITALIC_TAGS, LIGHT, ROW_TAG_STYLES, c
 
 #: The tags the main window's lists and the jobs list use (main_window, _source_actions, scenario_lists, execution
 #: window): each needs a style.
-LIST_TAGS = ("error", "empty", "retired", "flash_open", "external", "editing_source", "newer_source", "warned",
+LIST_TAGS = ("error", "empty", "retired", "flash_open", "external", "editing_source", "warned",
              "run_failed", "run_running", "run_no_results", "orphan", "failed", "forced")
 
 

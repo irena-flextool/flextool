@@ -31,7 +31,6 @@ from flextool.gui.db_editor_integration import DbEditorManager
 from flextool.gui.main_window._helpers import (
     AVAILABLE_HINT,
     EDITING_SOURCE_TAG,
-    NEWER_SOURCE_TAG,
     UNREADABLE_RESCANS,
     _GEN_PENDING,
     _SOLVER_DEFAULT,
@@ -450,7 +449,7 @@ class MainWindow(
         self.input_sources_tree.column("number", width=cw * 4, minwidth=cw * 4, stretch=False)
         self.input_sources_tree.column("status", width=cw * 3, minwidth=cw * 3, stretch=False)
         self.input_sources_tree.grid(row=0, column=0, sticky="nsew")
-        # A file FlexTool cannot use (or newer than it), one without scenarios, a retired or frozen-old row, the
+        # A file FlexTool cannot use (or at another data version), one without scenarios, a retired or frozen-old row, the
         # flash of a refused open, and a file outside the project (untinted).
         configure_row_tags(self.input_sources_tree, ("error", "empty", "retired", "flash_open", "external"))
 
@@ -867,9 +866,8 @@ class MainWindow(
             self.available_tree,
             check_column="check",
             on_toggle=self._on_available_toggled,
-            can_check=self._available_row_checkable,
         )
-        configure_row_tags(self.available_tree, (EDITING_SOURCE_TAG, NEWER_SOURCE_TAG))
+        configure_row_tags(self.available_tree, (EDITING_SOURCE_TAG,))
         self.available_tree.bind("<Motion>", self._on_available_motion, add="+")
         self.available_tree.bind("<Leave>", lambda _e: self._hide_available_row_tip(), add="+")
         self.available_tree.bind("<B1-Motion>", self._on_tree_drag_select)

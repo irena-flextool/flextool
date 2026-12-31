@@ -670,9 +670,12 @@ class SettingsMixin:
         if not self.current_project:
             return False
 
+        from flextool.scenario_key import folder_key, parse_key
+
         # available_keys: (source_number, scenario_name) for every
-        # scenario surfaced by any loaded input source.
-        available_keys: set[tuple[int, str]] = set()
+        # scenario surfaced by any loaded input source, and the saved ones that are not listed only for now.
+        saved = [*self.project_settings.scenario_order, *self.project_settings.checked_available_scenarios]
+        available_keys: set[tuple[int, str]] = {parse_key(key) for key in self._keys_not_listed_now(saved)}
         if self.input_source_mgr is not None:
             for source in self.input_source_mgr._sources:
                 if source.status != "ok":
@@ -682,8 +685,6 @@ class SettingsMixin:
 
         # folder_keys: each direct child of output_parquet/ (underscore-prefixed manifest entries left out) and its
         # settings key, read with its run record.
-        from flextool.scenario_key import folder_key
-
         folder_keys: dict[str, str] = {}
         project_path = get_projects_dir() / self.current_project
         parquet_root = project_paths.parquet_dir(project_path)

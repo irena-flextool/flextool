@@ -65,7 +65,7 @@ class _Host(tk.Frame):
             self.input_sources_tree.insert("", "end", iid=_iid(name), values=("", name, number, "✗" if tag else "✓"),
                                            tags=(tag,) if tag else ())
             sources.append(SimpleNamespace(name=name, number=number, frozen_note="", version_mark="", key=_iid(name),
-                                           external_rel_path=None, newer_version=None))
+                                           external_rel_path=None, status="error"))
         self.input_source_mgr = SimpleNamespace(
             _sources=sources, _last_ghosts=[], resolve_path=lambda s: folder / s.name,
             source_by_key=lambda key: next((s for s in sources if s.key == key), None))

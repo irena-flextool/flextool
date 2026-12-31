@@ -338,21 +338,6 @@ class InputSourceManager:
             return None
         return [text for text in (str(v).strip() for v in row if v is not None) if text]
 
-    def read_scenarios_sqlite(self, filepath: Path) -> list[str] | None:
-        """The scenario names of a Spine database sqlite file (``[]`` without scenarios: its alternatives are not
-        runnable on their own); ``None`` when the file cannot be read as a Spine database (logged)."""
-        from flextool.update_flextool.db_handle import open_database_mapping
-
-        db_url = sqlite_url_string(filepath)
-        try:
-            with open_database_mapping(db_url) as db_map:
-                # Only scenarios: the engine runs a scenario, never an alternative on its own, so a database
-                # without scenarios lists none (status ``empty``).
-                return [x["name"] for x in db_map.get_scenario_items()]
-        except Exception:
-            logger.warning("Failed to read spine db: %s", filepath, exc_info=True)
-            return None
-
     def _disk_source_counts(self) -> dict[int, int]:
         """Map ``source_number -> number of executed-scenario folders`` on disk.
 
@@ -460,7 +445,6 @@ class InputSourceManager:
             reserved.add(source.number)
 
         # Read scenarios for each live source and determine status.
-        newer_versions = {db.path.resolve(): db.version for db in self.newer_databases}
         for source in sources:
             filepath = self.resolve_path(source)
             if not filepath.exists():
@@ -474,20 +458,14 @@ class InputSourceManager:
                 source.status = "editing"
                 continue
 
-            scenarios = self._read_scenarios(source, filepath)
+            if source.file_type == "sqlite":
+                self._read_database(source, filepath)
+                continue
+            scenarios = (self.read_scenarios_xlsx if source.file_type == "xlsx" else self.read_scenarios_ods)(filepath)
             if scenarios is None:
                 source.status = "error"
-            elif len(scenarios) == 0:
-                source.status = "empty"
             else:
-                source.status = "ok"
-                source.scenarios = scenarios
-            if source.file_type == "sqlite":
-                self._apply_frozen_status(source, filepath)
-                newer = newer_versions.get(filepath.resolve())
-                if newer is not None:
-                    source.status = "newer"
-                    source.newer_version = newer
+                source.status, source.scenarios = "ok" if scenarios else "empty", scenarios
 
         # Rebuild the live path→number index from scratch so deleted files
         # drop out automatically, and refresh each live source's registry
@@ -616,7 +594,7 @@ class InputSourceManager:
         for source in self._sources:
             if selected_sources and source.key not in selected_sources:
                 continue
-            if source.status not in ("ok", "newer"):  # a newer database's scenarios are listed, not runnable
+            if source.status != "ok":
                 continue
             for scenario_name in source.scenarios:
                 result.append(
@@ -905,7 +883,8 @@ class InputSourceManager:
         return info, current, schema_outdated
 
     def _apply_frozen_status(self, source: InputSourceInfo, filepath: Path) -> None:
-        """Set the frozen fields of a sqlite source; a frozen one that needs migrating becomes ``frozen_old``.
+        """Set the frozen fields of a sqlite source that is not newer than this FlexTool; a frozen one that needs migrating
+        becomes ``frozen_old``.
 
         A marker that cannot be read (a locked file) leaves the status as it is and says so in the note.
         """
@@ -936,10 +915,8 @@ class InputSourceManager:
             else:
                 note += (f"\nFrozen, older version ({found}; this FlexTool needs {target}): not runnable. "
                          "Right-click > Migrate frozen database... to choose how to migrate it.")
-            # "error": an older SpineDB schema cannot be read without upgrading it.
-            if source.status in ("ok", "empty", "error"):
-                source.status = "frozen_old"
-                source.scenarios = []
+            source.status = "frozen_old"
+            source.scenarios = []
         else:
             note += "\nIt is not migrated in place without asking. Right-click to unfreeze."
         source.frozen_note = note
@@ -976,18 +953,28 @@ class InputSourceManager:
 
     # ── Private helpers ───────────────────────────────────────────────
 
-    def _read_scenarios(
-        self, source: InputSourceInfo, filepath: Path
-    ) -> list[str] | None:
-        """Dispatch scenario reading based on file type."""
-        ext = filepath.suffix.lower()
-        if ext == ".xlsx":
-            return self.read_scenarios_xlsx(filepath)
-        elif ext == ".ods":
-            return self.read_scenarios_ods(filepath)
-        elif ext == ".sqlite":
-            return self.read_scenarios_sqlite(filepath)
-        return None
+    def _read_database(self, source: InputSourceInfo, filepath: Path) -> None:
+        """Set the status and the scenarios of a ``.sqlite`` source.  Only a database at this FlexTool's data version
+        lists its scenarios (:mod:`flextool.gui.input_facts`); one without scenarios is ``empty``, as a run needs one.
+        One that another program has locked is ``editing``, like one whose journal is there."""
+        from flextool._errors import FlexToolConfigError
+        from flextool.gui import input_facts
+
+        try:
+            source.scenarios = list(input_facts.scenarios(filepath))
+            source.status = "ok" if source.scenarios else "empty"
+        except input_facts.DatabaseBusy as exc:
+            logger.info("%s", exc)
+            source.status = "editing"
+            return
+        except Exception as exc:  # noqa: BLE001 - no file may stop the window
+            other = input_facts.other_version(filepath) if isinstance(exc, FlexToolConfigError) else None
+            if other is None:
+                logger.warning("Failed to read the input database %s", filepath, exc_info=True)
+                source.status = "error"
+            else:
+                source.status, source.other_version = other
+        self._apply_frozen_status(source, filepath)
 
     def mark_as_editing(self, filepath: Path) -> None:
         """Mark the source file *filepath* (:meth:`resolve_path`) as being edited (store its mtime).

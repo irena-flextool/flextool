@@ -16,6 +16,7 @@ from __future__ import annotations
 import pytest
 from spinedb_api import Array
 
+from flextool._errors import FlexToolConfigError
 from flextool.gui.solve_reader import read_scenario_solves
 
 from tests.db_utils import new_db
@@ -61,5 +62,5 @@ def test_enumerates_solves_in_order_with_invest_flags(tmp_path):
 
 def test_missing_scenario_raises(tmp_path):
     url = _build_db(str(tmp_path / "calib.sqlite"))
-    with pytest.raises(ValueError, match="no_such_scenario"):
+    with pytest.raises(FlexToolConfigError, match="no scenario 'no_such_scenario'"):
         read_scenario_solves(url, "no_such_scenario")

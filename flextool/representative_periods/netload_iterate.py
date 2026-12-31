@@ -85,6 +85,7 @@ from flextool.calibrate._readers import (
 from flextool.calibrate._solve import run_solve
 from flextool.calibrate._solve_status import assess_solve
 from flextool.update_flextool.db_values import get_single_entities
+from flextool._errors import FlexToolConfigError
 from flextool.gui.solve_reader import read_scenario_solves
 from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
@@ -705,7 +706,7 @@ def main(argv: list[str] | None = None) -> int:
             _split(args.invest_solves),
             _split(args.dispatch_solves),
         )
-    except NetloadIterError as exc:
+    except (NetloadIterError, FlexToolConfigError) as exc:
         print(f"net-load iteration failed: {exc}", file=sys.stderr)
         return 1
 
@@ -731,7 +732,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result = run_netload_iteration(args.db, config)
-    except NetloadIterError as exc:
+    except (NetloadIterError, FlexToolConfigError) as exc:
         print(f"net-load iteration failed: {exc}", file=sys.stderr)
         return 1
 

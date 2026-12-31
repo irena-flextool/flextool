@@ -66,8 +66,9 @@ from flextool.gui.calibrate_jobs import (
     solver_config_kwargs,
 )
 from flextool.gui.dialogs._modal_base import retire_on_destroy
+from flextool.gui import input_facts
 from flextool.gui.hover_tooltip import attach_tooltip
-from flextool.gui.solve_reader import read_scenario_solves
+from flextool.sqlite_url import sqlite_file_path
 from flextool.representative_periods.scenario_stack import (
     add_alternative_to_scenario,
     create_scenario_with_alternative,
@@ -403,14 +404,17 @@ class CalibrateDialog(tk.Toplevel):
         # union-checklist solve from another scenario must never reach a
         # scenario that lacks it (the preprocess errors on such a solve).
         self._scenario_solves: dict[str, list[str]] = {}
+        # Why the solves of a scenario could not be read (its runs would stop for the same reason).
+        self._unread_solves: dict[str, str] = {}
         for sc in self._scenarios:
             if getattr(sc, "is_xlsx", False):
                 continue
             name = self._scenario_name(sc)
             try:
-                url = self._resolve_db_url(sc)
-                solves = read_scenario_solves(url, name)
-            except Exception as exc:  # a bad DB must not break the dialog
+                path = sqlite_file_path(self._resolve_db_url(sc))
+                solves = input_facts.scenario_solves(path, name)
+            except Exception as exc:  # noqa: BLE001 - a bad DB must not break the dialog
+                self._unread_solves[name] = str(exc)
                 logger.warning(
                     "Could not read solves for scenario %r: %s", name, exc,
                 )
@@ -1019,8 +1023,9 @@ class CalibrateDialog(tk.Toplevel):
     def _refresh_run_state(self) -> None:
         """Set the disabled reason and the button states.
 
-        Both action buttons are disabled when there are no scenarios or ANY
-        scenario is xlsx-backed (its DB writes would be discarded). The
+        Both action buttons are disabled when there are no scenarios, ANY
+        scenario is xlsx-backed (its DB writes would be discarded) or the
+        solves of one could not be read (its runs would stop). The
         per-action in-flight guard disables only the just-clicked button.
         """
         xlsx = [
@@ -1037,6 +1042,9 @@ class CalibrateDialog(tk.Toplevel):
                 "which would discard the representative-period / calibration "
                 "writes. Convert them to a Spine database first."
             )
+        elif self._unread_solves:
+            name, why = next(iter(self._unread_solves.items()))
+            reason = f"Disabled: the solves of scenario {name} could not be read. {why}"
         else:
             reason = ""
         self._reason_var.set(reason)

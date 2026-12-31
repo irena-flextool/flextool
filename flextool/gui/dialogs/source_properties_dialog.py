@@ -116,7 +116,8 @@ def source_properties(source: InputSourceInfo, manager: InputSourceManager) -> l
         rows += _database_rows(path)
     else:
         rows += _workbook_rows(path, manager)
-    rows.append(("Scenarios", str(len(source.scenarios))))
+    known = source.status not in ("old", "newer", "frozen_old")
+    rows.append(("Scenarios", str(len(source.scenarios)) if known else "not read (another data version)"))
     return rows
 
 

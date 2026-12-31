@@ -671,6 +671,7 @@ class ProjectMixin:
                 if self.avail_scenario_mgr:
                     self.project_settings.scenario_order = (
                         self.avail_scenario_mgr.get_order()
+                        + self._keys_not_listed_now(self.project_settings.scenario_order)
                     )
 
                 # Persist checkbox states
