@@ -16,7 +16,8 @@ from flextool.engine.preprocess._co2_methods import CO2_MAX_CUMULATIVE_METHODS
 from flextool import run_warnings
 from flextool.input_data import TIME_SERIES, KeyList
 from flextool.input_derivation._validators._common import value_label
-from flextool.input_derivation._validators._time import _StepForms, _looks_like_time_keys, value_levels
+from flextool.input_derivation._validators._time import (
+    _StepForms, _looks_like_time_keys, named_period_text, time_steps_named_period, value_levels)
 from flextool.input_derivation._validators._time_facts import TimeFacts, _period_axis_params, level_keys, rows
 
 if TYPE_CHECKING:
@@ -87,9 +88,10 @@ def _period_key_finding(map_keys: KeyList, takes_time: bool, universe: set[str],
     value is its period level (the readers take it so) and every key of it is checked, also when none is a period
     (unless the inner level is a {price, quantity} facet level: a fee ladder).  ``any_name``: no shape check looks at the
     index names of the parameter, so one that is no axis counts as none.  A value of a time-capable parameter whose
-    first key is a time step is a time series.  Codes:
+    first key is a time step is a time series, unless its only level is named ``period`` and none of its keys is one.  Codes:
     ``unknown`` (keys that are no period), ``time`` (a time-step key on a parameter that cannot vary over time; a
-    key that is also a period of the database is a period, #76), ``number`` (numeric keys), ``nothing`` (a silent
+    key that is also a period of the database is a period, #76), ``named_period`` (a one-level map of a time-capable
+    parameter that is named ``period`` and has time steps for keys, none of them a period), ``number`` (numeric keys), ``nothing`` (a silent
     map of a time-capable parameter whose keys are neither periods nor time steps but look like time steps,
     :func:`_looks_like_time_keys` against ``step_forms``; keys that do not are ``unknown``).  See
     :func:`validate_period_keys`."""
@@ -101,6 +103,8 @@ def _period_key_finding(map_keys: KeyList, takes_time: bool, universe: set[str],
         return None
     label, keys = (axis_of_label if any_name else _normalise_label)(levels[0][0]), levels[0][1]
     of_numbers = map_keys.levels[0].key_type == "float"
+    if takes_time and rank == 1 and time_steps_named_period(label, keys, universe, timesteps):
+        return ("named_period", keys, keys)
     if takes_time and not of_numbers and keys and keys[0] in timesteps:
         return None  # a time series (its off-timeline keys are validate_time_series_keys')
     if ladder and rank == 2 and (not takes_time or label == "tier"):
@@ -249,7 +253,9 @@ def validate_period_keys(data: InputData, facts: TimeFacts) -> None:
     period's own value wins over its anchor's.  Time steps:
     every ``timestep_duration`` key of the whole database.  Rules:
 
-    * a level labelled ``period``: every key not in the universe → error;
+    * a level labelled ``period``: every key not in the universe → error; for a parameter that takes a time map too, a
+      one-level map with time steps for keys and no period → error that says to name the index ``time`` (the
+      readers go by the name, so the value was left out);
     * a silent (``x``) rank-1 map of a parameter that cannot vary over time (``existing``, ``lifetime_technical``,
       ...): a time-step key that is no period → error (a name that is both a period and a time step is a period,
       #76), any other key not in the universe → error;
@@ -385,6 +391,8 @@ def validate_period_keys(data: InputData, facts: TimeFacts) -> None:
                         if value.origin == TIME_SERIES else f"map key {bad[0]!r} is a time step")
                 shape_errors.append(f"{where}: {what}, but {par} cannot vary over time. Use a "
                               "constant or a map keyed by period (p2020: ..., p2030: ...).")
+            elif code == "named_period":
+                shape_errors.append(f"{where}: {named_period_text(keys, timesteps)}")
             elif code == "number":
                 shape_errors.append(f"{where}: map keys are numbers ({_shown(bad)}); periods are names such as "
                               f"'p2020'.{_did_you_mean(bad[:1], [], scenario_periods, suggestable)}")

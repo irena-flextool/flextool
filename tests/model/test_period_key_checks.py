@@ -582,3 +582,50 @@ def test_period_maps_named_by_the_schema_are_checked(tmp_path_factory, cls, enti
     assert str(err.value) == PREFIX + (
         f"{cls} '{entity}', parameter '{par}' (alternative '{alt}'): map key 'y2025' is not a period. "
         "Did you mean 'p2025'?") + ESCAPE
+
+
+# ---------------------------------------------------------------------------
+# A one-level map named 'period' whose keys are time steps.  The readers go by the name, so no period got a value: the
+# profile was 0 and the others had their defaults, without a word.
+
+TIME_STEPS_AS_PERIODS = ("the index of the map is named 'period', but its keys are time steps ('t0001', 't0002', 't0003', …). "
+                         "Name the index 'time', or leave the name out.")
+FOUR_STEPS = [["t0001", 0.5], ["t0002", 0.5], ["t0003", 0.5], ["t0004", 0.5]]
+
+
+@pytest.mark.parametrize("cls, entity, par", [
+    ("profile", "wind_profile", "profile"),
+    ("unit", "coal_plant", "availability"),
+    ("unit", "coal_plant", "efficiency"),
+    ("node", "west", "penalty_up"),
+    ("node", "west", "inflow"),
+    ("connection", "west_east", "other_operational_cost"),
+    ("commodity", "coal", "price"),
+    ("storage", "battery", "self_discharge_loss"),
+])
+def test_time_steps_under_an_index_named_period_are_an_error(tmp_path_factory, cls, entity, par) -> None:
+    alt = f"steps_{cls}_{par}"
+    url, scen = make_db(tmp_path_factory, alt=alt, base_chain=PLANT_CHAIN + ["battery", "network"],
+                        values=[[cls, entity, par, _map(FOUR_STEPS, "period")]])
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scen)
+    assert str(err.value) == ("" if par == "inflow" else SHAPE) + (
+        f"{cls} '{entity}', parameter '{par}' (alternative '{alt}'): {TIME_STEPS_AS_PERIODS}")
+
+
+@pytest.mark.parametrize("data", [
+    [["p2025", 0.5]],                       # a period of another scenario: none of this scenario's
+    [["p2020", 0.5], ["p2025", 0.5]],
+    [["t0001", 0.5], ["p2020", 0.5]],       # t0001 is a period too (periods_available)
+    [["t0001", 0.5]],
+])
+def test_period_keys_under_an_index_named_period_are_no_error(tmp_path_factory, data) -> None:
+    _silent(tmp_path_factory, "named_period_" + "_".join(key for key, _ in data), [
+        ["model", "flexTool", "periods_available", b64({"value_type": "str", "data": ["t0001"]}, "array")],
+        ["unit", "coal_plant", "availability", _map(data, "period")]])
+
+
+@pytest.mark.parametrize("index_name", [None, "time"])
+def test_time_steps_under_another_index_name_are_a_time_series(tmp_path_factory, index_name) -> None:
+    _silent(tmp_path_factory, f"named_{index_name}", [
+        ["unit", "coal_plant", "availability", _map(FOUR_STEPS, index_name)]])

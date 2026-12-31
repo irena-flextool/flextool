@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import TIME_SERIES, KeyList
-from flextool.input_derivation._validators._common import _where, first_bad, with_value
+from flextool.input_derivation._validators._common import _where, first_bad, value_label, with_value
 from flextool.input_derivation._validators._time_facts import TimeFacts, _period_axis_params, level_keys, rows
 
 if TYPE_CHECKING:
@@ -85,13 +85,27 @@ def validate_timeline_timestep_duration(data: InputData, facts: TimeFacts) -> No
         raise FlexToolConfigError("\n".join(errors))
 
 
+def time_steps_named_period(label: str | None, keys: list[str], periods: set[str], timesteps: set[str]) -> bool:
+    """Whether the only level of a map, of index name *label*, is named ``period`` although it has time steps for keys
+    and no period.  The readers go by the name, so they find no value for any period; :func:`named_period_text` is what
+    the error says."""
+    return label == "period" and not timesteps.isdisjoint(keys) and periods.isdisjoint(keys)
+
+
+def named_period_text(keys: list[str], timesteps: set[str]) -> str:
+    steps = [key for key in keys if key in timesteps]
+    shown = ", ".join(map(repr, steps[:3])) + (", …" if len(steps) > 3 else "")
+    return (f"the index of the map is named 'period', but its keys are time steps ({shown}). Name the index 'time', or "
+            "leave the name out.")
+
+
 def validate_node_inflow_not_period(data: InputData, facts: TimeFacts) -> None:
     """Raise FlexToolConfigError when a node's ``inflow`` is keyed by period.
 
     ``inflow`` is a constant, a time series (1-D map over time) or a stochastic 3-D map (branch, analysis time,
     time); it cannot be period-based (docs/reference/entities_and_time.md, 'Timesteps and periods').  A period-keyed value is not
     read by any path: before this check it silently became inflow 0.  Flagged:
-      * a 1-D map with index_name 'period';
+      * a 1-D map with index_name 'period' (with time steps for keys the error says to name the index 'time');
       * a 1-D map with another index_name whose keys are all period names and none a timestep name.
     A 2-D map (a period x time map is the usual intent) is refused before, by :func:`validate_value_types` (the
     schema has no rank-2 inflow).
@@ -113,6 +127,7 @@ def validate_node_inflow_not_period(data: InputData, facts: TimeFacts) -> None:
         return "all map keys are period names" if only_periods else None, names
 
     problems: list[str] = []
+    errors: list[str] = []
     for row in range(table.height):
         keys = table.keys_of(row)
         if keys is None or keys.form != "map" or len(keys.levels) != 1:
@@ -123,16 +138,21 @@ def validate_node_inflow_not_period(data: InputData, facts: TimeFacts) -> None:
         if reason is None:
             continue
         value = table.row(row)
+        if time_steps_named_period(keys.levels[0].label, names, facts.solve_periods, facts.timesteps):
+            errors.append(f"{value_label('node', 'inflow', value)}: {named_period_text(names, facts.timesteps)}")
+            continue
         shown = ", ".join(names[:3]) + (", ..." if len(names) > 3 else "")
         problems.append(
             f"node '{value.entity[0]}' inflow (alternative '{value.alternative}') is keyed by period "
             f"({reason}" + (f"; first-level keys: {shown}" if names else "") + ")")
     if problems:
-        raise FlexToolConfigError(
+        errors.append(
             "\n".join(problems)
             + "\ninflow is a constant or a time series and cannot be period-based; to vary demand by period use "
               "annual_flow (constant or period) with an inflow_method that scales to it (scale_to_annual_flow, "
               "scale_in_proportion, scale_to_annual_and_peak_flow).")
+    if errors:
+        raise FlexToolConfigError("\n".join(errors))
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +207,7 @@ def _time_levels(levels: list[tuple[str, list[str]]], allowed, periods: set[str]
     by depth, label and the parameter's allowed shapes (``PARAM_ALLOWED_SHAPES``), then by the keys.
 
     - 3 levels: a stochastic map (branch, analysis time, time) by position; the branch level is never checked.
-    - A level labelled ``period`` is not checked, one labelled ``time`` / ``t`` is; another label is left to the
+    - A level labelled ``period`` is not checked (:func:`validate_period_keys` does that), one labelled ``time`` / ``t`` is; another label is left to the
       shape checks (not checked), or says nothing where the parameter has none (*allowed* is None).
     - An unnamed level takes the allowed shapes' unique label at that depth and position; otherwise it is a period
       level when its keys hit the periods and no time step, or (``all_periods``, a callable giving the periods of
