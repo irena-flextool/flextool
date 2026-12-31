@@ -28,7 +28,7 @@ from spinedb_api.filters.value_transformer import _transform  # (its rules, with
 from spinedb_api.parameter_value import IndexedValue
 from sqlalchemy import select
 
-from flextool._errors import FlexToolConfigError, InputVersionError
+from flextool._errors import FlexToolConfigError
 from flextool.input_data import _database_checks
 from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder, scalar_type
 from flextool.input_data._data import (
@@ -117,7 +117,7 @@ def load_input(
                 _database_checks.check_defaults(db, for_export=True)
             data = _Reader(db, scenario, wanted, instructions, version).read()
     except SpineDBVersionError as exc:
-        raise InputVersionError(_database_checks.schema_version_message(os.fspath(source), exc), "schema") from None
+        raise _database_checks.schema_refusal(os.fspath(source), exc) from None
     if alternatives == "scenario" and not data.alternatives:
         raise FlexToolConfigError("No alternatives in the scenario, i.e. empty scenario.")
     return data

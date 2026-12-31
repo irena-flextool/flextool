@@ -1,10 +1,11 @@
 """The FlexTool data version of a database (``model.version``, a parameter definition's default): one reader, one rule.
 
 The rule: the stamp is a whole number, or the database is refused with a message naming it
-(:class:`DataVersionError`).  A database without the stamp is refused too, except one that has the ``model`` class:
-that is a FlexTool 3.0–3.1 database from before the stamp existed, which is data version 0 (the migration starts
-there).  A database newer than this FlexTool is refused by the callers that would write it or run it
-(:func:`refuse_newer`); nothing here decides that a version is "current".
+(:class:`DataVersionError`).  A database without the stamp is refused too, except one with the ``model`` class and
+FlexTool's time structure (:data:`_TIME_CLASSES`): that is a FlexTool 3.0–3.1 database from before the stamp existed,
+which is data version 0 (the migration starts there).  Another tool's Spine database can have a ``model`` class too
+(SpineOpt's do); the migration cannot bring that to a FlexTool database.  A database newer than this FlexTool is refused
+by the callers that would write it or run it (:func:`refuse_newer`); nothing here decides that a version is "current".
 
 :func:`db_data_version` reads an open ``DatabaseMapping``, :func:`read_data_version_ro` a local file read-only
 (never upgrades or writes it).  :func:`flextool.update_flextool.frozen.read_db_version_ro` is the probe built on the
@@ -13,6 +14,7 @@ latter: ``None`` where this module refuses.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
 
 
@@ -35,6 +37,8 @@ class NewerDataVersionError(DataVersionError):
 
 #: The data version of a FlexTool database from before ``model.version`` existed (FlexTool 3.0–3.1).
 PRE_STAMP_VERSION = 0
+#: The class that FlexTool's time structure has, by its name before and since data version 25.  The migration needs it.
+_TIME_CLASSES = frozenset({"timeblockSet", "timeset"})
 
 
 def newer_version_message(found: float, subject: str = "The input database") -> str:
@@ -63,8 +67,13 @@ def _unreadable(source: str, shown: object) -> DataVersionError:
         "Check that it is a FlexTool database; FlexTool does not guess its version.")
 
 
-def _missing(source: str) -> DataVersionError:
-    return NoDataVersionError(
+def _without_stamp(classes: Iterable[str], source: str) -> int:
+    """The data version of a database that has the entity *classes* and no ``model.version``; raises
+    :class:`NoDataVersionError` when they are not FlexTool's."""
+    names = set(classes)
+    if "model" in names and names & _TIME_CLASSES:
+        return PRE_STAMP_VERSION
+    raise NoDataVersionError(
         f"{source} has no FlexTool data version (model.version) and is not a FlexTool database. Check that it is "
         "the right file.")
 
@@ -98,9 +107,7 @@ def db_data_version(db, source: str | None = None) -> int:
     pdef = db.get_item("parameter_definition", entity_class_name="model", name="version")
     if pdef:
         return decode_stamp(pdef["default_value"], pdef["default_type"], source)
-    if db.get_item("entity_class", name="model"):
-        return PRE_STAMP_VERSION
-    raise _missing(source)
+    return _without_stamp((c["name"] for c in db.find_entity_classes()), source)
 
 
 def stored_data_version(db, source: str) -> int:
@@ -111,20 +118,18 @@ def stored_data_version(db, source: str) -> int:
         definition.entity_class_name == "model", definition.parameter_name == "version").first()
     if pdef is not None:
         return decode_stamp(pdef.default_value, pdef.default_type, source)
-    if db.query(db.entity_class_sq).filter(db.entity_class_sq.c.name == "model").first() is not None:
-        return PRE_STAMP_VERSION
-    raise _missing(source)
+    return _without_stamp((row.name for row in db.query(db.entity_class_sq.c.name)), source)
 
 
-#: ``model.version`` and whether the ``model`` class exists, for the entity schema and the one before it.
+#: ``model.version`` and the names of the classes, for the entity schema and the one before it.
 _QUERIES = (
     ("SELECT pd.default_value, pd.default_type FROM parameter_definition pd JOIN entity_class ec "
      "ON pd.entity_class_id = ec.id WHERE ec.name = 'model' AND pd.name = 'version'",
-     "SELECT 1 FROM entity_class WHERE name = 'model'"),
+     "SELECT name FROM entity_class"),
     # SpineDB schemas from before the entity refactor.
     ("SELECT pd.default_value, pd.default_type FROM parameter_definition pd JOIN object_class oc "
      "ON pd.object_class_id = oc.id WHERE oc.name = 'model' AND pd.name = 'version'",
-     "SELECT 1 FROM object_class WHERE name = 'model'"),
+     "SELECT name FROM object_class"),
 )
 
 
@@ -144,7 +149,7 @@ def read_data_version_ro(path: str | Path) -> int:
         for stamp_query, class_query in _QUERIES:
             try:
                 row = con.execute(stamp_query).fetchone()
-                has_model = row is not None or con.execute(class_query).fetchone() is not None
+                classes = [] if row is not None else [name for (name,) in con.execute(class_query)]
             except sqlite3.Error as exc:
                 if _is_missing_table(exc) or "no such column" in str(exc).lower():
                     continue        # the other SpineDB schema
@@ -156,6 +161,4 @@ def read_data_version_ro(path: str | Path) -> int:
         con.close()
     if row is not None:
         return decode_stamp(row[0], row[1], str(path))
-    if has_model:
-        return PRE_STAMP_VERSION
-    raise _missing(str(path))
+    return _without_stamp(classes, str(path))

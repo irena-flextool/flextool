@@ -37,6 +37,9 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **Plot colors with an input source that cannot be read**: when one source of a project was damaged, no entity got its color at the start of a run, and *Plot settings* listed no names of a project without results.  Such a
   source is now left out, and the entities of the others get their colors.  When another program has a source locked, the window waits one second for it instead of standing still.  A source at another data version is left
   out too; the colors that its entities have stay in the settings.
+- **A database of another Spine tool**: FlexTool advised to upgrade a database that has a class `model` but is not FlexTool's, for example one of SpineOpt, and the upgrade then failed.  It now says that this is no FlexTool
+  database.
+- **`flextool-time-runs --db`** with a database that needs an upgrade stops at once with the message of a run; it started every scenario, and each one failed.
 - **How-to on N-1 security**: a day of the IEEE 118-node network with ten plants as outages takes about 6 seconds, as said under 4.9.0, not 10.
 - **Error for a storage's time series that is off the timeline**: for a built-in storage the message named "alternative None" for some parameters (`efficiency`, `other_operational_cost`, `inflow`, the
   fees of a charge or discharge profile).  It now names the alternative of the value, and says when it is stored as a Spine time series.

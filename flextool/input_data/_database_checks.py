@@ -71,6 +71,23 @@ def check_defaults(db, *, for_export: bool = False) -> None:
             found, overwritten, path if path is not None and path.is_file() else None))
 
 
+def schema_refusal(db_url: str, exc: Exception) -> InputVersionError:
+    """The refusal of a database whose SpineDB schema revision is not this spinedb_api's.  A local file that is no FlexTool
+    database is refused as that: the migration would not help it."""
+    from flextool.update_flextool.data_version import DataVersionError, NoDataVersionError, read_data_version_ro
+    from flextool.update_flextool.frozen import sqlite_path_from
+
+    path = sqlite_path_from(str(db_url))
+    if path is not None:
+        try:
+            read_data_version_ro(path)
+        except NoDataVersionError as no_version:
+            return InputVersionError(str(no_version), "no_version")
+        except DataVersionError:
+            pass                    # (a schema that the probe does not know)
+    return InputVersionError(schema_version_message(db_url, exc), "schema")
+
+
 def schema_version_message(db_url: str, exc: Exception) -> str:
     """The run error for an input database whose SpineDB schema revision is not this spinedb_api's."""
     from flextool.update_flextool.db_handle import shown_url
