@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -3108,9 +3138,10 @@ On each run it:</p>
 </ol>
 <p><strong>A new value in a value list</strong> (for example a new combination of <code>reduce_system_detail_methods</code>) also needs a
 migration step and a version bump: value lists live in each database, so existing databases only get the value
-through <code>add_value_list_manual</code>. No data is rewritten. The engine side must accept the value too (for the two
-detail-reduction lists: <code>REDUCE_UNIT_DETAIL_METHODS</code> / <code>REDUCE_SYSTEM_DETAIL_METHODS</code> in
-<code>engine/input/_solve_accessors.py</code>, and <code>UNIT_PARTS</code> / <code>SYSTEM_TOKENS</code> in <code>engine/preprocess/_reduce_detail.py</code>).</p>
+through <code>add_value_list_manual</code>. No data is rewritten. The engine side must accept the value too (for the three
+detail-reduction lists: <code>REDUCE_UNIT_DETAIL_METHODS</code> / <code>REDUCE_SYSTEM_DETAIL_METHODS</code> /
+<code>REDUCE_NETWORK_DETAIL_METHODS</code> in <code>engine/input/_solve_accessors.py</code>, and <code>UNIT_PARTS</code> / <code>SYSTEM_TOKENS</code> /
+<code>NETWORK_FIELDS</code> in <code>engine/preprocess/_reduce_detail.py</code>).</p>
 <div class="admonition tip">
 <p class="admonition-title">Tip</p>
 <p>Steps that touch existing rows should be tolerant of partial state:

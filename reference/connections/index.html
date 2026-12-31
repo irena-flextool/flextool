@@ -740,6 +740,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#capacity-in-whole-units" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Capacity in whole units
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -991,6 +1002,8 @@
       
         
           
+        
+      
         
       
         
@@ -1303,6 +1316,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -2770,6 +2811,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#capacity-in-whole-units" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Capacity in whole units
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2794,14 +2846,14 @@
 <p>Connections can transfer energy between two nodes. Parameters for the connection are defined in the <code>connection</code> entity, but the two <code>nodes</code> it connects are defined by establishing an entity between <code>connection--leftNode--rightNode</code>. A connection has one such entity: a connection with two or more node pairs stops the run with an input error (model each path as a connection of its own), and so does a <code>connection--node</code> (the class of a connection's <code>constraint_flow_coeff</code>) at a node the connection does not connect.</p>
 <h2 id="defining-how-the-connection-functions">Defining how the connection functions</h2>
 <ul>
-<li><code>transfer_method</code> to define the way the connection transfers energy between the nodes: <em>regular</em> (default), <em>exclusive_mip</em> (never both directions in one step: one integer variable per step; called <em>exact</em> before FlexTool 4.8), <em>variable_cost_only</em>, <em>no_losses_no_variable_cost</em> or <em>unidirectional</em> (see <a href="../../how_to/basics/">the basics</a>). <em>variable_cost_only</em> applies <code>efficiency</code> as <em>regular</em> does, so leave <code>efficiency</code> at its default 1 for a connection without losses. A <em>no_losses_no_variable_cost</em> connection (and a line of a <code>dc_power_flow_with_angles</code> group, which uses it internally) carries both directions in one signed flow, so it cannot have different values in the two directions:<ul>
-<li>it cannot model losses (a loss one way would be a gain the other way), so its <code>efficiency</code> is not used (treated as 1) when the two nodes have the same <code>unit_of_measure</code> or either has none, and always on a line of a <code>dc_power_flow_with_angles</code> group. For losses, use <em>regular</em> or <em>exclusive_mip</em>.</li>
+<li><code>transfer_method</code> to define the way the connection transfers energy between the nodes: <em>regular</em> (default), <em>exclusive_mip</em> (never both directions in one step: one integer variable per step; called <em>exact</em> before FlexTool 4.8), <em>variable_cost_only</em>, <em>no_losses_no_variable_cost</em> or <em>unidirectional</em> (see <a href="../../how_to/basics/">the basics</a>). <em>variable_cost_only</em> applies <code>efficiency</code> as <em>regular</em> does, so leave <code>efficiency</code> at its default 1 for a connection without losses. A <em>no_losses_no_variable_cost</em> connection (and a line of a <code>dc_power_flow_n_0</code> group, which uses it internally) carries both directions in one signed flow, so it cannot have different values in the two directions:<ul>
+<li>it cannot model losses (a loss one way would be a gain the other way), so its <code>efficiency</code> is not used (treated as 1) when the two nodes have the same <code>unit_of_measure</code> or either has none, and always on a line of a <code>dc_power_flow_n_0</code> group. For losses, use <em>regular</em> or <em>exclusive_mip</em>.</li>
 <li>between nodes with different <code>unit_of_measure</code> values, the <code>efficiency</code> is a conversion between the units (e.g. MWh to t), the same in both directions: the flow f arriving at the second node takes f / <code>efficiency</code> from the first, and in the reverse direction the first node gets f / <code>efficiency</code> for the f taken from the second.</li>
 <li>its <code>other_operational_cost</code> is not used (it would be a cost one way and a revenue the other). For a variable cost, use <em>variable_cost_only</em>, <em>regular</em> or <em>exclusive_mip</em>.</li>
 <li>at a node of a commodity it buys and sells, and counts for CO2 prices and limits, as a <em>regular</em> connection without losses does. It does not matter which of its two nodes that is.</li>
 </ul>
 </li>
-<li><code>startup_method</code> gives the connection online capacity. <em>linear</em>: the online capacity is anything between 0 and the built capacity; <em>integer</em>: whole units of the connection (of <code>virtual_unitsize</code>, else the whole connection), computationally more demanding. The connection's flow in each direction is limited by its online capacity and by its built capacity × availability, its reserve by its online capacity, and <code>startup_cost</code> is paid per MW brought online. Connections have no minimum load or minimum up/down times. Not available for connections in a <code>dc_power_flow_with_angles</code> group, other than <code>is_DC</code> connections (an error: switching a DC power-flow line off would need line-switching constraints).</li>
+<li><code>startup_method</code> gives the connection online capacity. <em>linear</em>: the online capacity is anything between 0 and the built capacity; <em>integer</em>: whole units of the connection (of <code>virtual_unitsize</code>, else the whole connection), computationally more demanding. The connection's flow in each direction is limited by its online capacity and by its built capacity × availability, its reserve by its online capacity, and <code>startup_cost</code> is paid per MW brought online. Connections have no minimum load or minimum up/down times. Not available for connections in a <code>dc_power_flow_n_0</code> group, other than <code>is_DC</code> connections (an error: switching an AC line off in operation would need line-switching constraints).</li>
 <li><code>invest_method</code> to define investment and retirement limits: either <em>not_allowed</em> or then a combination of <ul>
 <li><em>invest</em> and/or <em>retire</em> </li>
 <li>investment limits for each <em>period</em> and/or for all periods (<em>total</em>) or <em>no_limit</em>. A <em>period</em> method needs <code>invest_max_period</code> (and <code>retire_max_period</code> when it retires), a <em>total</em> method <code>invest_max_total</code> (and <code>retire_max_total</code>): 0 forbids, <code>inf</code> sets no limit, and a missing one stops the run with an input error naming it. The minimums are optional</li>
@@ -2817,7 +2869,8 @@
 <li><code>efficiency</code> - [factor, typically between 0-1] Efficiency of a connection. Constant, period, time or period+time. On a <em>no_losses_no_variable_cost</em> connection it is ignored, or a unit conversion that applies in both directions between nodes in different units (see <code>transfer_method</code>).</li>
 <li><code>delay</code> - [hours] Not yet applied to connections (planned). A connection <code>delay</code> is ignored: the connection is modelled exactly as if no delay were set (the flow arrives in the same time step) and the model prints a warning naming the connection. To model a delayed flow between two nodes, use a unit with <code>delay</code> instead.</li>
 <li><code>startup_cost</code> - [CUR/MW] Cost of starting up one MW of capacity (used when <code>startup_method</code> activates online variables on the connection). Constant or period.</li>
-<li><code>reactance</code> - (extension <em>transfer physics</em>) [p.u.] Per-unit reactance of the transmission line. Used for DC power flow when the enclosing <code>group__node</code> has <code>transfer_method = dc_power_flow_with_angles</code>. The susceptance in the flow equation is the group's <code>base_MVA</code> divided by <code>reactance</code>; a DC power-flow line needs a value above 0 (an input error otherwise). Constant.</li>
+<li><code>reactance</code> - (extension <em>transfer physics</em>) [p.u.] Per-unit reactance of the transmission line. Used for DC power flow when the enclosing <code>group__node</code> has <code>transfer_method</code> <em>dc_power_flow_n_0</em> or <em>dc_power_flow_n_1</em>. The susceptance in the flow equation is the group's <code>base_MVA</code> divided by <code>reactance</code>; an AC line (modelled with the DC power flow) needs a value above 0 (an input error otherwise). Constant.</li>
+<li><code>post_outage_rating_ratio</code> - (extension <em>transfer physics</em>) [-] Rating of the line after an outage divided by its capacity (RATE B / RATE A in grid data), for <a href="../groups/#n-1-security">N-1 security</a>. Default 1. A value below 1 is an input error. Constant, period, time or period+time.</li>
 <li><code>constraint_invested_capacity_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient) putting the capacity that comes online in each period on the left side of the user-defined constraint. Without a construction lead time, this is the capacity invested in that period. Coefficient per MW. Renamed from <code>constraint_capacity_coefficient</code>; the old expression summed <code>v_invest</code> once per active investment period, giving incorrect results in multi-period models. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
 <li><code>constraint_cumulative_pre_built_capacity_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity in service at the start of each period on the left side of the user constraint. This is existing capacity plus capacity that came online in earlier periods, minus earlier retirements. Capacity coming online in the period itself is in the invested term. Enables learning-effect and period-over-period growth limits (pair with <code>constraint_invested_capacity_coeff</code> on the same constraint). Coefficient per MW. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
 <li><code>constraint_capacity_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient). Puts the connection's capacity in service in each period on the left side of the user constraint (existing plus investments still in service minus retirements). Coefficient per MW. Capacity in construction is not included. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
@@ -2835,10 +2888,20 @@
 <li><code>construction_lead_time</code> - (extension <em>complex investments and retirements</em>) [years] Time from the investment decision until the capacity starts to operate. The start is rounded to the start of a period (see <code>construction_lead_time_method</code>). Investments whose rounded start is after the end of the solve or the model horizon are not offered, with a warning. Constant or period. Default 0. See <a href="../../how_to/investment/#how-to-make-investments-storageunit">construction lead time</a>.</li>
 <li><code>construction_lead_time_method</code> - (extension <em>complex investments and retirements</em>) How the start of operation (decision year plus <code>construction_lead_time</code>) is rounded to the start of a period: <em>immediate</em> (no lead time, the capacity operates from the decision period), <em>closest_seam</em> (the nearest period start; a tie goes to the later one), <em>previous_seam</em> (the period start before), <em>next_seam</em> (the period start after). Without a value: <em>immediate</em> when there is no lead time, else <em>closest_seam</em>.</li>
 <li><code>life_extension_cost</code> - [CUR/kW] and <code>life_extension_years</code> - [years] (extension <em>complex investments and retirements</em>): capacity reaching the end of its <code>lifetime_technical</code> can be kept in service <code>life_extension_years</code> longer for a one-off <code>life_extension_cost</code>, as for units, with <code>lifetime_method</code> <em>reinvest_choice</em> or <em>no_reinvestment</em> (see <a href="../units/#life-extension">life extension</a>). Give both or neither. Constant or period: the value of the period the extension starts in.</li>
-<li>other investment parameters: <code>invest_max_total</code>, <code>invest_max_period</code>, <code>invest_min_total</code>, <code>invest_min_period</code>, <code>retire_max_total</code>, <code>retire_max_period</code>, <code>retire_min_total</code>, <code>retire_min_period</code>, <code>net_salvage_value</code> (the <code>retire_*</code> limits and <code>net_salvage_value</code> need the extension <em>complex investments and retirements</em>; <code>net_salvage_value</code> is an income received in full when capacity is retired, and a level yearly credit in the yearly price of capacity kept to its end of life; <code>existing</code> capacity can be retired with an <code>invest_method</code> that allows retirement, and with <em>invest_retire_…</em> or <em>cumulative_limits</em> also the capacity the model builds; see <a href="../units/#retirements">retirements</a>). As for units, <code>inf</code> in <code>invest_max_period</code>, <code>retire_max_period</code> or <code>cumulative_max_capacity</code> means no limit in that period, 0 in a maximum allows nothing (in <code>cumulative_max_capacity</code>: no capacity in service), 0 or <code>-inf</code> in a minimum means no minimum, <code>cumulative_max_capacity</code> is required with <em>cumulative_limits</em>, and <code>cumulative_max_capacity</code> / <code>cumulative_min_capacity</code> apply in the investment periods of the solve only. What the <em>total</em> and the cumulative limits count: <a href="../../how_to/investment/#total-and-cumulative-limits-what-counts">total and cumulative limits</a>.</li>
-<li><code>is_DC</code> - A flag whether the connection is DC: its flow into a node of a group with a <em>non_synchronous_limit</em> counts as non-synchronous (both directions; between two nodes of the same group it does not count). Default false. An <code>is_DC</code> connection inside a <code>dc_power_flow_with_angles</code> group is not a DC power-flow line: it keeps its own <code>transfer_method</code> and needs no <code>reactance</code>.</li>
-<li><code>virtual_unitsize</code> - [MW] Size of one unit of the connection. With it, <code>existing</code> is the number of units. Integer start-ups (<em>integer</em>) commit whole units of this size. Investments and retirements are continuous; their limits are in MW. No value: the existing capacity, or 1000 MW without it.</li>
-<li><code>availability</code> - [e.g. 0.9 means 90%] Fraction of capacity available for connection flows. Constant, period, time or period+time.</li>
+<li><code>capacity_integrality_method</code> - whether the capacity that a solve decides for the connection comes in whole units; see <a href="#capacity-in-whole-units">below</a>.<ul>
+<li><em>linear</em> (default): any capacity within the limits.</li>
+<li><em>integer</em>: the solve builds, retires and extends whole units of <code>virtual_unitsize</code>.</li>
+</ul>
+</li>
+<li>other investment parameters: <code>invest_max_total</code>, <code>invest_max_period</code>, <code>invest_min_total</code>, <code>invest_min_period</code>, <code>retire_max_total</code>, <code>retire_max_period</code>, <code>retire_min_total</code>, <code>retire_min_period</code>, <code>net_salvage_value</code> (on an AC line modelled with the DC power flow, see <a href="../groups/#transfer-method-override-for-connections-in-a-group">what a line without capacity does</a> before you let a solve retire all of it; the <code>retire_*</code> limits and <code>net_salvage_value</code> need the extension <em>complex investments and retirements</em>; <code>net_salvage_value</code> is an income received in full when capacity is retired, and a level yearly credit in the yearly price of capacity kept to its end of life; <code>existing</code> capacity can be retired with an <code>invest_method</code> that allows retirement, and with <em>invest_retire_…</em> or <em>cumulative_limits</em> also the capacity the model builds; see <a href="../units/#retirements">retirements</a>). As for units, <code>inf</code> in <code>invest_max_period</code>, <code>retire_max_period</code> or <code>cumulative_max_capacity</code> means no limit in that period, 0 in a maximum allows nothing (in <code>cumulative_max_capacity</code>: no capacity in service), 0 or <code>-inf</code> in a minimum means no minimum, <code>cumulative_max_capacity</code> is required with <em>cumulative_limits</em>, and <code>cumulative_max_capacity</code> / <code>cumulative_min_capacity</code> apply in the investment periods of the solve only. What the <em>total</em> and the cumulative limits count: <a href="../../how_to/investment/#total-and-cumulative-limits-what-counts">total and cumulative limits</a>.</li>
+<li><code>is_DC</code> - A flag whether the connection is DC: its flow into a node of a group with a <em>non_synchronous_limit</em> counts as non-synchronous (both directions; between two nodes of the same group it does not count). Default false. An <code>is_DC</code> connection inside a <code>dc_power_flow_n_0</code> group is not modelled with the DC power flow: it keeps its own <code>transfer_method</code> and needs no <code>reactance</code>.</li>
+<li><code>virtual_unitsize</code> - [MW] Size of one unit of the connection. With it, <code>existing</code> is the number of units. Integer start-ups (<em>integer</em>) commit whole units of this size. Investments and retirements are continuous, or whole units with <code>capacity_integrality_method</code> <em>integer</em>; their limits are in MW. No value: the existing capacity, or 1000 MW without it. For a line with two or three circuits, give the capacity of one circuit here, the number of circuits as <code>existing</code> and the reactance of the whole line as <code>reactance</code>: then <code>large_failure_method</code> says whether <a href="../groups/#n-1-security">N-1 security</a> lets one circuit fail or all of them. The number of circuits is the number in service in the time step: <code>existing</code> with what earlier solves built and retired, × <code>availability</code>, at least 1. The reactance stays that of <code>reactance</code>, whatever is built or retired.</li>
+<li><code>large_failure_method</code> - How much of the connection fails at once, for the reserve that covers its <code>large_failure_ratio</code> and for the outage of the line or link in <a href="../groups/#n-1-security">N-1 security</a>; see <a href="../reserves/#what-fails-in-a-large_failure-requirement">What fails</a>, which also says which method fits which plant.<ul>
+<li><em>whole_flow</em> (default): all of its flow. It also covers a common cause, such as shared towers. N-1 security also checks the circuits of an AC line that are left when only one fails.</li>
+<li><em>equal_circuit_share</em>: one circuit, the flow divided by the circuits in service. A circuit is one of several parallel units of <code>virtual_unitsize</code>, also of a pipeline.</li>
+</ul>
+</li>
+<li><code>availability</code> - [e.g. 0.9 means 90%] Fraction of capacity available for connection flows. Constant, period, time or period+time. An AC line (modelled with the DC power flow) with 0 in a time step is out of service there: the power flows as if the line did not exist (see <a href="../groups/#transfer-method-override-for-connections-in-a-group">AC lines in the network</a>).</li>
 </ul>
 <h2 id="connection__profile">connection__profile</h2>
 <ul>
@@ -2851,6 +2914,27 @@
 <p>On the membership entity between a <code>connection</code> and one of its endpoint <code>node</code>s:</p>
 <ul>
 <li><code>constraint_flow_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient) placing this connection-to-node flow variable on the left side of a user-defined <code>constraint</code>. Applied per timestep. The flow counts in both directions (coefficient × (forward + reverse)), for every <code>transfer_method</code>. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/#the-coefficient-parameters">User constraints</a>.</li>
+</ul>
+<h2 id="capacity-in-whole-units">Capacity in whole units</h2>
+<p>A solve that decides the capacity of a connection chooses any size: 1.4 circuits of 100 MW are 140 MW. With <code>capacity_integrality_method</code> <em>integer</em> the connection grows and shrinks in whole units of <code>virtual_unitsize</code>, which must then be above 0. This holds for DC links (<code>is_DC</code>), for plain connections and for AC lines (modelled with the DC power flow).</p>
+<ul>
+<li><strong>What is whole:</strong> each investment, retirement and life extension of the connection. A connection can be given as many units as its limits allow, but a new AC line only one (below).</li>
+<li><strong>Limits stay in MW.</strong> With units of 100 MW, an <code>invest_max_total</code> of 250 MW allows two units. It is an input error when no whole number of units lies between a minimum and a maximum of the connection in a period in which a solve invests, and warning W-0232 names a connection whose maximum is below one unit.</li>
+<li><strong>A partial unit in <code>existing</code></strong> (2.6 units) stays until its lifetime ends: whole units can be retired or added, the 0.6 cannot. So a <code>cumulative_max_capacity</code> below the 0.6 units, or a <code>retire_min_total</code> above the two whole units, is an input error. A life extension keeps two of the 2.6 units.</li>
+<li><strong>The next solve</strong> of a sequence is handed whole units, and sees them as ordinary capacity.</li>
+<li><strong>AC lines (modelled with the DC power flow) are in the network only when they have capacity.</strong> The power flows as if a line that the solve does not build, retires completely or does not extend did not exist (<a href="../groups/#transfer-method-override-for-connections-in-a-group">AC lines in the network</a>).<ul>
+<li><em>A new line</em> (without <code>existing</code> in any period) is one unit at most, because its <code>reactance</code> is that of one unit. This holds in later solves too, and in a solve that leaves the power flow out (<code>reduce_network_detail_method</code> <em>dc_power_flow</em> or <em>whole_units_dc_power_flow</em>). For two circuits, give two connections. A minimum above one unit in a period is an input error, and so is an <code>invest_min_total</code> that needs more units than the line can be built one after another. Note W-0415 names the new lines whose limits allow more than one unit.</li>
+<li><em>A line that exists</em> can be reinforced or partly retired in whole circuits. Its rating changes, its reactance does not. Circuits that can be retired one by one are better given as connections of their own. Use the size of a real circuit as <code>virtual_unitsize</code>: warning W-0414 names a line that could have more than 100 000 units, because the solver cannot tell one such unit from none.</li>
+<li><em>In a solve that leaves out whole units</em> a line built in part follows the voltage angles only loosely. The cost is still a lower bound. A new line that such a solve built in part stays as it was built in a later solve with whole units.</li>
+<li><em><a href="../groups/#n-1-security">N-1 security</a></em> can plan such lines, also new ones, together with the reserve for the outages of units, storages and other lines. A new line beside a line with a <code>large_failure_ratio</code> counts with its free capacity beside the reserve.</li>
+</ul>
+</li>
+</ul>
+<p>At present a solve with such a decision is an integer problem (MIP): it is slower, and it has no prices or other marginal values. A dispatch solve after it has them.</p>
+<ul>
+<li><code>solver_mip_gap</code> is relative to the whole cost, so the choice about a small connection can stay open within it. Use a small gap when single units matter.</li>
+<li><code>reduce_network_detail_method</code> <em>whole_units</em> (also <em>whole_units_n_1</em> and <em>whole_units_dc_power_flow</em>; extension <em>transfer physics</em>) leaves the whole units out of a solve: any capacity can be built, which gives a lower bound of the cost. Do not use it in the solve whose investments are realized. <code>reduce_unit_detail_method</code> does not touch whole units: with <em>integers</em> the solve has start-ups in part and builds whole lines (<a href="../entities_and_time/#leaving-out-detail-in-a-solve">Leaving out detail</a>).</li>
+<li><a href="../groups/#decomposition-spatial-benders">Benders decomposition</a> cannot decide capacity in whole units: it is an input error.</li>
 </ul>
 
 

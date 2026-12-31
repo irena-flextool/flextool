@@ -798,6 +798,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#what-fails-in-a-large_failure-requirement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What fails in a large_failure requirement
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reserve-that-must-come-through-the-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reserve that must come through the lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reserves-in-market-stages" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1008,6 +1030,8 @@
       
         
           
+        
+      
         
       
         
@@ -1320,6 +1344,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -2733,6 +2785,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#what-fails-in-a-large_failure-requirement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What fails in a large_failure requirement
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reserve-that-must-come-through-the-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reserve that must come through the lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reserves-in-market-stages" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2829,11 +2903,121 @@
 <p>The user defines reserve categories through <code>reserve</code> entity. Reserves are reservations of capacity (either upward or downward) and that capacity will not therefore be available for other use (flowing energy or commodities). There are three different ways how a reserve requirement can be calculated: timeseries, large_failure and dynamic. </p>
 <ul>
 <li>Timeseries requires that the user provides a pre-defined time series for the amount of reserve to be procured in each time step. </li>
-<li>Large_failure requires that the user defines the energy flows that could be the largest failure in the system. The highest possible failure (flow multiplied by <code>large_failure_ratio</code>) in each timestep will then set the reserve requirement for that timestep. Each failing unit or connection is checked separately, and the reserve it holds itself does not count towards covering its own failure. For upward reserve the failure is the loss of the flow into the group's nodes; for downward reserve it is the loss of a large consumption (flow out of the group's nodes). Every unit or connection given a <code>large_failure_ratio</code> adds one small reserve constraint per reserve group and time step (its failure against the group's total reserve minus its own reserve), so the model grows with the number of such units plus the number of reserve providers. Still give the ratio only to the units and connections whose failure can be the largest, since each one adds constraints. </li>
+<li>Large_failure requires that the user defines the energy flows that could be the largest failure in the system. The highest possible failure (flow multiplied by <code>large_failure_ratio</code>) in each timestep will then set the reserve requirement for that timestep. Each failing unit, connection or storage is checked separately. How much of it fails at once is its <code>large_failure_method</code>: by default all of its flow (see <a href="#what-fails-in-a-large_failure-requirement">What fails</a>). The reserve that fails with it does not count towards covering the failure. For upward reserve the failure is the loss of the flow into the group's nodes; for downward reserve it is the loss of a large consumption (flow out of the group's nodes). Every unit or connection given a <code>large_failure_ratio</code> adds one small reserve constraint per reserve group and time step (its failure against the group's total reserve minus its own reserve), so the model grows with the number of such units plus the number of reserve providers. Two methods of units add more: <em>full_subunit_when_online</em> a second constraint and a yes/no variable, <em>exact_subunit</em> two more constraints and two variables, one of them yes/no. Still give the ratio only to the units and connections whose failure can be the largest, since each one adds constraints. </li>
 <li>Dynamic means that there is a requirement based on user chosen energy flows - each participating flow is multipled by <code>increase_reserve_ratio</code> and then summed to form the reserve requirement, for upward and downward reserve alike (the ratio stands for the variability of the flow, which can go either way). This can be useful for covering variability within timesteps. Also demand variability can be included through <code>increase_reserve_ratio</code> parameter in <code>reserve__upDown__group</code> entity: the requirement then also grows with the demand of the group's nodes (see below).</li>
 </ul>
 <p>When the same reserve category (e.g. primary upward) has more than one of these (timeseries, large_failure and dynamic) in use, then the largest requirement will apply for that timestep. If they are separated into different reserves, then they need to be fulfilled separately.</p>
 <p>Reserve requirement is defined for groups of nodes. This means that multiple nodes can have a common reserve requirement (but it is also possible to make a group with only one node). One node can be in multiple groups and therefore subject to multiple overlapping reserve requirements. Only units can generate reserve, but connections can move reserve from one node to another (therefore, there is no impact if the nodes are in the same reserve group, but it can be useful to import reserve from outside the group).</p>
+<h2 id="what-fails-in-a-large_failure-requirement">What fails in a large_failure requirement</h2>
+<p>A plant can have several subunits: generators, boilers or turbines of <code>virtual_unitsize</code>. A connection can have several circuits, a built-in storage several <code>number_of_existing_storages</code>. (A <em>subunit</em> is one of them, because <em>unit</em> is the whole plant. A <em>circuit</em> is one of several parallel units of any connection, also of a pipeline.) <code>large_failure_method</code> of the <code>unit</code>, <code>storage</code> or <code>connection</code> says how much of it fails at once. The examples are for a plant of 3 × 100 MW with a <code>large_failure_ratio</code> of 1:</p>
+<table>
+<thead>
+<tr>
+<th><code>large_failure_method</code></th>
+<th>What the reserve covers</th>
+<th>At an output of 0 / 90 / 240 / 300 MW</th>
+<th>For</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><em>whole_flow</em> (default)</td>
+<td>all of the flow</td>
+<td>0 / 90 / 240 / 300</td>
+<td>units, storages, connections</td>
+</tr>
+<tr>
+<td><em>full_subunit_always</em></td>
+<td>one full subunit, in every time step in which one is available</td>
+<td>100 / 100 / 100 / 100</td>
+<td>units, storages</td>
+</tr>
+<tr>
+<td><em>full_subunit_when_online</em></td>
+<td>one full subunit while any subunit is online</td>
+<td>0 / 100 / 100 / 100</td>
+<td>units with <em>integer</em> start-ups</td>
+</tr>
+<tr>
+<td><em>equal_subunit_share</em>, <em>equal_circuit_share</em></td>
+<td>the flow divided by the subunits (circuits) in service</td>
+<td>0 / 30 / 80 / 100</td>
+<td>units, storages; connections</td>
+</tr>
+<tr>
+<td><em>exact_subunit</em></td>
+<td>the flow, but at most one full subunit</td>
+<td>0 / 90 / 100 / 100</td>
+<td>units, a few time steps only</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Which method fits:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Plant</th>
+<th>Method</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>All subunits can fail together: one fuel supply, one grid connection, one control system, two circuits on the same towers</td>
+<td><em>whole_flow</em></td>
+<td>The only method that covers a common cause. It asks for the most reserve when the plant runs at more than one subunit. In the tests it raised the cost by about 4 to 6 % where capacity for reserve was plentiful, and more than doubled it where reserve was short.</td>
+</tr>
+<tr>
+<td>Several independent subunits, <em>integer</em> start-ups</td>
+<td><em>full_subunit_when_online</em></td>
+<td>Never too little. The cost was within about 0.1 % of that of <em>exact_subunit</em>. It adds a yes/no variable per plant and time step. A week of hours took from seconds to five minutes, and longer in one of five cases, much as with <em>whole_flow</em>.</td>
+</tr>
+<tr>
+<td>Several independent subunits, <em>linear</em> start-ups or none; investment solves</td>
+<td><em>full_subunit_always</em></td>
+<td>Never too little for capacity that exists, and no more variables. The cost was at most 1 % higher than with <em>full_subunit_when_online</em>, but 1 to 5 % higher where wind lets the large plants stop: the reserve is asked for all the same.</td>
+</tr>
+<tr>
+<td>A line or link with several circuits, a pipeline with parallel pipes</td>
+<td><em>equal_circuit_share</em></td>
+<td>Parallel circuits share the flow, so this is right when they fail one at a time. The method also says what fails in <a href="../groups/#n-1-security">N-1 security</a>.</td>
+</tr>
+<tr>
+<td>A plant whose subunits always run alike, or at full output</td>
+<td><em>equal_subunit_share</em></td>
+<td>Right then, and the fastest. Otherwise it is <strong>too low at part load</strong>: in the tests by up to 70 % of a subunit, in a third to a little more than half of the hours (35 to 55 %).</td>
+</tr>
+<tr>
+<td>A snapshot of a few time steps, or a very small system</td>
+<td><em>exact_subunit</em></td>
+<td>Neither too much nor too little, but a solve with it is an integer problem: slow, and without prices. Weeks of hours that took seconds to minutes with the other methods were often not solved in five minutes.</td>
+</tr>
+</tbody>
+</table>
+<p>(The numbers are from three synthetic systems of 5 to 18 plants over a week, solved with HiGHS on one thread. Take them as a rough guide.)</p>
+<p><strong>Details</strong></p>
+<ul>
+<li><strong>Size.</strong> The methods other than <em>whole_flow</em> need <code>virtual_unitsize</code>, the size of one subunit; without it they are an input error. A built-in storage always has its <code>unit_size_flow</code>.</li>
+<li><strong>Subunits in service</strong> are the existing ones × <code>availability</code>; an <code>availability</code> above 1 makes no more of them. Of a connection they are the circuits that <a href="../groups/#n-1-security">N-1 security</a> uses too: of one that the solve can retire in whole units, the fewest that it can leave, at least 1. With <code>availability</code> 0.667 a plant of 3 × 100 MW that produces 200 MW runs two full subunits: the equal share is 100 MW. Below one subunit in service the methods with a full subunit ask for that part only (<code>availability</code> 0.2: 60 MW), and for nothing at 0, unless subunits can be online and draw power there (<em>A full subunit</em>, below). A profile does not change the number: all turbines of a wind farm run at part load.</li>
+<li><strong>Own reserve.</strong> What fails takes its own reserve with it. <em>whole_flow</em>: all reserve that the plant holds does not count. Equal shares: the reserve divided by the subunits. A full subunit holds none, so with the methods of a full subunit all reserve counts, also that of the plant's other subunits; <em>exact_subunit</em> covers the output and the own reserve together, but at most one full subunit.</li>
+<li><strong>A full subunit</strong> loses <code>virtual_unitsize</code> × <code>large_failure_ratio</code>, or × <code>reliability</code> where the plant can hold this reserve itself and its <code>reliability</code> is larger. For downward reserve it loses its input at full load. A unit with several inputs in the group shares that input among them, up to the <code>input_share_max</code> of each and first where the ratio is largest; with a <em>piecewise_linear</em> curve or a delay each input counts in full. A subunit that is online but not available (kept by <code>min_uptime</code> or fixed by an earlier solve) still draws the idle input of its <em>min_load_efficiency</em> or of its <em>piecewise_linear</em> curve: that counts too, up to one full subunit. At <code>availability</code> 0 it counts only where a subunit can be online then: not with a <code>min_load</code> above 0, because a subunit online must produce at least that, and not for a unit without start-ups.</li>
+<li><strong>Flows that the size of the unit does not limit.</strong> An input or output with <code>conversion_flow_coeff</code> 0 is no part of a full subunit: its size says nothing about such a flow. Reserve that the unit holds there counts with one subunit's share, at most <code>max_share</code> × <code>virtual_unitsize</code> × <code>reliability</code>. A <code>large_failure_ratio</code> on such a flow is an input error with <em>full_subunit_always</em>, <em>full_subunit_when_online</em> and <em>exact_subunit</em>. Use <em>whole_flow</em>, which counts what flows, or leave the ratio out there. (In a unit with one input and one output both are one flow, so a coefficient of 0 at one of them counts for both.)</li>
+<li><strong>Upward reserve at an input.</strong> A unit that can hold upward reserve at its input (it would use less) counts as if a full subunit held as much of it as its input at full load, on top of its output. With a <code>min_load</code>, or where <code>reliability</code> is above the ratio, one subunit cannot reach both, so the methods of a full subunit then ask for more than it can lose: the safe side.</li>
+<li><strong>Start-ups and solves without integers.</strong> <em>full_subunit_when_online</em> needs <code>startup_method</code> <em>integer</em>. With <em>linear</em> start-ups or without them it works as <em>full_subunit_always</em>. So do <em>full_subunit_when_online</em> and <em>exact_subunit</em> in a solve whose <code>reduce_unit_detail_method</code> leaves out integers. The first does so too for downward reserve of a unit with a <code>delay</code> that holds none of it at its input (<code>reliability</code> 0), because it can draw power before a subunit is online. Note W-0114 in the run log names the units. An investment solve of that kind never plans with less reserve for them than the dispatch solve after it asks for, but for capacity that it decides itself (next point).</li>
+<li><strong>Capacity that the solve decides.</strong> Subunits that earlier solves built count as existing ones. In the solve that builds, retires or extends the life of a plant the number of its subunits is not known in advance:<ul>
+<li><em>full_subunit_always</em>: one full subunit where at least one exists in any case. A new plant, one that the solve can retire and one that it can keep beyond its lifetime <strong>fail as a whole</strong> there, as with <em>whole_flow</em>, and ask for nothing while they are not built. With an output of 240 MW from a new plant that is 240 MW in the investment solve and 100 MW in the dispatch after it.</li>
+<li><em>full_subunit_when_online</em>: one full subunit as soon as one is online, also of a new plant. Give the investment a limit: warning W-0116 names a unit that can have more than 100 000 subunits, because the solver cannot tell one of so many from none.</li>
+<li>Equal shares: divided by the subunits that exist before the solve, so a new plant fails as a whole. Those that the same solve retires still count. A connection keeps the number of circuits that it had, also when the solve extends its life or builds again what is gone.</li>
+<li><em>exact_subunit</em>: what the solve builds fails together with one of the existing subunits.</li>
+</ul>
+</li>
+<li><strong>The size of the problem.</strong> <em>exact_subunit</em> has a yes/no variable per plant, requirement and time step, but none for a plant with one subunit available or one that a <code>lower_limit</code> or <code>fixed</code> profile keeps at one full subunit or more. Note W-0115 in the run log gives their number in a solve of more than three days.</li>
+<li><strong>Margins.</strong> A <code>large_failure_ratio</code> above 1 raises the requirement of every method: 1.2 asks for 20 % more. If a certain subunit always runs at full output, its size can be a <code>reservation</code> of the same group instead, with a <code>reserve_method</code> that has both.</li>
+</ul>
+<h2 id="reserve-that-must-come-through-the-lines">Reserve that must come through the lines</h2>
+<p>A large_failure requirement asks only for enough reserve in the group. It does not ask whether the lines can bring it to the place of the failure. The how-to <a href="../../how_to/n_1_security/">N-1 security and new lines</a> has an example of the difference, and one of a <a href="../../how_to/n_1_security/#how-to-cover-the-loss-of-an-interconnection-without-a-network-model">requirement without a network model</a>. In a DC power-flow network with <code>transfer_method</code> <em>dc_power_flow_n_1</em> that is checked: see <a href="../groups/#n-1-security">Outages that take power away</a>. There only the reserve that can come counts for the failure of a unit, storage or <code>is_DC</code> connection, and for the failure of a line that splits the network only the reserve on the side that loses its power (<a href="../groups/#n-1-security">Outages that split the network</a>). In a solve that decides on lines in whole units, reserve behind such a line counts only when the line is there. A unit with a <a href="../units/#properties-of-unit-inputnode-and-unit-outputnode-entities"><code>fixed_flow_share</code></a> over several nodes of the network fails and brings its reserve in these shares. The reserve price then includes the cost of the lines: it is the cost of one more MW at the node of what fails.</p>
+<p>The model tests this with a hypothetical use of the reserve after each outage. No flow in the results changes, and the reserve stays a reservation.</p>
+<p><strong>New lines beside a failing line.</strong> In a DC power-flow network a new AC line in whole units (<code>capacity_integrality_method</code> <em>integer</em>) that joins the same two sides as a line with a <code>large_failure_ratio</code> takes over a part of its flow when that line fails. Its free capacity then counts beside the reserve in the requirement of this failure, with N-1 security or without it, and also in the solves after the one that builds it: see <a href="../groups/#n-1-security">A new line beside a line that splits the network</a>. In the results it is in <em>counted</em>, not in <em>provided</em>: a requirement of 40 MW can be met with 30 MW of reserve.</p>
 <h2 id="reserves-in-market-stages">Reserves in market stages</h2>
 <p>For <code>reserve</code> entities:</p>
 <ul>
@@ -2845,7 +3029,7 @@
 <ul>
 <li><code>reserve_method</code> - Choice of reserve method (<code>no_reserve</code>, <code>timeseries_only</code>, <code>dynamic_only</code>, <code>large_failure_only</code> or their combinations). A dynamic or large_failure requirement needs no <code>reservation</code>: it applies once a unit or connection at a node of the group has an <code>increase_reserve_ratio</code> (dynamic; or the group has one) or a <code>large_failure_ratio</code> (large_failure) for this reserve.</li>
 <li><code>reservation</code> - [MW] Amount of reserve required. Used only with a <code>reserve_method</code> that has <code>timeseries</code>. Constant, period, time, period+time or stochastic time.</li>
-<li><code>penalty_reserve</code> - [CUR/MW per hour] Penalty cost for not fulfilling the reserve requirement, per MW of shortfall and hour. Constant. Default 5000 (applied to every reserve group without a value of its own, so a reserve requirement is never free to leave unmet). The unmet part (reserve shortfall) can cover the whole requirement of every method and is always priced with this penalty: for a timeseries requirement the shortfall is at most <code>reservation</code>; for a dynamic requirement at most the sum of the participating flows' capacities × <code>increase_reserve_ratio</code> (at a node a unit consumes from, its full-load input), plus the group's demand term; for a large_failure requirement at most the largest failing unit's or connection's capacity × <code>large_failure_ratio</code> (summed over its flows into the group, or the full-load input it draws from the group for downward reserve) (capacity = existing plus the most that can be invested by that period; with unlimited investment <code>max_flow_for_unconstrained_variables</code> is used). A group combining methods adds these up.</li>
+<li><code>penalty_reserve</code> - [CUR/MW per hour] Penalty cost for not fulfilling the reserve requirement, per MW of shortfall and hour. Constant. Default 5000 (applied to every reserve group without a value of its own, so a reserve requirement is never free to leave unmet). The unmet part (reserve shortfall) can cover the whole requirement of every method and is always priced with this penalty: for a timeseries requirement the shortfall is at most <code>reservation</code>; for a dynamic requirement at most the sum of the participating flows' capacities × <code>increase_reserve_ratio</code> (at a node a unit consumes from, its full-load input), plus the group's demand term; for a large_failure requirement at most the largest failing unit's or connection's capacity × <code>large_failure_ratio</code>, or the part of it that its <code>large_failure_method</code> lets fail (summed over its flows into the group, or the full-load input it draws from the group for downward reserve) (capacity = existing plus the most that can be invested by that period; with unlimited investment <code>max_flow_for_unconstrained_variables</code> is used). A group combining methods adds these up.</li>
 <li><code>increase_reserve_ratio</code> - [factor] For a group with a dynamic <code>reserve_method</code>: in each time step the requirement increases by this ratio times the demand of the group's nodes in that step (the negative part of each node's inflow, in MW: the step's inflow divided by the step duration; a node with positive inflow does not count and does not offset another node's demand). The extra demand of an <code>energy_margin</code> does not count: the requirement follows the real demand. Ignored (with a warning) for other methods. Constant.</li>
 <li><code>reserve_duration</code> - [hours] Time span over which committed reserve power must be sustainable from storage. Constant. Absent or 0 means the reserve is instantaneous-power-only (legacy behaviour); no storage-energy coupling is added.</li>
 </ul>
@@ -2899,16 +3083,16 @@ own level only.</p>
 it, make it inactive in an alternative of the scenario, as for any entity; the same holds for the storage and
 connection links below):</p>
 <ul>
-<li><code>max_share</code> - [factor] Maximum share of the unit's capacity at this node that can be held as this reserve: <code>max_share</code> × built capacity (existing + invested − retired), also for units with online variables (their online capacity limits the reserve separately, see below). At a node the unit consumes from, the capacity is the unit's full-load input there (for a unit with one input and one output: capacity / efficiency; for a unit with several inputs: <code>input_share_max</code> × full-load input). The default is 1, the whole capacity; 0 offers no reserve. Constant.</li>
+<li><code>max_share</code> - [factor] Maximum share of the unit's capacity at this node that can be held as this reserve: <code>max_share</code> × built capacity (existing + invested − retired), also for units with online variables (their online capacity limits the reserve separately, see below). At a node the unit consumes from, the capacity is the unit's full-load input there (for a unit with one input and one output: capacity / efficiency; for a unit with several inputs: <code>input_share_max</code> × full-load input). At a node with a <a href="../units/#properties-of-unit-inputnode-and-unit-outputnode-entities"><code>fixed_flow_share</code></a> it counts times that share, and the reserve at these nodes keeps the shares. The default is 1, the whole capacity; 0 offers no reserve. Constant.</li>
 <li><code>reliability</code> - [factor] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully trusted). Constant.</li>
 <li><code>increase_reserve_ratio</code> - [factor] The reserve requirement is increased by the flow between the unit and the node multiplied by this ratio, for upward and downward reserve alike. At a node the unit consumes from, the flow is what the unit draws there (output / efficiency, as in the node balance). Constant.</li>
-<li><code>large_failure_ratio</code> - [factor] Each unit using the N-1 failure method will have a separate constraint to require sufficient reserve to cover a failure of the unit generation (multiplied by this ratio); for downward reserve, the loss of the consumption the unit draws from the group's nodes (output / efficiency). The failing unit's own reserve does not count towards covering its own failure. With <code>virtual_unitsize</code>, the failure is the whole unit (all its units of <code>virtual_unitsize</code>), not one of them. Constant.</li>
+<li><code>large_failure_ratio</code> - [factor] Each unit using the N-1 failure method will have a separate constraint to require sufficient reserve to cover a failure of the unit generation (multiplied by this ratio); for downward reserve, the loss of the consumption the unit draws from the group's nodes (output / efficiency). How much of the unit fails at once is its <code>large_failure_method</code> (see <a href="#what-fails-in-a-large_failure-requirement">What fails</a>), by default all of it. The own reserve of what fails does not count towards covering the failure. Constant.</li>
 </ul>
 <p>A unit can only offer reserve that reduces its flow as far as its flow allows: downward reserve at a node the unit feeds, and upward reserve at a node the unit consumes from (a consumption cut), cannot exceed the flow, and for an online unit cannot take the sum of its outputs below <code>min_load</code> × online capacity, nor, for a unit with two or more outputs, an output with <code>min_share_of_min_load</code> below its own floor. The effective limit is the smaller of this and <code>max_share</code> × capacity. An upward reserve at the input node of a unit with one input and one output is converted to output flow by the unit's efficiency. A unit with several outputs or inputs that offers upward reserve at an input node is only kept from cutting that input below zero; together with downward reserve on its outputs it can then end up below <code>min_load</code>.</p>
 <p>Reserve that raises a unit's flow needs headroom: upward reserve at a node the unit feeds and downward reserve at a node it consumes from (consuming more) cannot exceed the free capacity of that flow (built capacity; online capacity for a unit with online variables), so a unit at full consumption offers no downward reserve at its input, and an offline unit none. A downward reserve at the input node of a unit with one input and one output is converted to output flow by the unit's efficiency, and it counts together with the upward reserve at the output against the unit's capacity and ramp room (as do the two that lower the flow, against the flow above <code>min_load</code>), although one change of the unit could serve both. A unit with several inputs is only kept within that input's capacity, and its upward reserve at an output and downward reserve at an input (both "burn more") are each checked against the unit's capacity separately, not together. The effective limit is the smaller of these and <code>max_share</code> × capacity. A connection's reserve at a node is limited by its net position there: upward reserve by its free capacity towards the node plus the flow it sends away from the node (which it can stop), downward reserve by the flow it brings to the node plus its free capacity away from it (power at the node, after losses). A one-way connection can therefore offer upward reserve at its sending node only up to what it draws there. For a connection with online variables the online capacity counts; for an <em>exclusive_mip</em> connection, the capacity of the direction it is set to.</p>
 <p>An <code>upper_limit</code> or <code>lower_limit</code> profile of a connection limits its reserve at both of its nodes: the profile must still hold if the reserve were used. A one-way line of 100 MW with an <code>upper_limit</code> of 0.5 that sends 40 MW can hold 10 MW of upward reserve at its receiving node and 10 MW of downward reserve at its sending node (before losses). On a two-way line, using the reserve could also stop or raise the flow in the other direction. At the node where the limited flow arrives this is not counted, neither for upward reserve under an <code>upper_limit</code> nor for downward reserve under a <code>lower_limit</code>, so the line can hold less there than it is able to, except on a <em>no_losses_no_variable_cost</em> connection. For a line with online variables the flow in the other direction counts only up to the online capacity.</p>
 <p>A <code>fixed</code> profile is an <code>upper_limit</code> and a <code>lower_limit</code> at once, for units, connections and storages. The flow has no headroom, so it offers no reserve, upward or downward; a warning (W-0113) names the reserve links that can offer nothing. A unit with several outputs or fuels, or a storage that both charges and discharges, still offers reserve with its other flows (for a unit, see below: not when all its fuels or all its outputs are fixed). The fixed flow still counts in a dynamic or large_failure requirement. To hold reserve on such a flow, use <code>upper_limit</code> or <code>lower_limit</code>, or put a fee on the profile.</p>
-<p>A profile also limits the reserve at the other end of a unit, with every <code>profile_method</code>, because using the reserve would take more or less fuel. A reserve is only a reservation: it changes no flow, neither of the fuel nor of another output. It needs room: if it were used in full, there would have to be flows that keep all the profiles. In a unit with one input and one output, a profile at either node limits the reserve at both. In a unit with several flows, the room is what all flows at the other end could do together:</p>
+<p>A profile also limits the reserve at the other end of a unit, with every <code>profile_method</code>, because using the reserve would take more or less fuel. A reserve is only a reservation: it changes no flow, neither of the fuel nor of another output, nor of the lines (<a href="../groups/#n-1-security">N-1 security</a> checks what a use of the reserve would do to them). It needs room: if it were used in full, there would have to be flows that keep all the profiles. In a unit with one input and one output, a profile at either node limits the reserve at both. In a unit with several flows, the room is what all flows at the other end could do together:</p>
 <ul>
 <li><strong>Reserve at an output.</strong> Upward reserve needs room for the fuel that its use would take. When every fuel has an upper limit (<code>upper_limit</code> or <code>fixed</code>), the room is what the fuels leave together: a CHP plant with an efficiency of 0.5 and an <code>upper_limit</code> of 120 MW on its only fuel can have at most 60 MW of output and upward reserve together. A fuel without an upper limit could supply the rest, so there the reserve is not limited. Downward reserve needs room to burn less: each fuel could go down to its lower limit (<code>lower_limit</code> or <code>fixed</code>), and to 0 without one. With one of two fuels fixed at 60 MW, that plant's output less its downward reserve is at least 30 MW. The other outputs count with the flow that they have.</li>
 <li><strong>Reserve at an input.</strong> Here the room is in the outputs. When every output has an upper limit, downward reserve (the possibility to consume more) is limited to what they leave; an output without one could take the rest, up to the unit's capacity. Upward reserve (the possibility to consume less) is limited by the lower limits of the outputs. The other inputs count as far as they could give way or take over within their own profiles.</li>
@@ -2934,7 +3118,7 @@ node (a <code>reserve__upDown__storage</code> on it is an error).</p>
 <li><code>max_share</code> - [factor] Largest share of the storage's flow capacity at the node that can be held as this reserve. That is of its flow capacity (<code>unit_size_flow</code> × number of units). The default is 1, the whole capacity; 0 offers no reserve. Constant.</li>
 <li><code>reliability</code> - [factor] The share of the reservation that is counted to reserves. Constant.</li>
 <li><code>increase_reserve_ratio</code> - [factor] The reserve requirement grows by this ratio times the storage's flows at the node: its discharge and its charging draw. Constant.</li>
-<li><code>large_failure_ratio</code> - [factor] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node (upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count. Constant.</li>
+<li><code>large_failure_ratio</code> - [factor] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node (upward reserve) or of its charging draw (downward reserve) times this ratio. How much of the storage fails at once is its <code>large_failure_method</code> (see <a href="#what-fails-in-a-large_failure-requirement">What fails</a>), by default all of it. The own reserve of what fails does not count. Constant.</li>
 </ul>
 <p>A storage's upward reserve is its free discharge capacity plus the charging it can stop, and its downward reserve
 the discharge it can stop plus its free charging capacity. After the reserve is used, charge and discharge stay
@@ -2962,7 +3146,7 @@ energy there (as for any connection).</p>
 <li><code>max_share</code> - [factor] Maximum share of the connection's built capacity (existing + invested − retired) that can be held as this reserve at this node. The default is 1, the whole capacity; 0 offers no reserve. Constant.</li>
 <li><code>reliability</code> - [factor] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully trusted). Constant.</li>
 <li><code>increase_reserve_ratio</code> - [factor] The reserve requirement is increased by the flow between the connection and the node, in either direction, multiplied by this ratio, for upward and downward reserve alike (at the node the connection takes from: the flow it draws there, including its losses; a <em>no_losses_no_variable_cost</em> or DC power-flow connection's reverse flow counts too). Constant.</li>
-<li><code>large_failure_ratio</code> - [factor] Each connection using the N-1 failure method will have a separate constraint to require sufficient reserve to cover a failure of the connection (multiplied by this ratio): for upward reserve the loss of its flow into the group's nodes, for downward reserve the loss of the flow it draws from them, in either direction (a <em>no_losses_no_variable_cost</em> or DC power-flow connection's reverse flow counts too). The failing connection's own reserve does not count towards covering its own failure. With <code>virtual_unitsize</code>, the failure is the whole connection (all its units of <code>virtual_unitsize</code>), not one of them. Constant.</li>
+<li><code>large_failure_ratio</code> - [factor] Each connection using the N-1 failure method will have a separate constraint to require sufficient reserve to cover a failure of the connection (multiplied by this ratio): for upward reserve the loss of its flow into the group's nodes, for downward reserve the loss of the flow it draws from them, in either direction (a <em>no_losses_no_variable_cost</em> or DC power-flow connection's reverse flow counts too). How much of the connection fails at once is its <code>large_failure_method</code> (see <a href="#what-fails-in-a-large_failure-requirement">What fails</a>), by default all of it. The own reserve of what fails does not count towards covering the failure. Constant.</li>
 </ul>
 
 

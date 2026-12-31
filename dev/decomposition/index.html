@@ -529,6 +529,18 @@
 </a>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="../../how_to/n_1_security/">
+<span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
+  
+
+    
+  </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="../../how_to/outputs/">
 <span class="md-ellipsis">
     
@@ -2059,7 +2071,7 @@ through to the monolithic path</strong> under the same solve name and the same
   region <code>WarmProblem</code>s are gone) and two console lines,
   <code>[benders &lt;s&gt;] final solve: the whole model with these investments fixed</code>
   and the <code>--benders-final-solve off</code> hint.</li>
-<li>Cold build only (<code>warm_active = False</code>), solved on the solve's own path:
+<li>Cold build only (<code>SolveSettings.reuse</code> is off), solved on the solve's own path:
   in process, or with <code>--save-memory</code> (HiGHS) in the MPS subprocess, where a
   killed or out-of-memory child is a failed final solve, not a lost run;
   commercial solvers take their normal cold path with the solve's own
@@ -2086,7 +2098,7 @@ through to the monolithic path</strong> under the same solve name and the same
   the solver path (<code>_subprocess_solve.SolveOutcomeError</code> /
   <code>_solver_dispatch.FlexToolSolveOutcomeError</code>: a status without a
   solution, the watchdog's stop, a HiGHS child that crashed or was killed)
-  or a <code>MemoryError</code> while the whole model is built or its MPS written →
+  or a <code>MemoryError</code> in the solve step (<code>_lp_solver.LpSolver.solve</code>: build, scaling, MPS file, solver, solution) →
   W-0572, return 0 (the Benders step and its TIER-1 handoff stay). Any
   other exception (an option the solver refuses, a missing binary or
   licence, an internal error) propagates: the run fails as without

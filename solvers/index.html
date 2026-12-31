@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -3739,8 +3769,9 @@ value — a target, bound or cutoff, or an absolute gap — is written in the
 currency of the model's cost data (not the million currency of the cost
 outputs). The solver works on a
 scaled objective: the cost times the solve's <code>scale_the_objective</code> (default
-1e-6) and, for HiGHS, times <code>2^user_objective_scale</code> (set by the autoscaler, or
-by you). FlexTool scales these options by the same factors before the solver
+1e-6) and, for HiGHS, times <code>2^user_objective_scale</code> and <code>2^user_bound_scale</code> (set
+by the autoscaler, or by you). Without <code>mip_abs_gap</code> HiGHS stops at 1e-6 of the
+objective before its own two scales, 1 in unscaled currency by default. FlexTool scales these options by the same factors before the solver
 gets them, in every solve path: in-process HiGHS, <code>--save-memory</code> and the
 commercial solvers' option files. The <code>Solver args</code> line shows the value the
 solver gets and, in parentheses, the value you wrote, for example

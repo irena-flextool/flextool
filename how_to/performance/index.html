@@ -913,6 +913,8 @@
       
         
       
+        
+      
     
     
     
@@ -1221,6 +1223,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../outputs/" class="md-nav__link">
         
   
@@ -1327,6 +1357,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="How to make the Flextool run faster">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#many-candidate-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Many candidate lines
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2713,6 +2760,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="How to make the Flextool run faster">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#many-candidate-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Many candidate lines
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2769,13 +2833,16 @@
 <li>Switch off the scenario plots (png) when the result viewer is enough; it shows every plot from the results. To see where a run's time goes, phase by phase, use <code>flextool-time-runs</code>. See: <a href="../../terminal_workflow/#check-that-exercises-run-fast-enough">Check that exercises run fast enough</a></li>
 <li>When using HiGHS solver: presolve is on by default and parallel mode is off. To try parallel mode, set <code>parallel = on</code> in your solve's <code>solver_arguments</code> map or give HiGHS more threads (<code>--highs-threads</code> in the terminal; more than 1 turns parallel mode on). Keep HiGHS parallel off when executing multiple scenarios in parallel. See <a href="../../solvers/highs/">HiGHS</a>.</li>
 <li>Especially with MIP problems, consider using a commercial solver like CPLEX (license required). See: <a href="#how-to-use-cplex-as-the-solver">How to use CPLEX as the solver</a></li>
+<li>With <a href="../../reference/groups/#n-1-security">N-1 security</a>, keep the solve's <code>n_1_solve_method</code> at <em>automatic</em> (default). A large solve is then solved a few times with only the outages that matter, in a fraction of the time and memory of one solve with all of them. In a rolling solve most rolls need one solve only. With integer variables most of these solves are cheap ones, and the integer problem itself is often solved once: a day of the IEEE 118-node network with integer start-ups takes under three minutes at a gap of 0.2 %.</li>
 </ul>
 <p>Model changes (results will be affected):</p>
 <ul>
 <li>Get rid of integer variables. Mixed integer programming can increase the solving time manyfold compared to the linear version especially if commercial solver is not available. MIP parameters are:</li>
 <li><code>transfer_method</code>: <em>exclusive_mip</em>, change to <em>regular</em></li>
+<li><code>startup_method</code>: <em>integer</em>, change to <em>linear</em></li>
+<li><code>large_failure_method</code> of a unit: <em>exact_subunit</em>, change to <em>full_subunit_when_online</em> (with <em>integer</em> start-ups) or <em>full_subunit_always</em> (<a href="../../reference/reserves/#what-fails-in-a-large_failure-requirement">what fails</a>). <em>exact_subunit</em> is for a few time steps or very small systems.</li>
 <li>
-<p><code>startup_method</code>: <em>integer</em>, change to <em>linear</em></p>
+<p><code>capacity_integrality_method</code> of a connection: <em>integer</em>, change to <em>linear</em> (<a href="../../reference/connections/#capacity-in-whole-units">capacity in whole units</a>). For new AC lines of a DC power flow <em>integer</em> is the right model, so rather make the problem smaller (<a href="#many-candidate-lines">many candidate lines</a>). Example: the IEEE 118-node network with three days of hours at a gap of 0.1 % takes HiGHS half a minute with 10 candidates and five minutes with 30, against two seconds with <em>linear</em>. With <a href="../../reference/groups/#n-1-security">N-1 security</a> one day with 10 candidates takes one to two and a half minutes, instead of seconds without it.</p>
 </li>
 <li>
 <p><strong>Set <code>virtual_unitsize</code> to the actual sub-unit size of the modeled plant when <code>startup_method</code> is <em>integer</em>.</strong>  If you do not set it, FlexTool uses the full <code>existing</code> capacity as the commitment granularity — every on/off decision moves the entire plant at once.  For a large plant (say 1000 MW), that granularity is usually too coarse for the MIP to close to a useful tolerance in reasonable time: a realistic 3-day 3-representative-period UC problem with ~1 GW whole-unit commitment may run up against solver time limits at several percent MIP gap, while the same plant modelled with <code>virtual_unitsize</code> matching its real sub-units (e.g. five × 200 MW boilers → <code>existing = 5</code>, <code>virtual_unitsize = 200</code>) closes to &lt; 0.2 % in about a minute.  <strong><code>virtual_unitsize</code> is not a free tuning knob</strong> — picking an arbitrarily small value (say 50 MW for a plant with no 50 MW sub-units) would let the solver commit fractions that don't physically exist, mis-representing minimum load and startup behavior.  Choose the value that reflects the actual physical unit granularity of the modeled entity (e.g. individual boilers / turbines / strings).  The clustered unit-commitment approach (Palmintier &amp; Webster 2012) is just this: represent each real sub-unit as one unit in the integer count.  When the modeled entity is inherently a single indivisible plant, leave <code>virtual_unitsize</code> unset (or use <code>existing = 1</code> with <code>virtual_unitsize</code> = the plant size) — and you may have to accept that the MIP is slow, use <code>startup_method = linear</code>, or aggregate differently.</p>
@@ -2789,12 +2856,23 @@
 <a href="../solve_sequences/#how-to-use-nested-rolling-window-solves-investments-and-long-term-storage">How to use Nested Rolling window solves (investments and long-term storage)</a></li>
 <li>Aggregate data. Technological: Combine power plants that are using the same technology. Spatial: Combine nodes. Temporal: Use longer timesteps.</li>
 </ul>
+<h3 id="many-candidate-lines">Many candidate lines</h3>
+<p>An investment solve that chooses among new AC lines in whole units (<code>capacity_integrality_method</code> <em>integer</em>) has a yes or no for each line and period, so its time grows fast with their number. What helps:</p>
+<ul>
+<li><strong>Few candidates.</strong> Leave out lines that cannot matter. For a first look, solve once with <code>reduce_network_detail_method</code> <em>whole_units</em> (and <code>reduce_unit_detail_method</code> <em>integers</em> where there are <em>integer</em> start-ups): it is a linear problem, its cost is a lower bound, and it shows which lines the solve builds parts of. That a line stays at 0 there is a hint, not a proof.</li>
+<li><strong>Few periods and time steps</strong> in the solve that invests: representative periods, with a dispatch solve after it for the whole year.</li>
+<li><strong>A <code>solver_mip_gap</code> no smaller than needed.</strong> It is relative to the whole cost: 0.1 % of a large system can be more than one line costs, and then the choice of that line is open.</li>
+<li><strong>Limits that say what is possible.</strong> A limit (such as <code>invest_max_total</code>) on each <em>linear</em> line and <code>is_DC</code> connection beside the candidates, and a <code>virtual_unitsize</code> of a whole circuit. The solve is faster when it knows how much each line can carry at most.</li>
+<li><strong>Only lines as outages</strong> in the investment solve. <code>n_1_outage_method</code> <em>lines</em>, or an outage list, holds for every solve of the scenario. To check the plants in the dispatch solve after it, leave the reserves out of the investment solve instead (<code>reduce_system_detail_method</code> <em>reserves</em>). On the IEEE 118-node network with 10 candidates and a day of time steps, five units as outages made the solve one and a half to two times slower. In a solve with every row (<em>all_constraints</em>) they cost more, because each of their rows has every node that holds reserve.</li>
+<li><strong>No <em>integer</em> start-ups beside the candidates.</strong> With N-1 security, 10 candidates and 19 plants with <em>integer</em> <code>startup_method</code>, a day of the IEEE 118-node network was still 3 % from the proven bound after an hour. Set <code>reduce_unit_detail_method</code> <em>integers</em> on the investment solve: start-ups are then in part, and the lines stay whole. A dispatch solve after it has those lines and the <em>integer</em> start-ups (<a href="../n_1_security/#invest-first-then-check-with-a-detailed-dispatch">example</a>). For the same day the investment solve took two minutes (gap 0.1 %) and the dispatch solve 16 minutes (gap 0.2 %); with 14 % more demand they took three and five minutes. The plan is not proven to be the best one with whole start-ups.</li>
+<li><strong>N-1 security in the dispatch solve only</strong>, when the investment solve with it takes too long (<a href="../../reference/groups/#n-1-security">New lines</a>).</li>
+</ul>
 <h2 id="how-to-use-benders-decomposition-spatial">How to use Benders decomposition (spatial)</h2>
 <p>Large systems that naturally split into regions (e.g. an interconnected pan-continental network where each country's internal grid is cheap but the joint solve is large) can be solved with a spatial Benders decomposition. A coordinating master holds the inter-regional trade flows and the trade-connection investment plus one recourse variable per region; each region is solved as an operational subproblem with the master's trade fixed, returning duals that become optimality cuts the master accumulates. The master objective is a valid lower bound and the loop converges on the optimality gap.</p>
 <p>Benders decomposition (<code>decomposition</code>, <code>benders_*</code> and the group's <code>decomposition_method</code>) needs the database extension <em>complex solves</em> (<code>complex_solves</code>), which the example databases have (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <p>Set up the regions in the database:</p>
 <ul>
-<li>create one <code>group</code> per region, list its <code>node</code> members via <code>group__node</code>; units and connections belong to the region of their nodes (listing them with <code>group__unit</code> / <code>group__connection</code> is optional). A unit that converts through the unit itself (several inputs or outputs, or one input and one output with a <code>piecewise_linear_efficiency</code> curve of two or more segments) with nodes in more than one region is solved in the master, and so are the units and connections of a user constraint over more than one region (see <a href="../../reference/groups/#decomposition-spatial-benders">Groups</a> for what they then cannot have, and for the CO2 caps, reserve requirements, flow limits and price ladders that must stay within one region); the run log line <code>Benders master: …</code> counts the connections and the <code>unit__inputNode</code> / <code>unit__outputNode</code> arcs in the master. A unit with one input and one output and a single efficiency (one direct flow) is cut between two regions like a connection, unless it has online variables (a <code>startup_method</code>) or reserves: then it is refused, as such a connection is. A one-variable connection (<code>no_losses_no_variable_cost</code>) between regions works in both directions; a DC power-flow line (<code>dc_power_flow_with_angles</code>) between regions is refused: put both its nodes in one region</li>
+<li>create one <code>group</code> per region, list its <code>node</code> members via <code>group__node</code>; units and connections belong to the region of their nodes (listing them with <code>group__unit</code> / <code>group__connection</code> is optional). A unit that converts through the unit itself (several inputs or outputs, or one input and one output with a <code>piecewise_linear_efficiency</code> curve of two or more segments) with nodes in more than one region is solved in the master, and so are the units and connections of a user constraint over more than one region (see <a href="../../reference/groups/#decomposition-spatial-benders">Groups</a> for what they then cannot have, and for the CO2 caps, reserve requirements, flow limits and price ladders that must stay within one region); the run log line <code>Benders master: …</code> counts the connections and the <code>unit__inputNode</code> / <code>unit__outputNode</code> arcs in the master. A unit with one input and one output and a single efficiency (one direct flow) is cut between two regions like a connection, unless it has online variables (a <code>startup_method</code>) or reserves: then it is refused, as such a connection is. A one-variable connection (<code>no_losses_no_variable_cost</code>) between regions works in both directions; a DC power-flow line (<code>dc_power_flow_n_0</code>) between regions is refused: put both its nodes in one region</li>
 <li>set the group parameter <code>decomposition_method</code> to <em>benders_regional</em> on each region group</li>
 <li>declare at least two such region groups in the active scenario: the value counts as in the scenario's alternatives, like any parameter, so a value in an alternative the scenario does not use is ignored, and a scenario can switch a region off by setting <code>none</code> in a higher-ranked alternative (its nodes are then hosted in the master, unless another region group lists them)</li>
 </ul>
@@ -2832,10 +2910,10 @@ without a warm start, and solves it as every other solve of the run: in
 FlexTool's process, or with <code>--save-memory</code> (HiGHS) in a separate solver
 process. The peak memory of the run is the larger of the Benders loop and
 the whole model. A final solve that runs out of memory while FlexTool
-builds it or in a separate solver process, stops or finds no solution is
-reported (warning W-0572) and the run goes on with the Benders result; a
-solver in FlexTool's process that the operating system stops for lack of
-memory stops the run, so use <code>--save-memory</code> when the whole model is close
+builds it, scales it or reads its solution, or in a separate solver process,
+stops or finds no solution is reported (warning W-0572) and the run goes on
+with the Benders result; a solver in FlexTool's process that the operating
+system stops for lack of memory stops the run, so use <code>--save-memory</code> when the whole model is close
 to the memory available; a solver configuration or licence error stops the run
 as without Benders. If the whole model does not fit in memory —
 often the reason to use Benders — run with <code>--benders-final-solve off</code>

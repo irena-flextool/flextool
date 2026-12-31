@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -3090,7 +3120,7 @@ GUI runs and the <code>flextool-run</code> console script supervises. Once it st
 Toolbox code is in the loop (the run's <code>_run.log</code> holds FlexTool's own console output; the
 solver's native lines are only in the Tool's console):</p>
 <ul>
-<li>The engine reads inputs from the <strong>Input data</strong> Spine database via <code>SpineDBBackend</code>.</li>
+<li>The engine reads inputs from the <strong>Input data</strong> Spine database.</li>
 <li>Per-solve preprocessing produces polars frames in memory.</li>
 <li><code>polar_high</code> assembles the LP and HiGHS solves it in-process through <code>highspy</code>.</li>
 <li>Solutions are written to parquet under <code>output_parquet/&lt;scenario&gt;/</code>, and CSV / Excel /

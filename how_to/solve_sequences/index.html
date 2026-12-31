@@ -913,6 +913,8 @@
       
         
       
+        
+      
     
     
     
@@ -1192,6 +1194,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#ac-lines-that-the-investment-solve-decides" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AC lines that the investment solve decides
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#solves-that-share-a-period" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1409,6 +1422,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -2845,6 +2886,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#ac-lines-that-the-investment-solve-decides" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AC lines that the investment solve decides
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#solves-that-share-a-period" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3065,6 +3117,25 @@ cumulative price ladder it can happen at equal prices too, because the repeated 
 limit.</p>
 <p><strong>The way out: let each solve start at the first hour that it realizes.</strong> A storage that is bound over the periods then
 starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm.</p>
+<h3 id="ac-lines-that-the-investment-solve-decides">AC lines that the investment solve decides</h3>
+<p>This is about AC lines modelled with the DC power flow, in an investment solve before a dispatch solve. The dispatch solve can have more
+detail: integer start-ups, or N-1 security (<code>transfer_method</code> <em>dc_power_flow_n_1</em>) that the investment solve leaves out with
+<code>reduce_network_detail_method</code> <em>n_1</em>.</p>
+<ul>
+<li><strong>A line that got capacity has the same flows in both solves</strong>, for the same data. Of a line of 100 MW with <em>linear</em> investments, 30 MW are an
+  ordinary line of 30 MW in the dispatch, with the full susceptance of its <code>reactance</code>.</li>
+<li><strong>A <em>linear</em> line that got none differs.</strong> In the investment solve it holds the voltage angles of its two nodes equal. In the
+  dispatch it is not part of the network, which is right. The same holds for a line that the investment solve retires
+  completely or does not extend. With <code>capacity_integrality_method</code> <em>integer</em> both solves leave the line out, so they agree here too
+  (<a href="../../reference/connections/#capacity-in-whole-units">capacity in whole units</a>).</li>
+<li><strong>A very small capacity is still a line.</strong> With 0.01 MW a line has its full susceptance and holds the angles almost equal in the dispatch too.
+  Note W-0413 names the lines that earlier solves left with less than 1 % of a unit.</li>
+<li><strong>A new line can make the network less secure.</strong> A cheap plant at A serves 45 MW at B over a new line of 30 MW and a second path of 100 MW, 30 and
+  15 MW. When the second path fails, the new line must carry all of it, so with N-1 security the plant can produce 30 MW. Without the new line
+  it could produce 45 MW where N-1 security accepts the loss of the only path. Check such a plan in a dispatch solve with N-1 security, or
+  let the investment solve have N-1 security too, with lines in whole units (<a href="../../reference/groups/#n-1-security">New lines</a>). The how-to
+  <a href="../n_1_security/#how-to-plan-new-lines">How to plan new lines</a> has an example of both.</li>
+</ul>
 <h3 id="solves-that-share-a-period">Solves that share a period</h3>
 <p>Several solves of a sequence can realize parts of the same period. The later solve keeps the time that both realize (warning
 W-0500), and the period is as long as the time that they realize together. With unequal <code>timeset_weights</code> the solves use
@@ -3102,12 +3173,19 @@ realizes the operations (<code>realized_periods</code>). Then set on the investm
 times. <code>min_load_efficiency</code> units run at their full-load efficiency, and <code>exclusive_mip</code> connections behave as
 <em>regular</em>. Use <em>integers</em> instead to keep the units online but make them continuous (linear unit
 commitment), which keeps start-up costs and min loads.</p>
+<p>If this solve keeps the reserves, a large_failure requirement that depends on the units online (<code>large_failure_method</code>
+<em>full_subunit_when_online</em> or <em>exact_subunit</em>) covers a full subunit whether the plant runs or not, and a plant that the solve itself builds as a whole (see <a href="../../reference/reserves/#what-fails-in-a-large_failure-requirement">What fails</a>).</p>
+<p>This parameter does not touch connections that are built in <a href="../../reference/connections/#capacity-in-whole-units">whole units</a>
+(<code>capacity_integrality_method</code> <em>integer</em>): the solve still builds whole lines, and is then an integer problem. That is the
+set-up for a transmission plan: whole lines without start-ups first, then the dispatch with those lines, start-ups and N-1 security.
+An example is <em>chain_whole</em> in <a href="../n_1_security/#invest-first-then-check-with-a-detailed-dispatch">N-1 security and new lines</a>. To make
+the solve an LP, set <code>reduce_network_detail_method</code> <em>whole_units</em> too: it then builds lines of any size.</p>
 </li>
 <li>
 <p><code>reduce_system_detail_method</code>: <em>reserves</em> (or <em>reserves_inertia_non_synchronous</em> to also leave out the inertia and non-synchronous limits).</p>
 </li>
 </ul>
-<p>Leave both at <em>none</em> on the dispatch solve. The dispatch solve then commits the invested units with integer units
+<p>Leave them at <em>none</em> on the dispatch solve. The dispatch solve then commits the invested units with integer units
 online, ramps and holds the reserves.</p>
 <p><strong>An example to start from.</strong> In <em>examples.sqlite</em>, the scenario <code>5weeks_invest_fullYear_dispatch_coal_wind</code> has
 the investment solve <code>invest_1year_5weeks</code> (alternative <em>5weeks_only_invest</em>) and the dispatch solve
@@ -3357,7 +3435,7 @@ imbalance price: FlexTool has no deviation costs or imbalance settlement.</p>
 <li><em>fix_usage</em> does the same but not taking into account the inflow or slacks. Forces the summed usage of the storage during the dispatch solve to be the same as during the same time span in the storage solve. This avoids infeasibilities when modelling inflow stochastics in comparison to the <em>fix_quantity</em>. In a rolling dispatch the usage is counted from the start of the period: each roll may use what the storage solve planned up to the end of its horizon less what the earlier rolls already used, so the realised rolls together use no more than the storage solve planned (a storage-solve step that the horizon cuts counts pro rata). A roll whose horizon reaches into the next period is capped in each period it holds: up to the end of the earlier period, and up to its horizon end in the last one. A dispatch solve that is not rolling and holds several periods is capped in each of them by the storage solve's usage in that period.</li>
 </ul>
 <p>Where a dispatch horizon ends inside a step of the storage solve, <em>fix_quantity</em> takes the storage solve's level interpolated at that moment (its level changes linearly within its step) and <em>fix_price</em> the price of that step.
-- <em>fix_price</em> takes the storage's state price (<code>price_t</code> of its node, the value of one more MWh of stored energy) from the storage solve at the end timestep of the dispatch solve and uses it in the objective function to give a value to the stored energy at the end of the horizon. It carries no level, so the dispatch starts from the level realised before it, not from the storage solve's level. </p>
+- <em>fix_price</em> takes the storage's state price (<code>price_t</code> of its node, the value of one more MWh of stored energy) from the storage solve at the end timestep of the dispatch solve and uses it in the objective function to give a value to the stored energy at the end of the horizon. It carries no level, so the dispatch starts from the level realised before it, not from the storage solve's level. The storage solve must have prices: leave integer start-ups and whole units of connections out of it with <code>reduce_unit_detail_method</code> <em>integers</em> (else warning W-0669, or an error for the whole units).</p>
 <p>The <code>rolling_solve_jump</code> and <code>rolling_solve_horizon</code> in the storage solve have to be longer than in the dispatch solve. You can set which storages are included as "long term storages" whose value will be transferred to the dispatch solve.</p>
 <p>To create a nested solve sequence, you need two or three <code>solve</code> entities. Either the investment solve or the storage solve can be left out. When using nested solve sequence, the sequence is not set with the <code>model</code>: <code>solves</code> parameter. Only the topmost solve is put there. Instead, the nested levels are set by the <code>solve</code> parameter <code>contains_solves</code>: <em>solve_name</em>. The investment solve is always on the top followed by the storage solve and dispatch solve:</p>
 <ul>

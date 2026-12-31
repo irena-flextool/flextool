@@ -529,6 +529,18 @@
 </a>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="../how_to/n_1_security/">
+<span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
+  
+
+    
+  </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="../how_to/outputs/">
 <span class="md-ellipsis">
     
@@ -1556,7 +1568,8 @@ embeds its own header describing what it contains:</p>
 <ul>
 <li><code>(null)</code> is a null value, which clears the value of a lower-ranked alternative of the scenario. In a row
   with an index it is a null entry of that map; in a row without one (or whose index cell is <code>(null)</code> too,
-  as on the time-series sheets) it is the whole value.</li>
+  as on the time-series sheets) it is the whole value. An array takes no null entry: the run stops with a
+  message that names it.</li>
 <li><code>(empty)</code> is an empty array or map (<code>solve.contains_solves</code> with no solves, <code>solve.fixes</code> that fixes
   nothing), in a row without an index or whose index cell is <code>(empty)</code>. In a column of texts it is an empty
   text: a blank cell is no value.</li>

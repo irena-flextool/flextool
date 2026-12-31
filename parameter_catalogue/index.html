@@ -1224,6 +1224,8 @@
       
         
       
+        
+      
     
     
     
@@ -1512,6 +1514,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -3341,6 +3371,15 @@ group labels.</p>
 <td>Year the existing capacity was built, e.g. 2015.<br>• <strong>Needs</strong> <code>model.start_year</code>, and must not be after it.<br>• <strong>Works only</strong> if <code>existing</code> is constant.<br>• Give this <strong>or</strong> <code>age_at_model_start</code>, not both.<br>• Constant.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
+<td><code>capacity_integrality_method</code></td>
+<td></td>
+<td>a constant</td>
+<td>linear</td>
+<td>linear, integer</td>
+<td>investment</td>
+<td>Whether the capacity that a solve decides for the connection comes in whole units.<br>• <code>linear</code> (default): <strong>any</strong> capacity within the limits.<br>• <code>integer</code>: the solve builds, retires and extends <strong>whole units</strong> of <code>virtual_unitsize</code>, which must be above 0.<br>• A partial unit in <code>existing</code> <strong>stays</strong> until its lifetime ends.<br>• <code>integer</code>: an AC line <strong>without capacity</strong> leaves the network, and a new AC line is <strong>one unit</strong> at most.<br>• At present a solve with such a decision is an <strong>integer problem</strong>: slower, and without prices.</td>
+</tr>
+<tr>
 <td><code>constraint_capacity_coeff</code></td>
 <td>unit of the constraint per MW</td>
 <td>a map: constraint name → coefficient (1 level)</td>
@@ -3548,6 +3587,15 @@ group labels.</p>
 <td>Whether the connection is DC.<br>• Its flow into a group with a <strong>non-synchronous limit</strong> counts as non-synchronous, in both directions.</td>
 </tr>
 <tr>
+<td><code>large_failure_method</code></td>
+<td></td>
+<td>a constant</td>
+<td>whole_flow</td>
+<td>whole_flow, equal_circuit_share</td>
+<td>network</td>
+<td>How much of the connection fails at once, for the large-failure reserve and for N-1 security.<br>• <code>whole_flow</code> (default): <strong>all of its flow</strong>, which also covers a common cause such as shared towers.<br>• <code>equal_circuit_share</code>: <strong>one circuit</strong>, the flow divided by the circuits available.<br>• <code>whole_flow</code> with N-1 security: the circuits left after the outage of one are checked too.<br>• A circuit is one of several parallel units of <code>virtual_unitsize</code>, also of a pipeline.</td>
+</tr>
+<tr>
 <td><code>life_extension_cost</code></td>
 <td>CUR/kW</td>
 <td>a constant, or a map over periods (1 level)</td>
@@ -3611,13 +3659,22 @@ group labels.</p>
 <td>Years over which the investment cost is annualised with <code>discount_rate</code>.<br>• <strong>No value</strong> means <code>lifetime_technical</code>.<br>• The value must be <strong>above 0</strong>.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
+<td><code>post_outage_rating_ratio</code></td>
+<td>dimensionless</td>
+<td>a constant, or a map over periods or over time (1 level), or a map over periods and time (2 levels)</td>
+<td>1</td>
+<td></td>
+<td>network</td>
+<td>Rating of the line after an outage divided by its capacity, e.g. 1.2 (RATE B / RATE A).<br>• <strong>Works only</strong> in a group with <code>transfer_method</code> <code>dc_power_flow_n_1</code>.<br>• A value <strong>below 1</strong> is an input error.<br>• Constant, period, time or period+time.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+</tr>
+<tr>
 <td><code>reactance</code></td>
 <td>p.u.</td>
 <td>a constant</td>
 <td></td>
 <td></td>
 <td>network</td>
-<td>Per-unit reactance of the line for DC power flow.<br>• <strong>Works only</strong> in a group with <code>transfer_method</code> <code>dc_power_flow_with_angles</code>.<br>• The susceptance in the flow equation is <code>base_MVA</code> <strong>divided by</strong> the reactance.<br>• A DC power-flow line needs a value <strong>above 0</strong>: no value, 0 or a negative value is an input error.<br>• Constant.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Per-unit reactance of the line for DC power flow.<br>• <strong>Works only</strong> in a group with <code>transfer_method</code> <code>dc_power_flow_n_0</code>.<br>• The susceptance in the flow equation is <code>base_MVA</code> <strong>divided by</strong> the reactance.<br>• An AC line (modelled with the DC power flow) needs a value <strong>above 0</strong>: no value, 0 or a negative value is an input error.<br>• Constant.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>retire_max_period</code></td>
@@ -3671,7 +3728,7 @@ group labels.</p>
 <td>no_startup</td>
 <td>no_startup, linear, integer</td>
 <td>tech_advanced</td>
-<td>Whether the connection has online capacity, and of which kind.<br>• <code>no_startup</code> (default): the connection has <strong>no</strong> online capacity.<br>• <code>linear</code>: <strong>any share</strong> of the capacity can be online.<br>• <code>integer</code>: only <strong>whole units</strong> are online, a MIP that is slower to solve.<br>• The online capacity <strong>limits</strong> the flows and reserves in both directions, with no minimum load.<br>• It is <strong>not allowed</strong> on the lines of a <code>dc_power_flow_with_angles</code> group.</td>
+<td>Whether the connection has online capacity, and of which kind.<br>• <code>no_startup</code> (default): the connection has <strong>no</strong> online capacity.<br>• <code>linear</code>: <strong>any share</strong> of the capacity can be online.<br>• <code>integer</code>: only <strong>whole units</strong> are online, a MIP that is slower to solve.<br>• The online capacity <strong>limits</strong> the flows and reserves in both directions, with no minimum load.<br>• It is <strong>not allowed</strong> on the lines of a <code>dc_power_flow_n_0</code> group.</td>
 </tr>
 <tr>
 <td><code>transfer_method</code></td>
@@ -3689,7 +3746,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>basics</td>
-<td>Size of one unit: with it, <code>existing</code> is the number of units.<br>• <code>integer</code> start-ups commit <strong>whole units</strong> of this size.<br>• Investments and retirements stay <strong>continuous</strong>, and their limits are in MW.<br>• <strong>No value</strong> means the existing capacity, or 1000 MW without it.<br>• Constant.</td>
+<td>Size of one unit: with it, <code>existing</code> is the number of units.<br>• <code>integer</code> start-ups commit <strong>whole units</strong> of this size.<br>• Investments and retirements are <strong>continuous</strong>, or whole units with <code>capacity_integrality_method</code> <code>integer</code>.<br>• Their limits are in MW.<br>• <strong>No value</strong> means the existing capacity, or 1000 MW without it.<br>• Constant.</td>
 </tr>
 </tbody>
 </table>
@@ -3915,15 +3972,6 @@ group labels.</p>
 <td>Base power of the per-unit system in DC power flow, e.g. 100.<br>• The susceptance of a line is this <strong>divided by</strong> its <code>reactance</code>.<br>• <strong>No value</strong> means 100.<br>• Constant.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
-<td><code>candidate_precapacity_to_avoid_big_m</code></td>
-<td>MW</td>
-<td>a constant</td>
-<td></td>
-<td></td>
-<td>network</td>
-<td>Not applied by the model: a DC line without existing capacity carries no flow until invested in.<br>• Give such a line a <strong>small <code>existing</code></strong> yourself, e.g. 0.1 MW.<br>• Constant.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
-</tr>
-<tr>
 <td><code>capacity_margin_absolute</code></td>
 <td>MW</td>
 <td>a constant, or a map over periods (1 level)</td>
@@ -4122,6 +4170,24 @@ group labels.</p>
 <td>Smallest total investment of the group's members over all solves.<br>• <strong>Every decision counts</strong>, and retirements do not reduce it.<br>• <strong>Works only</strong> with an <code>invest_method</code> that has total limits.<br>• Constant.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
+<td><code>n_1_monitored_lines</code></td>
+<td></td>
+<td>a constant</td>
+<td>no</td>
+<td>yes, no</td>
+<td>network</td>
+<td>Whether the connections of this group are the lines that N-1 security protects.<br>• N-1 security limits their flow <strong>after each outage</strong>.<br>• <strong>Works only</strong> for lines of a group with <code>transfer_method</code> <code>dc_power_flow_n_1</code>.<br>• Without such a group, <strong>every line</strong> of the <code>dc_power_flow_n_1</code> group is protected.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+</tr>
+<tr>
+<td><code>n_1_outage_method</code></td>
+<td></td>
+<td>a constant</td>
+<td>lines_and_plants</td>
+<td>lines_and_plants, lines</td>
+<td>network</td>
+<td>What N-1 security takes as outages when the group has no outage list of its own.<br>• <code>lines_and_plants</code> (default): every line, and each unit, storage and <code>is_DC</code> connection whose loss a <strong>reserve</strong> must cover.<br>• <code>lines</code>: every line, and of the <code>is_DC</code> connections the ones <strong>inside</strong> the network. No units, storages or other connections.<br>• <strong>Works only</strong> with <code>transfer_method</code> <code>dc_power_flow_n_1</code>.<br>• <strong>No effect</strong> when the group has units, storages or connections as members: they are the outages.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+</tr>
+<tr>
 <td><code>new_stepduration</code></td>
 <td>hours</td>
 <td>a constant</td>
@@ -4158,6 +4224,15 @@ group labels.</p>
 <td>Penalty for inertia missing from <code>inertia_limit</code>.<br>• The cost <strong>scales</strong> with the duration of the shortfall.<br>• Constant or period.</td>
 </tr>
 <tr>
+<td><code>penalty_n_1_overload</code></td>
+<td>CUR/MWh</td>
+<td>a constant, or a map over periods (1 level)</td>
+<td>5000</td>
+<td></td>
+<td>network</td>
+<td>Penalty for the flow of a line after an outage above its rating.<br>• <strong>Works only</strong> with <code>transfer_method</code> <code>dc_power_flow_n_1</code>.<br>• Any overload means that the network is <strong>not N-1 secure</strong>.<br>• Constant or period.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+</tr>
+<tr>
 <td><code>penalty_non_synchronous</code></td>
 <td>CUR/MWh</td>
 <td>a constant, or a map over periods (1 level)</td>
@@ -4191,7 +4266,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>network</td>
-<td>Reference node of DC power flow, whose angle is fixed to zero.<br>• Each <strong>connected network</strong> of DC power-flow lines has one reference node.<br>• Groups that share a node are one network: two reference nodes named in one network are an error.<br>• <strong>No value</strong> picks the node with the largest existing capacity in the network.<br>• A node outside the group is ignored with a warning.<br>• Constant.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Reference node of DC power flow, whose angle is fixed to zero.<br>• Each <strong>connected network</strong> of AC lines has one reference node.<br>• Groups that share a node are one network: two reference nodes named in one network are an error.<br>• <strong>No value</strong> picks the node with the largest existing capacity in the network.<br>• A node outside the group is ignored with a warning.<br>• Constant.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>retire_max_period</code></td>
@@ -4261,9 +4336,9 @@ group labels.</p>
 <td></td>
 <td>a constant</td>
 <td>use_connection_transfer_methods</td>
-<td>use_connection_transfer_methods, no_losses_no_variable_cost, regular, exclusive_mip, variable_cost_only, dc_power_flow_with_angles, unidirectional</td>
+<td>use_connection_transfer_methods, no_losses_no_variable_cost, regular, exclusive_mip, variable_cost_only, dc_power_flow_n_0, unidirectional, dc_power_flow_n_1</td>
 <td>network</td>
-<td>Transfer method of all connections between the group's nodes, over their own.<br>• <code>use_connection_transfer_methods</code> (default): the group sets <strong>no override</strong>.<br>• <code>regular</code>, <code>exclusive_mip</code>, <code>variable_cost_only</code>, <code>no_losses_no_variable_cost</code>: <strong>every</strong> member uses it.<br>• <code>unidirectional</code>: every member flows <strong>one way</strong>, from the first node to the second.<br>• <code>dc_power_flow_with_angles</code>: the members use <strong>DC power flow</strong>, each with a <code>reactance</code> above 0.<br>• <code>is_DC</code> connections keep their own method.<br>• Groups that set different overrides for one connection are an input error.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Transfer method of all connections between the group's nodes, over their own.<br>• <code>use_connection_transfer_methods</code> (default): the group sets <strong>no override</strong>.<br>• <code>regular</code>, <code>exclusive_mip</code>, <code>variable_cost_only</code>, <code>no_losses_no_variable_cost</code>: <strong>every</strong> member uses it.<br>• <code>unidirectional</code>: every member flows <strong>one way</strong>, from the first node to the second.<br>• <code>dc_power_flow_n_0</code>: the members use <strong>DC power flow</strong>, each with a <code>reactance</code> above 0.<br>• <code>dc_power_flow_n_1</code>: as <code>dc_power_flow_n_0</code>, and the flows stay within the ratings <strong>after each outage</strong> too.<br>• <code>is_DC</code> connections keep their own method.<br>• Groups that set different overrides for one connection are an input error.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>use_for_representative_periods</code></td>
@@ -4376,7 +4451,7 @@ group labels.</p>
 <td><code>version</code></td>
 <td></td>
 <td>a constant</td>
-<td>90</td>
+<td>91</td>
 <td></td>
 <td>model</td>
 <td>Data version of the database.<br>• Constant.</td>
@@ -4694,6 +4769,15 @@ group labels.</p>
 <td>Market stages of a <code>market_design</code> solve, in the order they run at one clock time.<br>• A stage is a <code>rolling_window</code> or <code>single_solve</code> solve (no <code>solve_mode</code>: it rolls), not in <code>model.solves</code>.<br>• The <strong>last</strong> stage is the realization: it fixes everything and has no <code>lead_time</code>.<br>• Array.<br>Needs the database extension <em>Complex solves</em> (<code>complex_solves</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
+<td><code>n_1_solve_method</code></td>
+<td></td>
+<td>a constant</td>
+<td>automatic</td>
+<td>automatic, all_constraints, violated_constraints</td>
+<td>solve_advanced</td>
+<td>How a solve with N-1 security finds the outages that matter.<br>• <code>automatic</code> (default): as <code>all_constraints</code> for <strong>small</strong> problems and <code>violated_constraints</code> for large ones.<br>• <code>all_constraints</code>: <strong>one solve</strong> with every outage.<br>• <code>violated_constraints</code>: solved <strong>several times</strong>, each time with the outages that the last solution did not survive.<br>• The cost is <strong>the same</strong>.<br>• Among equally good dispatches the choice can differ.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+</tr>
+<tr>
 <td><code>new_stepduration</code></td>
 <td>hours</td>
 <td>a constant</td>
@@ -4739,13 +4823,22 @@ group labels.</p>
 <td>Periods that the solve realizes.<br>• Array, or a 2-D map.</td>
 </tr>
 <tr>
+<td><code>reduce_network_detail_method</code></td>
+<td></td>
+<td>a constant</td>
+<td>none</td>
+<td>none, whole_units, n_1, whole_units_n_1, dc_power_flow, whole_units_dc_power_flow</td>
+<td>solve_advanced</td>
+<td>Network detail that this solve leaves out, to make it faster.<br>• <code>none</code> (default): the solve keeps <strong>all detail</strong>.<br>• <code>whole_units</code>: connections with <code>capacity_integrality_method</code> <code>integer</code> can get <strong>any</strong> capacity.<br>• <code>n_1</code>: the solve has <strong>no N-1 security</strong>, and keeps the DC power flow.<br>• <code>whole_units_n_1</code>: <strong>both</strong> of these are left out.<br>• <code>dc_power_flow</code>: AC lines are <strong>lossless transport</strong> limited by their capacity, without angles or N-1 security.<br>• <code>whole_units_dc_power_flow</code>: as <code>dc_power_flow</code>, and <strong>any</strong> capacity.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+</tr>
+<tr>
 <td><code>reduce_system_detail_method</code></td>
 <td></td>
 <td>a constant</td>
 <td>none</td>
-<td>none, reserves, inertia, non_synchronous, inertia_non_synchronous, reserves_inertia_non_synchronous, dc_power_flow, reserves_inertia_non_synchronous_dc_power_flow</td>
+<td>none, reserves, inertia, non_synchronous, inertia_non_synchronous, reserves_inertia_non_synchronous</td>
 <td>solve_advanced</td>
-<td>System detail that this solve leaves out, to make it faster.<br>• <code>none</code> (default): the solve keeps <strong>all detail</strong>.<br>• <code>reserves</code>: the solve has <strong>no reserve</strong> requirements.<br>• <code>inertia</code>: the solve has <strong>no inertia</strong> limits.<br>• <code>non_synchronous</code>: the solve has <strong>no non-synchronous</strong> share limits.<br>• <code>dc_power_flow</code>: DC power-flow lines are <strong>lossless transport</strong> limited by their capacity.<br>• The other members leave out <strong>each named part</strong>, and the capacity margin is always kept.<br>Needs the database extension <em>Complex solves</em> (<code>complex_solves</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>System detail that this solve leaves out, to make it faster.<br>• <code>none</code> (default): the solve keeps <strong>all detail</strong>.<br>• <code>reserves</code>: the solve has <strong>no reserve</strong> requirements.<br>• <code>inertia</code>: the solve has <strong>no inertia</strong> limits.<br>• <code>non_synchronous</code>: the solve has <strong>no non-synchronous</strong> share limits.<br>• The other members leave out <strong>each named part</strong>, and the capacity margin is always kept.<br>Needs the database extension <em>Complex solves</em> (<code>complex_solves</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>reduce_unit_detail_method</code></td>
@@ -5168,6 +5261,15 @@ group labels.</p>
 <td>yes, no</td>
 <td>network</td>
 <td>Whether the discharge counts as non-synchronous generation.<br>• It counts in the <strong>non-synchronous limit</strong> of the groups of the storage's node.<br>Needs the database extension <em>Reserves</em> (<code>reserves</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+</tr>
+<tr>
+<td><code>large_failure_method</code></td>
+<td></td>
+<td>a constant</td>
+<td>whole_flow</td>
+<td>whole_flow, full_subunit_always, equal_subunit_share</td>
+<td>reserve</td>
+<td>How much of the storage fails at once, for the reserve of its <code>large_failure_ratio</code>.<br>• <code>whole_flow</code> (default): <strong>all of its flow</strong>, which also covers a common cause such as the grid connection.<br>• <code>full_subunit_always</code>: the full flow of <strong>one subunit</strong>, whenever one is available.<br>• <code>equal_subunit_share</code>: the flow divided by the subunits available, <strong>too low</strong> when one runs alone.<br>• The subunits are the <code>number_of_existing_storages</code>, each of <code>unit_size_flow</code>.<br>Needs the database extension <em>Reserves</em> (<code>reserves</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>life_extension_cost</code></td>
@@ -5815,6 +5917,15 @@ group labels.</p>
 <td>Smallest total investment over all solves.<br>• <strong>Every decision counts</strong>, also reinvestments and capacity no longer in service.<br>• <strong>Works only</strong> with an <code>invest_method</code> that has total limits.<br>• Constant.</td>
 </tr>
 <tr>
+<td><code>large_failure_method</code></td>
+<td></td>
+<td>a constant</td>
+<td>whole_flow</td>
+<td>whole_flow, full_subunit_always, full_subunit_when_online, equal_subunit_share, exact_subunit</td>
+<td>reserve</td>
+<td>How much of the unit fails at once, for the reserve of its <code>large_failure_ratio</code>.<br>• <code>whole_flow</code> (default): <strong>all of its flow</strong>, which also covers a common cause such as the fuel supply.<br>• <code>full_subunit_always</code>: one <strong>full subunit</strong>, whenever one is available, also when the unit stands still.<br>• <code>full_subunit_when_online</code>: one full subunit while <strong>any subunit is online</strong>.<br>• <code>full_subunit_when_online</code> needs <code>integer</code> start-ups, else it works as <code>full_subunit_always</code>.<br>• <code>equal_subunit_share</code>: the flow divided by the subunits available, which is <strong>too low at part load</strong>.<br>• <code>exact_subunit</code>: the flow, but at most one full subunit.<br>• <code>exact_subunit</code> is <strong>only for a few time steps or very small systems</strong>.<br>• <code>exact_subunit</code> makes the solve an integer problem, which is slow and has no prices.<br>• In place of <code>exact_subunit</code> use <code>full_subunit_when_online</code> or <code>full_subunit_always</code>.<br>• A subunit is one unit of <code>virtual_unitsize</code>, which all methods but <code>whole_flow</code> need.<br>Needs the database extension <em>Reserves</em> (<code>reserves</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+</tr>
+<tr>
 <td><code>life_extension_cost</code></td>
 <td>CUR/kW</td>
 <td>a constant, or a map over periods (1 level)</td>
@@ -6135,6 +6246,15 @@ group labels.</p>
 <td>Weight of this input flow in the unit's conversion, e.g. 2 for a fuel with twice the energy per flow unit.<br>• It enters the <strong>conversion equation</strong>, not the node balance.<br>• 0 takes the flow <strong>out of</strong> the capacity, ramp and minimum load limits.<br>• Constant.</td>
 </tr>
 <tr>
+<td><code>fixed_flow_share</code></td>
+<td>dimensionless</td>
+<td>a constant</td>
+<td></td>
+<td></td>
+<td>basics</td>
+<td>Fixed share of the unit's input that comes from this node, e.g. 0.6.<br>• The inputs with a share <strong>always</strong> keep these shares of their sum, and so does the reserve held there.<br>• The shares of a unit's inputs must <strong>sum to 1</strong>. Inputs without a share stay free.<br>• Limits that are a share of the capacity (profile, ramp, reserve) count <strong>times the share</strong>.<br>• Constant.</td>
+</tr>
+<tr>
 <td><code>inertia_constant</code></td>
 <td>MWs/MW</td>
 <td>a constant</td>
@@ -6258,6 +6378,15 @@ group labels.</p>
 <td></td>
 <td>basics</td>
 <td>Weight of this output flow in the unit's conversion, e.g. 1.2 for an output that takes more fuel per MWh.<br>• It enters the <strong>conversion equation</strong>, not the node balance.<br>• 0 takes the flow <strong>out of</strong> the capacity, ramp and minimum load limits.<br>• Constant.</td>
+</tr>
+<tr>
+<td><code>fixed_flow_share</code></td>
+<td>dimensionless</td>
+<td>a constant</td>
+<td></td>
+<td></td>
+<td>basics</td>
+<td>Fixed share of the unit's output that goes to this node, e.g. 0.6.<br>• The outputs with a share <strong>always</strong> keep these shares of their sum, and so does the reserve held there.<br>• The shares of a unit's outputs must <strong>sum to 1</strong>. Outputs without a share stay free.<br>• Limits that are a share of the capacity (profile, ramp, reserve) count <strong>times the share</strong>.<br>• Constant.</td>
 </tr>
 <tr>
 <td><code>inertia_constant</code></td>
@@ -6437,7 +6566,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>reserve</td>
-<td>Share of the storage's flow whose loss the reserve must cover, e.g. 1.<br>• <strong>Works only</strong> with a <code>reserve_method</code> that has <code>large_failure</code>.<br>• Upward reserve covers its <strong>discharge</strong>, downward reserve its <strong>charging draw</strong>.<br>• Its <strong>own reserve</strong> does not count.<br>• Constant.</td>
+<td>Share of the storage's flow whose loss the reserve must cover, e.g. 1.<br>• <strong>Works only</strong> with a <code>reserve_method</code> that has <code>large_failure</code>.<br>• Upward reserve covers its <strong>discharge</strong>, downward reserve its <strong>charging draw</strong>.<br>• <code>large_failure_method</code> of the storage says <strong>how much</strong> of it fails at once.<br>• The <strong>own reserve</strong> of what fails does not count.<br>• Constant.</td>
 </tr>
 <tr>
 <td><code>max_share</code></td>
@@ -6535,7 +6664,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>reserve</td>
-<td>Share of the connection's flow whose loss the reserve must cover, e.g. 1.<br>• <strong>Works only</strong> with a <code>reserve_method</code> that has <code>large_failure</code>.<br>• Its <strong>own reserve</strong> does not count.<br>• Constant.</td>
+<td>Share of the connection's flow whose loss the reserve must cover, e.g. 1.<br>• <strong>Works only</strong> with a <code>reserve_method</code> that has <code>large_failure</code>.<br>• <code>large_failure_method</code> of the connection says <strong>how much</strong> of it fails at once.<br>• The <strong>own reserve</strong> of what fails does not count.<br>• Constant.</td>
 </tr>
 <tr>
 <td><code>max_share</code></td>
@@ -6589,7 +6718,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>reserve</td>
-<td>Share of the unit's flow whose loss the reserve must cover, e.g. 1.<br>• <strong>Works only</strong> with a <code>reserve_method</code> that has <code>large_failure</code>.<br>• Its <strong>own reserve</strong> does not count.<br>• Constant.</td>
+<td>Share of the unit's flow whose loss the reserve must cover, e.g. 1.<br>• <strong>Works only</strong> with a <code>reserve_method</code> that has <code>large_failure</code>.<br>• <code>large_failure_method</code> of the unit says <strong>how much</strong> of it fails at once.<br>• The <strong>own reserve</strong> of what fails does not count.<br>• Constant.</td>
 </tr>
 <tr>
 <td><code>max_share</code></td>

@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -3142,7 +3172,11 @@ judged on the coefficient's own, unscaled value):</p>
 <li><strong>Matrix and right-hand side</strong> — <code>model.small_number_threshold</code>
   (default <code>1e-4</code>; polar-high <code>Problem.coef_zero_threshold</code>). A
   constraint coefficient or RHS term with <code>|value| &lt; threshold</code>
-  becomes 0. It does not apply to the objective.</li>
+  becomes 0. It does not apply to the objective. The value lost is the coefficient times the largest value of its variable, so a variable that can be
+  far above 1 is counted in a unit of its size: <code>v_flow</code> in units of the plant or line, and in N-1 security <code>v_n_1_switched_flow</code> and
+  <code>v_n_1_deployed</code> in a power of two from the most that they can be, so that no term of more than the threshold in MW is lost. A row
+  n_1_rating_* whose factor of the failing line's flow would be lost although the flow is large is multiplied by a power of two
+  (<code>_n_1_security.multiple_of_rows</code>).</li>
 <li><strong>Tiny cost coefficients (objective)</strong> — polar-high
   <code>Problem.obj_coef_zero_rel_threshold</code>, which FlexTool sets to
   <code>OBJ_COEF_ZERO_REL_THRESHOLD = 1e-14</code> (<code>flextool/engine/model/core/_context.py</code>,
@@ -3197,6 +3231,10 @@ solver itself accepts as feasible.</p>
 <td>at its bound by its reduced cost → the bound; else <code>\|x\| ≤ 100 · floor → 0</code></td>
 </tr>
 <tr>
+<td>capacity decided in whole units (<code>model/_whole_units.py</code>)</td>
+<td>the value of its integer column</td>
+</tr>
+<tr>
 <td>integer column</td>
 <td>the nearest integer within the integrality tolerance (<code>mip_feasibility_tolerance</code>, …)</td>
 </tr>
@@ -3224,6 +3262,9 @@ thresholds of the process's investment and retirement decisions over the solve's
 the results' <code>capacity_floor</code>).  It changes <code>Solution.col_value</code>, so the results, the values handed to the next
 solve or roll (units online, start-ups and shut-downs, the ramp's last flow, the realization pins) and the engine
 reports agree.</p>
+<p><strong>Fixed shares</strong> (<code>_solution_noise.restore_fixed_shares</code>, last): the flow and the reserve of a unit at a node with a
+<code>fixed_flow_share</code> are that share of what it gives at the node with the largest one.  With a share of 0.000001 they are
+within the noise and were 0; a sum over many such nodes (the reserve requirement) would miss them.</p>
 <p><strong>Derived results</strong> (<code>process_outputs/_solver_noise.py</code>): <code>r = Σ c_i · x_i</code> (a difference of real values) is 0
 where <code>|r| ≤ Σ |c_i| · floor_i</code>; a parameter operand has floor 0.  Each solve writes its per-family thresholds
 (<code>k · floor</code>) as <code>v_noise_floor</code> (per realized step) and <code>v_noise_floor_d</code> (per realized investment period); after

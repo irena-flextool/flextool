@@ -913,6 +913,8 @@
       
         
       
+        
+      
     
     
     
@@ -1325,6 +1327,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -2921,7 +2951,7 @@ Typically the model does not want to produce extra energy as it usually has cost
 <p><em>variable_cost_only</em> works as <em>regular</em> in the model: the flow has its variable cost (<code>other_operational_cost</code>), and <code>efficiency</code> applies as well. For a connection without losses, leave <code>efficiency</code> at its default 1.</p>
 <p>The <em>no_losses_no_variable_cost</em> can be used when the connection has no losses and no variable costs associated with the flow. It is computationally the most efficient method, as it uses one signed flow (negative in the other direction). Only the net flow counts, so sending energy both ways at the same time gains nothing, except in the limits that count each direction on its own: <a href="../../reference/user_constraints/">user constraints</a>, the <a href="../emissions/">non-synchronous limit</a>, and the <code>storage_max_advance_time</code> and <code>storage_max_delay_time</code> of a storage at one of its nodes (a max holding time counts what enters and what leaves the storage; use <em>exclusive_mip</em> there). One flow variable also cannot model losses or variable costs: its <code>other_operational_cost</code> is not used, and neither is its <code>efficiency</code>, unless the two nodes have different <code>unit_of_measure</code> values: then the <code>efficiency</code> is a conversion between the units that applies in both directions (e.g. MWh to t). The values stay in the database for the connection's other transfer methods, so the run does not warn about them.</p>
 <p>The <em>unidirectional</em> method restricts the flow to one direction only (from the first node to the second node in <code>connection__node__node</code>). It uses a single non-negative variable and supports <code>efficiency</code> and <code>other_operational_cost</code> in the usual way. Useful for one-way transmission such as controllable HVDC links or commodity pipelines.</p>
-<p>A <code>group</code> can also carry a <code>transfer_method</code> that overrides the per-connection choice for every connection between its member nodes. Set it to any of the connection options above, or to <code>dc_power_flow_with_angles</code> to activate B-theta DC power flow on the subnet (which additionally needs <code>reactance</code> on each connection). An <code>is_DC</code> connection between the group's nodes is not a DC power-flow line: it keeps its own <code>transfer_method</code>. See the Groups section of the reference for details. DC power flow (the group's <code>transfer_method</code>, <code>base_MVA</code>, <code>reference_node</code> and <code>candidate_precapacity_to_avoid_big_m</code>, the connection's <code>reactance</code>) needs the database extension <em>transfer physics</em> (<code>transfer_physics</code>), which the example databases have (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
+<p>A <code>group</code> can also carry a <code>transfer_method</code> that overrides the per-connection choice for every connection between its member nodes. Set it to any of the connection options above, or to <code>dc_power_flow_n_0</code> to activate B-theta DC power flow on the subnet (which additionally needs <code>reactance</code> on each connection). An <code>is_DC</code> connection between the group's nodes is not modelled with the DC power flow: it keeps its own <code>transfer_method</code>. See the Groups section of the reference for details. DC power flow (the group's <code>transfer_method</code>, <code>base_MVA</code>, and <code>reference_node</code>, the connection's <code>reactance</code>) needs the database extension <em>transfer physics</em> (<code>transfer_physics</code>), which the example databases have (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <p>The results of connections can be seen from the node balance tables (<code>node__dt</code>, <code>node__d</code>). However, these are the results from all the connections connected to the node. If you want summary metrics for an individual connection or a collection of them, create a <code>flowGroup</code>, add the relevant <code>flowGroup__connection__node</code> members, and set <code>flow_aggregator: standalone_aggregator_only</code> on the flowGroup. This produces a flow-group summary (per-period <code>cumulative_flow</code> MWh/a, scaled to a full year, and <code>average_flow</code> MW, plus a signed net-flow timewise series) for the group.</p>
 <p>The example database shows a connection between a two node system where the other node has a wind power plant and the other node has a coal power plant. </p>
 <p><img alt="Connections" src="../../img/concept/connections.png" /></p>

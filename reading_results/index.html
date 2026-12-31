@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -2911,11 +2941,12 @@
 <h3 id="2-are-there-slacks">2. Are there slacks?</h3>
 <p>A slack is a requirement the model could not meet, at a penalty cost: unserved demand, excess energy, a reserve, inertia or capacity margin shortfall. With a slack, the results show a system that does not work, so find the cause before reading on.</p>
 <ul>
-<li><code>summary_solve.csv</code> lists the slacks used and the <em>Penalty (slack) costs</em>. Its Created / Removed / Inertia / NonSync / Reserve lines are the period's slack summed over the time steps as Σ w·Δt·slack (time step duration Δt and timestep weight w, as the penalty in the objective): the amount over the time steps the model solves, not scaled to a year. With timeset weights or representative periods this is the represented sample (the weights have mean 1 by step count, so for equal step durations Σ w·Δt is the solved time). The CapMargin line is per period.</li>
+<li><code>summary_solve.csv</code> lists the slacks used and the <em>Penalty (slack) costs</em>. Its Created / Removed / Inertia / NonSync / Reserve / N1Overload lines are the period's slack summed over the time steps as Σ w·Δt·slack (time step duration Δt and timestep weight w, as the penalty in the objective): the amount over the time steps the model solves, not scaled to a year. With timeset weights or representative periods this is the represented sample (the weights have mean 1 by step count, so for equal step durations Σ w·Δt is the solved time). The CapMargin line is per period. N1Overload is the flow of a line above its rating after an outage (N-1 security).</li>
 <li><code>slack__upward__node_state__dt</code> and <code>slack__downward__node_state__dt</code> [MW]: unserved demand (<em>loss of load</em>) and excess energy at each node. The <code>__d</code> tables give each period's slack summed over its time steps and scaled to a full year [MWh/a].</li>
 <li><code>slack__reserve__upDown__group__dt</code>, <code>slack__inertia_group__dt</code>, <code>slack__nonsync_group__dt</code> and <code>slack__capacity_margin__d</code>: the shortfalls of reserves, inertia, the non-synchronous limit and the capacity margin. The <code>__d</code> tables of reserves, inertia and the non-synchronous limit are, like those of the nodes, summed over the period and scaled to a full year; <code>slack__capacity_margin__d</code> is the shortfall in MW in each investment period, not scaled.</li>
 <li>For a reserve shortfall, <code>reserve__upDown__group__dt</code> <em>(when used)</em> has, per reserve, direction, group and time step, the requirement of each method the group has (timeseries, dynamic, large failure), the reserve provided and counted, and the shortfall; <code>reserve__upDown__group__d</code> has their period averages and maxima, and <code>reserve__group__provider__dt</code> what each unit and connection counts. A large-failure requirement does not count the failing unit's own reserve, so compare the shortfall with <em>requirement</em> − <em>counted</em>, not with <em>requirement</em> − <em>provided</em>.</li>
 <li>For an adequacy shortfall (the capacity margin of a group), the run log has the warning W-0530 (<code>capacity margin not met in solve '&lt;solve&gt;'; penalty paid</code>), once per solve, naming each <code>group, period</code> with a shortfall. The debug log gives the shortfall in MW, the time step that binds and the penalty. <code>capacity_margin__d</code> <em>(when used)</em> has, per solve, group and investment period, the requirement at the binding time step, what each class of units and connections counts there and the shortfall; <code>capacity_margin_entity__d</code> has what each unit, connection and node counts. An investment solve keeps its rows under its own name, also when a dispatch solve realizes the period.</li>
+<li>For a DC power-flow network that is not N-1 secure, the run log has the warning W-0411. <code>n_1_loading_d_e</code> <em>(when used)</em> has each line's largest loading after an outage and its overload, and <code>n_1_worst_outage_d_e</code> the outages and the time steps behind the largest loading and the largest overload. The warning also names a loss that reserve does not cover; that is a reserve shortfall, above (<a href="../results/#n-1-security">N-1 security</a>).</li>
 </ul>
 <p>Penalties are large on purpose, so a small slack can dominate the costs. See <a href="../results/#slack-and-penalty-values">Slack and penalty values</a>.</p>
 <h3 id="3-what-does-the-system-cost">3. What does the system cost?</h3>

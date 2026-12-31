@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -2863,7 +2893,7 @@ fraction of it; 1 for a slack in absolute units):</p>
 <span class="w">            </span><span class="o">/</span><span class="w"> </span>complete_period_share_of_year<span class="p">[</span>d<span class="p">]</span>
 </code></pre></div>
 <h2 id="the-slack-roster">The slack roster</h2>
-<p>Six <code>vq_*</code> slacks.  "No t" means period-only indexing (no time
+<p>Seven <code>vq_*</code> slacks.  "No t" means period-only indexing (no time
 dimension).</p>
 <table>
 <thead>
@@ -2908,6 +2938,12 @@ dimension).</p>
 <tr>
 <td><code>vq_capacity_margin</code></td>
 <td><code>(g, d)</code> for <code>g</code> in <code>groupCapacityMargin</code> — no t</td>
+<td>1 (MW)</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>vq_n_1_overload_{forward,back}</code></td>
+<td><code>(p, d, t)</code> for the protected lines <code>p</code> with a row in <code>rows_to_write</code> (<code>model/_n_1_security.py</code>) or in <code>InjectionPlan.rows</code> (<code>model/_n_1_injection.py</code>)</td>
 <td>1 (MW)</td>
 <td>none</td>
 </tr>

@@ -1,0 +1,3813 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="IRENA FlexTool is an energy and power systems model for understanding the role of variable power generation in future energy systems. It performs capacity expansion planning as well as operational planning.">
+      
+      
+        <meta name="author" content="Juha Kiviluoma, VTT Technical Centre of Finland">
+      
+      
+      
+        <link rel="prev" href="../emissions/">
+      
+      
+        <link rel="next" href="../outputs/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../img/irena_flextool_favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>N-1 security and new lines - IRENA FlexTool</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#n-1-security-and-new-lines" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="IRENA FlexTool" class="md-header__button md-logo" aria-label="IRENA FlexTool" data-md-component="logo">
+      
+  <img src="../../img/irena_flextool_favicon.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            IRENA FlexTool
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              N-1 security and new lines
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/irena-flextool/flextool" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="IRENA FlexTool" class="md-nav__button md-logo" aria-label="IRENA FlexTool" data-md-component="logo">
+      
+  <img src="../../img/irena_flextool_favicon.png" alt="logo">
+
+    </a>
+    IRENA FlexTool
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/irena-flextool/flextool" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../interface_overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Choosing an interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install_gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install with FlexTool GUI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install_toolbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install with Spine Toolbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorial
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model parameters
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Model parameters
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/entities_and_time/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entities and time structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/nodes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/units/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Units
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/connections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connections
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/commodities/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commodities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/flow_groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flow groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/reserves/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reserves
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/user_constraints/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User constraints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/parameter_groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameter groups and conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../parameter_catalogue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameter catalogue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/warnings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Warnings and notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to recipes
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to recipes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../basics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Basics: time, VRE, network and demand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage_hydro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage and hydro
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../demand_response/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Demand response
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../thermal_chp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thermal, CHP and reserves
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../investment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Investment and multi-year models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solve_sequences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solve sequences, rolling and nested solves
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../stochastics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stochastics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../stochastic_examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stochastic examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../emissions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-example-network" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The example network
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-check-a-network-for-n-1-security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to check a network for N-1 security
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How to check a network for N-1 security">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#see-what-an-outage-would-do-to-the-dispatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See what an outage would do to the dispatch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#let-the-model-find-a-secure-dispatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let the model find a secure dispatch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#use-the-higher-rating-for-a-short-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use the higher rating for a short time
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-include-the-loss-of-plants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to include the loss of plants
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How to include the loss of plants">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#say-which-plants-can-fail-and-who-replaces-them" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Say which plants can fail, and who replaces them
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#say-how-much-of-a-plant-fails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Say how much of a plant fails
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#put-reserve-in-the-right-place" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Put reserve in the right place
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-handle-a-line-whose-loss-splits-the-network" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to handle a line whose loss splits the network
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-plan-new-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to plan new lines
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How to plan new lines">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#build-new-ac-lines-whole" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build new AC lines whole
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#let-n-1-security-decide" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let N-1 security decide
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#invest-first-then-check-with-a-detailed-dispatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Invest first, then check with a detailed dispatch
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-use-a-reduced-network" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to use a reduced network
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How to use a reduced network">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#example-a-battery-at-a-removed-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Example: a battery at a removed node
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-make-n-1-security-fast" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to make N-1 security fast
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-state-a-rule-for-the-supply-of-a-town" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to state a rule for the supply of a town
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-cover-the-loss-of-an-interconnection-without-a-network-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to cover the loss of an interconnection without a network model
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../outputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Outputs, diagnostics and Excel templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance and solvers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reading_results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reading results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../results_catalogue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results catalogue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../formulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model formulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../advanced_concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Advanced concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../limitations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model limitations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interfaces
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Interfaces
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../flextool_gui_interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FlexTool GUI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../spine_toolbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spine Toolbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../spine_database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spine database editor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../excel_interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Excel as input/output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../terminal_workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Terminal / CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai_assistant/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI assistant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../env_vars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment variables
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../solvers/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solvers
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_8" id="__nav_8_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Solvers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/highs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HiGHS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/gurobi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gurobi
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/cplex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPLEX
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/xpress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Xpress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/copt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    COPT
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/option_trust_internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solver option trust (developer)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developer guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The engine pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/scaling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LP scaling pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/slack_convention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Slack convention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/decomposition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/db_schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Database schema and migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/assistant/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The AI assistant (developer)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/assistant_evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluating the AI assistant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/env_vars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment variables (developer)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/inject_between_solves/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Injecting parameters between solves
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Archived
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Archived
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../archived/browser_interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web interface (deprecated)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../archived/install_web_interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web interface install (deprecated)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-example-network" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The example network
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-check-a-network-for-n-1-security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to check a network for N-1 security
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How to check a network for N-1 security">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#see-what-an-outage-would-do-to-the-dispatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See what an outage would do to the dispatch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#let-the-model-find-a-secure-dispatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let the model find a secure dispatch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#use-the-higher-rating-for-a-short-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use the higher rating for a short time
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-include-the-loss-of-plants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to include the loss of plants
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How to include the loss of plants">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#say-which-plants-can-fail-and-who-replaces-them" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Say which plants can fail, and who replaces them
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#say-how-much-of-a-plant-fails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Say how much of a plant fails
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#put-reserve-in-the-right-place" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Put reserve in the right place
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-handle-a-line-whose-loss-splits-the-network" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to handle a line whose loss splits the network
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-plan-new-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to plan new lines
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How to plan new lines">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#build-new-ac-lines-whole" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build new AC lines whole
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#let-n-1-security-decide" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Let N-1 security decide
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#invest-first-then-check-with-a-detailed-dispatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Invest first, then check with a detailed dispatch
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-use-a-reduced-network" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to use a reduced network
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="How to use a reduced network">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#example-a-battery-at-a-removed-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Example: a battery at a removed node
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-make-n-1-security-fast" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to make N-1 security fast
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-state-a-rule-for-the-supply-of-a-town" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to state a rule for the supply of a town
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-cover-the-loss-of-an-interconnection-without-a-network-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to cover the loss of an interconnection without a network model
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="n-1-security-and-new-lines">N-1 security and new lines</h1>
+<p>Can the network stand the loss of any one line or plant? That is the <em>N-1</em> question: N parts are in service, and one
+of them fails. A dispatch that only fits the network while everything works is called <em>N-0</em>. This page goes from the
+question to the answer on one small network, then plans a new line for it, and ends with two simpler rules: one for
+the supply of a town, and one for a system without a network model.</p>
+<p>All scenarios are in <code>n_1_security.sqlite</code>, and each runs in seconds. The rules in full are in the reference:
+<a href="../../reference/groups/#n-1-security">N-1 security</a> and
+<a href="../../reference/reserves/#what-fails-in-a-large_failure-requirement">what fails in a large_failure requirement</a>.</p>
+<p><strong>Database extensions.</strong> The network needs <em>transfer physics</em>, the outages of plants <em>reserves</em>, the settings that
+leave detail out of a solve <em>complex solves</em>, and the rule for the town <em>user constraints</em>. The example databases have
+them all (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
+<h2 id="the-example-network">The example network</h2>
+<div class="highlight"><pre><span></span><code>              north
+            /       \
+ coal_west /         \
+      west            east ---- town
+           \         /  gas_east
+            \       /
+              south
+</code></pre></div>
+<ul>
+<li>The four lines of the ring (<em>west_north</em>, <em>north_east</em>, <em>west_south</em>, <em>south_east</em>) carry 200 MW each and have the
+  same <code>reactance</code>. So the power from west to east splits in two equal halves, over north and over south.</li>
+<li><em>town_line</em> (100 MW) is the only line to the town.</li>
+<li><em>coal_west</em> has five generators of 150 MW at 20 CUR/MWh. <em>gas_east</em> is one plant of 300 MW at 60 CUR/MWh.</li>
+<li>There is one day with three levels of demand:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>[MW]</th>
+<th>night (8 h)</th>
+<th>day (12 h)</th>
+<th>peak (4 h, 17–20)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>east</td>
+<td>190</td>
+<td>360</td>
+<td>430</td>
+</tr>
+<tr>
+<td>town</td>
+<td>40</td>
+<td>70</td>
+<td>90</td>
+</tr>
+<tr>
+<td>together</td>
+<td>230</td>
+<td>430</td>
+<td>520</td>
+</tr>
+</tbody>
+</table>
+<p>All nodes are in the group <em>network</em> (<code>group__node</code>). Its <code>transfer_method</code> <em>dc_power_flow_n_0</em> makes the power follow
+the reactances of the lines. This is the scenario <em>n_0</em>: <em>coal_west</em> produces as much as the lines can carry, 230 / 400
+/ 400 MW, and <em>gas_east</em> the rest. It costs 78.5 M CUR a year (one day × 365).</p>
+<h2 id="how-to-check-a-network-for-n-1-security">How to check a network for N-1 security</h2>
+<h3 id="see-what-an-outage-would-do-to-the-dispatch">See what an outage would do to the dispatch</h3>
+<p><strong>(n_1_security.sqlite, scenario: n_1_check)</strong>
+<strong><em>base - network - n_1 - overload_free</em></strong></p>
+<p>Set two parameters on the group <em>network</em>:</p>
+<ul>
+<li><code>transfer_method</code>: <em>dc_power_flow_n_1</em>. FlexTool now computes the flows after the loss of each line.</li>
+<li><code>penalty_n_1_overload</code>: 0 [CUR/MWh]. An <em>overload</em> is flow above the rating of a line after an outage. At a price of
+  0 it changes nothing: the dispatch is the one of <em>n_0</em>, and the results show what an outage would do to it.</li>
+</ul>
+<p><strong>Read the results in this order:</strong></p>
+<ol>
+<li>The run log. The line <em>N-1 outages of group 'network'</em> in <code>_run.log</code> says how many lines, plants, storages and links are checked, and where they
+   come from: the default or the members of the group. Warning W-0411 says that the solve is not N-1 secure: <em>4 lines, 24 steps, worst 200 MW on north_east
+   after south_east</em>. A solve without this warning is N-1 secure.</li>
+<li>The table <code>n_1_loading_d_e</code>, for each line: <em>loading_max</em> is 2.0 on the lines of the ring. After its worst outage the
+   line would carry twice its rating.</li>
+<li>The table <code>n_1_worst_outage_d_e</code>: the <em>outage</em> behind it, and its <em>time</em>. For <em>west_north</em> it is <em>south_east</em>. When
+   one line of the southern path fails, all 400 MW go over north, where 200 fit.</li>
+<li>The tables <code>n_1_loading_dt_e</code> and <code>n_1_worst_outage_dt_e</code> have the same for each time step.</li>
+</ol>
+<p><a href="../../results/#n-1-security">Results: N-1 security</a> describes each column.</p>
+<h3 id="let-the-model-find-a-secure-dispatch">Let the model find a secure dispatch</h3>
+<p><strong>(n_1_security.sqlite, scenario: n_1_lines)</strong>
+<strong><em>base - network - n_1</em></strong></p>
+<p>With a price on the overload the model avoids it. The security is <em>preventive</em>: the dispatch must be right before
+anything fails, because it is not changed after the outage.</p>
+<table>
+<thead>
+<tr>
+<th>[MW]</th>
+<th>night</th>
+<th>day</th>
+<th>peak</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><em>coal_west</em></td>
+<td>200</td>
+<td>200</td>
+<td>220</td>
+</tr>
+<tr>
+<td><em>gas_east</em></td>
+<td>30</td>
+<td>230</td>
+<td>300</td>
+</tr>
+<tr>
+<td>overload on each line of the ring</td>
+<td>0</td>
+<td>0</td>
+<td>20</td>
+</tr>
+</tbody>
+</table>
+<p>One path must be able to carry everything, so 200 MW are secure. At peak <em>gas_east</em> is full, and 20 MW more must come
+from the west. They are an overload, and W-0411 names it. <strong>An overload means that the network is not N-1 secure.</strong> It
+is no solution, only the size of the problem.</p>
+<p><strong>Mind the price of the overload.</strong> Every protected line pays for its own worst outage. Here four lines are 20 MW over,
+so one more MW from the west costs 4 × <code>penalty_n_1_overload</code>. The default is 5000 CUR/MWh, and 4 × 5000 is more than
+the <code>penalty_up</code> of 10 000 at the nodes: the model would leave 20 MW of demand unserved instead, and show no overload.
+The example uses 1000. So look at the unserved demand too.</p>
+<p>Warning W-0419 says when demand is unserved where N-1 security holds the solution back: <em>N-1 limits may be the cause</em>. To find
+out, solve the scenario once with <code>reduce_network_detail_method</code> <em>n_1</em> in the <code>solve</code>. The demand that is served then was
+left unserved because of N-1 security. Or lower <code>penalty_n_1_overload</code>: the results then show the overload instead.</p>
+<p><strong>Protect only some lines.</strong> Put them in a group of its own (<code>group__connection</code>) with <code>n_1_monitored_lines</code> <em>yes</em>.
+Without such a group all lines of the network are protected.</p>
+<h3 id="use-the-higher-rating-for-a-short-time">Use the higher rating for a short time</h3>
+<p><strong>(n_1_security.sqlite, scenario: n_1_rating)</strong>
+<strong><em>base - network - n_1 - rating_after_outage</em></strong></p>
+<p>A line can often carry more for a short time after an outage, until the operators have changed the dispatch. Give this
+as the <code>post_outage_rating_ratio</code> of the <code>connection</code> (RATE B / RATE A in grid data). With 1.2 the lines of the ring can
+carry 240 MW after an outage. The network is now secure in all time steps: <em>coal_west</em> produces 230 / 240 / 240 MW and
+<em>gas_east</em> 0 / 190 / 280.</p>
+<p><strong>The cost of security</strong> is the difference to <em>n_0</em>: 115.9 − 78.5 = 37.4 M CUR a year. The node prices show where it
+comes from: by day 20 CUR/MWh in the west and 60 in the east, although no line is full before an outage.</p>
+<h2 id="how-to-include-the-loss-of-plants">How to include the loss of plants</h2>
+<h3 id="say-which-plants-can-fail-and-who-replaces-them">Say which plants can fail, and who replaces them</h3>
+<p><strong>(n_1_security.sqlite, scenario: n_1_plants)</strong>
+<strong><em>base - network - n_1 - rating_after_outage - plant_reserve</em></strong></p>
+<p>When a plant fails, reserve replaces its power. So a plant becomes an outage when a reserve has to cover its loss:</p>
+<ul>
+<li><code>reserve__upDown__group</code> (<em>primary</em>, <em>up</em>, <em>network</em>): <code>reserve_method</code> <em>large_failure_only</em>. The reserve covers the
+  largest failure.</li>
+<li><code>reserve__upDown__unit__node</code> for <em>coal_west</em> and <em>gas_east</em>: <code>large_failure_ratio</code> 1 says that the loss of the plant
+  is covered in full, and <code>max_share</code> 1 that the plant itself may hold reserve in all of its free capacity.</li>
+</ul>
+<p>Now two things are checked for each plant: is there enough reserve in the others, and can the lines bring it. In the
+results such an outage has the reserve in its name: <em>coal_west (primary up)</em>.</p>
+<p>The result is a <em>reserve shortfall</em> of 130 MW by day and 220 MW at peak (table <code>slack__reserve__upDown__group__dt</code>),
+and W-0411 says <em>reserve does not cover … worst 220 MW after coal_west (primary up)</em>. By default a plant fails with all
+that it produces, and <em>gas_east</em> cannot replace 240 MW.</p>
+<h3 id="say-how-much-of-a-plant-fails">Say how much of a plant fails</h3>
+<p><strong>(n_1_security.sqlite, scenario: n_1_generators)</strong>
+<strong><em>base - network - n_1 - rating_after_outage - plant_reserve - coal_subunits</em></strong></p>
+<p><em>coal_west</em> has five generators, and they do not all fail at the same time. Its <code>virtual_unitsize</code> is 150 and its
+<code>existing</code> 5, so <code>large_failure_method</code> can say that one of them fails. Choose by the plant:</p>
+<table>
+<thead>
+<tr>
+<th>Plant or line</th>
+<th><code>large_failure_method</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One generator, or several that share a fuel supply or a grid connection</td>
+<td><em>whole_flow</em> (default)</td>
+</tr>
+<tr>
+<td>Several independent generators, <em>integer</em> start-ups</td>
+<td><em>full_subunit_when_online</em></td>
+</tr>
+<tr>
+<td>Several independent generators, <em>linear</em> start-ups or none</td>
+<td><em>full_subunit_always</em></td>
+</tr>
+<tr>
+<td>A plant whose generators always run alike or at full output</td>
+<td><em>equal_subunit_share</em> (too low at part load)</td>
+</tr>
+<tr>
+<td>A few time steps or a very small system</td>
+<td><em>exact_subunit</em> (slow)</td>
+</tr>
+<tr>
+<td>A line with several circuits that fail one at a time</td>
+<td><em>equal_circuit_share</em></td>
+</tr>
+</tbody>
+</table>
+<p>The reasons, and the numbers behind them, are in
+<a href="../../reference/reserves/#what-fails-in-a-large_failure-requirement">Which method fits</a>.</p>
+<p>With <em>full_subunit_always</em> the loss is 150 MW, and the other generators replace it. The shortfall is gone. What is left
+is an overload of 20 MW at peak, and the worst outage is now <em>gas_east (primary up)</em>.</p>
+<p><strong>There is enough reserve, but it cannot get there.</strong> <em>gas_east</em> serves 260 MW or more at peak. When it fails, all 520 MW must
+come from the west, 260 MW on each path, and each path can carry 240 after an outage. A reserve requirement without N-1
+security does not see this.</p>
+<p><strong>Only the lines as outages.</strong> With <code>n_1_outage_method</code> <em>lines</em> on the group <em>network</em> the reserve is still required,
+but nobody checks that it can get through (scenario <em>n_1_generators_lines</em>). That solve has no warning, although the loss of
+<em>gas_east</em> would overload the lines as before.</p>
+<h3 id="put-reserve-in-the-right-place">Put reserve in the right place</h3>
+<p><strong>(n_1_security.sqlite, scenario: n_1_engine)</strong>
+<strong><em>base - network - n_1 - rating_after_outage - plant_reserve - coal_subunits - town_engine</em></strong></p>
+<p>An engine of 50 MW in the town, <em>town_engine</em>, can hold reserve (<code>max_share</code> 1). After the loss of <em>gas_east</em> it brings
+the 40 MW that the lines cannot. The network is secure, and the cost is that of <em>n_1_rating</em>: the engine never runs.</p>
+<h2 id="how-to-handle-a-line-whose-loss-splits-the-network">How to handle a line whose loss splits the network</h2>
+<p>When <em>town_line</em> fails, the town has no other line. FlexTool requires nothing after such an outage. Note W-0410 names
+the line, and the tables <code>n_1_lost_dt_e</code> and <code>n_1_lost_d_e</code> show the power that is lost: 40 / 70 / 90 MW. For many small
+towns that is accepted. Where it is not, say how much must be kept:</p>
+<ul>
+<li><code>reserve__upDown__connection__node</code> (<em>primary</em>, <em>up</em>, <em>town_line</em>, <em>town</em>): <code>large_failure_ratio</code> is the share of the
+  flow that reserve <strong>in the town</strong> must replace. Reserve on the other side of the line does not count.</li>
+<li><code>max_share</code> 0 on the same entity, because the line makes no power and holds no reserve. The default is 1.</li>
+</ul>
+<p><strong>(n_1_security.sqlite, scenario: n_1_town_half)</strong>
+<strong><em>… - town_engine - town_line_half</em></strong></p>
+<p>With a ratio of 0.5 the town needs 20 / 35 / 45 MW. The engine has 50, so the network is secure at no extra cost. The
+other half is lost, and <code>n_1_lost_dt_e</code> shows it.</p>
+<p><strong>(n_1_security.sqlite, scenario: n_1_town_all)</strong>
+<strong><em>… - town_engine - town_line_half - town_line_all</em></strong></p>
+<p>With a ratio of 1 the engine is too small: 20 MW are missing by day and 40 at peak. Running the engine does not help. Each MW that
+it produces takes one MW from the line, and also one from the reserve. Only more capacity in the town or a second line
+does, see <a href="#how-to-state-a-rule-for-the-supply-of-a-town">below</a>.</p>
+<p><strong>Repair the largest shortfall first.</strong> A reserve group pays for its largest shortfall only. While 40 MW are missing
+for <em>town_line</em>, the model can hold up to 40 MW too little for the other failures as well, at no cost. W-0411 leaves out a
+plant whose loss the units could cover with their free capacity, as that of <em>gas_east</em> here. It cannot tell for units with a ramp limit
+or a profile, so a plant that it names beside a larger shortfall may be covered as soon as that one is.</p>
+<h2 id="how-to-plan-new-lines">How to plan new lines</h2>
+<p><em>west_east</em> is a possible new line of 300 MW between west and east, with the <code>reactance</code> of one line of the ring. It has
+the usual <a href="../investment/#how-to-make-investments-storageunit">investment parameters</a> and costs 18.6 M CUR a year. Half
+of the power from the west would go over it, and a quarter over each path of the ring.</p>
+<h3 id="build-new-ac-lines-whole">Build new AC lines whole</h3>
+<p><strong>(n_1_security.sqlite, scenarios: new_line_linear, new_line_whole)</strong>
+<strong><em>base - network - invest - new_line</em></strong>, <strong><em>base - network - invest - new_line - whole_line</em></strong></p>
+<p>The <code>capacity_integrality_method</code> of the <code>connection</code> says whether a solve builds any capacity (<em>linear</em>, the default) or
+whole units of <code>virtual_unitsize</code> (<em>integer</em>). For a new line in a DC power flow this is more than rounding:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th><em>linear</em></th>
+<th><em>integer</em></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Built</td>
+<td>260 MW</td>
+<td>nothing</td>
+</tr>
+<tr>
+<td><em>coal_west</em> at peak</td>
+<td>520 MW</td>
+<td>400 MW</td>
+</tr>
+<tr>
+<td>Investment + operation [M CUR/a]</td>
+<td>16.1 + 66.3 = 82.4</td>
+<td>0 + 78.5 = 78.5</td>
+</tr>
+</tbody>
+</table>
+<p>Both are without N-1 security. The <em>linear</em> plan is dearer than building nothing, and the solve cannot see it. <strong>A
+<em>linear</em> line is part of the network also while it has no capacity.</strong> It then holds the voltage angles of its two ends
+equal, so nothing can flow from west to east over the ring either. The solve buys the line only to free the lines that exist.
+With <em>integer</em> a line that is not built is not there. Warning W-0405 names the <em>linear</em> new lines.</p>
+<p><em>Linear</em> is right for reinforcing a line that exists, and for connections without a DC power flow.</p>
+<p><strong>The price of <em>integer</em>:</strong> the solve is an integer problem. It is slower and has no node prices. Set a small
+<code>solver_mip_gap</code> on the solve when single lines matter (the example has 0.0001).</p>
+<h3 id="let-n-1-security-decide">Let N-1 security decide</h3>
+<p><strong>(n_1_security.sqlite, scenario: new_line_whole_n_1)</strong>
+<strong><em>base - network - n_1 - rating_after_outage - invest - new_line - whole_line</em></strong></p>
+<p>The same whole line is now built. Without N-1 security it saves 12.3 M CUR a year, less than it costs. With N-1 security
+the west can send 480 MW instead of 240, which saves 47.3 M CUR. <strong>An investment solve without N-1 security undervalues
+lines whose main use is security.</strong></p>
+<p>Only <em>integer</em> new lines work with N-1 security in the solve that builds them; a new <em>linear</em> line is an input error there.</p>
+<p><strong>Keep the list short.</strong> Every candidate is a yes or no in every investment period. Choose 10 to 30 that can matter. On the IEEE 118-node
+network, three days of hours take half a minute with 10 candidates and five minutes with 30, without N-1 security. One day with 10 candidates
+and N-1 security takes one to two and a half minutes. More advice: <a href="../performance/#many-candidate-lines">Many candidate lines</a>.</p>
+<h3 id="invest-first-then-check-with-a-detailed-dispatch">Invest first, then check with a detailed dispatch</h3>
+<p>An investment solve is kept simple, so its plan must be checked. Give the <code>model</code> two <code>solves</code>, <em>invest</em> and
+<em>dispatch</em>: the second gets the capacities of the first
+(<a href="../solve_sequences/#how-to-run-solves-in-a-sequence-investment-dispatch">solves in a sequence</a>). The dispatch has all the detail: N-1
+security with lines and plants, and <code>startup_method</code> <em>integer</em>.</p>
+<table>
+<thead>
+<tr>
+<th>Usual question</th>
+<th>Investment solve</th>
+<th>Dispatch solve</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Which plants? The lines are given, or change little</td>
+<td>without N-1 security</td>
+<td>with N-1 security</td>
+</tr>
+<tr>
+<td>Which lines?</td>
+<td>with N-1 security for the lines, new lines whole, start-ups in part</td>
+<td>with N-1 security for lines and plants</td>
+</tr>
+</tbody>
+</table>
+<p>Parameters of the investment solve that leave detail out:</p>
+<ul>
+<li><code>reduce_network_detail_method</code> <em>n_1</em>: no N-1 security. <em>Linear</em> new lines then work too. With <em>whole_units</em> or
+  <em>whole_units_n_1</em> the solve also builds whole lines in any size, so do not use these in a solve that must build whole lines.</li>
+<li><code>reduce_system_detail_method</code> <em>reserves</em>: no reserves. N-1 security, where the solve keeps it, then checks lines only.</li>
+<li><code>reduce_unit_detail_method</code> <em>integers</em>: start-ups in part. New lines stay whole: this parameter is about how units and connections run.</li>
+</ul>
+<p><strong>(n_1_security.sqlite, scenarios: chain_linear, chain_whole)</strong></p>
+<ul>
+<li><em>chain_linear</em>: a linear investment solve without N-1 security. All three are set.</li>
+<li><em>chain_whole</em>: whole lines with N-1 security of the lines. The reserves are left out, and start-ups are in part. The dispatch solve
+    then has the whole line, N-1 security for all outages and <em>integer</em> start-ups.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>[M CUR/a]</th>
+<th><em>n_1_start_ups</em> (no new line)</th>
+<th><em>chain_linear</em></th>
+<th><em>chain_whole</em></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>New line</td>
+<td>–</td>
+<td>260 MW</td>
+<td>300 MW</td>
+</tr>
+<tr>
+<td>Investment</td>
+<td>–</td>
+<td>16.1</td>
+<td>18.6</td>
+</tr>
+<tr>
+<td>Operation in the dispatch solve</td>
+<td>121.9</td>
+<td>77.6</td>
+<td>77.6</td>
+</tr>
+<tr>
+<td>Together</td>
+<td>121.9</td>
+<td>93.7</td>
+<td>96.1</td>
+</tr>
+</tbody>
+</table>
+<p>Both dispatch solves are N-1 secure: no W-0411. That is the check that the plan has to pass. Two things to learn from the numbers:</p>
+<ul>
+<li><strong>The dispatch costs more than the investment solve expected</strong>, 77.6 against 66.3 M CUR in <em>chain_linear</em>. The investment solve let
+  <em>coal_west</em> serve the whole peak. With all outages the lines bring at most 468 MW, so <em>gas_east</em> has to start and run at its minimum load.</li>
+<li><strong>The <em>linear</em> plan was lucky.</strong> It built the line for the wrong reason (above), and in a size that nobody sells. Round such a plan to real
+  lines, or decide on whole lines as <em>chain_whole</em> does.</li>
+</ul>
+<p>If the dispatch is not secure, the results name the line and the outage. Add candidates there, or keep N-1 security in the investment solve.</p>
+<h2 id="how-to-use-a-reduced-network">How to use a reduced network</h2>
+<p>A large network is often reduced before it goes into a model: nodes are removed, and <em>equivalent lines</em> between the remaining nodes take the
+place of the lines that went with them (Kron reduction). For a DC power flow this is exact. The flows on the lines that remain are those of the
+whole network, before and after the outage of any of them. But whatever stood at a removed node must be moved to the remaining nodes in fixed
+shares, which the reduction gives. FlexTool does not reduce networks. This is how to enter the result:</p>
+<ul>
+<li><strong>Demand:</strong> split the time series by the shares.</li>
+<li><strong>A plant:</strong> one unit with an output to each of the nodes, and the shares as <code>fixed_flow_share</code> (<code>unit__outputNode</code>), for example 0.6 and 0.4.
+  Do not split it into one unit per node. The model could then move the output between them, so the flows would no longer be those of the
+  plant. A profile is needed at one of the nodes only, costs at every node.</li>
+<li><strong>A plant that can fail or holds reserve:</strong> give every one of the nodes the same <code>reserve__upDown__unit__node</code> data, and put them all in the
+  reserve group. The plant is then one outage, <em>coal (primary up)</em>.</li>
+<li><strong>A storage:</strong> two units and a node outside the network that has the storage, a <code>storage</code> with <code>storage_method</code> <em>node_is_the_storage</em>. One
+  unit takes from that node and gives to the network with shares on its outputs (discharge). The other takes from the network with shares on
+  its inputs and gives to that node (charge). The <a href="#example-a-battery-at-a-removed-node">example below</a> has all the data.</li>
+<li><strong>An <code>is_DC</code> link into the network:</strong> likewise a unit for each direction.</li>
+</ul>
+<h3 id="example-a-battery-at-a-removed-node">Example: a battery at a removed node</h3>
+<p>A battery of 50 MW and 200 MWh stood at a removed node. The reduction gives the shares 0.6 at <em>north</em> and 0.4 at <em>south</em>. The network group
+is <em>grid</em>, and the reserve group <em>area</em> has a <em>large_failure</em> requirement for <em>primary</em> <em>up</em>.</p>
+<ol>
+<li>The node <em>battery_store</em> (<code>node_type</code> <em>balance</em>) is in no group of the network and in no reserve group.</li>
+<li>The storage <em>battery</em> has <code>storage_method</code> <em>node_is_the_storage</em>, <code>unit_size_energy</code> 200, <code>number_of_existing_storages</code> 1 and the link
+   <code>storage__node</code> to <em>battery_store</em>.</li>
+<li>The unit <em>battery_out</em> (50 MW, its efficiency for the discharge) has the input <em>battery_store</em> and the outputs <em>north</em> and <em>south</em>, with
+   <code>fixed_flow_share</code> 0.6 and 0.4.</li>
+<li>The unit <em>battery_in</em> (50 MW, its efficiency for the charge) has the inputs <em>north</em> and <em>south</em>, with the same shares, and the output
+   <em>battery_store</em>.</li>
+<li>Both units hold reserve: <em>battery_out</em> can give more, <em>battery_in</em> can take less. So give both, at <em>north</em> and at <em>south</em>, the
+   <code>reserve__upDown__unit__node</code> data for <em>primary</em> <em>up</em>, with the same <code>reliability</code> at both nodes.</li>
+<li>Only the discharge is lost power that upward reserve has to replace: only <em>battery_out</em> gets the <code>large_failure_ratio</code> (1 at both nodes),
+   and only it is in the outage list (<code>group__unit</code> <em>grid</em>, <em>battery_out</em>). For downward reserve it is the other way round: a failure of
+   <em>battery_in</em> leaves too much power in the network, so that unit has the ratio of <em>primary</em> <em>down</em> and is in the list.</li>
+</ol>
+<p>An equivalent line is no real line: it cannot fail, and it has no rating. So say which lines count:</p>
+<ul>
+<li>Leave <code>existing</code> of the equivalent lines larger than any flow.</li>
+<li>Give the <em>dc_power_flow_n_1</em> group an outage list: the real lines (<code>group__connection</code>), and the plants and storages that can fail
+  (<code>group__unit</code>, <code>group__storage</code>). Of a plant that was split this is the one unit.</li>
+<li>Make a group with <code>n_1_monitored_lines</code> <em>yes</em> and the real lines as members.</li>
+</ul>
+<p><strong>What is not exact:</strong></p>
+<ul>
+<li><em>Unserved demand.</em> The model can leave demand unserved at one of the remaining nodes and not at the others, which no removed node could do. It
+  matters only where <code>penalty_up</code> is paid.</li>
+<li><em>Lines that were removed</em> are not checked, and their outages neither. Keep the nodes at both ends of a line that matters.</li>
+<li><em>Very weak lines</em> can give shares below 0.000001. These count as 0.</li>
+<li><em>New or retired lines</em> are fine between remaining nodes. The equivalent lines stay as they are.</li>
+</ul>
+<h2 id="how-to-make-n-1-security-fast">How to make N-1 security fast</h2>
+<p>The times below are for the IEEE 118-node network with 177 lines, on one computer. Take them as a rough guide.</p>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th>Time</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A day of hours, all lines as outages</td>
+<td>4 seconds in the solver (79 with every row at once)</td>
+</tr>
+<tr>
+<td>The same with ten plants as outages</td>
+<td>about 10 seconds</td>
+</tr>
+<tr>
+<td>A day with <em>integer</em> start-ups, gap 0.2 %</td>
+<td>under three minutes</td>
+</tr>
+<tr>
+<td>A year in weekly rolls, all lines</td>
+<td>about 7 minutes</td>
+</tr>
+<tr>
+<td>A year in weekly rolls, with ten plants</td>
+<td>about 14 minutes, without writing the results</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Leave <code>n_1_solve_method</code> at <em>automatic</em>.</strong> A large solve is then solved a few times with only the outages that matter. The
+  cost is the same.</li>
+<li><strong>Use rolls of a week or so for a long dispatch</strong> (<a href="../solve_sequences/#how-to-use-a-rolling-window-for-a-dispatch-model">rolling window</a>). A
+  roll starts with the outages that mattered in the one before it, so most rolls need one or two solves.</li>
+<li><strong>Check only lines in the investment solve.</strong> <code>n_1_outage_method</code> belongs to the group, so it holds for every solve of the scenario. To
+  check plants in the dispatch only, leave the reserves out of the investment solve, as <em>chain_whole</em> does.</li>
+<li><strong>Protect only the lines that can be a problem</strong> (<code>n_1_monitored_lines</code>).</li>
+<li><strong>No <em>integer</em> start-ups beside new lines in whole units.</strong> Set <code>reduce_unit_detail_method</code> <em>integers</em> on the investment solve, as <em>chain_whole</em> does. See <a href="../performance/#many-candidate-lines">Many candidate lines</a>.</li>
+</ul>
+<h2 id="how-to-state-a-rule-for-the-supply-of-a-town">How to state a rule for the supply of a town</h2>
+<p>Is a second line to the town worth it? <strong>The model does not answer this by itself.</strong> The loss of <em>town_line</em> cuts the town off, and
+the power that is lost has no price. A price in every time step would count the outage as if it lasted all year. The real value depends on
+how many hours a year the line is out and on what an interruption costs, and FlexTool has neither. In the scenario <em>town_no_rule</em> a second line
+and new engines are possible, and nothing is built.</p>
+<p>Many grid companies have a rule instead. Example: a town with a peak of 90 MW may lose at most 20 MW when a line fails. So 70 MW must remain:</p>
+<blockquote>
+<p>capacity of the <strong>other</strong> lines + firm capacity in the town ≥ 90 − 20 = 70 MW</p>
+</blockquote>
+<p><strong>(n_1_security.sqlite, scenario: town_supply_rule)</strong>
+<strong><em>base - network - n_1 - rating_after_outage - ring_outages - invest - town_options - supply_rule</em></strong></p>
+<p>This is one <a href="../../reference/user_constraints/">user constraint</a> on capacities. It has one row per period and needs no outages:</p>
+<table>
+<thead>
+<tr>
+<th>Entity</th>
+<th>Parameter</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>constraint</code> <em>town_supply</em></td>
+<td><code>sense</code></td>
+<td><em>greater_than</em></td>
+</tr>
+<tr>
+<td><code>constraint</code> <em>town_supply</em></td>
+<td><code>constant</code></td>
+<td>70 [MW]</td>
+</tr>
+<tr>
+<td><code>connection</code> <em>town_line_2</em></td>
+<td><code>constraint_capacity_coeff</code></td>
+<td>(<em>town_supply</em> | 1)</td>
+</tr>
+<tr>
+<td><code>unit</code> <em>new_engine</em></td>
+<td><code>constraint_capacity_coeff</code></td>
+<td>(<em>town_supply</em> | 1)</td>
+</tr>
+</tbody>
+</table>
+<p><em>town_line</em> itself is not in it, because it is the line that fails. <em>town_line_2</em> can be built as one line of 60 MW (<code>capacity_integrality_method</code>
+<em>integer</em>) for 300 CUR/kW, and <em>new_engine</em> in any size for 600 CUR/kW.</p>
+<p><strong>The result</strong> is the line of 60 MW and 10 MW of engines, for 1.5 M CUR a year. The line alone is 10 MW short, and 70 MW of engines alone would cost
+2.6 M CUR.</p>
+<p><strong>Variants</strong></p>
+<ul>
+<li><em>The demand grows:</em> give <code>constant</code> as a period map.</li>
+<li><em>Capacity that is not always there:</em> use its firm share as the coefficient, for example 0.9 for engines and 0 for solar.</li>
+<li><em>A shortfall may be bought:</em> <code>fee_below</code> on the constraint, in CUR per MW and year.</li>
+<li><em>Several lines to the town:</em> one constraint for each line that can fail, with all the other lines in it.</li>
+</ul>
+<p><strong>The rule accepts a loss that N-1 security does not.</strong> With two lines to the town, <em>town_line</em> no longer splits the network. Its loss is
+then an outage as any other: <em>town_line_2</em> would have to carry all 90 MW, and W-0411 would name an overload of 30 MW. So the
+example gives N-1 security an outage list without the two town lines. The list is made of the members of the group <em>network</em> itself
+(<code>group__connection</code>): here the four lines of the ring. With a list, only its members are outages, so add the plants that can fail too
+(<code>group__unit</code>).</p>
+<p>If N-1 security should decide on the town as well, use the <code>large_failure_ratio</code> of <em>town_line</em> instead. A new line in whole units then counts beside the
+reserve (<a href="../../reference/groups/#n-1-security">a new line beside a line that splits the network</a>).</p>
+<h2 id="how-to-cover-the-loss-of-an-interconnection-without-a-network-model">How to cover the loss of an interconnection without a network model</h2>
+<p><strong>(n_1_security.sqlite, scenarios: island_import, island_secure)</strong>
+<strong><em>base - island</em></strong>, <strong><em>base - island - island_reserve</em></strong></p>
+<p>A reserve can cover the largest failure in any system. It needs no DC power flow and no <code>reactance</code>. The example is an island with a demand of 60 / 100 / 130 MW
+(night, day, peak). A cable of 150 MW brings power for 30 CUR/MWh. The island has five engines of 30 MW at 100 CUR/MWh, with <em>integer</em> start-ups and a
+<code>min_load</code> of 0.3. Without a reserve everything comes over the cable, and no engine is online when it fails.</p>
+<ol>
+<li>Make a group with the nodes that the reserve must protect: <em>island_group</em> with the node <em>island</em>.</li>
+<li><code>reserve__upDown__group</code> (<em>primary</em>, <em>up</em>, <em>island_group</em>): <code>reserve_method</code> <em>large_failure_only</em>.</li>
+<li><code>reserve__upDown__connection__node</code> (<em>primary</em>, <em>up</em>, <em>cable</em>, <em>island</em>): <code>large_failure_ratio</code> 1, and <code>max_share</code> 0, because the cable cannot replace
+   itself.</li>
+<li><code>reserve__upDown__unit__node</code> (<em>primary</em>, <em>up</em>, <em>island_engines</em>, <em>island</em>): <code>max_share</code> 1.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>[MW]</th>
+<th>night</th>
+<th>day</th>
+<th>peak</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Engines online</td>
+<td>2</td>
+<td>4</td>
+<td>5</td>
+</tr>
+<tr>
+<td>Engines produce</td>
+<td>18</td>
+<td>36</td>
+<td>45</td>
+</tr>
+<tr>
+<td>Cable brings</td>
+<td>42</td>
+<td>64</td>
+<td>85</td>
+</tr>
+</tbody>
+</table>
+<p>The engines that are online must be able to take over the whole demand, and each runs at 9 MW at least. So the island imports less than it could. The
+table <code>reserve__upDown__group__dt</code> has the requirement and the reserve that covers it.</p>
+<ul>
+<li><strong>More failures:</strong> give plants a <code>large_failure_ratio</code> too (<code>reserve__upDown__unit__node</code>). The reserve then covers the largest of them.</li>
+<li><strong>Several circuits or generators:</strong> <code>virtual_unitsize</code> and <a href="#say-how-much-of-a-plant-fails"><code>large_failure_method</code></a> say that only one of them fails.</li>
+<li><strong>An interconnection that exports:</strong> its loss leaves too much power. Use a second reserve with the direction <em>down</em>.</li>
+<li><strong>What it does not check:</strong> whether the lines inside the group can bring the reserve. That is what <a href="#how-to-include-the-loss-of-plants">N-1 security</a> adds.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      IRENA
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "navigation.indexes"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.1/MathJax.js?config=TeX-AMS_HTML"></script>
+      
+        <script src="../../assets/mathjaxhelper.js"></script>
+      
+        <script src="../../assets/moved_doc_anchors.js"></script>
+      
+    
+  </body>
+</html>

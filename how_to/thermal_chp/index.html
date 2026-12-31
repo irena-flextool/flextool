@@ -913,6 +913,8 @@
       
         
       
+        
+      
     
     
     
@@ -1480,6 +1482,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -3450,6 +3480,7 @@ The direction comes from the <code>upDown</code> class: its entities <em>up</em>
 <p>Next, the reserve requirement will be defined. An entity between the <code>reserve__upDown__group</code> class (e.g. <em>primary--up--electricity</em>) allows to define the reserve parameters <code>reserve_method</code>, <code>reservation</code> (i.e. the amount of reserve) and <code>penalty_reserve</code> (i.e. the penalty cost in case of lack of reserve). For example, a constant of 10 MW could be used. Even though the name of the <code>reserve_method</code> is <em>timeseries_only</em>, it can also accept a constant value - it's an exogenous reserve requirement whereas the other two reserve methods are endogenous. Dynamic reserve method calculates the reserve requirement from generation and loads according to user defined factors (<code>increase_reserve_ratio</code>). Largest failure method will force enough reserve to cope with a failure of the chosen unit and connection flows.</p>
 <p>Parameters from the <code>reserve__upDown__unit__node</code> class should be used to define how different units can contribute to different reserves. The entities of this class are active by default; to switch a link off in an alternative, make it inactive there (the example does this for <em>coal_plant</em> in the alternative <em>reserve</em>, so only <em>wind_plant</em> provides the reserve). Parameter <code>max_share</code> says how large a share of the unit's capacity at that node (its built capacity: existing + invested − retired; at a node the unit consumes from, its full-load input there) can be held for this reserve category (e.g. <em>coal_plant</em> may be limited by ramp constraint to provide only 1% of its capacity to an upward primary reserve.) The default is 1, the whole capacity; a link with <code>max_share</code> 0 offers no reserve. Meanwhile, parameter <code>reliability</code> affects what portion of the reserved capacity actually contributes to the reserve (e.g. <em>wind_plant</em> contributes only 50% (<code>reliability</code> 0.5) of its reserved capacity to the reserve due to uncertainty).</p>
 <p>If the reserve is provided by a <strong>battery</strong> or other storage (a unit discharging from, or a connection/charger tied to, a <em>node_is_the_storage</em> storage node, or a built-in storage with its own <code>reserve__upDown__storage</code>), set <code>reserve_duration</code> (hours) on the <code>reserve__upDown__group</code> entity so the storage actually holds enough energy to sustain the committed reserve power. For example, a 4-hour upward reserve from a battery uses <code>reserve_duration = 4</code>: the model then guarantees the battery's stored energy can back its reserve commitment for 4 hours (corrected by the round-trip efficiency). Without <code>reserve_duration</code> the reserve is instantaneous-power-only — the battery could commit reserve it has no energy to deliver. The coupling only applies to storage-backed providers; ordinary fuel-fed units are unaffected.</p>
+<p><strong>Reserve for the loss of a plant or an interconnection (N-1).</strong> The <code>reserve_method</code> <em>large_failure_only</em> makes the requirement follow the largest failure: see <a href="../n_1_security/#how-to-cover-the-loss-of-an-interconnection-without-a-network-model">How to cover the loss of an interconnection without a network model</a>.</p>
 <p><img alt="Add a reserve" src="../../img/concept/reserves.png" /></p>
 <h2 id="how-to-add-a-minimum-load-start-up-and-ramp">How to add a minimum load, start-up and ramp</h2>
 <p><strong>(ramp_and_start_up.sqlite)</strong></p>

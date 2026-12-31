@@ -1121,6 +1121,8 @@
       
         
       
+        
+      
     
     
     
@@ -1409,6 +1411,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -3108,7 +3138,13 @@
 <li><code>constraint_retired_capacity_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity retired in each period on the left side of the user constraint. Coefficient per MW. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
 <li><code>constraint_in_construction_capacity_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity in construction in each period on the left side of the user constraint. Capacity is in construction from the period of the investment decision until it comes online. It is zero without a construction lead time. Coefficient per MW. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
 <li><code>constraint_online_coeff</code> - [unit of the constraint per unit online] A map of coefficients (Index: constraint name, value: coefficient). Puts the number of units online in each time step on the left side of the user constraint. One unit is <code>virtual_unitsize</code>; without it, the largest <code>existing</code> capacity, else 1000 MW — set <code>virtual_unitsize</code> on a unit that is invested in. Needs online variables (a <code>startup_method</code> other than <em>no_startup</em>, or a <code>minimum_time_method</code>); a coefficient on a unit without them is an error. With <em>integer</em> the number is a whole number, with <em>linear</em> it is continuous (the online capacity in units' worth). For MW online, use the unit size (MW per unit) as the coefficient. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
-<li><code>virtual_unitsize</code> - [MW] Size of one unit. With it, <code>existing</code> is the number of units. Integer start-ups (<em>integer</em>) commit whole units of this size. Investments and retirements are continuous; their limits are in MW. No value: the existing capacity, or 1000 MW without it. Also used, in conjunction with <code>startup_method</code> <em>integer</em>, for unit commitment granularity: there, an unset <code>virtual_unitsize</code> falls back to the unit's whole built capacity, so every commitment decision moves the full plant — correct only when the modeled entity is inherently a single indivisible unit. <strong>Set this to the actual physical sub-unit size</strong> (e.g. the size of one boiler, turbine, string or module inside the modeled entity) for finer commitment decisions.<ul>
+<li><code>virtual_unitsize</code> - [MW] Size of one unit. With it, <code>existing</code> is the number of units. Integer start-ups (<em>integer</em>) commit whole units of this size. Investments and retirements are continuous; their limits are in MW. No value: the existing capacity, or 1000 MW without it. Also used, in conjunction with <code>startup_method</code> <em>integer</em>, for unit commitment granularity: there, an unset <code>virtual_unitsize</code> falls back to the unit's whole built capacity, so every commitment decision moves the full plant — correct only when the modeled entity is inherently a single indivisible unit. <strong>Set this to the actual physical sub-unit size</strong> (e.g. the size of one boiler, turbine, string or module inside the modeled entity) for finer commitment decisions.</li>
+<li><code>large_failure_method</code> - (extension <em>reserves</em>) How much of the unit fails at once, for the reserve that covers its <code>large_failure_ratio</code>; see <a href="../reserves/#what-fails-in-a-large_failure-requirement">What fails</a>, which also says which method fits which plant. A <em>subunit</em> is one unit of <code>virtual_unitsize</code>.<ul>
+<li><em>whole_flow</em> (default): all of its flow. It also covers a common cause, such as the fuel supply.</li>
+<li><em>full_subunit_always</em>: one full subunit in every time step in which one is available.</li>
+<li><em>full_subunit_when_online</em>: one full subunit while any subunit is online. It needs <code>startup_method</code> <em>integer</em>, else it works as <em>full_subunit_always</em>.</li>
+<li><em>equal_subunit_share</em>: the flow divided by the subunits in service, which is too low at part load.</li>
+<li><em>exact_subunit</em>: the flow, but at most one full subunit. Only for a few time steps or very small systems: it makes the solve an integer problem, slow and without prices.</li>
 <li>FlexTool represents unit commitment with a single general-integer variable per process per timestep, counting how many sub-units are online. Its upper bound is <code>existing</code> (plus any invested/retired units) when <code>virtual_unitsize</code> is set and used as the commitment granularity. So <code>existing = 5</code> and <code>virtual_unitsize = 200</code> MW describe a 1000 MW plant built from five physical 200 MW units (commitment variable ∈ [0, 5]) — the same MIP as if the plant were entered directly as five separate 200 MW units.</li>
 <li><strong><code>virtual_unitsize</code> is not a free tuning knob.</strong>  Picking a value smaller than the real sub-unit size (e.g. 50 MW for a plant whose boilers are actually 200 MW) lets the solver commit fractions that don't physically exist, mis-representing minimum load, startup fuel use and minimum-uptime/downtime behavior.  Pick the value that reflects reality.  If reality genuinely is a single 1 GW boiler, accept the slower MIP or use <code>startup_method = linear</code>; see <a href="../../how_to/">How to make the Flextool run faster</a> for the trade-offs.</li>
 </ul>
@@ -3175,6 +3211,15 @@
 <p><strong>A zero coefficient.</strong> <code>conversion_flow_coeff = 0</code> takes the edge out of every per-edge capacity, ramp and min-load constraint. This is the hydro pass-through pattern. The edge stays uncapped: a zero coefficient is not folded into the slope and section, which would divide by zero or make the input free. Only <code>max_flow_for_unconstrained_variables</code> (model, default 1 000 000) bounds such a flow, so tie it to another flow with a user constraint (<code>constraint_flow_coeff</code>), a flowGroup <code>max_instant_flow</code> / <code>max_cumulative_flow</code> or an <em>upper_limit</em> / <em>fixed</em> profile. FlexTool warns about a zero-coefficient flow with none of these (a flowGroup minimum does not tie it: it bounds only from below), about a unit with an input whose outputs all have coefficient 0 (it uses no input, its outputs are free), and about <code>max_share_of_capacity</code> / <code>min_share_of_min_load</code> on a zero-coefficient output (no effect).</p>
 </li>
 <li>
+<p><code>fixed_flow_share</code> (unit--outputNode and unit--inputNode) - [factor, default none] A fixed share of the unit's output (input) that goes to (comes from) this node. Constant.</p>
+<p><strong>What it does.</strong> The outputs with a share always keep these shares of their sum, in every time step, and so does the reserve that the unit holds at these nodes. The unit works as if it had one output at a point that is joined to the nodes in fixed shares. A typical case is a plant in a reduced network: the reduction moves a plant at a removed node to the remaining nodes in fixed shares. Outputs without a share, such as heat beside electricity, stay free. The inputs of a unit can have shares of their own.</p>
+<p><strong>The shares.</strong> The shares of a unit's outputs must sum to 1, and so must those of its inputs. A sum within 0.001 of 1 is scaled to 1, so rounded shares are fine. The nodes with a share must have the same <code>conversion_flow_coeff</code>. A share of 0 (below 0.000001) means no flow.</p>
+<p><strong>Limits count times the share.</strong> A limit that is a share of the capacity is for the whole unit: at a node with share 0.6 a profile, a ramp limit, <code>min_share_of_min_load</code>, <code>input_share_min</code> and the <code>max_share</code> of a reserve count 0.6 times. The result is the same whether such a limit is given at one of the nodes or at all of them; where the nodes have different ones, the tightest counts. A small share, or a low profile at a node with one, does not limit the unit more than its other nodes do. Minimum load, start-ups, delays, efficiency and investments are for the unit, as always.</p>
+<p><strong>Inertia.</strong> The <code>inertia_constant</code> is of the unit: its inertia is the constant × the units online, or × the sum of its flows at these nodes, once. Give the constant at one of the nodes or the same at all of them; different values are an input error. A group that holds only some of the nodes counts their shares of it.</p>
+<p><strong>Values that stay with their node.</strong> <code>max_share_of_capacity</code> and <code>input_share_max</code> are limits on the flow of that one node: the flow there is at most the smaller of the value and the share, times the capacity. Operational costs, <code>ramp_cost</code> and the fees of a profile are per MWh or MW at their node: give them at every node. A profile with a fee limits the flow of its own node only.</p>
+<p><strong>N-1 security.</strong> In a <code>dc_power_flow_n_1</code> network the unit fails, and replaces what other failures take away, in its shares: as if it stood at one node that is joined to the nodes in these shares. What this needs is in <a href="../groups/#n-1-security">Units at several nodes</a>.</p>
+</li>
+<li>
 <p><code>max_share_of_capacity</code> (unit--outputNode) - [factor, default 1] The share of the unit's capacity that this output may use. Constant.</p>
 <p><strong>What it does.</strong> The capacity is existing + invested − retired. The unit capacity caps the <em>sum</em> of the outputs of a multi-output (indirect) unit. <code>max_share_of_capacity</code> adds a cap on each output. On a unit with one output it is the share of the capacity that the unit can use. A value of <code>0</code> is a zero cap. To take an edge out of the capacity constraints, use <code>conversion_flow_coeff = 0</code> instead. For an extraction CHP unit, keep 1 on each output so that each can reach the full capacity when the other drops.</p>
 <p><strong>Where it applies.</strong> In <code>maxFlow</code>, in <code>maxToSource</code> (reverse direction of a 2-way unit), in <code>minToSink_1var</code> (reverse-direction cap of a 2-way unit with one flow variable), in the online flow cap and in the ramp constraints, up and down. The ramp limit always scales with the capacity ceiling.</p>
@@ -3202,7 +3247,7 @@
 </li>
 <li>
 <p><code>inertia_constant</code> - [MWs/MW] Inertia constant of the unit at this node. Constant.</p>
-<p>It counts in the <code>inertia_limit</code> of the groups with <code>has_inertia</code> that hold the node, whatever the <code>is_non_synchronous</code> of the arc: give it only for a synchronously connected unit. A unit with online variables supplies <code>inertia_constant</code> × unit size per unit online, a unit without them <code>inertia_constant</code> × its flow.
+<p>It counts in the <code>inertia_limit</code> of the groups with <code>has_inertia</code> that hold the node, whatever the <code>is_non_synchronous</code> of the arc: give it only for a synchronously connected unit. A unit with online variables supplies <code>inertia_constant</code> × unit size per unit online, a unit without them <code>inertia_constant</code> × its flow at this node (on <code>unit__inputNode</code> the input, on <code>unit__outputNode</code> the output). With a <code>fixed_flow_share</code> it counts once, for all the nodes with a share together.
 - <code>ramp_method</code> - [choice] Choice of ramp method. <code>ramp_limit</code> limits the ramp speed (<code>ramp_speed_up</code>, <code>ramp_speed_down</code>). <code>ramp_cost</code> charges every change in the flow between consecutive time steps (<code>ramp_cost</code>). <code>both</code> adds the limit as well.
 - <code>ramp_cost</code> - [CUR/MW] Cost per MW of change in the step-average flow, up or down, between a time step and the step before it. Charged per change, independent of step length. Needs <code>ramp_method</code> <code>ramp_cost</code> or <code>both</code>. Constant.</p>
 <p><strong>What is charged.</strong> Every change of the flow from the previous step costs <code>ramp_cost</code> per MW, up and down alike. A change is an event, like a start-up, so the step length does not enter: ramping 0 → X → 0 costs 2 × <code>ramp_cost</code> × X however long the steps are. Finer time steps can show more variation of the flow, and the cost charges it. The cost is reported in the cost category <em>ramps</em>.</p>
@@ -3278,6 +3323,12 @@
 <td>1</td>
 <td>input_share_max 0.6 on each input</td>
 <td>–</td>
+</tr>
+<tr>
+<td>a plant whose power goes to two nodes at 60 % and 40 %</td>
+<td>1</td>
+<td>1 (default)</td>
+<td>0 (default); <code>fixed_flow_share</code> 0.6 and 0.4</td>
 </tr>
 <tr>
 <td>an input must supply at least 30 % of the unit's input while it runs</td>

@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -2854,6 +2884,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#n_1_loading_d_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_loading_d_e
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#nodegroup_capacity_margin_d_g" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3150,6 +3191,61 @@
     <span class="md-ellipsis">
       
         market_reserve_dt_eppe
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#n_1_loading_dt_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_loading_dt_e
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#n_1_lost_d_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_lost_d_e
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#n_1_lost_dt_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_lost_dt_e
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#n_1_worst_outage_d_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_worst_outage_d_e
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#n_1_worst_outage_dt_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_worst_outage_dt_e
       
     </span>
   </a>
@@ -6003,6 +6099,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#n_1_loading_d_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_loading_d_e
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#nodegroup_capacity_margin_d_g" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6299,6 +6406,61 @@
     <span class="md-ellipsis">
       
         market_reserve_dt_eppe
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#n_1_loading_dt_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_loading_dt_e
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#n_1_lost_d_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_lost_d_e
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#n_1_lost_dt_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_lost_dt_e
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#n_1_worst_outage_d_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_worst_outage_d_e
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#n_1_worst_outage_dt_e" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        n_1_worst_outage_dt_e
       
     </span>
   </a>
@@ -7506,6 +7668,17 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 </ul>
 <h2 id="slack-and-penalty-values">Slack and penalty values</h2>
 <p>See <a href="../results/#slack-and-penalty-values">Slack and penalty values</a> in Model outputs.</p>
+<h3 id="n_1_loading_d_e"><code>n_1_loading_d_e</code></h3>
+<p>Largest loading of each protected line after an outage in the period, the hours a year with an overload and the energy of the overload that the model priced.</p>
+<ul>
+<li>Files: <code>n_1_loading_d_e.parquet</code>, <code>n_1_loading_d_e.csv</code></li>
+<li>Rows: <code>period</code>; column levels: <code>connection</code>, <code>parameter</code></li>
+<li><code>loading_max</code>: -, ratio</li>
+<li><code>overload_hours</code>: h/a, annualized</li>
+<li><code>overload_energy</code>: MWh/a, annualized</li>
+<li>Results database: <code>connection</code> entity <code>n_1_loading</code> parameter</li>
+<li>Counterpart at the other time resolution: <code>n_1_loading_dt_e</code></li>
+</ul>
 <h3 id="nodegroup_capacity_margin_d_g"><code>nodeGroup_capacity_margin_d_g</code></h3>
 <p>Capacity margin of each solve with investment periods, per group and investment period at the step with the largest deficit: the requirement, what firm, VRE, storage, other units, connections and consumption count, the shortfall, its penalty and the shadow price.</p>
 <ul>
@@ -7723,6 +7896,53 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <li>Rows: <code>solve</code>, <code>period</code>, <code>time</code>; column levels: <code>process</code>, <code>reserve</code>, <code>updown</code>, <code>node</code></li>
 <li>every column: MW, instantaneous</li>
 <li>Results database: not written there</li>
+</ul>
+<h3 id="n_1_loading_dt_e"><code>n_1_loading_dt_e</code></h3>
+<p>Each protected line after its worst outage in each time step: the loading (flow divided by the rating after an outage), the flow, the rating, and the largest overload after any outage.</p>
+<ul>
+<li>Files: <code>n_1_loading_dt_e.parquet</code>, <code>n_1_loading_dt_e.csv</code></li>
+<li>Rows: <code>period</code>, <code>time</code>; column levels: <code>connection</code>, <code>parameter</code></li>
+<li>every column: MW, level</li>
+<li><code>loading</code>: -, ratio</li>
+<li><code>overload</code>: MW, level</li>
+<li>Results database: <code>connection</code> entity <code>n_1_loading_t</code> parameter</li>
+<li>Counterpart at the other time resolution: <code>n_1_loading_d_e</code></li>
+</ul>
+<h3 id="n_1_lost_d_e"><code>n_1_lost_d_e</code></h3>
+<p>Largest power lost by each outage that splits the DC power-flow network, less what reserve replaces, in the period's time steps.</p>
+<ul>
+<li>Files: <code>n_1_lost_d_e.parquet</code>, <code>n_1_lost_d_e.csv</code></li>
+<li>Rows: <code>period</code>; column levels: <code>outage</code></li>
+<li>every column: MW, level</li>
+<li>Results database: <code>model</code> entity <code>n_1_lost</code> parameter</li>
+<li>Counterpart at the other time resolution: <code>n_1_lost_dt_e</code></li>
+</ul>
+<h3 id="n_1_lost_dt_e"><code>n_1_lost_dt_e</code></h3>
+<p>Power lost by each outage that splits the DC power-flow network, less what reserve replaces, in each time step.</p>
+<ul>
+<li>Files: <code>n_1_lost_dt_e.parquet</code>, <code>n_1_lost_dt_e.csv</code></li>
+<li>Rows: <code>period</code>, <code>time</code>; column levels: <code>outage</code></li>
+<li>every column: MW, level</li>
+<li>Results database: <code>model</code> entity <code>n_1_lost_t</code> parameter</li>
+<li>Counterpart at the other time resolution: <code>n_1_lost_d_e</code></li>
+</ul>
+<h3 id="n_1_worst_outage_d_e"><code>n_1_worst_outage_d_e</code></h3>
+<p>The outages behind the largest loading and the largest overload of each protected line in the period: name, what fails and the time step (text).</p>
+<ul>
+<li>Files: <code>n_1_worst_outage_d_e.parquet</code>, <code>n_1_worst_outage_d_e.csv</code></li>
+<li>Rows: <code>period</code>; column levels: <code>connection</code>, <code>parameter</code></li>
+<li>every column: -, level</li>
+<li>Results database: <code>connection</code> entity <code>n_1_worst_outage</code> parameter</li>
+<li>Counterpart at the other time resolution: <code>n_1_worst_outage_dt_e</code></li>
+</ul>
+<h3 id="n_1_worst_outage_dt_e"><code>n_1_worst_outage_dt_e</code></h3>
+<p>Names of the outage after which each protected line is fullest and of the outage with the largest overload in each time step (text).</p>
+<ul>
+<li>Files: <code>n_1_worst_outage_dt_e.parquet</code>, <code>n_1_worst_outage_dt_e.csv</code></li>
+<li>Rows: <code>period</code>, <code>time</code>; column levels: <code>connection</code>, <code>parameter</code></li>
+<li>every column: -, level</li>
+<li>Results database: <code>connection</code> entity <code>n_1_worst_outage_t</code> parameter</li>
+<li>Counterpart at the other time resolution: <code>n_1_worst_outage_d_e</code></li>
 </ul>
 <h3 id="nodegroupdispatch"><code>nodeGroupDispatch</code></h3>
 <p>Set of the node groups with dispatch output (print_dispatch).</p>

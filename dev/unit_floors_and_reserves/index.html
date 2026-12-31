@@ -907,6 +907,8 @@
       
         
       
+        
+      
     
     
     
@@ -1195,6 +1197,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -3068,7 +3098,9 @@ objective penalty and in <code>process_outputs</code> (<code>calc_slacks</code>)
 <li>dynamic: <code>Σ p_flow_upper·unitsize·increase_reserve_ratio</code> over the flows
   of the dynamic RHS (sink and source side);</li>
 <li>n-1: <code>max_f Σ p_flow_upper·unitsize·large_failure_ratio</code>, the sum over
-  the failing flows of one process f, maximised over the failing processes
+  the failing flows of one process f, × 1/n with an equal share
+  (<code>_failure.failing_share</code>), the X of <code>_failure.full_subunit</code> in their place, or at most <code>most</code> of
+  <code>_failure.exact_subunit</code> (one full subunit and those the solve can build), maximised over the failing processes
   (<code>_flow_requirement_bound(per_process_max=True)</code>): the largest single
   n-1 row;</li>
 <li>source side (a flow out of the group's node, dynamic and n-1 down): the
@@ -3094,6 +3126,8 @@ objective penalty and in <code>process_outputs</code> (<code>calc_slacks</code>)
 by that period in a solve that invests, the capacity in service (existing,
 the investments earlier solves realized, less the carried retirements) in
 one that cannot (a roll or a nested sub-solve of a dispatch solve);
+with <code>cumulative_limits</code> at least what can stand when existing capacity is
+retired and built again (<code>_arc_capacity._cumulative_count_lf</code>);
 unlimited invest and <code>conversion_flow_coeff = 0</code> arcs carry
 <code>max_flow_for_unconstrained_variables</code>, so the multiplier stays finite. Rows with a zero multiplier are dropped (no coefficient).</p>
 <p>Activation (<code>_reserve_methods.demanded_reserves</code>, shared by
@@ -3113,6 +3147,72 @@ g and a flow into, for up, or out of, for down, that node). LHS:
 node of g (× unitsize × reliability) plus the group's shared
 <code>vq_reserve · scale</code>; RHS: <code>p_fail</code>'s failing flows × unitsize × ratio. The
 shared slack prices the largest deficit once (.mod parity).</p>
+<p>In a <code>dc_power_flow_n_1</code> network the reserve must also reach the node of
+<code>p_fail</code> (<code>_n_1_injection.py</code>). There <code>v_n_1_replaced[r, ud, g, p_fail, d, t]</code>
+takes the place of <code>v_reserve_total</code> in the row of <code>p_fail</code>, and
+<code>n_1_replacement</code> limits it to what the providers in the network can deploy
+through the lines. The loss and the shortfall stay in this one row: with a
+second row for the same loss the dual could be on either of them, and the
+reserve price reads only this family. <code>v_n_1_replaced</code> is no result: the
+solver leaves it, and the deployments, anywhere between what the row needs and
+what is possible, and a shortfall lets those of every smaller failure be less
+than possible. So the reports compute what can come
+(<code>_n_1_flows._replacements</code>; with a shortfall by a linear program per step,
+<code>_n_1_deployment.most_deployed</code>), and the failure that is not covered is found
+from that (<code>uncovered_losses</code>). There is one exception: a line that splits the
+network of the lines that exist, but not the network that the solve built, and
+an outage in a network with a line built in part. The network that was built
+says nothing about what the model asked for there, so the reports take
+<code>v_n_1_replaced</code> (<code>_uncovered_in_the_model</code>); the part that is not covered can
+then be too large, never too small.</p>
+<p>New AC lines in whole units beside a line that splits the network add
+<code>v_free_capacity[r, ud, g, p_fail, d, t]</code> to the row of <code>p_fail</code>
+(<code>_free_capacity.py</code>; <code>FlexData.reserve_free_line</code> says which lines, made in
+<code>flex_data/_free_capacity.py</code>). Where the row has <code>v_n_1_replaced</code>, the free
+capacity is in <code>n_1_replacement</code> instead.</p>
+<p>How much fails is decided in <code>_failure.py</code> by the <code>large_failure_method</code> of
+the process (<code>FlexData.process_reserve_failure_method</code>; no row:
+<em>whole_flow</em>, the row above). <code>methods_in_use</code> says which rule a solve
+counts with: <em>full_subunit_when_online</em> without integer units online, and it
+and <em>exact_subunit</em> with <code>relax_integrality</code>, are <em>full_subunit_always</em>.</p>
+<ul>
+<li>Equal shares: the flows and the own reserve × 1/n, <code>n = max(1,
+  availability · p_process_existing_count)</code>.</li>
+<li><em>full_subunit_always</em>: the flow and own reserve leave the row, and X, the
+  most flow + own reserve of one subunit, is its right-hand side, × min(1,
+  availability · existing). Where the solve decides whether there is a
+  subunit (<code>line_capacity</code>: a retirement, or less than one that exists) the
+  row is that of <em>whole_flow</em>: X · min(1, subunits) is concave in the
+  capacity, and the lowest linear row above it that is 0 for a plant that is
+  not built, X · subunits, asks for more than the flow.</li>
+<li><em>full_subunit_when_online</em>: X · <code>v_any_subunit_online[p, d, t]</code>, a binary
+  with N · v_any_subunit_online ≥ v_online_integer
+  (<code>reserve_failure_any_online</code>); N = the most units that can be online. For
+  N ≤ 1 the online variable itself.</li>
+<li><em>exact_subunit</em>: <code>v_reserve_failure</code> = min(x + own, X), with the binary
+  <code>v_full_unit_fails</code> z in <code>reserve_failure_share_*</code> (+ (T − X)·z) and
+  <code>reserve_failure_full_*</code> (≥ X·z). Two requirement rows per process would
+  do, but the reserve price sums the duals of the one family
+  <code>reserveBalance_*_n_1_eq</code> per <code>p_fail</code>. z is per requirement (r, ud, g),
+  since own reserve differs between them. T, the most that the subunits built
+  before the solve can lose, is n·X, but larger for the inputs of a
+  <em>min_load_efficiency</em> unit, whose units online draw their section also when
+  they are not available (<code>_failure._with_draw</code>). A T below the real x + own
+  makes the model infeasible or cuts the flow, since the shortfall can cover
+  X only. There is no z where T ≤ X (the row of a whole plant) or where a
+  profile keeps x ≥ X (<code>certain</code>: z is the constant 1).</li>
+</ul>
+<p>A flow with <code>conversion_flow_coeff</code> 0 has <code>p_flow_upper</code> =
+<code>max_flow_for_unconstrained_variables</code>, which says nothing of a subunit: X has
+no part of it but the reserve that one subunit can hold there, <code>max_share</code> ×
+reliability (<code>_full_flows</code>, <code>__free</code>), and a ratio on it is an input error
+with these methods (<code>validate_large_failure_methods</code>). Units that are not
+available hold reserve there too, so T has it of all units built. At
+<code>availability</code> 0 the section counts only where a unit can be online
+(<code>_none_online</code>).</p>
+<p>X has the larger of ratio and reliability, which is too high for a unit that
+can hold the reserve but does not, where reliability &gt; ratio. Both binaries
+are one per coarse step of a coarse process.</p>
 <p><code>v_reserve_total</code> (POWER column, no cost) exists for every group with an
 n-1 row and at least one provider; <code>reserve_total_upper</code> bounds it by the
 reserve of all providers: <code>v_reserve_total − reserve_sum ≤ 0</code>. Eliminating

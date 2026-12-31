@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -3097,7 +3127,7 @@ environment) is in <a href="../architecture/#runtime-options">architecture.md, "
 <td><code>FLEXTOOL_PHASE_TIMING</code></td>
 <td>unset (off)</td>
 <td><code>1</code></td>
-<td>Per-iteration rows (<code>preprocessing</code> / <code>lp_build</code> / <code>solve</code> / <code>handoff</code>, <code>warm_used</code>) in <code>timings.csv</code>. <code>warm_used</code> is a flag in the <code>seconds</code> column (1 = warm start used), not a time. Always-on rows: <code>read_input</code>, <code>preprocessing_global</code>, <code>roll_setup</code>, <code>all_solves</code>, <code>write_outputs/*</code>, <code>total</code>.</td>
+<td>Per-iteration rows (<code>preprocessing</code> / <code>lp_build</code> / <code>solve</code> / <code>handoff</code>, <code>warm_used</code>) in <code>timings.csv</code>. <code>warm_used</code> is a flag in the <code>seconds</code> column (1 = warm start used), not a time. A solve that is repeated with more N-1 rows has one <code>lp_build</code> and one <code>solve</code> row with the times of all its solves. Always-on rows: <code>read_input</code>, <code>preprocessing_global</code>, <code>roll_setup</code>, <code>all_solves</code>, <code>write_outputs/*</code>, <code>total</code>.</td>
 </tr>
 <tr>
 <td><code>FLEXTOOL_PHASE_PROFILE</code></td>

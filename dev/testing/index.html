@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -3497,7 +3527,7 @@ contract.</p>
 <p><code>release_only</code> marks tests that are expensive and guard behaviour that shows only under rare circumstances: the
 rerun-convergence kill and restamp grids, kills inside one migration step, FlexTool 3.x shipped files other than
 v3.22.0, hash-seed determinism probes beyond the <code>main</code> cascade, 72-roll twins of rules that a short rolling twin
-checks per commit.  No CI job runs them.  The default <code>addopts</code> deselects them, and <code>tests/conftest.py</code> skips them
+checks per commit, random models against a model of the test's own (<code>tests/_random_seeds.py</code>).  No CI job runs them.  The default <code>addopts</code> deselects them, and <code>tests/conftest.py</code> skips them
 unless the <code>-m</code> expression names <code>release_only</code> (a command-line <code>-m</code> replaces the addopts one).  At each minor
 release (x.Y.0) the release procedure runs them locally:
 <code>pytest -m release_only -n 8</code>.  Mark a test <code>release_only</code>
@@ -3865,6 +3895,10 @@ A copy written in another way passes it.</p>
 <td><code>tests.db_utils.named_apart</code>; <code>tests.engine._lp_rows.assert_same_part</code></td>
 </tr>
 <tr>
+<td>Whole models of N-1 security or split units side by side in one solve; a case with each <code>n_1_solve_method</code>, of which a pull request has only some</td>
+<td><code>tests.model._split_units.side_by_side</code>; <code>tests.model._n_1_db</code>: <code>with_methods</code>, <code>ONE_METHOD</code></td>
+</tr>
+<tr>
 <td>The cost of one of several systems in a solved model</td>
 <td><code>tests.engine._lp_rows.cost_of_part</code></td>
 </tr>
@@ -3883,7 +3917,8 @@ A copy written in another way passes it.</p>
 </tbody>
 </table>
 <p>The schema and the fixtures are built once per process and copied, which saves
-about 0.4 s per database.  None of the three modules loads the engine when it is
+about 0.4 s per database. <code>new_db</code> writes the new rows straight into the tables of the
+copy, another 0.4 s; what is more than new rows is left to <code>spinedb_api.import_data</code>.  None of the three modules loads the engine when it is
 imported, so tests of workbooks, upgrades and the window can use them.  The strict
 autoscale mode is on for every test (<code>tests/conftest.py</code>); a test never sets it.</p>
 <h2 id="result-files">Result files</h2>

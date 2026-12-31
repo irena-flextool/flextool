@@ -529,6 +529,18 @@
 </a>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="../../how_to/n_1_security/">
+<span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
+  
+
+    
+  </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="../../how_to/outputs/">
 <span class="md-ellipsis">
     
@@ -989,10 +1001,19 @@
 <nav aria-label="Module details" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#flextoolspinedb_backend-the-input-api">
+<a class="md-nav__link" href="#flextoolspinedb_backend-axis-names">
 <span class="md-ellipsis">
       
-        flextool/spinedb_backend/ — the input API
+        flextool/spinedb_backend/ — axis names
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#flextoolinput_data-the-input-of-a-run">
+<span class="md-ellipsis">
+      
+        flextool/input_data/ — the input of a run
       
     </span>
 </a>
@@ -1504,10 +1525,19 @@
 <nav aria-label="Module details" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#flextoolspinedb_backend-the-input-api">
+<a class="md-nav__link" href="#flextoolspinedb_backend-axis-names">
 <span class="md-ellipsis">
       
-        flextool/spinedb_backend/ — the input API
+        flextool/spinedb_backend/ — axis names
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#flextoolinput_data-the-input-of-a-run">
+<span class="md-ellipsis">
+      
+        flextool/input_data/ — the input of a run
       
     </span>
 </a>
@@ -1786,6 +1816,10 @@ emitters, solve orchestration, handoff) are in <a href="../engine/">engine.md</a
 <td><a href="#parameter-shapes-dt-broadcasting">Parameter shapes</a>, <a href="#solve-step-aggregation-new_stepduration-of-a-solve">Solve-step aggregation</a>, <a href="#layers-bottom-up">autoscale registry</a>, engine <a href="../engine/#where-to-start-when">Where to start when…</a></td>
 </tr>
 <tr>
+<td>Read the input, add an input check or a derived frame, another database format</td>
+<td><a href="#flextoolinput_data-the-input-of-a-run">The input of a run</a>, <a href="#flextoolinput_derivation-once-per-run-input-checks-and-derivations">input_derivation</a></td>
+</tr>
+<tr>
 <td>Add a constraint / variable</td>
 <td>engine <a href="../engine/#lp-build-modelcore-and-the-feature-modules">LP build</a>, <a href="../engine/#equation-headers">Equation headers</a>, <a href="#layers-bottom-up">autoscale registry</a></td>
 </tr>
@@ -1818,7 +1852,7 @@ emitters, solve orchestration, handoff) are in <a href="../engine/">engine.md</a
 <td><a href="#test-layout-and-fixture-architecture">Test layout</a>, <a href="../testing/">testing.md</a></td>
 </tr>
 <tr>
-<td>Add a warning or an input check</td>
+<td>Add a warning</td>
 <td><a href="#run-warnings-when-to-warn">Run warnings: when to warn</a></td>
 </tr>
 <tr>
@@ -1841,8 +1875,8 @@ provide the two user-facing GUIs.</p>
 <pre class="mermaid"><code>flowchart LR
   excel["Excel / ODS / CSV<br/>+ old FlexTool .xlsm"] --&gt; spdb
   manual["Spine DB editor"] --&gt; spdb[("Spine input DB")]
-  spdb --&gt; backend["SpineDBBackend<br/>(EAV → polars frames)"]
-  backend --&gt; derive["input_derivation<br/>(once per run)"]
+  spdb --&gt; input["InputData<br/>(the scenario's input)"]
+  input --&gt; derive["input_derivation<br/>(once per run)"]
   derive --&gt; provider["FlexDataProvider<br/>(in-memory transport)"]
   provider --&gt; solvetime["per-solve emit + FlexData<br/>(engine.preprocess)"]
   solvetime --&gt; build["engine.build_flextool<br/>(polar_high.Problem)"]
@@ -1855,9 +1889,9 @@ provide the two user-facing GUIs.</p>
 </scenario></code></pre>
 <p>Key invariants:</p>
 <ul>
-<li><strong>One backend.</strong> <code>SpineDBBackend</code> is the only input backend. Everything
-  upstream (Excel, ODS, CSV, old <code>.xlsm</code>) is converted to a Spine DB
-  before the engine sees it.</li>
+<li><strong>One input, read once.</strong> A run reads the scenario from a Spine DB at its
+  start into one object, <code>InputData</code>. Everything upstream (Excel, ODS, CSV,
+  old <code>.xlsm</code>) is converted to a Spine DB before that.</li>
 <li><strong>Lazy polars, in-memory.</strong> Frames stay as <code>LazyFrame</code> until they reach
   <code>polar_high</code>, which assembles the HiGHS matrix. Solver variables / duals
   are read back from the <code>polar_high.Solution</code> of the solve, in memory.</li>
@@ -1869,7 +1903,7 @@ provide the two user-facing GUIs.</p>
 <pre class="mermaid"><code>flowchart LR
   root["Root wrapper scripts<br/>run_flextool.py, write_outputs.py,<br/>scenario_results.py, ..."] --&gt; cli["flextool/cli/cmd_*"]
   cli --&gt; engine["flextool/engine<br/>cascade + LP build + HiGHS solve"]
-  cli --&gt; backend["flextool/spinedb_backend"]
+  cli --&gt; input["flextool/input_data"]
   cli --&gt; derive["flextool/input_derivation"]
   cli --&gt; inputs["flextool/process_inputs"]
   cli --&gt; outputs["flextool/process_outputs"]
@@ -2068,7 +2102,8 @@ documented variable that is no longer read.</p>
 │                                    initialize_database imported on first use
 ├── cli/                           Argparse wrappers (cmd_*.py) +
 │                                    cli/_timing.py (TimingRecorder)
-├── spinedb_backend/               Spine DB → polars frames (the input API).
+├── spinedb_backend/               Axis contract and names (axis-Enum mode).
+├── input_data/                    The loader: Spine DB → `InputData`, once per run.
 ├── input_derivation/              Once-per-run input checks and derivations.
 ├── engine/                        Optimization engine + cascade coordinator
 │                                    (engine.md; folder map in its README.md).
@@ -2134,7 +2169,8 @@ templates/                         Example databases and project assets.
 tests/                             Test suite (single root; "Test layout").
 execution_tests/                   Spine Toolbox subprocess execution tests.
 tools/                             Developer tools (lp_snapshot.py and its
-                                     lp_snapshot_fixtures/, ...).
+                                     lp_snapshot_fixtures/, message_snapshot.py
+                                     and its message_snapshot_cases/, ...).
 docs/                              MkDocs site: docs/dev/ developer reference,
                                      the rest user-facing.
 .spinetoolbox/                     Spine Toolbox project integration.
@@ -2144,29 +2180,131 @@ CITATION.cff, LICENSE.txt,         license, readme, release notes.
 README.md, CHANGELOG.md
 </code></pre></div>
 <h2 id="module-details">Module details</h2>
-<h3 id="flextoolspinedb_backend-the-input-api"><code>flextool/spinedb_backend/</code> — the input API</h3>
-<p><code>SpineDBBackend</code> is the sole materialiser between the Spine database and
-the rest of the engine. It owns the EAV-to-tabular transformation: every
-method returns a canonical-schema <code>polars.DataFrame</code>, and no method writes
-to disk. The caller stack is:</p>
-<div class="highlight"><pre><span></span><code>SpineDB → SpineDBBackend → input_derivation → FlexDataProvider → cascade
-</code></pre></div>
-<p>Key surface:</p>
+<h3 id="flextoolspinedb_backend-axis-names"><code>flextool/spinedb_backend/</code> — axis names</h3>
+<p><code>_axis_enums.py</code> has the axis contract, the names of each axis in a run's input
+(axis-Enum mode) and the casts.</p>
+<h3 id="flextoolinput_data-the-input-of-a-run"><code>flextool/input_data/</code> — the input of a run</h3>
+<p>A run reads its input database once. <code>run_chain_from_db</code> calls
+<code>load_input(source, scenario)</code> before anything else asks for input. The loader
+opens the database read-only and without the scenario and alternative filters of
+the URL (it takes the scenario from them), checks the Spine schema, the data version
+and the defaults (<code>_database_checks.py</code>), reads the scenario and closes the
+database. A value that cannot be read and a key that stands twice in one map
+stop the run here. The result, <code>InputData</code>, knows nothing of Spine, and all
+later code takes the input from it.</p>
+<p>Spine Toolbox gives a tool the address of a Spine DB server (<code>http://127.0.0.1:50123</code>)
+that stands before the URL with the filters. <code>db_handle.database_url</code> asks the server
+for that URL; code that looks at the form of a URL (its file, its filters) calls it first.
+The filters that change data work for both forms, on the whole database: a renamer
+acts in the queries of the loader, and the loader applies a value transformer to each value
+that it reads. The folders of the results and of the solver options follow from the URL
+as it was given, so a server address leads to none.</p>
+<p>One other read of the file is left in a run: the W-0490 check of the migration
+history (<code>update_flextool/value_list_history.py</code>), which must speak also for a
+database that the loader refuses. It goes in 5.0.0. A static guard keeps
+database code out of everything but the loader, and holds the list of the files that call
+<code>load_input</code> (<code>tests/test_invariant_guards.py</code>),
+and <code>tests/input_data/test_run_input.py</code> counts the opens of a run. Tools that
+open a database themselves are outside this rule; their value functions are in
+<code>update_flextool/db_values.py</code>.</p>
+<p><strong>The object</strong> (<code>_data.py</code>)</p>
 <ul>
-<li><code>SpineDBBackend.find_entities(entity_class, ...)</code> — entity rows.</li>
-<li><code>SpineDBBackend.parameter_values_many(specs)</code> — the all-text frame of
-  each <code>_PARAMETER_SPECS</code> entry (<code>parameter_values(**spec)</code> for one).</li>
-<li><code>SpineDBBackend.default_values(...)</code> — default-value lookups for
-  cascade fallbacks.</li>
+<li><code>entities(cls)</code> gives the active entities, <code>definition(cls, par)</code> the default
+  and value list, <code>values(cls, par)</code> the explicit values as a <code>ValueTable</code>, without
+  defaults. An unknown name raises. Classes and definitions of the shipped schema
+  that the database lacks are there too, with <code>installed=False</code>.</li>
+<li>A <code>ValueTable</code> has a row per value (entity, alternative, stored type), the
+  numbers of all values in one flat array, and the keys of each map as a <code>KeyList</code>
+  that all values with the same keys share, over all tables. An hourly series
+  costs its numbers only.</li>
+<li>Iterating a table gives one <code>StoredValue</code> per value, with a number, a text, a
+  boolean, a <code>MapValue</code> or an <code>ArrayValue</code>, made for the call. <code>frame()</code> and
+  <code>key_lists()</code> read the columns without making them. A reader that keeps values
+  holds a <code>MapView</code> per map (<code>held</code>), never a <code>MapValue</code>.</li>
+<li>A null has a row, which hides the value of a lower alternative and which
+  iterating leaves out (<code>stored()</code> gives it). A value of a type that no parameter
+  takes is an <code>UnreadValue</code>; the value-type check words its error.</li>
+<li><code>whole</code> has the facts of the whole database, for the checks that ask about more
+  than the scenario: metadata, scenarios, all entity names, the alternatives in which
+  a profile or a storage has a value, and the <code>WHOLE_PARAMETERS</code> (those that hold
+  periods and time steps) in every alternative.</li>
 </ul>
-<p>Memory on large inputs: the scenario's parameter values are read once
-into a <code>(class, parameter)</code> index; each <code>(class, parameter)</code> is read once
-for all the specs that use it and each value decoded once, without
-spinedb-api's per-item parse cache (<code>decode_value</code>), so no parsed series
-outlives its read.  A spec's rows are held as text columns and moved to a
-polars frame when their <code>(class, parameter)</code> has been read (or every
-200 000 rows within one).  A value that does not decode, or a type no
-spec writes, is an input error raised in the spec's value order.</p>
+<p><strong>Options of <code>load_input</code>.</strong> <code>parameters=[...]</code> reads the values of these classes
+and <code>(class, parameter)</code> pairs only, <code>parameters="names"</code> none;
+<code>alternatives="all"</code> reads every entity and every alternative, without a scenario
+and without the check of the defaults.</p>
+<p><strong>The steps.</strong> The engine models a storage as a node, hides some arcs and adds
+solves of its own. Each of these is a function that takes an <code>InputData</code> and gives
+a new one, made with <code>InputChange</code> (<code>_change.py</code>): unchanged tables are the same
+objects, and a changed parameter is a <code>SharedRows</code>, rows of the old tables under
+other entities. A step carries an engine rule, so it is in <code>engine/input/</code>, not in
+this package.</p>
+<table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Made by</th>
+<th>Read by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>As loaded</td>
+<td><code>load_input</code></td>
+<td>The checks of the names and values that the user gave, <code>SolveConfig</code>, <code>TimelineConfig</code>, the behaviour-change notices</td>
+</tr>
+<tr>
+<td>Storages as nodes and connections</td>
+<td><code>_storage_step.with_storages</code></td>
+<td>The checks that ask what a storage is in the model, the axis names</td>
+</tr>
+<tr>
+<td>... and without the <code>startup_only</code> arcs</td>
+<td><code>_input_steps.without_startup_only_arcs</code></td>
+<td>The input frames, DC power flow with N-1 security, process method, part-load curves, commodity ladders, <code>SpineDbReader</code></td>
+</tr>
+<tr>
+<td>... and with FlexTool's own solves</td>
+<td><code>_input_steps.with_derived_solves</code>, <code>without_solve_values</code></td>
+<td><code>SpineDbReader</code>, once the run has made them (the solves of a 2-D period map, the realization solve)</td>
+</tr>
+</tbody>
+</table>
+<p>A hidden arc is no active entity, but its two start-up parameters keep their values
+(<code>SpineDbReader.startup_arcs()</code> lists the arcs). When the run adds solves, the reader takes
+the new object and drops its <code>solve</code> frames only.</p>
+<p>Errors, messages and names that the user must recognise come from the input as
+loaded: a later one has internal names such as <code>S|state</code>. The rules of the storage
+step are in engine.md, <a href="../engine/#data-sources">Data sources</a>.</p>
+<p><strong>To read a parameter.</strong> The loader reads every parameter, so it needs no change.
+In the engine, ask <code>SpineDbReader</code> through the shape resolver
+(<a href="#parameter-shapes-dt-broadcasting">Parameter shapes</a>); in the solve and timeline
+configurations, use <code>_input_steps.given_values</code> / <code>plain_values</code>, for which a null or
+empty value is no value, and add the parameter to <code>SOLVE_CONFIG_PARAMETERS</code> or
+<code>TIMELINE_CONFIG_PARAMETERS</code>. A check that needs a parameter in other alternatives
+too adds it to <code>WHOLE_PARAMETERS</code> (<code>_builder.py</code>).</p>
+<p><strong>To add an input check or a derived frame</strong>, see
+<a href="#flextoolinput_derivation-once-per-run-input-checks-and-derivations"><code>input_derivation</code></a>.</p>
+<p><strong>Another database format</strong> needs a module beside <code>spine.py</code> that fills an
+<code>InputBuilder</code> (<code>_builder.py</code>), and the choice of the module in <code>load_input</code> of
+<code>__init__.py</code>. It adds, in this order:</p>
+<ol>
+<li>every class and every entity, in the order of the source, with <code>active=False</code> for
+   the entities that the scenario leaves out; the value lists and the definitions;</li>
+<li>the one value of each active entity and parameter that the scenario's ranking
+   gives (<code>add_value</code>), as a number, a text, a boolean, <code>None</code>, a <code>MapValue</code>, an
+   <code>ArrayValue</code> or an <code>UnreadValue</code>, with its stored type;</li>
+<li>for the whole database, <code>note_stored</code> for each stored value and <code>add_whole_value</code>
+   for the <code>WHOLE_PARAMETERS</code>.</li>
+</ol>
+<p><code>build()</code> applies the rules that hold for every format: order, shared key lists, the
+error of a repeated key, the shipped definitions that the source lacks. The module
+itself must refuse data of another version or with other defaults, give the index
+labels of the maps as FlexTool's parameters expect them, and give a time series as a
+map (<code>_time_series_maps.py</code> for Spine). <code>spine.py</code> is the example: it picks the
+values by rank and activity before it reads any, and parses a few at a time, since
+the stored texts take far more memory than the numbers. Tests fill the builder by
+hand (<code>tests/input_data/</code>).</p>
 <h3 id="flextoolinput_derivation-once-per-run-input-checks-and-derivations"><code>flextool/input_derivation/</code> — once-per-run input checks and derivations</h3>
 <p>Runs once per run, before the first solve (the per-solve work is
 <code>engine/preprocess/emit/_solve_time.py</code>). Each module is a focused
@@ -2175,20 +2313,39 @@ period sets, ...). The package's <code>run</code> in <code>__init__.py</code>:</
 <ol>
 <li>The value-type check (every value against the shipped schema's <code>parameter_types</code>,
    <code>update_flextool/shipped_schema.py</code>; first and alone, because the other checks read values by
-   their schema types; the storage view's own input errors follow, alone, as it is built), the spec-driven
-   entity / default-value loops over the backend,
+   their schema types; the storage view's own input errors follow, alone, as it is made), the spec-driven
+   entity / default-value loops over the <code>InputData</code>,
    then the checks of the user's data (time structure and keys, names, node pairs, constraint
    keys, period keys, profile links, value ranges: before any derivation, reporting together in
    one <code>FlexToolConfigError</code>, <code>_raise_together</code>), then the parameter spec loop.  The
    period-key check reads its parameters from <code>_param_shapes.PERIOD_AXIS_PARAMS</code>.</li>
-<li>DB-driven derivations: DC power flow and process method (each stops the run alone, the
+<li>The derivations: DC power flow (with N-1 security) and process method (each stops the run alone, the
    later steps read their frames), then every remaining check (those that need the process
    method, and the group, membership and unit-of-measure checks), reporting together, then the
    commodity ladders.</li>
 <li>The input-frame emitters (the run's sets).</li>
 </ol>
 <p>Its output is the frames it puts into a <code>FlexDataProvider</code>; the engine builds
-each solve's <code>FlexData</code> from that Provider.</p>
+each solve's <code>FlexData</code> from that Provider. Which input each part reads is in the
+table <a href="#flextoolinput_data-the-input-of-a-run">above</a>.</p>
+<p><strong>To add an input check</strong>: a function in the module of its topic in <code>_validators/</code>,
+which takes the <code>InputData</code> and raises <code>FlexToolConfigError</code> or gives a coded
+warning (<a href="#run-warnings-when-to-warn">when to warn</a>).</p>
+<ul>
+<li>Read values with the helpers of <code>_validators/_common.py</code> (<code>with_value</code>, <code>texts</code>,
+  <code>chosen</code>, <code>with_default</code>, <code>numbers_of</code>, <code>first_bad</code>, <code>linked</code>): they look at the
+  number column and settle what a null and an empty map mean. For the keys of maps use
+  <code>table.key_lists()</code>, which gives each list of keys once. Periods, time steps and the
+  solves that run are in <code>TimeFacts</code>.</li>
+<li>Call it in <code>run</code> in the first group of checks, or in the second one if it needs the
+  process method or the DC lines. A group reports all of its errors in one message.</li>
+<li>Add a case to the corpus of <code>tools/message_snapshot.py</code> (CONTRIBUTING.md "Message
+  snapshot gate").</li>
+</ul>
+<p><strong>To add a derived frame</strong>: a frame that only lists entities, values or defaults is an
+entry in <code>_specs.py</code>, which <code>_input_frames.InputFrames</code> lays out as text. A computed one
+is a function of its own that takes the <code>InputData</code> without the hidden arcs
+(<code>ordinary</code> in <code>run</code>) and the Provider, and is called in step 2.</p>
 <h3 id="flextoolengine-the-optimization-engine"><code>flextool/engine/</code> — the optimization engine</h3>
 <p>The dominant package: it builds a <code>polar_high.Problem</code> from <code>FlexData</code>,
 solves it with HiGHS and threads cross-solve state through <code>SolveHandoff</code>
@@ -2660,7 +2817,7 @@ renders comparison plots.</p>
 </table>
 <h3 id="flextoolgui-tkinter-desktop-application"><code>flextool/gui/</code> — Tkinter desktop application</h3>
 <p>Runs scenarios, outputs and comparisons as CLI subprocesses; it imports only the engine's database readers
-(<code>solve_reader.py</code> → <code>engine.input._db_reader</code>) and its behaviour-change notices (<code>engine._behaviour_changes</code>).</p>
+(<code>solve_reader.py</code> → <code>update_flextool.db_values</code>) and its behaviour-change notices (<code>engine._behaviour_changes</code>).</p>
 <div class="highlight"><pre><span></span><code>__main__.py                      Entry point → MainWindow.
 main_window/                     MainWindow (tkinter.Tk root): __init__ builds the widgets; one mixin
                                  per topic (_startup, _project, _settings, _trees, _source_tree,
@@ -2855,7 +3012,7 @@ realised investments (sharper than the demand-match default about which periods 
     <span class="n">run_chain_from_db</span><span class="p">,</span> <span class="n">run_orchestration</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">flextool.engine.input._db_loader</span><span class="w"> </span><span class="kn">import</span> <span class="n">FlexToolRunner</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">flextool.spinedb_backend</span><span class="w"> </span><span class="kn">import</span> <span class="n">SpineDBBackend</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">flextool.input_data</span><span class="w"> </span><span class="kn">import</span> <span class="n">InputData</span><span class="p">,</span> <span class="n">load_input</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">flextool.process_inputs</span><span class="w"> </span><span class="kn">import</span> <span class="n">TabularReader</span><span class="p">,</span> <span class="n">write_to_flextool_input_db</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">flextool.process_outputs.write_outputs</span><span class="w"> </span><span class="kn">import</span> <span class="n">write_outputs</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">flextool.process_outputs.process_results</span><span class="w"> </span><span class="kn">import</span> <span class="n">post_process_results</span>
@@ -3069,7 +3226,7 @@ docstring says where each range lives and how to add one); retired codes stay in
 </table>
 <p>Pick the outcome by these rules (agreed with the owner, December 2026):</p>
 <ul>
-<li><strong>A default that is not FlexTool's → error</strong>, before every other check (<code>engine/input/_db_reader.check_defaults</code>): the
+<li><strong>A default that is not FlexTool's → error</strong>, before every other check (<code>input_data/_database_checks.check_defaults</code>): the
   readers do not take a parameter's default in one way (engine.md, "The defaults").</li>
 <li><strong>A value of a method the entity does not use → no warning.</strong>  Values kept for another method (a curve on a
   constant-efficiency unit, flow parameters on a <code>startup_only</code> arc, the efficiency of a one-variable connection)

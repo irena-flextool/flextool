@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -2928,6 +2958,7 @@ cheaper to cycle than it is. <em>integer</em> commits whole units (a mixed-integ
 <p><strong>No start-up fuel.</strong> A start-up costs only <code>startup_cost</code> [CUR/MW]: it uses no fuel or heat, and there is no shut-down cost and no hot, warm or cold start.</p>
 </li>
 <li><strong>Fuel use is piecewise linear and convex.</strong> With <code>conversion_method</code> <em>min_load_efficiency</em> the fuel use is a straight line from minimum load to full load; with <em>piecewise_linear</em> it is linear between the points of a part-load curve. A curve whose incremental heat rate falls from one segment to the next (a non-convex curve) is not accepted, and the curve cannot vary in time.</li>
+<li><strong>The failure of one subunit is known only with yes/no variables.</strong> Without them a large_failure reserve requirement covers all of a plant's flow (default), a full subunit whether the plant runs or not, or an equal share that is too low at part load (<code>large_failure_method</code>). In the solve that builds a plant or can retire it, <em>full_subunit_always</em> covers its whole flow. See <a href="../reference/reserves/#what-fails-in-a-large_failure-requirement">What fails</a>.</li>
 <li><strong>A part-load curve is a lower bound on the input.</strong> A <em>piecewise_linear</em> curve with two or more segments requires the input to be at least the curve's fuel use. Where extra input costs nothing or pays (a surplus or free input, a negative price or CO2 credit, a reserve or a minimum on the input), the input can be above the curve; a warning after the solve gives the amount. See <a href="../reference/units/#part-load-efficiency-curve-piecewise_linear">Part-load efficiency curve</a>.</li>
 <li>
 <p><strong>No parameter that keeps a unit online.</strong> A unit can be made to produce (a profile, a flow group floor), but there is no parameter that fixes its online status alone.</p>
@@ -2991,17 +3022,16 @@ inputs). The per-technology <code>discount_rate</code> only turns investment cos
 <h2 id="user-constraints-and-policy-targets">User constraints and policy targets</h2>
 <ul>
 <li>
-<p><strong>Constraints on flows hold in every time step.</strong> A user constraint with flow, state or online terms is written for each time step, and its <code>constant</code> is a constant or a value per period, not per time step.</p>
-<p>There is no user constraint on a period's total flows, such as "renewables make at least 30 % of the year's
-electricity". The cumulative limits of a flow group (<code>min_cumulative_flow</code>, <code>max_cumulative_flow</code>) are
-absolute amounts (an average flow in MW), not shares: compute the amount outside FlexTool. See
-<a href="../reference/user_constraints/#rows-per-period-or-per-time-step">User constraints</a> and
-<a href="../reference/flow_groups/#cumulative-and-instant-flow-limits">Flow groups</a>.</p>
+<p><strong>The right-hand side of a user constraint per time step does not change within a period.</strong> The <code>constant</code> of a constraint with a row for each time step is one value, or one value per period.</p>
+<p>Limits on totals are possible. <code>constraint_period_method</code> <em>period_total</em> limits the total of a period, such as "renewables
+make at least 30 % of the year's electricity", and <em>window_total</em> the total of each window of hours, with a <code>constant</code> that
+can also change over time. See <a href="../reference/user_constraints/#rows-per-period-or-per-time-step">User constraints</a>.</p>
 </li>
 </ul>
 <h2 id="networks">Networks</h2>
 <ul>
-<li><strong>No AC power flow.</strong> A connection moves energy with losses as a share of the flow, or the network uses a linear DC power flow (<code>dc_power_flow_with_angles</code>). Voltages, reactive power and AC losses are not modelled.</li>
+<li><strong>No AC power flow.</strong> A connection moves energy with losses as a share of the flow, or the network uses a linear DC power flow (<code>dc_power_flow_n_0</code>). Voltages, reactive power and AC losses are not modelled.</li>
+<li><strong>N-1 security is preventive.</strong> With <code>dc_power_flow_n_1</code> the dispatch before an outage must be secure as it is: no redispatch, HVDC set points or phase shifters after the outage. After the outage of a unit, a storage or a link that leaves the network the reserve that replaces its power is used where it suits the lines best; real units share by droop, so this is optimistic. A unit at several nodes of one network can be an outage only with a <code>fixed_flow_share</code> that ties all of its flows there: a split that varies cannot. After an outage that splits the network nothing is required, and no line is checked, unless the line has a <code>large_failure_ratio</code>; then only the side with the ratio is checked, not the other one. New lines can be planned with it only in whole units (<code>capacity_integrality_method</code> <em>integer</em>). Then the outages that split the network of the lines that exist are not checked as line outages, also when a new line holds it together: the dispatch solve after it checks them, so it can be stricter than the investment solve. See the how-to <a href="../how_to/n_1_security/">N-1 security and new lines</a>.</li>
 </ul>
 <h2 id="time-foresight-and-uncertainty">Time, foresight and uncertainty</h2>
 <ul>

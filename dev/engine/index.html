@@ -529,6 +529,18 @@
 </a>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="../../how_to/n_1_security/">
+<span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
+  
+
+    
+  </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="../../how_to/outputs/">
 <span class="md-ellipsis">
     
@@ -1898,6 +1910,10 @@ cross-cutting invariants are in <a href="../architecture/">architecture.md</a>.<
 <td><a href="#where-to-start-when">Where to start when…</a>, architecture <a href="../architecture/#parameter-shapes-dt-broadcasting">Parameter shapes</a>, <a href="../architecture/#solve-step-aggregation-new_stepduration-of-a-solve">Solve-step aggregation</a>, <a href="../architecture/#layers-bottom-up">autoscale registry</a></td>
 </tr>
 <tr>
+<td>How the input reaches the engine</td>
+<td><a href="#data-sources">Data sources</a>, architecture <a href="../architecture/#flextoolinput_data-the-input-of-a-run">The input of a run</a></td>
+</tr>
+<tr>
 <td>Add a constraint / variable / objective term</td>
 <td><a href="#lp-build-modelcore-and-the-feature-modules">LP build</a>, <a href="#feature-flags-and-required-fields">Feature flags</a>, <a href="#equation-headers">Equation headers</a></td>
 </tr>
@@ -1953,8 +1969,8 @@ FlexTool-side glue: the shape of FlexTool's data and model.</p>
 </div>
 <h2 id="per-solve-pipeline">Per-solve pipeline</h2>
 <pre class="mermaid"><code>flowchart TD
-  src["Spine input DB<br/>(or InMemoryReader)"] --&gt; reader
-  reader["SpineDbReader<br/>InMemoryReader"] --&gt; overlay
+  src["InputData<br/>(the scenario's input)"] --&gt; reader
+  reader["SpineDbReader<br/>(tests: InMemoryReader)"] --&gt; overlay
   overlay["_apply_db_overrides<br/>(direct + derived ports)"] --&gt; emit
   emit["preprocess/emit/ + preprocess/params/<br/>(sets &amp; params, Provider-first)"] --&gt; provider["FlexDataProvider<br/>(in-memory transport)"]
   provider --&gt; flex["FlexData<br/>(polars frames + Params)"]
@@ -1980,8 +1996,9 @@ FlexTool-side glue: the shape of FlexTool's data and model.</p>
   (<a href="#spatial-benders-master-multi-cut-loop">Spatial Benders</a>).</li>
 </ul>
 <h3 id="solve-level-detail-reduction">Solve-level detail reduction</h3>
-<p><code>solve.reduce_unit_detail_method</code> / <code>reduce_system_detail_method</code> (user docs: entities_and_time.md "Leaving out
-detail in a solve") are applied in one place: <code>preprocess._reduce_detail.apply_reduce_detail(d, unit, system)</code>,
+<p><code>solve.reduce_unit_detail_method</code> / <code>reduce_system_detail_method</code> / <code>reduce_network_detail_method</code> (user docs:
+entities_and_time.md "Leaving out detail in a solve") are applied in one place:
+<code>preprocess._reduce_detail.apply_reduce_detail(d, unit, system, network)</code>,
 called by the cascade right after <code>load_flextool</code> for every sub-solve (<code>_orchestration._cascade._drive_cascade</code>). Every
 consumer after it reads the reduced data: the online / ramp carry check (<code>check_online_ramp_carry</code>, outside
 <code>load_flextool</code> so that it sees the reduced online set), the realization checks, the Benders split, the cold and
@@ -1996,7 +2013,7 @@ from its fields only and drop them. Unchanged frames are shared. A level that ch
 same object, so the LP is byte-identical.</p>
 </li>
 <li>
-<p><strong>Only clears, prunes, relaxes or folds to full load.</strong> Each part sets its fields to <code>None</code> (the field lists <code>RAMP_FIELDS</code>, <code>ONLINE_FIELDS</code>, <code>RESERVE_FIELDS</code>, ... in <code>_reduce_detail.py</code>), except <code>relax_integrality</code> (integer online columns continuous), the full-load efficiency of <code>min_load_efficiency</code> and multi-line <code>piecewise_linear</code> units under <code>online*</code> (a constant_efficiency unit: <code>p_slope + p_section / W</code>, <code>p_section = 0</code>, <code>W</code> the weighted output one unit online gives at full output, <code>_unit_widths</code>; a multi-line unit leaves <code>process_piecewise</code> and its lines with <code>p_slope = 1/η(1)</code> (<code>W = 1</code>) or <code>max_g(α_g·W + β_g) / W</code>, <code>_full_load_piecewise</code>; the full model's fuel at full output and its input limits; module docstring "Full-load efficiency"; under <code>*_min_limits</code> the same fold for the <code>min_load_efficiency</code> units with a negative <code>p_section</code>, <code>_falling_min_load_eff</code>, which also leave <code>process_min_load_eff</code>) and the pruning of online variables without a use.</p>
+<p><strong>Only clears, prunes, relaxes or folds to full load.</strong> Each part sets its fields to <code>None</code> (the field lists <code>RAMP_FIELDS</code>, <code>ONLINE_FIELDS</code>, <code>RESERVE_FIELDS</code>, ... in <code>_reduce_detail.py</code>), except <code>relax_integrality</code> (integer online columns continuous), <code>relax_whole_units</code> (capacity of connections in any size), the full-load efficiency of <code>min_load_efficiency</code> and multi-line <code>piecewise_linear</code> units under <code>online*</code> (a constant_efficiency unit: <code>p_slope + p_section / W</code>, <code>p_section = 0</code>, <code>W</code> the weighted output one unit online gives at full output, <code>_unit_widths</code>; a multi-line unit leaves <code>process_piecewise</code> and its lines with <code>p_slope = 1/η(1)</code> (<code>W = 1</code>) or <code>max_g(α_g·W + β_g) / W</code>, <code>_full_load_piecewise</code>; the full model's fuel at full output and its input limits; module docstring "Full-load efficiency"; under <code>*_min_limits</code> the same fold for the <code>min_load_efficiency</code> units with a negative <code>p_section</code>, <code>_falling_min_load_eff</code>, which also leave <code>process_min_load_eff</code>) and the pruning of online variables without a use.</p>
 <p>Under the <code>integers*</code> levels, <code>online_uses</code> lists, on the data after the level's removals, the uses of each
 process's online variables (<code>ONLINE_USES</code>: start-up cost, min load / min_share_of_min_load floors, min up / down
 times, the min_load_efficiency section, a written user constraint with <code>constraint_online_coeff</code>, a reserve,
@@ -2010,15 +2027,15 @@ units online, so a reserve-only unit could be pruned too; it keeps its online va
 reader must be added as a use or as no use) and checks that pruning gives the optimum of the same units
 authored as <code>no_startup</code>.</p>
 <p><code>test_reduce_detail.py</code> and <code>test_reduce_system_detail.py</code> check that every FlexData field of a feature is in
-its list by name, and for the system features also by the columns the frames hold. A new field of a feature
+its list by name, and for the system and network features also by the columns the frames hold. A new field of a feature
 must be added there.</p>
 </li>
 <li>
-<p><strong>Warm start.</strong> <code>relax_integrality</code> is a FlexData field in <code>_warm._STRUCTURAL_FIELDS</code>, so a warm LP built under one integrality is never reused under the other.</p>
+<p><strong>Warm start.</strong> <code>relax_integrality</code> and <code>relax_whole_units</code> are FlexData fields in <code>_warm._STRUCTURAL_FIELDS</code>, so a warm LP built under one integrality is never reused under the other.</p>
 <p>The level strings are not fields: two sub-solves whose reduced data are identical may share a warm LP.</p>
 </li>
 <li>
-<p><strong>Run log and run status.</strong> The cascade prints one info line per solve at its first roll (<code>_reduce_detail.summary_line</code>: what each level left out and the interaction notes, <code>ReduceReport.notes</code>), logs the dropped user constraints as warnings, and records <code>reduced = {unit, system, summary}</code> on the run-status entry of every roll (<code>RunRecorder.solve_reduced</code>); <code>summary</code> is the line on the solve's first roll and None on the later ones.</p>
+<p><strong>Run log and run status.</strong> The cascade prints one info line per solve at its first roll (<code>_reduce_detail.summary_line</code>: what each level left out and the interaction notes, <code>ReduceReport.notes</code>), logs the dropped user constraints as warnings, and records <code>reduced = {unit, system, network, summary}</code> on the run-status entry of every roll (<code>RunRecorder.solve_reduced</code>); <code>summary</code> is the line on the solve's first roll and None on the later ones.</p>
 </li>
 <li>
 <p><strong>Outputs.</strong> The static sets of the last sub-solve come from its pre-transform data (<code>output_static_view</code>), so a reduced last solve keeps the tables of earlier full solves.</p>
@@ -2094,7 +2111,7 @@ names but opposite axis semantics.</p>
 <tr>
 <td><code>SpineDbReader</code></td>
 <td><code>_spinedb_reader/</code></td>
-<td>The DB-direct reader — returns one polars frame per <code>(entity_class, parameter_name)</code> pair. Consumed by the override chain in <code>_apply_db_overrides</code> and by <code>run_chain_from_db</code>.</td>
+<td>The reader of the run's <code>InputData</code>; without one it loads the scenario of the database it is given. It opens nothing itself. Returns one polars frame per <code>(entity_class, parameter_name)</code> pair. Consumed by the override chain in <code>_apply_db_overrides</code> and by <code>run_chain_from_db</code>.</td>
 </tr>
 <tr>
 <td><code>InMemoryReader</code></td>
@@ -2103,29 +2120,31 @@ names but opposite axis semantics.</p>
 </tr>
 </tbody>
 </table>
-<p><strong>Database extensions.</strong> <code>SpineDbReader</code> adds the entity classes and parameter definitions of the shipped
-schema that the database lacks (an extension it does not have installed, <code>update_flextool/extensions.py</code>): a class
-without entities and a definition with its shipped default and no values, under negative ids.  A database without
+<p>How a run's input is read, stored and changed on its way to the reader is in architecture.md,
+<a href="../architecture/#flextoolinput_data-the-input-of-a-run">The input of a run</a>.</p>
+<p><strong>Database extensions.</strong> <code>InputData</code> has the entity classes and
+parameter definitions of the shipped schema that the database lacks (an extension it does not have installed,
+<code>update_flextool/extensions.py</code>): a class without entities and a definition with its shipped default and no values.  A database without
 an extension therefore reads as a full one in which that extension's parameters are unset (the same LP,
-<code>tests/engine/test_extension_lp_identity.py</code>); <code>_db_reader.parameter_definition_default</code> falls back the same way.</p>
+<code>tests/engine/test_extension_lp_identity.py</code>).</p>
 <p><strong>The defaults.</strong>  There is no single place where a parameter's default is applied, and the engine runs only a database
-with FlexTool's defaults.  <code>_db_reader.check_defaults</code> refuses another one where the input is derived and in
-<code>SpineDbReader</code>; <code>InMemoryReader</code> gives the shipped defaults.  The readers rely on it:
+with FlexTool's defaults.  <code>input_data._database_checks.check_defaults</code> refuses another one where a scenario is loaded
+(<code>input_data.load_input</code>); <code>InMemoryReader</code> gives the shipped defaults.  The readers rely on it:
 - <code>SpineDbReader.parameter</code> fills the database's default in for a parameter whose stored values are all scalars;
 - <code>_param_shapes/_source.py::_try_parameter_frame</code> drops the default once one entity of the class has a value, for the
   shape-resolved parameters that ship with one, and each reader fills it in itself;
 - the frames of <code>input_derivation/_specs.py</code> hold explicit values, and the engine's own constants stand for the rest.</p>
 <p><code>tests/engine/test_engine_defaults.py</code> ties the constants, and what a whole model reads, to the shipped schema.  Do not
 take a per-reader fill-in for support of changed defaults.</p>
-<p><strong>The storage view</strong> (<code>input/_storage_view.py</code>, data version 85).  The <code>storage</code> class is not read below this
-point: both input routes project it into the node vocabulary the engine has always used, at load time.  A
+<p><strong>The storage view</strong> (<code>input/_storage_view.py</code>, data version 85).  The engine does not read the <code>storage</code> class: the step
+<code>input/_storage_step.py::with_storages</code> gives an input with the storages in the node vocabulary that it has always used.  A
 <code>node_is_the_storage</code> storage S on node X gives X <code>node_type</code> storage and S's parameters under their node names
 (<code>unit_size_energy</code> → <code>virtual_unitsize</code>, <code>number_of_existing_storages</code> → <code>existing</code>, <code>invest_cost_energy</code> →
 <code>invest_cost</code>, …), <code>storage__profile(S, p)</code> becomes <code>node__profile(X, p)</code> and <code>group__storage(g, S)</code> becomes
 <code>group__storage_node(g, X)</code>, which only <code>group_entity</code> (investment, retirement and cumulative limits) reads.
-<code>SpineDbReader</code> applies it to its caches (<code>_apply_storage_view</code>); <code>input_derivation.run</code> wraps its scenario-filtered
-mapping in <code>spinedb_backend/_storage_view_mapping.StorageViewMapping</code>, so the backend and the validators see the
-same.  <code>InMemoryReader</code> is below the view.  The input errors of storages (several nodes, a node that is not a
+Only a <code>unit_conversion</code> or the square root of an efficiency makes new numbers.  The representative-period tools, which
+read a database, get the same view from <code>representative_periods/_storage_view_mapping.storage_view_of</code>.
+<code>InMemoryReader</code> is below the view.  The input errors of storages (several nodes, a node that is not a
 <code>balance</code> node, two storages on a node, no <code>unit_size_energy</code>) are raised there; W-0313 names a storage without
 an active node.
 The view also projects two internal classes that only the outputs read: <code>storage__state_node(S, n)</code> (the node that
@@ -2136,8 +2155,8 @@ entities of a built-in storage; none for <code>node_is_the_storage</code>).  The
 storage through the first (<code>out_storage.by_storage</code>), and <code>out_storage.hide_internal_entities</code> drops the second
 from every other result table.  The LP reads neither.
 A built-in storage S on node X (<code>storage_method</code> <code>round_trip_combined_limit</code>, <code>round_trip_simultaneous_allowed</code>,
-<code>round_trip_exclusive_mip</code>, <code>charge_only</code> or <code>discharge_only</code>; <code>_built_in</code> in the view; <code>input/_storage_projection.py</code>
-writes it into the reader, <code>StorageViewMapping</code> into the input derivation) becomes an internal node <code>S|state</code>
+<code>round_trip_exclusive_mip</code>, <code>charge_only</code> or <code>discharge_only</code>; <code>_built_in</code> in the view; <code>with_storages</code>
+writes it into the input object) becomes an internal node <code>S|state</code>
 (node_type storage, S's parameters as above, its <code>inflow</code> and penalties, <code>penalty_method</code> <code>up_only</code> / <code>down_only</code> /
 <code>regular</code> / <code>off</code> from the sign of the inflow) and an internal connection <code>S|flow</code> X → <code>S|state</code> (<code>S|state</code> → X for
 <code>discharge_only</code>): efficiency √<code>efficiency</code> for the <code>round_trip_*</code> methods and <code>efficiency</code> for the one-way ones,
@@ -2148,8 +2167,8 @@ and no variable cost: <code>_signed_flow</code>), the <code>*_flow</code> costs,
 outputs report the connection under S (<code>s.storage_flow</code>: <code>storage_flow_*</code>, <code>storage_flow_capacity_ed_p</code>, the flow
 part of <code>cost_storage_*</code>, <em>From / To storages</em> in <code>node_dt_ep</code>, <code>from_storage</code> / <code>to_storage</code> in
 <code>nodeGroup_flows_*</code>) and the state node's slack as <code>storage_slack_*</code>.
-<code>BuiltInStorage</code> lists each storage's internal entities and values generically (<code>entities</code>, <code>values</code>), so both
-input routes write every method the same way.  Three more internal classes reach the model through
+<code>BuiltInStorage</code> lists each storage's internal entities and values generically (<code>entities</code>, <code>values</code>), so
+<code>with_storages</code> writes every method the same way.  Three more internal classes reach the model through
 FlexData: <code>storage__tie</code> (<code>storage_tie</code>: the <code>storage*Tie</code> rows of <code>model/_storage_ties.py</code>, equal counts of energy
 and the tied flow connection), <code>storage__combined_limit</code> (<code>storage_combined_limit</code>:
 <code>combinedFlowLimit</code> in <code>core/_flows.py</code>, over the connection's two arcs) and
@@ -2182,7 +2201,7 @@ the same way.</p>
 <p><code>FlexInputSource</code> (work-folder shaped) and <code>InputSource</code> (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's
 directories (the paths the provider keys are formed from), the second
-requests one parameter at a time from the DB. <code>load_flextool</code> takes both:
+requests one parameter at a time. <code>load_flextool</code> takes both:
 the work folder (<code>source</code>) and a required <code>db_reader</code>. The bulky
 pre-computed sets come from the sub-solve's <code>FlexDataProvider</code>, the
 parameters the override chain owns from the reader. The loader is
@@ -2223,7 +2242,8 @@ module it lives in. Each row, objective term and variable carries an
 <p><strong>What lives where.</strong> The package <code>model/core/</code> holds the core model that
 every run uses, one module per equation family: <code>_prepare</code> (flags, data
 checks, index sets), <code>_variables</code> (variables and shared expressions),
-<code>_rp_storage</code>, <code>_node_balance</code>, <code>_flows</code> (maxFlow, maxOutputSum),
+<code>_rp_storage</code>, <code>_node_balance</code>, <code>_flows</code> (maxFlow, maxOutputSum, fixed_flow_share;
+<code>model/_fixed_shares</code> writes each limit of a unit that it splits in one row),
 <code>_ramp</code>, <code>_invest</code> (investment maxima), <code>_conversion</code>, <code>_co2</code>,
 <code>_user_constraints</code>, <code>_storage_state</code>, <code>_profiles</code> and <code>_objective</code>;
 <code>_storage_links</code> holds the storage helpers several of them read,
@@ -2236,7 +2256,19 @@ lives in its own module, exposing the parts of the interface it needs —
 reserve headroom), <code>_reserve</code>, <code>_group_slack</code> (capacity margin, inertia,
 non-synchronous share), <code>_cumulative_invest</code> (investment floors and
 group / cumulative / flow-group limits), <code>_commodity_ladder</code>,
-<code>_dc_power_flow</code>, <code>_exact</code> (direction switch of <code>exclusive_mip</code> connections),
+<code>_dc_power_flow</code>, <code>_n_1_security</code> (the flows after each outage; its
+<code>rows_to_write</code> alone decides which rows are written: <code>FlexData.n_1_rows</code> when set, else all
+<code>candidates</code>), <code>_n_1_injection</code> (outages of units, storages and links that leave the network: the
+hypothetical deployment of the reserve; a unit that <code>fixed_flow_share</code> splits over several nodes fails and deploys at one <em>split node</em>, <code>FlexData.n_1_split_node</code>, which is not on the node axis: <code>at_split_nodes</code> maps a node of the unit to it; <code>_replacing</code> alone says who can provide it, for the rows, the reports and the verdict; <code>blocks_to_write</code> alone decides which outages and steps get one: <code>FlexData.n_1_injection_blocks</code> when set, with the rows of lines <code>n_1_injection_rows</code>, else all; its <code>plan</code> also makes the table of the switched lines after these
+outages, because their bounds need the largest loss, which is known on the build only and is never more than the larger of what can leave the node and the capacity that exists, of an <code>existing</code> that stands for no limit what a profile forces (<code>flex_data/_node_power.py</code>);
+<code>_n_1_flows</code> gives the flows after each outage and the losses that reserve does not cover from a solution (<code>_n_1_deployment</code>: the most that the lines can bring; <code>outages_not_covered</code>: the outages without a block for which a solution has no deployment), <code>_n_1_check</code> the rows and blocks that a
+solution breaks), <code>_free_capacity</code> (new lines in whole units beside a line that splits the network: their free
+capacity in its reserve requirement, with N-1 security or without it), <code>_exact</code> (direction switch of <code>exclusive_mip</code> connections),
+<code>_n_1_switched</code> (the unknowns after an outage where the solve decides which AC lines are there: one transfer per such line, outage and step,
+written with the first row of the outage that needs them, and for its own sake for an outage that a retirement can turn into a split, <code>n_1_switched_block</code>; the derivation is in
+<code>flex_data/_n_1_switched.py</code>. <code>_n_1_flows.as_built</code> gives the reports and the check the data with the factors of the network that a solution built, and
+<code>n_1_unchecked</code>, the lines that it knows nothing about: a pair without a factor is never read as one without an effect),
+<code>_whole_units</code> (the capacity decisions of the processes in <code>process_whole_units</code> as whole units),
 <code>_delay</code> (delayed inputs, used by <code>conversion_indirect</code>) and
 <code>_non_anticipativity</code> (stochastic ties).
 Small helpers shared by these live in <code>_common</code>. A term that asks what a process takes from or gives to a
@@ -2289,7 +2321,7 @@ required field at <code>None</code> raises <code>ValueError</code>, never a sile
 <td><code>has_proc</code></td>
 <td><code>process_source_sink</code></td>
 <td><code>PROCESSES</code></td>
-<td><code>v_flow</code>, flow terms of <code>nodeBalance_eq</code>, <code>maxFlow</code>, <code>maxOutputSum</code> (indirect units), commodity cost.</td>
+<td><code>v_flow</code>, flow terms of <code>nodeBalance_eq</code>, <code>maxFlow</code>, <code>maxOutputSum</code> (indirect units), <code>fixed_flow_share</code> (<code>p_arc_fixed_flow_share</code>), commodity cost.</td>
 </tr>
 <tr>
 <td><code>has_indirect</code></td>
@@ -2408,16 +2440,17 @@ required field at <code>None</code> raises <code>ValueError</code>, never a sile
 </tbody>
 </table>
 <p>The DC power-flow, exact-connection, delay and non-anticipativity modules
-gate on their own data (<code>_dc_power_flow.has_feature</code>, <code>_exact.has_feature</code>
+gate on their own data (<code>_dc_power_flow.has_feature</code>, <code>_n_1_security.has_feature</code>, <code>_exact.has_feature</code>
 (<code>process_exact</code>), <code>_delay.has_feature</code>, <code>period_branch_full</code> /
 <code>pd_non_anticipativity</code>).</p>
-<p>A solve's <code>reduce_unit_detail_method</code> / <code>reduce_system_detail_method</code> turns flags off by clearing their switch
-fields before the build (<a href="#solve-level-detail-reduction">Solve-level detail reduction</a>): <code>online*</code> clears the
+<p>A solve's <code>reduce_unit_detail_method</code> / <code>reduce_system_detail_method</code> / <code>reduce_network_detail_method</code> turns flags
+off by clearing their switch fields before the build (<a href="#solve-level-detail-reduction">Solve-level detail reduction</a>): <code>online*</code> clears the
 <code>has_online_*</code>, <code>has_minload_eff</code> and <code>has_startup_cost_*</code> switches, <code>*ramps</code> the <code>has_ramp</code> switch and the
 ramp-cost set, <code>*min_limits</code> the min-load and min-time sets, <code>reserves</code> the <code>has_reserve</code> gate, <code>inertia</code> /
-<code>non_synchronous</code> the group sets behind <code>has_inertia</code> / <code>has_non_sync</code>, and <code>dc_power_flow</code> the DC sets.
+<code>non_synchronous</code> the group sets behind <code>has_inertia</code> / <code>has_non_sync</code>, <code>n_1</code> (network) the N-1 fields, and <code>dc_power_flow</code> (network) those and the DC sets.
 <code>integers*</code> keeps the online flags and sets <code>relax_integrality</code>, which <code>_online</code> and <code>_exact</code> read as
-<code>integer=not d.relax_integrality</code>. The capacity margin is never cleared.</p>
+<code>integer=not d.relax_integrality</code>. <code>whole_units</code> (network) sets <code>relax_whole_units</code>, which <code>_dc_power_flow</code> reads for <code>v_line_in_service</code>, and
+with which <code>_whole_units</code> adds nothing. The capacity margin is never cleared.</p>
 <p><strong>Dense axes.</strong> <code>_prepare</code> also declares FlexTool's dense trailing axes,
 <code>m.declare_dense_axes(("d", "t"))</code> — <code>(period, timestep)</code>. polar-high then
 builds the canonical matrix by the block-COO slice path: the pre-sorted
@@ -2536,6 +2569,13 @@ grammar; <code>tests/docs/test_header_grammar.py</code> checks it):</p>
     <code>y[d] &lt; y_eol(x)</code> of the extension cohort <code>x = extend:&lt;d′&gt;:&lt;c&gt;</code>).  It is a capacity term, never an
     investment: the investment limits and <code>constraint_invested_capacity_coeff</code> do not count it.  A cohort
     extends at most what it has in service at its end of life (<code>maxExtend_cohort</code>), once;</li>
+<li>with <code>capacity_integrality_method</code> <em>integer</em> (<code>process_whole_units</code>) each decision column of the process (<code>v_invest</code>,
+    <code>v_divest</code>, <code>v_divest_built</code>, <code>v_extend</code>) equals an integer column of its own (<code>model/_whole_units.py</code>, <code>wholeInvest_p</code>
+    and the like).  An AC line of the DC power flow whose <code>cap</code> the solve can bring to 0 or up from 0 (<code>dc_line_switched</code>) also has
+    the binary <code>v_line_in_service</code> = 1 exactly when <code>cap</code> ≥ 1 (at most N, <code>p_dc_line_most_units</code>), and <code>dc_flow_switched_{max,min}</code> with a bound M
+    (<code>p_dc_line_big_m</code>, <code>flex_data/_dc_network.py</code>) in place of <code>dc_flow_eq</code>.  N and M must hold every plan of the solve: both start from
+    <code>_line_capacity.most_capacity</code>.  A new line has one unit at most (<code>p_new_line_one_unit</code>), also without the power flow.  The decisions are whole, <code>cap</code> need not be: <code>existing</code> can hold a part of a unit, which an <code>existing</code> per
+    period can change from period to period, and an earlier solve that leaves out whole units hands on any size;</li>
 <li><code>cap[e,d] = existing[e,d] + invested[e,d] − retired[e,d]</code>.</li>
 <li><code>existing_mw[e,d]</code> (<code>p_entity_all_existing</code>, MW or MWh; the <code>existing</code> of
   <code>cap</code> is <code>existing_mw / unitsize</code>) — the capacity a solve starts from, from
@@ -3047,8 +3087,8 @@ warning once; tests switch it on per load with
 carry the <code>pl.Enum</code> dtype rather than <code>pl.Utf8</code>. The vocabulary is
 built by <code>spinedb_backend._axis_enums.build_scenario_axis_enums</code>
 (lexically sorted categories, so an Enum run builds the byte-identical
-LP of the Utf8 run; rules in <code>flextool/schemas/AXIS_CONTRACT.md</code>; it reads
-the storages through the storage view, as the input derivation does), attached at
+LP of the Utf8 run; rules in <code>flextool/schemas/AXIS_CONTRACT.md</code>) from the
+run's <code>InputData</code> with the storages as nodes (<code>with_storages</code>), attached at
 the <code>SpineDbReader</code> emit boundary, inherited by
 every sub-solve provider, and propagated through the cascade by
 <code>_axis_enums.cast_flexdata_axes</code> / <code>cast_value_axes</code>. The guard is the
@@ -3176,7 +3216,11 @@ folder) is architecture.md
 <code>polar_high</code>. They differ only in what they do <em>between</em> solves.</p>
 <p>The loop that drives them is the <code>solve/_orchestration/</code> package: <code>_entry</code>
 (<code>run_chain_from_db</code>, <code>run_orchestration</code>), <code>_cascade</code> (<code>_drive_cascade</code> and its
-per-sub-solve <code>_run_one</code>: load, build or warm reuse, solve, outputs, handoff),
+per-sub-solve <code>_run_one</code>: load, solve, outputs, handoff), <code>_lp_solver</code> (<code>LpSolver.solve(data, settings)</code>: build or
+warm reuse, scale, solve, unscale, accept or reject; it can be called again for the same sub-solve with other data),
+<code>_repeated_solves</code> (<code>solve_until_done</code>, the driver that solves a problem without a part of its rows, again until its solution breaks
+none of them; for a problem with integers its module text says which solves relax them, stop at the first solution, fix them or
+start from them), <code>_n_1_rounds</code> (<code>N1Rounds</code>, the rows of N-1 security for it: <code>solve.n_1_solve_method</code>),
 <code>_highs_options</code> (the HiGHS option set of a sub-solve), <code>_autoscale_hooks</code> (the
 autoscale steps around a solve), <code>_guards</code> (solve-chain guards and the realization
 solves of stochastic solves), <code>_steps</code> (<code>OrchestrationStep</code>) and <code>_memory</code> (the
@@ -4182,7 +4226,7 @@ API of the other packages is in architecture.md
 </tr>
 <tr>
 <td>Trace a warm-LP divergence</td>
-<td><code>_warm._reuse_blocker</code>, <code>_orchestration/_cascade.py</code> <code>solver_key</code></td>
+<td><code>_warm._reuse_blocker</code>, <code>_orchestration/_lp_solver.py</code> <code>solver_key</code></td>
 <td>A reuse requires every <code>FlexData</code> field and the solver configuration to be identical; the INFO line "warm reuse fell back to COLD REBUILD" names the blocker. A warm/cold divergence on a reused sub-solve means something that shapes the LP lives outside <code>FlexData</code> and the solver key: add it to the comparison.</td>
 </tr>
 <tr>
@@ -4206,7 +4250,7 @@ API of the other packages is in architecture.md
   (<a href="#flexdataprovider-and-override-translator">FlexDataProvider</a>).</li>
 <li><strong>One funnel per source.</strong> All Provider reads inside emitter
   modules go through <code>_provider_io._provider_key</code> /
-  <code>_provider_lookup_positional</code>. All Spine DB reads go through
+  <code>_provider_lookup_positional</code>. All parameters of the input go through
   <code>SpineDbReader.parameter()</code>. Adding a new reader site is a smell;
   route through the existing funnel. Readers fetch only what the model
   instance uses.</li>

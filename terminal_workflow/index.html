@@ -911,6 +911,8 @@
       
         
       
+        
+      
     
     
     
@@ -1199,6 +1201,34 @@
     
   
     Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how_to/n_1_security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    N-1 security and new lines
   
 
     
@@ -4868,7 +4898,7 @@ has a value. The extensions:</p>
 </tr>
 <tr>
 <td><code>reserves</code></td>
-<td>The <code>reserve</code> and <code>upDown</code> classes, the <code>reserve__upDown__group</code>, <code>reserve__upDown__unit__node</code>, <code>reserve__upDown__connection__node</code> and <code>reserve__upDown__storage</code> classes with their parameters, and the non-synchronous limits (<code>has_non_synchronous</code>, <code>non_synchronous_limit</code>, <code>penalty_non_synchronous</code>, <code>is_non_synchronous</code>)</td>
+<td>The <code>reserve</code> and <code>upDown</code> classes, the <code>reserve__upDown__group</code>, <code>reserve__upDown__unit__node</code>, <code>reserve__upDown__connection__node</code> and <code>reserve__upDown__storage</code> classes with their parameters, <code>large_failure_method</code> of units and storages, and the non-synchronous limits (<code>has_non_synchronous</code>, <code>non_synchronous_limit</code>, <code>penalty_non_synchronous</code>, <code>is_non_synchronous</code>)</td>
 </tr>
 <tr>
 <td><code>complex_investments</code></td>
@@ -4884,7 +4914,7 @@ has a value. The extensions:</p>
 </tr>
 <tr>
 <td><code>transfer_physics</code></td>
-<td>DC power flow: the connection's <code>reactance</code>, the group's <code>transfer_method</code>, <code>base_MVA</code>, <code>reference_node</code> and <code>candidate_precapacity_to_avoid_big_m</code> (the connection's <code>transfer_method</code> and <code>is_DC</code> are core)</td>
+<td>DC power flow: the connection's <code>reactance</code>, the group's <code>transfer_method</code>, <code>base_MVA</code> and <code>reference_node</code>, N-1 security (the group's <code>n_1_monitored_lines</code>, <code>n_1_outage_method</code> and <code>penalty_n_1_overload</code>, the connection's <code>post_outage_rating_ratio</code>), and the solve's <code>reduce_network_detail_method</code> and <code>n_1_solve_method</code> (the connection's <code>transfer_method</code>, <code>is_DC</code> and <code>large_failure_method</code> are core)</td>
 </tr>
 </tbody>
 </table>
