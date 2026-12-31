@@ -124,7 +124,7 @@ def test_what_cannot_be_taken_back_is_told(tmp_path, db, read_only):
     finally:
         target.chmod(rights)
     said = str(error.value)
-    assert said.startswith(f"Could not open '{db}': a program was stopped while it wrote the file, and its unfinished change cannot be ")
+    assert said.startswith(f"Could not open '{db}': a change that a program began to write to the file was not finished, and it ")
     assert f"keep {db.name}-journal beside it" in said and "SELECT" not in said
     assert west(db)
 

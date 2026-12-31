@@ -18,7 +18,7 @@ Value = float | int | str | bool | MapValue | ArrayValue | None
 
 
 class InputWriteError(FlexToolConfigError):
-    """Input data that was not written; the database is as it was.  *problems* has a line for each change that does not
+    """Input data that was not written; the message says whether the database is as it was.  *problems* has a line for each change that does not
     fit the database, and is empty when it was in use or could not be written."""
 
     def __init__(self, message: str, problems: Sequence[str] = ()) -> None:

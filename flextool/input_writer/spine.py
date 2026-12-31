@@ -2,7 +2,8 @@
 
 The database is opened once and locked for writing before anything of it is read, so that no other program changes it between
 the checks and the commit.  Everything is one SQLite transaction: an error, also one inside the commit, leaves the file byte for
-byte as it was.  The session and the engine are closed before the functions return or raise (Windows)."""
+byte as it was.  SQLite does not always see to that itself: a commit larger than its memory goes to the file in parts, and
+after a full disk they are taken back only by the next connection, which is therefore opened here at once.  The session and the engine are closed before the functions return or raise (Windows)."""
 
 from __future__ import annotations
 
@@ -15,10 +16,12 @@ import threading
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from spinedb_api import DatabaseMapping, SpineDBAPIError, SpineDBVersionError
 from spinedb_api.exception import NothingToCommit
+from spinedb_api.filters.tools import clear_filter_configs
 from sqlalchemy import event
 
 from flextool._errors import FlexToolConfigError
@@ -29,9 +32,16 @@ from flextool.input_data.spine import map_keys
 from flextool.input_writer._changes import ByName, Change, InputWriteError, KeptValues, Written
 from flextool.input_writer._checks import Choice, Facts, Plan, PlannedValue, problems
 from flextool.sqlite_url import sqlite_file_path
-from flextool.update_flextool.db_handle import database_url, named_as_the_user_does, open_database_mapping, shown_url
+from flextool.update_flextool.db_handle import (
+    database_url,
+    named_as_the_user_does,
+    open_database_mapping,
+    open_read_only,
+    shown_url,
+)
 from flextool.update_flextool.extensions import install_into, with_dependencies
 from flextool.update_flextool.frozen import is_locked
+from flextool.update_flextool.left_journal import JournalLeftError, take_back
 
 _logger = logging.getLogger(__name__)
 
@@ -52,28 +62,34 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
         raise ValueError("a write needs a message for the commit")
     extensions = sorted(with_dependencies(extensions))
     plan = Plan(changes, stored_form)
-    with _open(target, wait, "written") as (db, name, waiting):
+    done = Written(0, ())
+    with _told(target, wait, "written") as file, _open_for_writing(file) as db:
         added = install_into(db, extensions) if extensions else frozenset()
         writer = _Writer(db, plan)
         if found := problems(plan, writer.facts):
             raise InputWriteError("\n  - ".join([
-                f"{name} was not changed: {len(found)} of the changes {'does' if len(found) == 1 else 'do'} not fit it.", *found]), found)
+                f"{file.name} was not changed: {len(found)} of the changes {'does' if len(found) == 1 else 'do'} not fit it.", *found]), found)
         changed = writer.apply()
-        if not changed and not added:
-            return Written(0, ())
-        event.listen(db.engine, "commit", lambda _connection: waiting.start())      # (a program that reads stops the commit)
-        try:
-            db.commit_session(message)
-        except NothingToCommit:                 # what was taken away came back as it was
-            return Written(0, ())
-        return Written(changed, tuple(sorted(added)))
+        if changed or added:
+            done = Written(changed, tuple(sorted(added)))
+            event.listen(db.engine, "commit", lambda _connection: file.waiting.start())     # (a program that reads stops the commit)
+            event.listen(db.session(), "after_commit", file.is_committed)
+            try:
+                db.commit_session(message)
+            except NothingToCommit:                 # what was taken away came back as it was
+                done = Written(0, ())
+    return done
 
 
 def keep_values(target: str | os.PathLike[str], cls: str, alternative: str, *, wait: float) -> KeptValues:
     """:func:`flextool.input_writer.keep_values`."""
-    with _open(target, wait, "read") as (db, _name, _waiting):
-        rows = {(tuple(item["entity_byname"]), item["parameter_definition_name"]): _planned((item["value"], item["type"]))
-                for item in db.find_parameter_values(entity_class_name=cls, alternative_name=alternative)}
+    with _told(target, wait, "read") as file:
+        # The address without its filters: a renamer would hide the class.
+        with open_read_only(file.path or clear_filter_configs(str(file.source)), wait) as (db, _instructions):
+            file.waiting.stop()
+            check_version(db, _logger)
+            rows = {(tuple(item["entity_byname"]), item["parameter_definition_name"]): _planned((item["value"], item["type"]))
+                    for item in db.find_parameter_values(entity_class_name=cls, alternative_name=alternative)}
     return KeptValues(cls, alternative, rows)
 
 
@@ -170,38 +186,82 @@ class _Waiting:
             self._timer = None
 
 
+class _File:
+    """The database of one call: where it is, its names for messages, and how far the call has come."""
+
+    def __init__(self, target: str | os.PathLike[str], wait: float) -> None:
+        self.source: str | os.PathLike[str] = target
+        self.path: Path | None = None
+        self.name = self.full_name = os.fspath(target)
+        self.wait, self.waiting = wait, _Waiting(self.full_name, wait)
+        self.locked = self.committed = False
+
+    def find(self) -> None:
+        """Ask a server for the database behind its address, and tell a path from a URL as ``load_input`` does."""
+        if isinstance(self.source, str):
+            self.source = database_url(self.source)
+        self.path = sqlite_file_path(self.source)
+        if self.path is not None and "://" not in str(self.source):
+            self.source = self.path
+        self.full_name = str(self.path) if self.path is not None else shown_url(str(self.source))
+        self.name = self.path.name if self.path is not None else self.full_name
+        self.waiting = _Waiting(self.full_name, self.wait)
+
+    def is_committed(self, _session: Any) -> None:
+        self.committed = True
+
+    def after_a_failed_write(self) -> str:
+        """Bring the file back to what it was, if SQLite has not done it, and say so."""
+        try:
+            if self.path is not None:
+                take_back(self.path, 0)
+        except JournalLeftError as exc:
+            return f"{str(exc)[0].upper()}{str(exc)[1:]}."
+        except sqlite3.Error:       # (locked by a program that came after this one: SQLite took the change back for it)
+            pass
+        return "It was not changed."
+
+
 @contextmanager
-def _open(target: str | os.PathLike[str], wait: float, done: str) -> Iterator[tuple[DatabaseMapping, str, _Waiting]]:
-    """The database *target* without the filters of its URL, locked for writing, at this FlexTool's data version; its short
-    name for messages; and what tells of a wait.  What goes wrong in the block is an :class:`InputWriteError`, in which the
-    database could not be *done* (``written``)."""
-    name = full_name = os.fspath(target)
-    waiting, opened = _Waiting(full_name, wait), False
+def _told(target: str | os.PathLike[str], wait: float, done: str) -> Iterator[_File]:
+    """The place of the database *target*.  What goes wrong in the block is an :class:`InputWriteError`, in which the database
+    could not be *done* (``written`` or ``read``); after the commit it is a warning, as the values are in the database."""
+    file = _File(target, wait)
     try:
-        url = database_url(target) if isinstance(target, str) else target
-        path = sqlite_file_path(url)
-        full_name = str(path) if path is not None else shown_url(str(url))
-        name = path.name if path is not None else full_name
-        waiting = _Waiting(full_name, wait)
-        waiting.start()
-        with named_as_the_user_does(full_name), open_database_mapping(url, apply_filters=False, sqlite_timeout=wait) as db:
-            if db.engine.dialect.name == "sqlite":
-                db.session().connection().exec_driver_sql("BEGIN IMMEDIATE")
-            waiting.stop()
-            opened = True
-            check_version(db, _logger)
-            yield db, name, waiting
+        file.find()
+        file.waiting.start()
+        yield file
     except FlexToolConfigError:
         raise
     except SpineDBVersionError as exc:
-        raise schema_refusal(str(url), exc) from None
+        raise schema_refusal(str(file.source), exc) from None
     except Exception as exc:
+        if file.committed:
+            _logger.warning("%s was written.  After that came an error: %s.", file.full_name, _reason(exc))
+            return
         if is_locked(exc):
-            raise InputWriteError(f"{name} is in use by another program (waited {wait:g} s): close it, or let it finish, and run "
-                                  "the step again.  It was not changed.") from exc
-        raise InputWriteError(f"{name} could not be {done}: {_reason(exc)}.  It was not changed." if opened else str(exc)) from exc
+            said = (f"{file.name} is in use by another program (waited {wait:g} s): close it, or let it finish, and run the step "
+                    "again.")
+        elif file.locked or not isinstance(exc, SpineDBAPIError):
+            said = f"{file.name} could not be {done}: {_reason(exc)}."
+        else:
+            raise InputWriteError(str(exc)) from exc
+        raise InputWriteError(f"{said}  {file.after_a_failed_write()}" if done == "written" else said) from exc
     finally:
-        waiting.stop()
+        file.waiting.stop()
+
+
+@contextmanager
+def _open_for_writing(file: _File) -> Iterator[DatabaseMapping]:
+    """The database without the filters of its URL, locked for writing, at this FlexTool's data version."""
+    with (named_as_the_user_does(file.full_name),
+          open_database_mapping(file.source, apply_filters=False, sqlite_timeout=file.wait) as db):
+        if db.engine.dialect.name == "sqlite":
+            db.session().connection().exec_driver_sql("BEGIN IMMEDIATE")
+        file.waiting.stop()
+        file.locked = True
+        check_version(db, _logger)
+        yield db
 
 
 def _reason(exc: BaseException) -> str:

@@ -7,14 +7,16 @@ import hashlib
 import json
 import logging
 import os
+import signal
 import sqlite3
 import threading
 from contextlib import closing
 from pathlib import Path
 
 import pytest
-from spinedb_api import Array, DateTime, Duration, Map, import_data, to_database
+from spinedb_api import Array, DatabaseMapping, DateTime, Duration, Map, SpineDBAPIError, import_data, to_database
 from spinedb_api.db_mapping_commit_mixin import DatabaseMappingCommitMixin
+from spinedb_api.filters.renamer import entity_class_renamer_config
 from spinedb_api.filters.scenario_filter import scenario_filter_config
 from spinedb_api.filters.tools import append_filter_config
 from spinedb_api.spine_db_server import closing_spine_db_server
@@ -39,6 +41,7 @@ from flextool.input_writer import (
 from flextool.input_writer import spine as writer
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.left_journal import JournalLeftError, journal_of
 from tests.db_utils import database_rows, new_db
 
 WEST = ("west",)
@@ -198,6 +201,65 @@ def test_an_error_after_the_rows_were_inserted_leaves_the_file_as_it_was(db, mon
     error = refused(db, AddAlternative("x"), west("inflow", 9.0), west("penalty_up", 5.0))
     assert str(error) == "calib.sqlite could not be written: disk full, say.  It was not changed."
     assert error.problems == []
+
+
+@pytest.fixture
+def full_disk(db):
+    """A function after which no file grows above the size of the database and 3 MB: a real error of the system."""
+    resource = pytest.importorskip("resource")
+    limits, handler = resource.getrlimit(resource.RLIMIT_FSIZE), signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    yield lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (db.stat().st_size + 3_000_000, limits[1]))
+    resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    signal.signal(signal.SIGXFSZ, handler)
+
+
+def large_write():
+    """More than the 2 MB that SQLite keeps in memory, so it writes to the file before the commit."""
+    for number in range(1000):
+        yield AddEntity("node", (f"n{number}",))
+        yield SetValue("node", (f"n{number}",), "inflow", "base", time_map(**{f"t{step}": float(step) for step in range(700)}))
+
+
+def test_a_full_disk_in_a_large_write_leaves_the_file_as_it_was(db, full_disk):
+    full_disk()
+    error = refused(db, *large_write())
+    assert str(error).startswith("calib.sqlite could not be written: ") and str(error).endswith(".  It was not changed.")
+    assert not journal_of(db).exists()
+    assert load_input(db, alternatives="all").entities("node") == [WEST]
+
+
+def test_what_cannot_be_taken_back_is_not_called_unchanged(db, full_disk, monkeypatch):
+    def fails(path, timeout):
+        raise JournalLeftError("the disk is gone")
+
+    before = digest(db)
+    full_disk()
+    monkeypatch.setattr(writer, "take_back", fails)
+    with pytest.raises(InputWriteError) as error:
+        write_input(db, large_write(), "large")
+    assert digest(db) != before and "not changed" not in str(error.value)
+    assert str(error.value).endswith(
+        ".  The disk is gone.")
+    monkeypatch.undo()
+    assert load_input(db, alternatives="all").entities("node") == [WEST] and digest(db) == before
+
+
+def test_an_error_after_the_commit_is_no_failed_write(db, monkeypatch, caplog):
+    """Spine asks the database for its number of commits after its own commit."""
+    commit = DatabaseMapping.commit_session
+
+    def fails(self, *args):
+        commit(self, *args)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(DatabaseMapping, "commit_session", fails)
+    before = commits(db)
+    with caplog.at_level(logging.WARNING):
+        assert write_input(db, [west("inflow", 4.0)], "done").changed == 1
+    assert (stored(db), commits(db)) == ({("node", "west", "inflow", "base"): ("float", b"4.0")}, before + 1)
+    assert [record.getMessage() for record in caplog.records] == [
+        f"{db} was written.  After that came an error: database is locked."]
+    can_be_renamed(db)
 
 
 def test_a_locked_file_is_named_and_a_write_waits_for_it(db):
@@ -385,6 +447,55 @@ def test_entities_may_come_after_what_is_made_of_them(db):
     write_input(db, [SetActivity("unit__outputNode", ("coal", "west"), "base", False), AddAlternative("base", "new text")], "second")
     rows = database_rows(db)
     assert (rows["activity"], rows["alternatives"]) == ({("unit__outputNode", ("coal", "west"), "base"): False}, {"base": "new text"})
+
+
+def test_a_path_as_a_text_is_a_target(db, tmp_path, monkeypatch):
+    """Whole, from the working folder, and with characters that mean something in a URL; the messages name the file."""
+    odd = tmp_path / ("G #2 %25.sqlite" if os.name == "nt" else "G #2 ?a=b%25.sqlite")
+    db.rename(odd)
+    monkeypatch.chdir(tmp_path)
+    for number, target in enumerate((str(odd), odd.name, os.path.join(".", odd.name)), 1):
+        assert write_input(target, [west("inflow", float(number))], "text").changed == 1
+        assert keep_values(target, "node", "base").rows[WEST, "inflow"].stored == (f"{number}.0".encode(), "float")
+    for reads in (lambda path: write_input(path, [], "none"), lambda path: keep_values(path, "node", "base")):
+        with pytest.raises(InputWriteError) as error:
+            reads(str(tmp_path / "none.sqlite"))
+        assert "none.sqlite" in str(error.value) and "does not exist" in str(error.value)
+
+
+def test_a_windows_path_as_a_text_is_a_file(monkeypatch):
+    """What the writer opens, as this cannot be tried on another system."""
+    opened = []
+
+    def mapping(url, **_options):
+        opened.append(url)
+        raise SpineDBAPIError("not here")
+
+    monkeypatch.setattr(writer, "open_database_mapping", mapping)
+    for path in (r"C:\models\calib.sqlite", "C:/models/calib.sqlite", r"\\server\share\calib.sqlite"):
+        with pytest.raises(InputWriteError, match="not here"):
+            write_input(path, [], "none")
+        assert opened.pop() == Path(path)
+
+
+def test_values_are_kept_while_another_program_writes(db):
+    """The rows of the last commit, without a wait for the lock."""
+    write_input(db, [west("inflow", 1.0)], "first")
+    with closing(sqlite3.connect(db, isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        assert keep_values(db, "node", "base", wait=0.2).rows[WEST, "inflow"].stored == (b"1.0", "float")
+        other.execute("ROLLBACK")
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(InputWriteError) as error:
+            keep_values(db, "node", "base", wait=0.2)
+        assert str(error.value) == ("calib.sqlite is in use by another program (waited 0.2 s): close it, or let it finish, and run "
+                                    "the step again.")
+
+
+def test_a_renamer_in_the_address_does_not_rename_what_is_kept(db):
+    write_input(db, [west("inflow", 1.0)], "first")
+    url = append_filter_config(f"sqlite:///{db}", entity_class_renamer_config(node="knot"))
+    assert list(keep_values(url, "node", "base").rows) == [(WEST, "inflow")]
 
 
 def test_a_filter_of_the_address_is_left_out(db):

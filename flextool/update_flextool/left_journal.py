@@ -41,11 +41,12 @@ def take_back(path: Path, timeout: float = 30.0) -> None:
     except sqlite3.Error as exc:
         if _is_busy(exc) or not journal_of(path).exists():
             raise
-        why = "the file or its folder is read-only" if "readonly" in str(exc) else str(exc)
+        why, remedy = str(exc), "Open it again when that is solved"
+        if "readonly" in why:
+            why, remedy = "the file or its folder is read-only", "Make the file and its folder writable and open it again"
         raise JournalLeftError(
-            f"a program was stopped while it wrote the file, and its unfinished change cannot be taken back ({why}). Make the "
-            f"file and its folder writable and open it again. Until then keep {journal_of(path).name} beside it: the "
-            "database is damaged without that file") from exc
+            f"a change that a program began to write to the file was not finished, and it cannot be taken back ({why}). {remedy}. "
+            f"Until then keep {journal_of(path).name} beside it: the database is damaged without that file") from exc
 
 
 def being_written(path: Path) -> bool:

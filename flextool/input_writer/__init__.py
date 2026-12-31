@@ -56,11 +56,16 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
 
     The changes may come in any order and are read once.  They are done as: extensions, removals, alternatives, entities,
     activity, values, scenarios.  Nothing to do is no error and no commit.  *wait* is how many seconds a database that
-    another program is using is waited for; a wait that may last longer than half a minute is told in the log.
+    another program is using is waited for; a wait that may last longer than half a minute is told in the log.  Other programs
+    can read meanwhile, but not during a large commit, nor while the commit waits for one that is still reading (at most *wait*).
+
+    A parameter that FlexTool does not have is written with a value of any type, also of one that its definition does not
+    allow: a run does not check it either.
 
     Raises :class:`InputWriteError` when a change does not fit the database (with every such change), when the database
     is in use for longer than *wait*, and when it cannot be written; ``InputVersionError`` for one at another data
-    version.  The database is then as it was.  A fault of the calling tool (the same value set twice, a value that is not
+    version.  The database is then as it was; when the unfinished change of a full disk cannot be taken back at once, the
+    message says so instead.  An error after the commit is a warning in the log, as the data is written.  A fault of the calling tool (the same value set twice, a value that is not
     a number) is a ``ValueError``."""
     from flextool.input_writer import spine
 
@@ -69,7 +74,7 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
 
 def keep_values(target: str | os.PathLike[str], cls: str, alternative: str, *, wait: float = WAIT_S) -> KeptValues:
     """The values of the class *cls* in the *alternative* of the input database *target* as they are stored, for
-    :class:`PutBack`; empty when there are none."""
+    :class:`PutBack`; empty when there are none.  It only reads, so another program may be writing until its commit."""
     from flextool.input_writer import spine
 
     return spine.keep_values(target, cls, alternative, wait=wait)
