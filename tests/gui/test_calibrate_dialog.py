@@ -21,6 +21,7 @@ from spinedb_api import Array
 
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
 from tests.db_utils import new_db
 
@@ -349,11 +350,17 @@ def test_dialog_disabled_for_xlsx_scenario(tk_root, tmp_path: Path):
         dialog.destroy()
 
 
-def test_dialog_says_why_the_solves_of_a_scenario_could_not_be_read(tk_root, tmp_path: Path):
-    """``node.penalty_up`` has the default 5 instead of FlexTool's: a run stops for it, so the buttons are off."""
+@pytest.mark.parametrize("definition, named", [
+    (("node", "penalty_up", 5.0), "penalty_up"),
+    (("model", "version", float(FLEXTOOL_DB_VERSION - 1)), "flextool-migrate-database"),
+])
+def test_dialog_says_why_the_solves_of_a_scenario_could_not_be_read(
+        tk_root, tmp_path: Path, definition: tuple, named: str):
+    """``node.penalty_up`` has the default 5 instead of FlexTool's, or the database is at an older data version: a run and the
+    selection of representative periods stop for it, so the buttons are off and the window says why."""
     path = tmp_path / "changed.sqlite"
     url = new_db(path, scenarios=[(SCENARIO, True, "")], scenario_alternatives=[(SCENARIO, "base")],
-                 alternatives=[("base", "")], parameter_definitions=[("node", "penalty_up", 5.0)])
+                 alternatives=[("base", "")], parameter_definitions=[definition])
     dialog = CalibrateDialog(
         tk_root, scenarios=[types.SimpleNamespace(name=SCENARIO, is_xlsx=False, source_number=1)],
         project_path=tmp_path, settings=ProjectSettings(), execution_mgr=None, python_exe=sys.executable,
@@ -361,7 +368,7 @@ def test_dialog_says_why_the_solves_of_a_scenario_could_not_be_read(tk_root, tmp
     try:
         reason = dialog._reason_var.get()
         assert reason.startswith(f"Disabled: the solves of scenario {SCENARIO} could not be read. ")
-        assert "penalty_up" in reason
+        assert named in reason
         assert str(dialog._run_button.cget("state")) == str(dialog._rp_button.cget("state")) == "disabled"
     finally:
         dialog.destroy()
