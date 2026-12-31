@@ -321,7 +321,8 @@ and writes them in one commit or not at all: all are checked first, by the rules
 (`_checks.py`, which knows no format), and one error lists everything that does not fit. A value replaces the
 stored one as a whole. `spine.py` is the only module there that knows Spine; it writes new values by id without
 the checks of spinedb-api, so whatever that would refuse has to be found in `_checks.py`. A database that another
-program is using is waited for 30 s, or as long as the tool says. After a full disk the writer takes the
+program is using is waited for 30 s, or as long as the tool says (the calibration: 10 minutes, as its solves may
+have taken hours; what it still cannot write goes to `margins_not_written.csv` in its report folder). After a full disk the writer takes the
 unfinished change back itself (`left_journal.py`) and says "not changed" only when that worked. The guard's list `_MAY_WRITE_A_DATABASE` names
 who else writes to a database, with the reason; the tools move to the writer one by one.
 

@@ -34,13 +34,15 @@ from pathlib import Path
 
 from flextool import project_paths
 from flextool.calibrate._db_alt import (
+    Adder,
     calib_alt_name,
-    calib_alt_node_values,
+    keep_calib_alt,
     own_energy_margins,
     restore_calib_alt,
     write_calib_alt,
 )
 from flextool.calibrate._guard import guard_freeze
+from flextool.calibrate._margins_file import save_margins
 from flextool.calibrate._readers import (
     read_curtailment_by_sink,
     read_residual_unserved,
@@ -56,6 +58,7 @@ from flextool.calibrate._sizing import (
 )
 from flextool.calibrate._solve import run_solve
 from flextool.calibrate._solve_status import assess_solve
+from flextool.input_writer import InputWriteError, KeptValues
 from flextool.run_record import RUN_STOP_FILE_ENV, read_stop_reason
 from flextool.safe_names import require_strictly_inside
 
@@ -81,11 +84,14 @@ def _stop_requested() -> str | None:
     return read_stop_reason(path) if path else None
 
 
+#: How a stopped calibration ends, unless its margins could not be taken back (:func:`_put_back`).
+_KEEPS_THE_LATEST = "; the database keeps the latest calibration that finished"
+
+
 def _raise_if_stopped(k: int) -> None:
     reason = _stop_requested()
     if reason is not None:
-        raise CalibStopped(f"stopped at iteration {k} ({reason}); the database keeps the latest calibration "
-                           f"that finished")
+        raise CalibStopped(f"stopped at iteration {k} ({reason}){_KEEPS_THE_LATEST}")
 
 
 @dataclass
@@ -166,6 +172,10 @@ class CalibConfig:
         """The result folder of the calibration of *scenario* under ``output_parquet/`` (and
         ``calibration_reports/``, ``out_iter_<k>/``)."""
         return self.out_subdir or scenario
+
+    def report_dir(self, scenario: str) -> Path:
+        """The folder of the calibration's reports."""
+        return Path(self.out_root) / "calibration_reports" / self.folder(scenario)
 
 
 @dataclass
@@ -421,7 +431,10 @@ def run_calibration(
     earlier calibration's margins must not reach the baseline solve); when the
     run fails (an exception, an interrupt, a stop from the FlexTool window:
     :class:`CalibStopped`), the earlier values are put back, so the database
-    holds the latest calibration that finished.
+    holds the latest calibration that finished.  When the margins of a later
+    iteration cannot be written (the database stays in use, a full disk), they
+    are saved in a file of the report folder before that
+    (:func:`~flextool.calibrate._margins_file.save_margins`).
 
     A node with an energy margin of its own (``inflow_multiplier`` other than 1,
     ``inflow_adder`` other than 0, read after the baseline write) is never given
@@ -432,24 +445,53 @@ def run_calibration(
     Raises
     ------
     CalibError
-        If any iteration's solve cannot be trusted (fail-closed).
+        If any iteration's solve cannot be trusted (fail-closed), or its margins
+        could not be written.
+    InputWriteError
+        If the first write fails: nothing was calibrated or changed.
     """
-    earlier = calib_alt_node_values(url, scenario)
+    earlier = keep_calib_alt(url, scenario)
+    # W — the invest-timeline annualisation weight; a fixed property of the
+    # scenario's invest grid, so compute it ONCE and thread it to every
+    # sizing step.
+    W = invest_weight_W(url, scenario)
     try:
-        return _calibration_loop(url, scenario, config)
-    except BaseException:
-        restore_calib_alt(url, scenario, earlier)
+        return _calibration_loop(url, scenario, config, W)
+    except InputWriteError:     # the first write, which is whole or not at all: there is nothing to put back
+        raise
+    except BaseException as exc:
+        _put_back(url, scenario, earlier, exc)
         raise
 
 
-def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResult:
-    """The iterations of :func:`run_calibration`."""
-    # W — the invest-timeline annualisation weight; a fixed property of the
-    # scenario's invest grid, so compute it ONCE and thread it to every
-    # sizing step.  Reads the DB only here (see _sizing.invest_weight_W).
-    W = invest_weight_W(url, scenario)
+def _put_back(url: str, scenario: str, earlier: KeptValues, why: BaseException) -> None:
+    """Put the *earlier* margins back after the calibration ended with *why*.  When that fails too, one error tells both."""
+    try:
+        restore_calib_alt(url, scenario, earlier)
+    except InputWriteError as exc:
+        reason = str(why).removesuffix(_KEEPS_THE_LATEST) or type(why).__name__
+        raise CalibError(
+            f"{reason}\nThe database could not be brought back to the latest calibration that finished: {exc}  The alternative "
+            f"'{calib_alt_name(scenario)}' holds margins of the calibration that did not finish: calibrate the scenario "
+            f"again before you use them.") from why
 
-    adders: dict[str, float] = {}
+
+def _write_margins(url: str, scenario: str, adders: dict[str, Adder], k: int, config: CalibConfig) -> None:
+    """Write the margins that iteration *k* is solved with.  When that fails after the first solve, they are saved in a file:
+    the solves that found them may have taken hours."""
+    try:
+        write_calib_alt(url, scenario, adders, clear=(k == 0))
+    except InputWriteError as exc:
+        if k == 0:
+            raise
+        where = save_margins(adders, config.report_dir(scenario))
+        raise CalibError(f"{exc}\nThe energy margins that {k} solve(s) gave could not be written to the database; they are "
+                         f"{where}.") from exc
+
+
+def _calibration_loop(url: str, scenario: str, config: CalibConfig, W: float) -> CalibResult:
+    """The iterations of :func:`run_calibration`; *W* is the annualisation weight of the investment timeline."""
+    adders: dict[str, Adder] = {}
     trajectory: list[IterRecord] = []
     prev_record: IterRecord | None = None
     # C1c over-build guard state: the PERSISTENT set of nodes frozen as
@@ -497,7 +539,7 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         #    the calib alt from the very first iteration; the alt stack is
         #    then constant across the run).  k=0 also clears the alt's node
         #    values: an earlier calibration of the scenario leaves nothing.
-        write_calib_alt(url, scenario, adders, clear=(k == 0))
+        _write_margins(url, scenario, adders, k, config)
         if k == 0:
             own_margins = own_energy_margins(url, scenario)
             if own_margins:

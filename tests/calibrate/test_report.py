@@ -13,6 +13,7 @@ import csv
 from pathlib import Path
 
 from flextool.calibrate._loop import CalibResult, IterRecord
+from flextool.calibrate._margins_file import save_margins
 from flextool.calibrate._report import (
     LONG_COLUMNS,
     LONG_FILENAME,
@@ -47,6 +48,12 @@ def _synthetic_result() -> CalibResult:
         trajectory=[baseline, step1],
         guard_flagged_nodes=["west"],
     )
+
+
+def test_the_report_of_a_finished_calibration_replaces_margins_that_were_not_written(tmp_path: Path):
+    save_margins({"west": 2.5}, tmp_path)
+    write_report(_synthetic_result(), out_dir=tmp_path)
+    assert {file.name for file in tmp_path.iterdir()} == {LONG_FILENAME, SUMMARY_FILENAME}
 
 
 def test_write_report_long_csv(tmp_path: Path):

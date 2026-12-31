@@ -23,6 +23,12 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **Representative periods are selected faster**: `python -m flextool.representative_periods.preprocess` and `netload_iterate`, also when started from the calibration window, read only what they need of the scenario, and read it
   once (500 hourly series: 8 seconds instead of 19, and a quarter less memory).  The periods they select are the same, but for the fix below.  A warning about the input is given once, not two to four times.  Both commands take the path of a
   database as well as its address (`sqlite:///...`).
+- **A tool that writes to the input database makes its change whole or not at all.**  When a write fails, for example because of a full disk, the database is as it was, and one message lists everything that does not
+  fit it.  Until now a tool that was stopped in the middle could leave a part of the change behind.  This holds for the investment calibration (energy margins).
+  - *A database that another program is using*: the tool says after 30 seconds which file it waits for.  If the file stays in use, the tool ends with a message that names it, and the database is not changed.  It waited half
+    an hour without a word and then gave a Python error.  A calibration waits 10 minutes, as its solves may have taken hours.
+  - *A calibration that cannot write its margins* saves them in `calibration_reports/<result folder>/margins_not_written.csv` (one row for each node, or for each of its time steps), and then puts the margins of the earlier
+    calibration back, as after any failure.  Until now the new margins were lost.  When the earlier ones cannot be put back either, the message says so.
 - **The AI assistant needs a third of the memory for a large input database**: about 100 MiB instead of 300 for 1000 hourly series.
 
 ### Fixes

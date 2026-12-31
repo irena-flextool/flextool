@@ -41,8 +41,8 @@ DEFAULT_SLACK_THRESHOLD_MWH = 1.0
 #: Exit codes of ``python -m flextool.calibrate``.  0: the calibration converged; energy that no margin of the
 #: calibration can remove may stay unserved (the last line and the report say how much).
 EXIT_OK = 0
-#: An iteration's solve failed (or was not trusted), the calibration was stopped, or a name was refused; the
-#: database keeps the latest calibration that finished.
+#: An iteration's solve failed (or was not trusted), its margins could not be written, the calibration was stopped, or a
+#: name was refused; the database keeps the latest calibration that finished (the message says when it does not).
 EXIT_FAILED = 1
 #: The requested final outputs (csv, excel, plots, ...) could not be regenerated; the parquet results are intact.
 EXIT_OUTPUT_FAILED = 3
@@ -62,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Exit codes: 0 converged, also when unserved energy stays that no margin can remove (the last line "
-            "and the report say how much and where); 1 a solve failed or the calibration was stopped; 3 the final "
+            "and the report say how much and where); 1 a solve failed, the database could not be written or the calibration was stopped; 3 the final "
             "outputs could not be made; 4 not converged: out of iterations, or no time step to place a margin at."
         ),
     )
@@ -356,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
     # so calibrating several scenarios (or one scenario of several sources) into one
     # shared output-location root does not overwrite one report with the next.
     folder = config.folder(args.scenario)
-    report_dir = Path(config.out_root) / "calibration_reports" / folder
+    report_dir = config.report_dir(args.scenario)
     write_report(result, out_dir=report_dir)
     print(format_summary(result))
     print(f"\nReport CSVs written under {report_dir}/")

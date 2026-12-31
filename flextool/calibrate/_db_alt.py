@@ -1,219 +1,91 @@
-"""Idempotent write of the per-scenario adequacy-calibration alternative.
+"""The calibration alternative of a scenario in the input database.
 
-Each calibrator iteration needs the current per-node
-``energy_margin_adder`` (and its enabling ``energy_margin_method =
-inflow_adder``) applied to the model *without editing the fixture's own
-alternatives*.  We do that by writing a dedicated calibration alternative
-named ``<scenario>_adeq_calib`` and appending it to the scenario's
-alternative stack at the TOP rank, so its values WIN over any baseline the
-scenario already sets while leaving that baseline untouched.
+Each iteration of the calibrator gives nodes an ``energy_margin_adder`` (and the ``energy_margin_method = inflow_adder`` that
+uses it) without touching the user's own alternatives: they go to an alternative of their own, ``<scenario>_adeq_calib``, on top
+of the scenario's others, so that its values win.
 
-The writes use :func:`spinedb_api.import_data` with ``on_conflict="replace"``:
-a value is written whole, whatever stood there, so re-writing a changed adder
-updates the single existing row.  The default (``"merge"``) would join a map
-with the stored one, also with one that was removed in the same session, and
-time steps of another calibration would stay in the margin.  The first write of a calibration clears the alternative's node
-values (``clear=True``), so a re-calibration of the scenario replaces the
-earlier one instead of inheriting its adders on the nodes it does not bump.
-A calibration that fails puts the earlier node values back
-(:func:`calib_alt_node_values` / :func:`restore_calib_alt`), so the database
-holds the latest calibration that finished.  Re-writing an *identical* state leaves nothing to commit, which
-:meth:`DatabaseMapping.commit_session` signals by raising
-:class:`NothingToCommit` — caught and treated as success.
+Everything is written with :mod:`flextool.input_writer`: a step is in the database as a whole or not at all, a value replaces
+the stored one as a whole, and the ranks of the other alternatives stay as they are.  The first write of a calibration clears the
+node values of the alternative, so the margins of an earlier calibration do not stay on nodes that this one leaves alone.
+The earlier values are kept (:func:`keep_calib_alt`), and a calibration that fails puts them back as they were stored
+(:func:`restore_calib_alt`): the database holds the latest calibration that finished.
 
-The scenario link is wired SEPARATELY from the parameter import, by adding
-only the single new ``(scenario, alt)`` row at the top rank.  We must NOT
-route it through ``import_data(scenario_alternatives=...)``: that path
-re-derives the scenario's ENTIRE ordered stack and re-yields every existing
-link with freshly recomputed *1-based* ranks.  On a database whose stack is
-stored with a different rank base (real FlexTool models use *0-based* ranks),
-every existing link's rank then shifts by one and collides on the
-``(scenario, rank)`` unique key — surfacing as spurious "already a
-scenario_alternative" errors for the untouched baseline alternatives.  The
-single-row append below is base-agnostic and idempotent (mirrors
-``representative_periods.scenario_stack.add_alternative_to_scenario``).
-
-This module never solves and never touches the network beyond the target
-SpineDB.
+A calibration is a long run, so a database that another program is using is waited for longer than usual (:data:`WAIT_S`).
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 
-from spinedb_api import import_data
-from flextool.update_flextool.db_handle import open_database_mapping
-from spinedb_api.exception import NothingToCommit
-from spinedb_api.parameter_value import Map
 from flextool.input_data import MapValue, MapView, load_input
+from flextool.input_writer import (
+    AddAlternative,
+    AddToScenario,
+    Change,
+    KeptValues,
+    PutBack,
+    RemoveValues,
+    SetValue,
+    keep_values,
+    write_input,
+)
 from flextool.sqlite_url import as_db_url
 
 # Suffix appended to a scenario name to form its calibration alternative.
 _CALIB_ALT_SUFFIX = "_adeq_calib"
 
+#: How many seconds a write waits for a database that another program is using: hours of solves are not given up for it.
+WAIT_S = 600.0
 
-def _adder_map(cells: dict[tuple[str, str], float]) -> Map:
-    """Build a 2-D ``(period → time → float)`` Map from per-cell adders.
+#: The energy margin of a node: the MWh of every time step, or those for each ``(period, time)``.
+Adder = float | dict[tuple[str, str], float]
 
-    *cells* is ``{(period, time): adder}`` (the ``timed`` sizer's output for
-    one node).  The nested ``Map`` round-trips through ``import_data`` into the
-    ``pdt_energy_margin_adder.csv`` spec the emitter reads, placing each cell's
-    value at exactly that invest ``(period, time)``.  Periods and times are
-    emitted in sorted order for a deterministic, idempotent write.
-    """
+
+def _adder_map(cells: dict[tuple[str, str], float]) -> MapValue:
+    """The map ``period -> time -> number`` of the *cells*, in the order of the names, so the same margins are the same value."""
     by_period: dict[str, dict[str, float]] = defaultdict(dict)
-    for (period, time), value in cells.items():
-        by_period[str(period)][str(time)] = float(value)
-    periods = sorted(by_period)
-    inner_maps = []
-    for period in periods:
-        times = sorted(by_period[period])
-        inner_maps.append(
-            Map(times, [by_period[period][t] for t in times], index_name="time")
-        )
-    return Map(periods, inner_maps, index_name="period")
+    for (period, time), value in sorted(cells.items()):
+        by_period[period][time] = float(value)
+    return MapValue("period", "str", list(by_period), [
+        MapValue("time", "str", list(steps), list(steps.values())) for steps in by_period.values()])
 
 
 def calib_alt_name(scenario: str) -> str:
-    """Return the calibration alternative name for *scenario*.
-
-    A pure naming helper (``f"{scenario}{_CALIB_ALT_SUFFIX}"``) so callers
-    and tests agree on the alternative the calibrator writes into without
-    duplicating the string literal.
-    """
+    """The name of the calibration alternative of *scenario*."""
     return f"{scenario}{_CALIB_ALT_SUFFIX}"
 
 
-def write_calib_alt(
-    url: str,
-    scenario: str,
-    per_node_adder: "dict[str, float | dict[tuple[str, str], float]]",
-    *,
-    clear: bool = False,
-) -> None:
-    """Write (or update) the calibration alternative for *scenario*.
+def write_calib_alt(url: str, scenario: str, per_node_adder: dict[str, Adder], *, clear: bool = False) -> None:
+    """Give each node of *per_node_adder* its energy margin in the calibration alternative of *scenario*, in one commit.
 
-    For every ``node -> adder`` in *per_node_adder*, set both
-    ``energy_margin_method = inflow_adder`` and ``energy_margin_adder`` on that
-    node under the ``<scenario>_adeq_calib`` alternative, and append that
-    alternative to *scenario*'s stack at the top rank (higher rank wins; the
-    existing stack is left intact).
+    The alternative is made and put on top of the scenario if it is not there, also when *per_node_adder* is empty: the
+    baseline is solved with the same alternatives as every later iteration.  A database that has it all already is not
+    changed.  *clear* first removes the node values of the alternative (those of other classes stay): the first write of a
+    calibration does so.
 
-    The adder value is EITHER a scalar float (the ``uniform`` sizer — a
-    constant per-timestep margin) OR a ``{(period, time): float}`` map (the
-    ``timed`` sizer — per-cell margin), written as a 2-D
-    ``period → time → float`` :class:`spinedb_api.parameter_value.Map` that
-    the emitter ingests as ``pdt_energy_margin_adder.csv``.  Both share the
-    idempotent-overwrite path.
-
-    Idempotent: re-writing a changed adder replaces the value of the single
-    row; re-writing an identical state
-    commits nothing (:class:`NothingToCommit` is swallowed).  An empty
-    *per_node_adder* still materialises the alternative and its scenario
-    link — so a baseline (k=0) iteration is solved *through* the calibration
-    alternative from the start, keeping the alternative stack constant
-    across every iteration.
-
-    Parameters
-    ----------
-    url:
-        Target SpineDB — a bare path (promoted to ``sqlite:///``) or a full
-        SQLAlchemy URL.
-    scenario:
-        The model scenario whose stack the calibration alternative joins.
-    per_node_adder:
-        ``{node_name: adder_MWh}``.  May be empty (baseline iteration).
-    clear:
-        Remove every ``node`` parameter value of the alternative first, in the
-        same commit as the write: the first write of a calibration (its
-        baseline) passes it, so an earlier calibration of the scenario leaves
-        no adders behind and the database holds the latest calibration only.
-        Values of other classes in the alternative stay.  The calibration
-        loop puts the earlier values back when it fails
-        (:func:`restore_calib_alt`).
-    """
+    Raises :class:`~flextool.input_writer.InputWriteError` when the database cannot be written, also after :data:`WAIT_S`
+    of waiting for another program; the database is then as it was."""
     alt = calib_alt_name(scenario)
-
-    pvs: list[tuple] = []
+    changes: list[Change] = [AddAlternative(alt), AddToScenario(scenario, alt)]
+    if clear:
+        changes.append(RemoveValues("node", alt))
     for node, adder in per_node_adder.items():
-        pvs.append(("node", node, "energy_margin_method", "inflow_adder", alt))
         value = _adder_map(adder) if isinstance(adder, dict) else float(adder)
-        pvs.append(("node", node, "energy_margin_adder", value, alt))
-
-    with open_database_mapping(as_db_url(url)) as db:
-        # 0. A new calibration replaces an earlier one: its node values go, in the same commit as the write below.
-        if clear:
-            stale = [v["id"] for v in db.get_parameter_value_items(alternative_name=alt, entity_class_name="node")]
-            if stale:
-                db.remove_items("parameter_value", *stale)
-        # 1. Materialise the calibration alternative and its per-node adders.
-        #    Deliberately NO ``scenario_alternatives`` here — see the module
-        #    docstring: routing the link through import_data re-ranks the whole
-        #    stack (1-based) and collides on 0-based real-model stacks.
-        _count, errors = import_data(
-            db,
-            alternatives=[alt],
-            parameter_values=pvs,
-            on_conflict="replace",
-        )
-        assert not errors, errors
-        try:
-            db.commit_session("adeq_calib iteration")
-        except NothingToCommit:
-            # Re-writing an identical state changes nothing to persist.
-            pass
-
-        # 2. Append the calibration alternative to the scenario's stack at the
-        #    TOP rank (max existing rank + 1, so its values WIN over the
-        #    baseline).  Idempotent + base-agnostic: touch ONLY the single new
-        #    (scenario, alt) row, leaving every existing link's rank untouched.
-        existing = db.get_scenario_alternative_items(scenario_name=scenario)
-        if not any(sa["alternative_name"] == alt for sa in existing):
-            next_rank = max((sa["rank"] for sa in existing), default=0) + 1
-            db.add_scenario_alternative(
-                scenario_name=scenario, alternative_name=alt, rank=next_rank
-            )
-            try:
-                db.commit_session("adeq_calib scenario link")
-            except NothingToCommit:
-                pass
+        changes += [SetValue("node", (node,), "energy_margin_method", alt, "inflow_adder"),
+                    SetValue("node", (node,), "energy_margin_adder", alt, value)]
+    write_input(url, changes, f"Calibration of {scenario}: energy margins", wait=WAIT_S)
 
 
-def calib_alt_node_values(url: str, scenario: str) -> list[tuple]:
-    """The ``node`` parameter values of *scenario*'s calibration alternative, as
-    ``import_data`` rows ``(class, node, parameter, value, alternative)``: what a
-    new calibration replaces, kept so a failed one can put it back
-    (:func:`restore_calib_alt`).  Empty without the alternative.
-
-    Read from the database and not through the input loader: the values go back as they are stored, and the loader gives
-    some in another form (a time series as a map)."""
-    from spinedb_api import from_database
-
-    alt = calib_alt_name(scenario)
-    with open_database_mapping(as_db_url(url)) as db:
-        return [
-            ("node", v["entity_byname"][0], v["parameter_definition_name"],
-             from_database(v["value"], v["type"]), alt)
-            for v in db.get_parameter_value_items(alternative_name=alt, entity_class_name="node")
-        ]
+def keep_calib_alt(url: str, scenario: str) -> KeptValues:
+    """The node values of *scenario*'s calibration alternative as they are stored, for :func:`restore_calib_alt`: what a new
+    calibration replaces.  Empty without the alternative."""
+    return keep_values(url, "node", calib_alt_name(scenario), wait=WAIT_S)
 
 
-def restore_calib_alt(url: str, scenario: str, values: list[tuple]) -> None:
-    """Put back the node values *values* (:func:`calib_alt_node_values`) of
-    *scenario*'s calibration alternative, in one commit: the node values a failed
-    calibration wrote go, the earlier calibration's come back exactly as they were."""
-    alt = calib_alt_name(scenario)
-    with open_database_mapping(as_db_url(url)) as db:
-        written = [v["id"] for v in db.get_parameter_value_items(alternative_name=alt, entity_class_name="node")]
-        if written:
-            db.remove_items("parameter_value", *written)
-        if values:
-            _count, errors = import_data(db, alternatives=[alt], parameter_values=values, on_conflict="replace")
-            assert not errors, errors
-        try:
-            db.commit_session("adeq_calib restore after a failed calibration")
-        except NothingToCommit:
-            pass
+def restore_calib_alt(url: str, scenario: str, kept: KeptValues) -> None:
+    """Put the *kept* node values (:func:`keep_calib_alt`) back into *scenario*'s calibration alternative, exactly as they were
+    stored; those that a failed calibration wrote go."""
+    write_input(url, [PutBack(kept)], f"Calibration of {scenario} did not finish: the earlier energy margins", wait=WAIT_S)
 
 
 def own_energy_margins(url: str, scenario: str) -> dict[str, str]:
@@ -254,4 +126,4 @@ def _any_nonzero(value: object) -> bool:
     return isinstance(value, (int, float)) and value != 0.0
 
 
-__all__ = ["calib_alt_name", "calib_alt_node_values", "own_energy_margins", "restore_calib_alt", "write_calib_alt"]
+__all__ = ["Adder", "calib_alt_name", "keep_calib_alt", "own_energy_margins", "restore_calib_alt", "write_calib_alt"]

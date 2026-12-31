@@ -27,10 +27,12 @@ MWh per year.
 
 from __future__ import annotations
 
+import contextlib
 import csv
 from pathlib import Path
 
 from flextool.calibrate._loop import CalibResult, IterRecord
+from flextool.calibrate._margins_file import MARGINS_FILENAME
 
 # CSV column orders — pinned here so both the writer and any downstream
 # consumer (and the tests) agree on the exact schema.
@@ -91,13 +93,17 @@ def write_report(result: CalibResult, *, out_dir: Path) -> list[Path]:
     Emits :data:`LONG_FILENAME` (per-``(iteration, node)``) and
     :data:`SUMMARY_FILENAME` (per-iteration) into *out_dir*, creating it if
     needed.  Rows are ordered iterations ascending then nodes sorted, so the
-    output is byte-deterministic for a given result.
+    output is byte-deterministic for a given result.  The file with the margins
+    of an earlier calibration that could not be written to the database goes.
 
     Returns the two written paths in ``[long, summary]`` order.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     flagged = set(result.guard_flagged_nodes)
+
+    with contextlib.suppress(OSError):      # of an earlier calibration that could not write to the database
+        (out_dir / MARGINS_FILENAME).unlink(missing_ok=True)
 
     long_path = out_dir / LONG_FILENAME
     with long_path.open("w", newline="", encoding="utf-8") as fh:
