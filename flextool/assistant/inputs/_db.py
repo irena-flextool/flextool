@@ -401,7 +401,7 @@ def load_uncached(path: Path) -> InputDB:
     except Exception as exc:  # noqa: BLE001 — SQLAlchemy errors of a damaged or locked file
         if _is_locked(exc):
             refusal = ToolError("busy")
-        elif "not a database" in str(exc) or "Unable to determine db revision" in str(exc):
+        elif "not a database" in str(exc):
             refusal = ToolError("not_flextool", name=name)
         else:
             refusal = ToolError("unreadable", name=name, reason=_first_line(exc))

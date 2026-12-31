@@ -15,6 +15,7 @@ import spinedb_api as api
 from spinedb_api import DateTime, Map
 
 import flextool.representative_periods.netload_iterate as ni
+from flextool.cli import cmd_export_to_tabular
 from flextool.representative_periods import _scenario_input, preprocess
 from flextool.representative_periods._built_in_storages import built_in_storages
 from flextool.representative_periods._scenario_input import read_scenario
@@ -97,6 +98,68 @@ def test_the_commands_take_the_path_of_a_database(tmp_path, monkeypatch) -> None
                     "--work-dir", str(tmp_path / "work"), "--output-location", str(tmp_path / "out")]) == 1
     with open_database_mapping(url) as db:
         assert {a["name"] for a in db.find_alternatives()} == {"base", "by_path", "netload_2rp_2h"}
+
+
+def _text(path) -> None:
+    path.write_text("hello, not a database" * 40, encoding="utf-8")
+
+
+def _of_another_program(path) -> None:
+    con = sqlite3.connect(path)
+    try:
+        con.execute("CREATE TABLE prices (hour INTEGER)")
+        con.commit()
+    finally:
+        con.close()
+
+
+def _of_a_newer_spine(path) -> None:
+    _build_iter_db(path)
+    _change(f"sqlite:///{path}", "UPDATE alembic_version SET version_num = 'aaaa'")
+
+
+_NO_DATABASE = "the file is not a database of FlexTool or Spine Toolbox"
+
+
+@pytest.mark.parametrize("make, message", [
+    (lambda path: None, "the database file does not exist"),
+    (lambda path: path.touch(), "the database file is empty"),
+    (_text, _NO_DATABASE),
+    (_of_another_program, _NO_DATABASE),
+    (_of_a_newer_spine, "is not the expected version"),
+], ids=["missing", "empty", "text", "another_program", "newer_spine"])
+@pytest.mark.parametrize("command", ["preprocess", "netload_iterate", "export"])
+def test_a_file_that_is_no_database_gives_a_message(tmp_path, monkeypatch, capsys, command, make, message) -> None:
+    """One message with the path that the user gave, not FlexTool's own read-only address of it, and no traceback."""
+    folder = tmp_path / "a folder"
+    folder.mkdir()
+    path = folder / "input #1.sqlite"
+    make(path)
+    if command == "netload_iterate":
+        assert ni.main([str(path), "base", "--n-rp", "2", "--period-length", "2", "--iterations", "0"]) == 1
+        said = capsys.readouterr().err
+    else:
+        module, arguments = {"preprocess": (preprocess, ["base", "2", "2"]),
+                             "export": (cmd_export_to_tabular, [str(folder / "book.xlsx")])}[command]
+        monkeypatch.setattr(sys, "argv", [command, f"sqlite:///{path}", *arguments])
+        with pytest.raises(SystemExit) as stop:
+            module.main()
+        said = f"{capsys.readouterr().err}{stop.value.code}"
+    assert message in said and str(path) in said
+    assert "mode=ro" not in said and "Traceback" not in said
+
+
+def test_the_iteration_refuses_a_filtered_address_before_it_writes(tmp_path, capsys) -> None:
+    """The scenario filter of Spine Toolbox hides the alternative that the selection writes: it stayed behind in no
+    scenario, and the command ended in a traceback."""
+    path = tmp_path / "filtered.sqlite"
+    url = _build_iter_db(path)
+    before = path.read_bytes()
+    assert ni.main([f"{url}?spinedbfilter=cfg:scenario:base", "base", "--n-rp", "2", "--period-length", "2",
+                    "--iterations", "0", "--work-dir", str(tmp_path / "work"),
+                    "--output-location", str(tmp_path / "out")]) == 1
+    assert "has a scenario or alternative filter" in capsys.readouterr().err
+    assert path.read_bytes() == before
 
 
 def test_a_selection_reads_what_was_written_since_the_last_one(tmp_path) -> None:

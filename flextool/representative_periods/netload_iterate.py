@@ -72,8 +72,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from spinedb_api import Array, import_data
-from flextool.update_flextool.db_handle import open_database_mapping
+from spinedb_api import Array, SpineDBAPIError, import_data
+from flextool.update_flextool.db_handle import chooses_values, open_database_mapping, url_filters
 from spinedb_api.exception import NothingToCommit
 
 from flextool.calibrate._readers import (
@@ -416,6 +416,10 @@ def run_netload_iteration(
     failure: the scenario's stack keeps only the representative-period
     alternative.
     """
+    if chooses_values(url_filters(as_db_url(url))):
+        raise NetloadIterError(
+            "The address of the database has a scenario or alternative filter, which hides the alternative that the "
+            "net-load iteration writes. Give the address without the filter; the scenario is an argument of its own.")
     # Fail closed BEFORE any solve if a timed per-cell adder is active.
     _guard_no_timed_energy_margin(url, config.scenario)
     try:
@@ -669,8 +673,9 @@ def _split(value: str | None) -> list[str] | None:
 def main(argv: list[str] | None = None) -> int:
     """Run the net-load iteration from the command line.
 
-    Returns 0 on success; on a :class:`NetloadIterError` (fail-closed solve or
-    the timed-adder guard) prints the reason to stderr and returns 1.
+    Returns 0 on success; on a :class:`NetloadIterError` (fail-closed solve, the
+    timed-adder guard or a filtered address) and on a database that cannot be
+    read prints the reason to stderr and returns 1.
     """
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -683,7 +688,7 @@ def main(argv: list[str] | None = None) -> int:
             _split(args.invest_solves),
             _split(args.dispatch_solves),
         )
-    except (NetloadIterError, FlexToolConfigError) as exc:
+    except (NetloadIterError, FlexToolConfigError, SpineDBAPIError) as exc:
         print(f"net-load iteration failed: {exc}", file=sys.stderr)
         return 1
 
@@ -709,7 +714,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result = run_netload_iteration(url, config)
-    except (NetloadIterError, FlexToolConfigError) as exc:
+    except (NetloadIterError, FlexToolConfigError, SpineDBAPIError) as exc:
         print(f"net-load iteration failed: {exc}", file=sys.stderr)
         return 1
 

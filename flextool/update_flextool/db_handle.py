@@ -23,17 +23,19 @@ first, and a command that looks at the form of a URL (its file, its filters) has
 from __future__ import annotations
 
 import os
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from urllib.parse import urlencode
 
-from spinedb_api import DatabaseMapping, SpineDBAPIError
+from spinedb_api import DatabaseMapping, SpineDBAPIError, SpineDBVersionError
 from spinedb_api.filters.alternative_filter import ALTERNATIVE_FILTER_TYPE
 from spinedb_api.filters.scenario_filter import SCENARIO_FILTER_TYPE, scenario_name_from_dict
 from spinedb_api.filters.tools import FILTER_IDENTIFIER, apply_filter_stack, load_filters, pop_filter_configs
 from spinedb_api.filters.value_transformer import VALUE_TRANSFORMER_TYPE
 from spinedb_api.spine_db_client import get_db_url_from_server
 from sqlalchemy.engine import URL, Engine, make_url
+from sqlalchemy.exc import DatabaseError
 
 from flextool.sqlite_url import (
     SQLITE_PREFIX,
@@ -137,7 +139,10 @@ def open_read_only(
 
     The value transformers are for the reader to apply: the second item has their instructions by the id of the
     parameter definition.  As a filter of the mapping they fail above 500 values (each is a SELECT of its own in one
-    SQL statement), and the values of all alternatives count here."""
+    SQL statement), and the values of all alternatives count here.
+
+    A file that is missing, empty, damaged or no Spine database raises :class:`SpineDBAPIError`, and one of another Spine
+    schema ``SpineDBVersionError``, each with the path that the user knows."""
     if isinstance(url, str):
         url = database_url(url)
     target, configs = _split_filter_query(url)
@@ -146,7 +151,7 @@ def open_read_only(
         _refuse_missing_or_empty_sqlite_file(sqlite_url(path), create=False)
         target = read_only_sqlite_url_string(path)
     options = {} if lock_timeout is None else {"sqlite_timeout": lock_timeout}
-    with open_database_mapping(target, **options) as db:
+    with _named_as_the_user_does(path or shown_url(str(target))), open_database_mapping(target, **options) as db:
         instructions: dict[int, list[dict]] = {}
         for config in load_filters(configs):
             if config["type"] == VALUE_TRANSFORMER_TYPE:
@@ -156,6 +161,26 @@ def open_read_only(
             elif config["type"] not in _SELECTION_FILTERS:
                 apply_filter_stack(db, [config])
         yield db, instructions
+
+
+@contextmanager
+def _named_as_the_user_does(name: str) -> Iterator[None]:
+    """The errors of a file *name* that is no (sound) Spine database as :class:`SpineDBAPIError` with that name.  Spine names
+    the read-only address that it was given, and SQLite's errors no file at all.  A lock is an error of another kind."""
+    try:
+        yield
+    except SpineDBVersionError as exc:
+        raise SpineDBVersionError(name, exc.current, exc.expected, exc.upgrade_available) from exc
+    except SpineDBAPIError as exc:
+        if "Unable to determine db revision" not in str(exc):
+            raise
+        raise SpineDBAPIError(f"Could not open '{name}': the file is not a database of FlexTool or Spine Toolbox.") from exc
+    except DatabaseError as exc:
+        if type(exc.orig) is not sqlite3.DatabaseError:         # SQLITE_NOTADB and SQLITE_CORRUPT have no class of their own
+            raise
+        what = ("the file is not a database of FlexTool or Spine Toolbox" if "not a database" in str(exc.orig)
+                else f"the file is damaged ({exc.orig})")
+        raise SpineDBAPIError(f"Could not open '{name}': {what}.") from exc
 
 
 def _refuse_missing_or_empty_sqlite_file(target: str | URL, *, create: bool) -> None:

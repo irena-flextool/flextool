@@ -27,12 +27,15 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 ### Fixes
 - **AI assistant and a damaged value**: a value that cannot be read, or a map in which a key stands twice, is now shown as such, with the reason why a run refuses it.  Until now an unreadable one gave "a fault in the
   assistant tools", also for the other values of the entity.
-- **Excel export of a damaged value**: a value that cannot be read stopped the export with a Python error that did not say where it was.  The message now names the entity, the parameter and the alternative.  A database that
-  is not there gives a message too.
+- **Excel export of a damaged value**: a value that cannot be read stopped the export with a Python error that did not say where it was.  The message now names the entity, the parameter and the alternative.
 - **Conversion of a database to Excel in the window**: when you chose to replace a workbook of the same name and the conversion failed, the old workbook was gone.  It now stays until the new one is complete;
   the same holds for a database that a converted workbook replaces.
 - **Representative periods of a database that cannot be run**: a database that needs an upgrade, or whose parameter defaults were changed, now always stops the two commands with the message of a run.  With `--solves` or
   `--invest-solves` the selection went on.  A Spine time series that repeats is refused too; until now it was left out without a message.
+- **Net-load iteration of an address with a scenario filter**, as Spine Toolbox gives it: the command wrote the selection and then stopped with a Python error.  It now stops before it writes, with a message.
+- **A file that is no Spine database** (missing, empty, damaged or of another program): the two commands for representative periods and `flextool-export-to-tabular` now give a message with the path of the file.  Some of these files gave
+  a Python error.
+- **An empty `model.solves` in a higher alternative**: when the scenario has one solve, the calibration window and the net-load iteration now find it, as a run does; they showed no solve.
 - **Net-load clustering**: a unit whose `profile_method` is cleared with a null in a higher alternative has the default `upper_limit` again; until now it was left out of the net load.
 - **Plot colors with an input source that cannot be read**: when one source of a project was damaged, no entity got its color at the start of a run, and *Plot settings* listed no names of a project without results.  Such a
   source is now left out, and the entities of the others get their colors.  When another program has a source locked, the window waits one second for it instead of standing still.  A source at another data version is left
