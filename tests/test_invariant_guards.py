@@ -549,10 +549,7 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
 #: what the writer of input data shares between formats: it uses neither a database nor a value type of spinedb-api.
 _RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/input_writer", "flextool/spinedb_backend",
              "flextool/cli/cmd_run_flextool.py", "flextool/representative_periods/netload_inputs.py",
-             "flextool/representative_periods/_built_in_storages.py", "flextool/export_to_tabular/db_reader.py",
-             "flextool/export_to_tabular/sheet_config.py", "flextool/export_to_tabular/index_names.py",
-             "flextool/export_to_tabular/formatting.py", "flextool/export_to_tabular/export_to_excel.py",
-             "flextool/export_to_tabular/excel_writer")
+             "flextool/representative_periods/_built_in_storages.py", "flextool/export_to_tabular")
 #: The AI assistant: neither, too.  Its own ``InputDB`` has methods named like those of a ``DatabaseMapping``, so only the
 #: imports and the openers count; without them there is no mapping to read.
 _ASSISTANT = "flextool/assistant"

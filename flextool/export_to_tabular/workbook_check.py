@@ -12,7 +12,6 @@ import math
 from typing import Any
 
 from openpyxl.worksheet.worksheet import Worksheet
-from spinedb_api import Array, Map
 
 from flextool.export_to_tabular.db_reader import (
     DatabaseContents,
@@ -42,17 +41,6 @@ def _grid(ws: Worksheet) -> SheetGrid:
 
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _own_value(read: Any) -> Any:
-    """A value of the import as FlexTool's own.  ``sheet_values`` gives the ``Map`` and ``Array`` that the import writes
-    to the database: this is the one place of the export that knows them, until the import has FlexTool's values too."""
-    if isinstance(read, Map):
-        return MapValue(read.index_name, "float" if read.index_type is float else "str", read.indexes.tolist(),
-                        [_own_value(v) if isinstance(v, (Map, Array)) else v for v in read.values])
-    if isinstance(read, Array):
-        return ArrayValue(read.index_name, "str" if read.value_type is str else "float", list(read.values))
-    return read
 
 
 def _in_import_order(indexes: list[str], values: list) -> tuple[list[str], list]:
@@ -190,7 +178,7 @@ class WorkbookCheck:
             if key in stored and key not in self._read:
                 self._read.add(key)
                 ladder = _ladder_kind(key[0], key[2]) == "only" or is_ladder_value(key[0], key[2], stored[key])
-                if same_value(stored[key], _own_value(value), ladder=ladder):
+                if same_value(stored[key], value, ladder=ladder):
                     self._kept.add(key)
 
     def finish(self, include_groups: set[str] | None) -> None:

@@ -18,10 +18,11 @@ import logging
 from collections import defaultdict
 from typing import Any, Iterable
 
-from spinedb_api import Array, Asterisk, DatabaseMapping, Map, SpineDBAPIError, to_database
+from spinedb_api import Asterisk, DatabaseMapping, SpineDBAPIError
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 
+from flextool.input_data import ArrayValue, MapValue
 from flextool.process_inputs.alternative_sheet import is_alternative_sheet_data, write_alternatives
 from flextool.process_inputs.write_to_input_db import IncompleteImport, add_or_report
 from flextool.process_inputs.read_self_describing_excel import (
@@ -29,6 +30,7 @@ from flextool.process_inputs.read_self_describing_excel import (
     ENTITY_DESCRIPTION,
     ENTITY_EXISTENCE,
     LADDER_ROW,
+    NULL_MARKER,
     SCENARIO_DESCRIPTION,
     SheetData,
 )
@@ -45,7 +47,7 @@ logger = logging.getLogger(__name__)
 def _natural_key(v: Any) -> tuple[int, Any]:
     """Sort key that orders integer-like strings numerically.
 
-    Map/Array index values arrive as strings from the Excel reader.  A plain
+    Index values arrive as strings from the Excel reader.  A plain
     string sort orders an integer axis (e.g. ladder tiers) lexically —
     ``"1","10","11",…,"2"`` — silently reordering it versus the authored
     ``"1","2",…,"10","11"``.  Returns ``(0, int)`` for integer-like values so
@@ -86,11 +88,33 @@ def _float_index_parameters() -> frozenset[tuple[str, str]]:
     return _FLOAT_INDEX_PARAMETERS | _load_axis_parameters()
 
 
-def _float_load_levels(value: Map) -> Map:
+def _map_value(index_name: str, indexes: list, values: list) -> MapValue:
+    """The map of some rows, in their order.  The first index tells the type of the keys.  Where only some indexes of a
+    float index are numbers, all keys are texts; with a number first the type stays ``float``, and a run refuses the map."""
+    key_type = "float" if indexes and isinstance(indexes[0], float) else "str"
+    if len(set(map(type, indexes))) > 1:
+        indexes = [str(i) for i in indexes]
+    return MapValue(index_name or "x", key_type, indexes, values)
+
+
+def _array_value(rec: dict[str, Any], index_name: str, values: list) -> ArrayValue:
+    """The array of the cells *values* of the record *rec*: of numbers when the first is one, else of texts."""
+    if values and (values[0] is None or isinstance(values[0], float) and None in values):
+        raise ValueError(f"The array {rec['entity_class']}.{rec['param_name']} of {_named(rec['entity_byname'])} in alternative "
+                         f"{rec['alternative']!r} has a cell {NULL_MARKER}: an array cannot hold a null.")
+    if values and not isinstance(values[0], float):
+        return ArrayValue(index_name, "str", [str(v) for v in values])
+    try:
+        return ArrayValue(index_name, "float", [float(v) for v in values])
+    except ValueError as exc:
+        raise ValueError("Not all array's values are of the same type.") from exc
+
+
+def _float_load_levels(value: MapValue) -> MapValue:
     """*value* with the indexes of every level named ``load`` turned into floats (a nested part-load curve)."""
     indexes = [_float_index(i) for i in value.indexes] if value.index_name == _LOAD_LEVEL else list(value.indexes)
-    values = [_float_load_levels(v) if isinstance(v, Map) else v for v in value.values]
-    return Map(indexes=indexes, values=values, index_name=value.index_name)
+    values = [_float_load_levels(v) if isinstance(v, MapValue) else v for v in value.values]
+    return _map_value(value.index_name, indexes, values)
 
 
 def _float_index(value: Any) -> Any:
@@ -303,26 +327,16 @@ def _combine_facet_records(
         else:
             facet_keys_order.sort()
 
-        def _leaf_map(facet_values: dict[str, Any]) -> Map:
-            # The innermost Map's axis carries the facet key (price /
-            # quantity).  The canonical DB omits ``index_name`` for this
-            # level — Spine's encoder treats the facet axis as anonymous
-            # because the keys themselves are the schema.  Leaving
-            # ``index_name`` unset keeps the JSON byte-identical to the
-            # canonical authoring form.
-            idxs = facet_keys_order
-            vals = [facet_values.get(k) for k in idxs]
-            return Map(indexes=idxs, values=vals)
+        def _leaf_map(facet_values: dict[str, Any]) -> MapValue:
+            # The keys (price / quantity) say what they are: the level has the default label, which is not stored, as in
+            # the canonical databases.
+            return _map_value("x", facet_keys_order, [facet_values.get(k) for k in facet_keys_order])
 
         if len(outer_axes) == 1:
             # Depth-2 Map(tier -> facet_map)
             inner_indexes = [pairs[0][1] for pairs, _ in entries]
             inner_values = [_leaf_map(b["facet_values"]) for _, b in entries]
-            top_map = Map(
-                indexes=inner_indexes,
-                values=inner_values,
-                index_name=outer_axes[0],
-            )
+            top_map = _map_value(outer_axes[0], inner_indexes, inner_values)
         elif len(outer_axes) == 2:
             # Depth-3 Map(period -> Map(tier -> facet_map)).  Group by
             # first axis (period).
@@ -338,16 +352,8 @@ def _combine_facet_records(
                 inner_entries = by_period[p]
                 tier_indexes = [t for t, _ in inner_entries]
                 tier_values = [_leaf_map(fv) for _, fv in inner_entries]
-                period_values.append(Map(
-                    indexes=tier_indexes,
-                    values=tier_values,
-                    index_name=outer_axes[1],
-                ))
-            top_map = Map(
-                indexes=period_indexes,
-                values=period_values,
-                index_name=outer_axes[0],
-            )
+                period_values.append(_map_value(outer_axes[1], tier_indexes, tier_values))
+            top_map = _map_value(outer_axes[0], period_indexes, period_values)
         else:
             # Shouldn't happen for registered facet shapes.
             continue
@@ -373,13 +379,13 @@ def _combine_facet_records(
 
 def _build_nested_map(
     entries: list[tuple[tuple[tuple[str, str], ...], Any]],
-) -> Map:
-    """Build a depth-N nested ``Map`` from per-leaf ``(index_pairs, value)``.
+) -> MapValue:
+    """Build a depth-N nested ``MapValue`` from per-leaf ``(index_pairs, value)``.
 
     ``index_pairs`` is the left-to-right ``((axis0, val0), (axis1, val1),
     …)`` tuple for one leaf cell (length N == nesting depth).  All entries
     must share the same depth and the same per-level axis names.  Returns
-    ``Map(val0 -> Map(val1 -> … -> leaf))`` with each level's
+    ``val0 -> (val1 -> … -> leaf)`` with each level's
     ``index_name`` set from its axis, preserving the first-seen order of
     keys at every level (numeric-aware so an integer axis stays
     ``1,2,…,10`` rather than the lexical ``1,10,…,2``).
@@ -390,7 +396,7 @@ def _build_nested_map(
     # Recursive grouping on the first axis, preserving insertion order.
     def _recurse(
         rows: list[tuple[tuple[tuple[str, str], ...], Any]],
-    ) -> Map:
+    ) -> MapValue:
         axis_name = rows[0][0][0][0]
         # Group rows by this level's value, keeping first-seen order.
         order: list[str] = []
@@ -422,7 +428,7 @@ def _build_nested_map(
             else:
                 # Leaf level — single value per key.
                 values.append(child_rows[0][1])
-        return Map(indexes=indexes, values=values, index_name=axis_name)
+        return _map_value(axis_name, indexes, values)
 
     return _recurse(entries)
 
@@ -507,7 +513,8 @@ def _group_map_records(
     Returns:
         (scalar_records, map_records) where each map_record is a dict with
         keys identical to an input record but ``value`` replaced by a
-        :class:`spinedb_api.Map` built from all the grouped index entries.
+        :class:`~flextool.input_data.MapValue` or an :class:`~flextool.input_data.ArrayValue` of all the grouped index
+        entries.
     """
     records, nested_maps = _group_multi_index_records(records)
 
@@ -548,13 +555,9 @@ def _group_map_records(
         # When the source sheet's data type marks this parameter as an
         # array (e.g. ``"string (array)"`` / ``"boolean (array)"``), the
         # cells are array-expanded rows where the index cell holds the
-        # array slot number OR the period token.  Reconstruct an Array
-        # so the round-trip preserves the SpineDB ``"array"`` type — a
-        # hard requirement for ``model.solves``, ``solve.realized_periods``
-        # and friends, which downstream code (engine.input._solve_config
-        # ``params_to_dict``) only treats as ordered sequences when the
-        # parsed value is an ``Array`` instance.  Index_name is preserved
-        # from the source so the engine's axis labels stay intact.
+        # array slot number OR the period token.  The value is an array
+        # again, as ``model.solves``, ``solve.realized_periods`` and
+        # friends must be, with the index name of the sheet.
         dtype = (rec.get("data_type") or "").lower()
         is_array_dtype = "(array)" in dtype or dtype.endswith(" array") or dtype == "array"
         if indexes == [EMPTY_MARKER] and values == [""] and "(" not in dtype:
@@ -563,14 +566,13 @@ def _group_map_records(
             # The marker of an empty Array or Map: an explicit empty override (solve.contains_solves = [],
             # solve.fixes = {}) is a value, not "no value", which would inherit a lower-ranked alternative's.
             if is_array_dtype:
-                value = Array(values=[], index_name=index_name)
+                value = _array_value(rec, index_name, [])
             else:
-                # Text indexes: spinedb_api cannot deduce an index type from no indexes.
-                value = Map(indexes=[], values=[], index_type=str, index_name=index_name)
+                value = _map_value(index_name, [], [])
         elif is_array_dtype:
-            value = Array(values=values, index_name=index_name)
+            value = _array_value(rec, index_name, values)
         else:
-            value = Map(indexes=indexes, values=values, index_name=index_name)
+            value = _map_value(index_name, indexes, values)
         rec["value"] = value
         rec["index_value"] = None  # no longer individual
         collapsed.append(rec)
@@ -606,9 +608,11 @@ def _add_alternative(db: DatabaseMapping, name: str, problems: list[str]) -> Non
 
 def _add_value(db: DatabaseMapping, rec: dict[str, Any], problems: list[str], sheet_name: str) -> None:
     """Add the parameter value of the record *rec*; one the database already has (``--no-purge``) is kept."""
+    from flextool.input_writer.spine import stored_form  # here: it loads the engine, which purge_database does without
+
     keys = dict(entity_class_name=rec["entity_class"], entity_byname=rec["entity_byname"],
                 parameter_definition_name=rec["param_name"], alternative_name=rec["alternative"])
-    value, type_ = to_database(rec["value"])
+    (value, type_), _ = stored_form(rec["value"], checked=False)
     what = (f"{rec['entity_class']}.{rec['param_name']} of {_named(rec['entity_byname'])} in alternative "
             f"{rec['alternative']!r}")
     add_or_report(

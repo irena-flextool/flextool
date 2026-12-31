@@ -100,23 +100,27 @@ def _planned(stored: Stored) -> PlannedValue:
 # -- the stored form -----------------------------------------------------------------------------------------
 
 
-def stored_form(value: Any) -> tuple[Stored, Value]:
+def stored_form(value: Any, *, checked: bool = True) -> tuple[Stored, Value]:
     """The *value* of a parameter as Spine stores it, byte for byte (``spinedb_api.to_database``, which takes six times as long
     for an hourly year), and the value itself with the keys of its maps as they are stored: two forms of one time are one key.
-    ``ValueError`` for what is no value of a parameter."""
+    ``ValueError`` for what is no value of a parameter.
+
+    Without *checked* (the workbook import, until it writes through :func:`write_input`) NaN is written, and a map with the keys
+    it has, whether they fit its key type or not."""
     if isinstance(value, MapValue):
-        value = _with_stored_keys(value)
-        return (_text(_map_node(value)), "map"), value
+        if checked:
+            value = _with_stored_keys(value)
+        return (_text(_map_node(value), checked), "map"), value
     if isinstance(value, ArrayValue):
-        return (_text(_array_node(value)), "array"), value
+        return (_text(_array_node(value), checked), "array"), value
     if value is not None and not isinstance(value, (bool, int, float, str)):
         raise ValueError(f"a parameter cannot hold {type(value).__name__}")
-    return (_text(value), scalar_type(value)), value
+    return (_text(value, checked), scalar_type(value)), value
 
 
-def _text(node: Any) -> bytes:
+def _text(node: Any, checked: bool) -> bytes:
     try:
-        return json.dumps(node, allow_nan=False).encode()
+        return json.dumps(node, allow_nan=not checked).encode()
     except ValueError:                      # an infinite number (a limit that is left out) or NaN: which, is seen in the text
         text = json.dumps(node)
         json.loads(text, parse_constant=_refuse_nan)
