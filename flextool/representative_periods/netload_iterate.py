@@ -72,10 +72,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import spinedb_api as api
 from spinedb_api import Array, import_data
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.input_data._time_series_maps import read_time_series_as_maps
 from spinedb_api.exception import NothingToCommit
 
 from flextool.calibrate._readers import (
@@ -84,15 +82,16 @@ from flextool.calibrate._readers import (
 )
 from flextool.calibrate._solve import run_solve
 from flextool.calibrate._solve_status import assess_solve
-from flextool.update_flextool.db_values import get_single_entities
 from flextool._errors import FlexToolConfigError
-from flextool.gui.solve_reader import read_scenario_solves
+from flextool.engine.input._input_steps import explicit_values
+from flextool.input_data import MapValue, UnreadValue, load_input
 from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
 )
 from flextool.representative_periods.scenario_stack import (
     add_alternative_to_scenario,
 )
+from flextool.scenario_solves import read_scenario_solves
 from flextool.sqlite_url import as_db_url
 
 # Required-output gates for the fail-closed solve assessment, per pass.
@@ -229,47 +228,29 @@ def _guard_no_timed_energy_margin(url: str, scenario: str) -> None:
     cells, stranding the adder, so net-load iteration is mutually exclusive
     with an active timed adder.  A node whose ``energy_margin_method`` resolves
     to ``inflow_adder`` AND whose ``energy_margin_adder`` is a 2-D
-    (``period -> time -> value``) :class:`spinedb_api.Map` triggers a clear
+    (``period -> time -> value``) map triggers a clear
     error.  A scalar (uniform) or 1-D (period-only) adder is grid-independent
     and allowed; an adder whose method is not ``inflow_adder`` is inert and
-    ignored.  Read under the scenario filter so the *effective* (top-rank)
-    method and adder value are seen.
+    ignored.  The values are the scenario's own (of its highest alternative).
     """
-    scen_config = api.filters.scenario_filter.scenario_filter_config(scenario)
-    with open_database_mapping(as_db_url(url)) as db:
-        read_time_series_as_maps(db)   # Spine time series are read as time maps
-        api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
-        db.fetch_all("parameter_value")
-
-        methods: dict[str, object] = {}
-        for pv in db.find_parameter_values(
-            entity_class_name="node",
-            parameter_definition_name="energy_margin_method",
+    adder, method = ("node", "energy_margin_adder"), ("node", "energy_margin_method")
+    data = load_input(as_db_url(url), scenario, parameters=[adder, method], classes=["node"])
+    methods = explicit_values(data, *method)
+    for (node,), value in explicit_values(data, *adder).items():
+        if (
+            methods.get((node,)) == "inflow_adder"
+            and isinstance(value, MapValue)
+            and any(isinstance(inner, MapValue) for inner in value.values)
         ):
-            methods[pv["entity_name"]] = api.from_database(
-                pv["value"], pv["type"]
+            raise NetloadIterError(
+                f"Scenario '{scenario}' has an ACTIVE timed per-cell "
+                f"energy_margin_adder on node '{node}' "
+                f"(period -> time Map with method 'inflow_adder'). Net-load "
+                f"iteration re-selects representative periods each round, "
+                f"which would strand the per-cell adder — the two features "
+                f"are mutually exclusive. Use a scalar (uniform) adder, or "
+                f"run the net-load iteration without the timed margin."
             )
-
-        for pv in db.find_parameter_values(
-            entity_class_name="node",
-            parameter_definition_name="energy_margin_adder",
-        ):
-            node = pv["entity_name"]
-            if methods.get(node) != "inflow_adder":
-                continue
-            value = api.from_database(pv["value"], pv["type"])
-            if isinstance(value, api.Map) and any(
-                isinstance(inner, api.Map) for inner in value.values
-            ):
-                raise NetloadIterError(
-                    f"Scenario '{scenario}' has an ACTIVE timed per-cell "
-                    f"energy_margin_adder on node '{node}' "
-                    f"(period -> time Map with method 'inflow_adder'). Net-load "
-                    f"iteration re-selects representative periods each round, "
-                    f"which would strand the per-cell adder — the two features "
-                    f"are mutually exclusive. Use a scalar (uniform) adder, or "
-                    f"run the net-load iteration without the timed margin."
-                )
 
 
 def _full_chain_solves(url: str, scenario: str) -> list[str]:
@@ -291,7 +272,7 @@ def _write_solves_override_alt(
     single solve runs and the override is skipped.
     """
     with open_database_mapping(as_db_url(url)) as db:
-        models = get_single_entities(db=db, entity_class_name="model")
+        models = [model["name"] for model in db.find_entities(entity_class_name="model")]
         if not models:
             return
         entities = [("model", m) for m in models]
@@ -348,18 +329,13 @@ def _read_rep_starts(url: str, timeset_name: str, alternative_name: str) -> tupl
     it back from the pinned ``(timeset, alternative)`` so the driver can detect
     when a re-selection reproduces the previous set (convergence).
     """
-    with open_database_mapping(as_db_url(url)) as db:
-        db.fetch_all("parameter_value")
-        for pv in db.find_parameter_values(
-            entity_class_name="timeset",
-            parameter_definition_name="timeset_duration",
-        ):
-            if (
-                pv["entity_name"] == timeset_name
-                and pv["alternative_name"] == alternative_name
-            ):
-                value = api.from_database(pv["value"], pv["type"])
-                return tuple(str(idx) for idx in value.indexes)
+    data = load_input(as_db_url(url), alternatives="all", parameters=[("timeset", "timeset_duration")],
+                      classes=["timeset"])
+    for stored in data.values("timeset", "timeset_duration"):
+        if (stored.entity, stored.alternative) == ((timeset_name,), alternative_name):
+            if isinstance(stored.value, UnreadValue):
+                stored.value.refuse()
+            return tuple(map(str, stored.value.indexes))
     return ()
 
 
@@ -606,7 +582,7 @@ def _resolve_solves(
 
     When ``invest_solves`` is not supplied, auto-detect it as the scenario's
     solves that carry a non-empty ``invest_periods`` Array (an investment
-    solve — the exact test :mod:`flextool.gui.solve_reader` uses).  An explicit
+    solve — the exact test :mod:`flextool.scenario_solves` uses).  An explicit
     list is used verbatim.  ``dispatch_solves`` is passed through unchanged
     (``None`` = the scenario's full original ``model.solves`` chain).  Raises
     when no invest solve can be resolved.
@@ -698,10 +674,11 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
+    url = as_db_url(args.db)
 
     try:
         invest_solves, dispatch_solves = _resolve_solves(
-            args.db,
+            url,
             args.scenario,
             _split(args.invest_solves),
             _split(args.dispatch_solves),
@@ -731,7 +708,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
-        result = run_netload_iteration(args.db, config)
+        result = run_netload_iteration(url, config)
     except (NetloadIterError, FlexToolConfigError) as exc:
         print(f"net-load iteration failed: {exc}", file=sys.stderr)
         return 1

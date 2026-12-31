@@ -12,8 +12,14 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 ### Improvements
 - **Calibrate investments and the network view open faster**: the solve list and the network are read without the rest of the database, once until the file changes.
   When the solves of a scenario cannot be read, for example because parameter defaults were changed, the calibration window now says why.
+- **Representative periods are selected faster**: `python -m flextool.representative_periods.preprocess` and `netload_iterate`, also when started from the calibration window, read only what they need of the scenario, and read it
+  once (500 hourly series: 8 seconds instead of 19, and a quarter less memory).  The periods they select are the same.  A warning about the input is given once, not two to four times.  Both commands take the path of a
+  database as well as its address (`sqlite:///...`).
 
 ### Fixes
+- **Representative periods of a database that cannot be run**: a database that needs an upgrade, or whose parameter defaults were changed, now always stops the two commands with the message of a run.  With `--solves` or
+  `--invest-solves` the selection went on.  A Spine time series that repeats is refused too; until now it was left out without a message.
+- **Net-load clustering**: a unit whose `profile_method` is cleared with a null in a higher alternative has the default `upper_limit` again; until now it was left out of the net load.
 - **Plot colors with an input source that cannot be read**: when one source of a project was damaged, no entity got its color at the start of a run, and *Plot settings* listed no names of a project without results.  Such a
   source is now left out, and the entities of the others get their colors.  When another program has a source locked, the window waits one second for it instead of standing still.  A source at another data version is left
   out too; the colors that its entities have stay in the settings.

@@ -298,9 +298,9 @@ history (`update_flextool/value_list_history.py`), which must speak also for a
 database that the loader refuses. It goes in 5.0.0. A static guard keeps
 database code out of everything but the loader, and holds the list of the files that call
 `load_input` (`tests/test_invariant_guards.py`),
-and `tests/input_data/test_run_input.py` counts the opens of a run. Tools that
-open a database themselves are outside this rule; their value functions are in
-`update_flextool/db_values.py`.
+and `tests/input_data/test_run_input.py` counts the opens of a run. The
+representative-period tools read a scenario with `load_input` too
+(`representative_periods/_scenario_input.py`), only what they use of it.
 
 **The object** (`_data.py`)
 
@@ -814,7 +814,7 @@ Exports a Spine input DB to `.xlsx` in the self-describing (v2) format.
 ### `flextool/gui/` — Tkinter desktop application
 
 Runs scenarios, outputs and comparisons as CLI subprocesses; it imports only the engine's database readers
-(`gui/input_facts.py` → `solve_reader.py`) and its behaviour-change notices (`engine._behaviour_changes`).
+(`gui/input_facts.py` → `scenario_solves.py`) and its behaviour-change notices (`engine._behaviour_changes`).
 
 ```
 __main__.py                      Entry point → MainWindow.

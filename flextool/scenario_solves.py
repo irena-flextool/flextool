@@ -8,7 +8,8 @@ exists, that solve is the model's.
 A solve is an investment solve when its ``invest_periods`` ("Array of periods where investments are allowed.") is there
 and not empty.
 
-The FlexTool window asks :func:`flextool.gui.input_facts.scenario_solves`, which keeps the answer.
+Who has the scenario's input asks :func:`solves_of`, who has the database only :func:`read_scenario_solves`; the
+FlexTool window asks :func:`flextool.gui.input_facts.scenario_solves`, which keeps the answer.
 """
 
 from __future__ import annotations
@@ -19,6 +20,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from flextool.input_data import ArrayValue, InputData, MapValue, UnreadValue, load_input
+
+
+#: What :func:`solves_of` reads.
+SOLVE_PARAMETERS = (("model", "solves"), ("solve", "invest_periods"))
 
 
 @dataclass(frozen=True)
@@ -44,8 +49,12 @@ def read_scenario_solves(
     *source* is the path or the URL of a FlexTool input database; *lock_timeout* as in
     :func:`flextool.input_data.load_input`, whose ``FlexToolConfigError`` this raises for an unknown scenario, a database
     at another data version and one whose shipped defaults were changed."""
-    data = load_input(source, scenario_name, parameters=[("model", "solves"), ("solve", "invest_periods")],
-                      classes=["model", "solve"], lock_timeout=lock_timeout)
+    return solves_of(load_input(source, scenario_name, parameters=SOLVE_PARAMETERS, classes=["model", "solve"],
+                                lock_timeout=lock_timeout))
+
+
+def solves_of(data: InputData) -> list[SolveInfo]:
+    """The solves that the scenario of *data* runs, in the order of its ``model.solves``."""
     existing = [name for (name,) in data.entities("solve")]
     of_model = dict(_lists(data, "model", "solves"))
     listed = [name for names in of_model.values() for name in names] if of_model or len(existing) != 1 else existing

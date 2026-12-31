@@ -11,13 +11,12 @@ import sys
 
 import numpy as np
 import spinedb_api as api
-from spinedb_api import DatabaseMapping, import_data, Map
+from spinedb_api import import_data, Map
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.input_data._time_series_maps import read_time_series_as_maps
-
-from flextool.update_flextool.db_values import DictMode, params_to_dict
 from flextool._errors import FlexToolConfigError
-from flextool.gui.solve_reader import read_scenario_solves
+from flextool.engine.input._input_steps import plain_values
+from flextool.input_data import InputData, MapValue
+from flextool.input_derivation._fixed_flow_share import shares_of
 from flextool.representative_periods import force_include
 from flextool.representative_periods.clustering import greedy_convex_hull_clustering
 from flextool.representative_periods.netload import (
@@ -25,19 +24,23 @@ from flextool.representative_periods.netload import (
     build_netload_matrix,
     demand_match_default_caps,
 )
-from flextool.representative_periods._built_in_storages import built_in_storages
-from flextool.representative_periods.netload_inputs import output_shares, read_netload_inputs, split_series
+from flextool.representative_periods._built_in_storages import BuiltInStorages, built_in_storages
+from flextool.representative_periods._scenario_input import read_scenario
+from flextool.representative_periods.netload_inputs import read_netload_inputs, split_series
 from flextool.representative_periods.weights import compute_weight_matrix
+from flextool.scenario_solves import solves_of
+from flextool.sqlite_url import as_db_url
 
 
 def _read_time_series(
-    db: DatabaseMapping,
+    data: InputData,
+    storages: BuiltInStorages,
 ) -> tuple[
     dict[str, list[tuple[str, float]]],
     dict[str, list[tuple[str, float]]],
     dict[str, float],
 ]:
-    """Read profile and inflow time series from the database.
+    """The profile and inflow time series of the scenario in *data*.
 
     Returns:
         Tuple of ``(profiles, inflows, demand_scalars)``. ``profiles`` and
@@ -50,24 +53,18 @@ def _read_time_series(
     Time-varying series are the lists of ``(timestep, value)`` pairs
     (:func:`~flextool.representative_periods.netload_inputs.split_series`: a
     stochastic series or an Array is left out with a message).
-    ``params_to_dict`` returns a scalar float as a *string*; a constant inflow
+    ``plain_values`` returns a scalar float as a *string*; a constant inflow
     has no variation, so it adds nothing to the clustering matrix, and it is
     collected into ``demand_scalars`` instead (coerced via ``float(...)``,
     skipping any value that does not coerce).
     """
-    raw_profiles = params_to_dict(
-        db=db, cl="profile", par="profile", mode=DictMode.DICT
-    )
-    raw_inflows = params_to_dict(
-        db=db, cl="node", par="inflow", mode=DictMode.DICT
-    )
+    raw_inflows = plain_values(data, "node", "inflow")
     # A built-in storage's inflow, under its state node's name (built_in_storages).
-    storages = built_in_storages(db)
     raw_inflows.update(storages.inflows)
-    profiles, scalar_profiles = split_series(raw_profiles, "profile")
+    profiles, scalar_profiles = split_series(plain_values(data, "profile", "profile"), "profile")
     inflows, scalar_inflows = split_series(raw_inflows, "inflow", storages.labels)
     # Collect the scalar inflows as demand levels. A scalar comes back as a
-    # string from params_to_dict; coerce and skip anything non-numeric.
+    # string from plain_values; coerce and skip anything non-numeric.
     demand_scalars: dict[str, float] = {}
     for k, v in scalar_inflows.items():
         try:
@@ -84,7 +81,8 @@ def _read_time_series(
 
 
 def _read_region_maps(
-    db: DatabaseMapping,
+    data: InputData,
+    storages: BuiltInStorages,
     region_groups: list[str],
     demand_scalars: dict[str, float],
 ) -> tuple[dict[str, dict[str, float]], dict[str, float], dict[str, list[str]]]:
@@ -101,12 +99,12 @@ def _read_region_maps(
     * ``region_nodes[r]`` = the member node names of region ``r`` (used by the
       per-region force-include mode to filter inflow / demand series per region).
 
-    Purely structural — no name parsing. ``group__node`` ``element_name_list`` is
-    ``(group, node)`` (dimension order group=0, node=1); ``unit__node__profile``
-    is ``(unit, node, profile)`` (node=1, profile=2).
+    Purely structural — no name parsing. ``group__node`` is ``(group, node)``;
+    ``unit__node__profile`` is ``(unit, node, profile)``.
 
     Args:
-        db: Scenario-filtered database mapping.
+        data: The input of the scenario.
+        storages: Its built-in storages.
         region_groups: Names of the region node-groups to weight by.
         demand_scalars: Node name -> scalar demand level (from ``_read_time_series``).
 
@@ -117,19 +115,16 @@ def _read_region_maps(
 
     # region -> set of member node names
     region_node_sets: dict[str, set[str]] = {r: set() for r in region_groups}
-    state_nodes_of = built_in_storages(db).state_nodes_of
-    for item in db.get_entity_items(entity_class_name="group__node"):
-        group_name, node_name = item["element_name_list"]
+    for group_name, node_name in data.entities("group__node"):
         if group_name in wanted:
             region_node_sets[group_name].add(node_name)
             # A built-in storage's state node is in the groups of its node.
-            region_node_sets[group_name].update(state_nodes_of.get(node_name, ()))
+            region_node_sets[group_name].update(storages.state_nodes_of.get(node_name, ()))
 
     # node -> {profile: weight}: 1, and of a unit whose fixed_flow_share splits its output over nodes, the share of each of them, whichever has the profile.
-    split = output_shares(db)
+    split = shares_of(data, "output")
     node_profiles: dict[str, list[tuple[str, str, float]]] = {}
-    for item in db.get_entity_items(entity_class_name="unit__node__profile"):
-        unit, node_name, profile_name = item["element_name_list"]
+    for unit, node_name, profile_name in data.entities("unit__node__profile"):
         shares = split.get(unit, {})
         for node, share in (shares if node_name in shares else {node_name: 1.0}).items():
             node_profiles.setdefault(node, []).append((profile_name, unit, share))
@@ -161,24 +156,23 @@ def _read_region_maps(
     return region_profiles, region_demand, region_nodes
 
 
-def _get_timeline_keys(db: DatabaseMapping) -> list[str]:
-    """Determine the main timeline and return ordered timestep keys.
-
-    Reads all timelines and returns the timestep keys from the first one found.
-    """
-    timelines = params_to_dict(
-        db=db, cl="timeline", par="timestep_duration", mode=DictMode.DICT
-    )
+def _read_timeline(data: InputData) -> tuple[str, list[str]]:
+    """The name of the main timeline, the first one with step durations, and its time steps in order."""
+    timelines = plain_values(data, "timeline", "timestep_duration")
     if not timelines:
         raise ValueError("No timeline found in the database.")
+    timeline_name, durations = next(iter(timelines.items()))
+    print(f"Using timeline: '{timeline_name}' with {len(durations)} timesteps")
+    return timeline_name, [entry[0] for entry in durations]
 
-    # Use the first timeline available
-    timeline_name = next(iter(timelines))
-    timeline_data = timelines[timeline_name]
-    print(f"Using timeline: '{timeline_name}' with {len(timeline_data)} timesteps")
 
-    # timeline_data is a list of (timestep_key, duration) pairs
-    timestep_keys = [entry[0] for entry in timeline_data]
+def _in_stored_form(data: InputData, timeline_name: str, timestep_keys: list[str]) -> list:
+    """*timestep_keys* as the keys of a map to write: dates or durations when the timeline's own keys are stored so (the
+    input has them as text)."""
+    for stored in data.values("timeline", "timestep_duration"):
+        if stored.entity == (timeline_name,) and isinstance(stored.value, MapValue):
+            convert = {"date_time": api.DateTime, "duration": api.Duration}.get(stored.value.key_type)
+            return timestep_keys if convert is None else [convert(key) for key in timestep_keys]
     return timestep_keys
 
 
@@ -584,77 +578,60 @@ def preprocess_representative_periods(
     pure-hull path — this is the opt-in byte-parity contract.
     """
     # ------------------------------------------------------------------
-    # 1. Read from DB with scenario filter
+    # 1. Read the scenario
     # ------------------------------------------------------------------
     print(f"Reading time series from database (scenario: '{scenario_name}')...")
-    scen_config = api.filters.scenario_filter.scenario_filter_config(scenario_name)
-    with open_database_mapping(db_url) as db:
-        read_time_series_as_maps(db)   # Spine time series are read as time maps
-        api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
-        db.fetch_all("parameter_value")
+    data = read_scenario(db_url, scenario_name)
+    storages = built_in_storages(data)
+    profiles, inflows, demand_scalars = _read_time_series(data, storages)
+    print(
+        f"  Found {len(profiles)} profiles, {len(inflows)} node inflows, "
+        f"{len(demand_scalars)} scalar demand level(s)"
+    )
 
-        profiles, inflows, demand_scalars = _read_time_series(db)
-        storage_labels = built_in_storages(db).labels
-        print(
-            f"  Found {len(profiles)} profiles, {len(inflows)} node inflows, "
-            f"{len(demand_scalars)} scalar demand level(s)"
+    # ------------------------------------------------------------------
+    # 2. Determine timeline and solves
+    # ------------------------------------------------------------------
+    timeline_name, timestep_keys = _read_timeline(data)
+    written_keys = _in_stored_form(data, timeline_name, timestep_keys)
+
+    # Read solve period_timeset mappings so we can update them
+    solve_period_timesets: dict = plain_values(data, "solve", "period_timeset")
+
+    # The solves to repoint: the named ones, else the scenario's investment
+    # solves (those with invest_periods) — a dispatch solve (a full-year
+    # check of the invested fleet) keeps its own timeset unless named. A
+    # scenario without an investment solve repoints every solve with a
+    # period_timeset (representative periods for a dispatch). A requested
+    # solve that has no period_timeset in the DB is a user error (typo /
+    # wrong scenario) — fail loudly rather than silently no-op.
+    if solves is None:
+        solves = [info.name for info in solves_of(data)
+                  if info.has_invest_periods and info.name in solve_period_timesets]
+        if not solves:
+            solves = sorted(solve_period_timesets)
+    missing = [s for s in solves if s not in solve_period_timesets]
+    if missing:
+        raise ValueError(
+            f"--solves named solve(s) with no period_timeset in the "
+            f"database: {missing}. Available solves: "
+            f"{sorted(solve_period_timesets)}."
+        )
+    solve_period_timesets = {
+        s: solve_period_timesets[s] for s in solves
+    }
+
+    # Node-group demand-weighting / per-region maps (only when region
+    # groups requested).
+    region_profiles: dict[str, dict[str, float]] | None = None
+    region_demand: dict[str, float] | None = None
+    region_nodes: dict[str, list[str]] | None = None
+    if region_groups:
+        region_profiles, region_demand, region_nodes = _read_region_maps(
+            data, storages, region_groups, demand_scalars
         )
 
-        # ------------------------------------------------------------------
-        # 2. Determine timeline
-        # ------------------------------------------------------------------
-        timestep_keys = _get_timeline_keys(db)
-
-        # Also read the timeline name for later use
-        timelines = params_to_dict(
-            db=db, cl="timeline", par="timestep_duration", mode=DictMode.DICT
-        )
-        timeline_name = next(iter(timelines))
-
-        # Read solve period_timeset mappings so we can update them
-        solve_period_timesets: dict = params_to_dict(
-            db=db, cl="solve", par="period_timeset", mode=DictMode.DICT
-        )
-
-        # The solves to repoint: the named ones, else the scenario's investment
-        # solves (those with invest_periods) — a dispatch solve (a full-year
-        # check of the invested fleet) keeps its own timeset unless named. A
-        # scenario without an investment solve repoints every solve with a
-        # period_timeset (representative periods for a dispatch). A requested
-        # solve that has no period_timeset in the DB is a user error (typo /
-        # wrong scenario) — fail loudly rather than silently no-op.
-        if solves is None:
-            solves = [info.name for info in read_scenario_solves(db_url, scenario_name)
-                      if info.has_invest_periods and info.name in solve_period_timesets]
-            if not solves:
-                solves = sorted(solve_period_timesets)
-        missing = [s for s in solves if s not in solve_period_timesets]
-        if missing:
-            raise ValueError(
-                f"--solves named solve(s) with no period_timeset in the "
-                f"database: {missing}. Available solves: "
-                f"{sorted(solve_period_timesets)}."
-            )
-        solve_period_timesets = {
-            s: solve_period_timesets[s] for s in solves
-        }
-
-        # Node-group demand-weighting / per-region maps (only when region
-        # groups requested).
-        region_profiles: dict[str, dict[str, float]] | None = None
-        region_demand: dict[str, float] | None = None
-        region_nodes: dict[str, list[str]] | None = None
-        if region_groups:
-            region_profiles, region_demand, region_nodes = _read_region_maps(
-                db, region_groups, demand_scalars
-            )
-
-        # Net-load inputs are read INSIDE the scenario filter so the builder
-        # sees scenario-specific existing caps / invest_method / group flag —
-        # the same filtered mapping the profile/inflow reads use above. The
-        # returned NetloadInputs dataclass captures the data, so it survives
-        # after the mapping closes.
-        netload_inputs = read_netload_inputs(db) if netload_clustering else None
+    netload_inputs = read_netload_inputs(data, storages) if netload_clustering else None
 
     # ------------------------------------------------------------------
     # 3. Build clustering matrix
@@ -679,7 +656,7 @@ def preprocess_representative_periods(
         )
     else:
         C, n_base_periods = _build_clustering_matrix(
-            profiles, inflows, timestep_keys, period_length, labels=storage_labels
+            profiles, inflows, timestep_keys, period_length, labels=storages.labels
         )
 
     # ------------------------------------------------------------------
@@ -794,10 +771,10 @@ def preprocess_representative_periods(
     timeset_name = alternative_name
 
     timeset_duration_map = _build_timeset_duration_map(
-        rep_indices, timestep_keys, period_length
+        rep_indices, written_keys, period_length
     )
     weights_map = _build_weights_map(
-        W, rep_indices, timestep_keys, period_length, n_base_periods
+        W, rep_indices, written_keys, period_length, n_base_periods
     )
 
     # ------------------------------------------------------------------
@@ -839,7 +816,7 @@ def main() -> None:
     )
     parser.add_argument(
         "db_url",
-        help="Spine database URL (e.g., 'sqlite:///path/to/db.sqlite')",
+        help="Path or Spine database URL of the input database (e.g., 'sqlite:///path/to/db.sqlite')",
     )
     parser.add_argument(
         "scenario",
@@ -960,7 +937,7 @@ def main() -> None:
 
     try:
         preprocess_representative_periods(
-            db_url=args.db_url,
+            db_url=as_db_url(args.db_url),
             scenario_name=args.scenario,
             n_rp=args.n_rp,
             period_length=args.period_length,

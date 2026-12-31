@@ -1,4 +1,4 @@
-"""Tests for :func:`flextool.gui.solve_reader.read_scenario_solves`.
+"""Tests for :func:`flextool.scenario_solves.read_scenario_solves`.
 
 The Calibrate-investments GUI enumerates the solves a scenario runs and flags
 which are investment solves (non-empty ``invest_periods`` Array).  These tests
@@ -17,7 +17,7 @@ import pytest
 from spinedb_api import Array
 
 from flextool._errors import FlexToolConfigError
-from flextool.gui.solve_reader import read_scenario_solves
+from flextool.scenario_solves import read_scenario_solves
 
 from tests.db_utils import new_db
 

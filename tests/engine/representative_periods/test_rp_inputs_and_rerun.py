@@ -13,6 +13,8 @@ from __future__ import annotations
 import pytest
 import spinedb_api as api
 
+from flextool.representative_periods._built_in_storages import built_in_storages
+from flextool.representative_periods._scenario_input import read_scenario
 from flextool.representative_periods.force_include import _mean_availability
 from flextool.representative_periods.netload_inputs import read_netload_inputs
 from flextool.representative_periods.preprocess import (
@@ -28,12 +30,9 @@ INVEST = "invest_1year_5weeks"
 DISPATCH = "y2020_fullYear_dispatch"
 
 
-def _filtered(mapping, scenario: str):
-    """*mapping* filtered to *scenario*, its values fetched."""
-    api.filters.scenario_filter.scenario_filter_from_dict(
-        mapping, api.filters.scenario_filter.scenario_filter_config(scenario))
-    mapping.fetch_all("parameter_value")
-    return mapping
+def _netload(url: str, scenario: str):
+    data = read_scenario(url, scenario)
+    return read_netload_inputs(data, built_in_storages(data))
 
 
 def _repointed(url: str, alternative: str) -> dict[str, list[str]]:
@@ -73,9 +72,10 @@ def test_region_demand_counts_demand_not_supply(tmp_path_factory):
     entities = [["node", "hydro", None], ["group__node", ["electricity", "hydro"], None]]
     url, scenario = make_db(tmp_path_factory, alt="rp_region_demand", values=values, base_chain=CHAIN,
                             entities=entities)
-    with open_database_mapping(url) as db:
-        _profiles, _inflows, scalars = _read_time_series(_filtered(db, scenario))
-        _rp, region_demand, _rn = _read_region_maps(db, ["electricity"], scalars)
+    data = read_scenario(url, scenario)
+    storages = built_in_storages(data)
+    _profiles, _inflows, scalars = _read_time_series(data, storages)
+    _rp, region_demand, _rn = _read_region_maps(data, storages, ["electricity"], scalars)
     assert scalars["west"] == -50.0 and scalars["hydro"] == 30.0
     assert region_demand == {"electricity": 50.0}
 
@@ -93,9 +93,9 @@ def test_a_stochastic_profile_is_skipped_by_name(tmp_path_factory, capsys):
     say so, the preprocessor does not crash."""
     values = [["profile", "wind_profile", "profile", _stochastic(0.3)]]
     url, scenario = make_db(tmp_path_factory, alt="rp_stochastic", values=values, base_chain=CHAIN)
-    with open_database_mapping(url) as db:
-        profiles, _inflows, _scalars = _read_time_series(_filtered(db, scenario))
-        netload = read_netload_inputs(db)
+    data = read_scenario(url, scenario)
+    profiles, _inflows, _scalars = _read_time_series(data, built_in_storages(data))
+    netload = _netload(url, scenario)
     assert "wind_profile" not in profiles
     assert "wind_profile" not in netload.profiles
     out = capsys.readouterr().out
@@ -111,8 +111,7 @@ def test_a_period_map_existing_reads_its_first_period(tmp_path_factory, capsys):
                    "map")
     url, scenario = make_db(tmp_path_factory, alt="rp_existing_map", values=[["unit", "wind_plant", "existing",
                                                                                 existing]], base_chain=CHAIN)
-    with open_database_mapping(url) as db:
-        netload = read_netload_inputs(_filtered(db, scenario))
+    netload = _netload(url, scenario)
     assert netload.vre["wind_plant"].existing_cap == pytest.approx(100.0)
     assert "wind_plant: existing is given per period; the net load uses its first period p2020 (100" in \
         capsys.readouterr().out
@@ -126,8 +125,8 @@ def test_the_profile_of_a_split_unit_counts_in_each_region_by_its_share(tmp_path
                   for kind, name in (("group", region), *(("group__node", [region, n]) for n in nodes)))]
     values = [["unit__outputNode", ["wind_plant", n], "fixed_flow_share", b64(share)] for n, share in (("west", 0.7), ("far", 0.3))]
     url, scenario = make_db(tmp_path_factory, alt="rp_split", values=values, base_chain=CHAIN, entities=entities)
-    with open_database_mapping(url) as db:
-        found, _demand, _nodes = _read_region_maps(_filtered(db, scenario), ["g_west", "g_far", "g_both"], {})
+    data = read_scenario(url, scenario)
+    found, _demand, _nodes = _read_region_maps(data, built_in_storages(data), ["g_west", "g_far", "g_both"], {})
     assert {region: weights.get("wind_profile") for region, weights in found.items()} == {"g_west": 0.7, "g_far": 0.3, "g_both": 1.0}
     keys = ["t1", "t2"]
     series = {"a": [("t1", 1.0), ("t2", 0.0)], "b": [("t1", 0.0), ("t2", 0.0)]}

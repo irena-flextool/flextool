@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
 
-from flextool.gui.solve_reader import SolveInfo, read_scenario_solves
+from flextool.scenario_solves import SolveInfo, read_scenario_solves
 from flextool.input_data import InputData, UnreadValue, load_input
 
 logger = logging.getLogger(__name__)

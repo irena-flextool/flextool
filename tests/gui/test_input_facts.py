@@ -13,8 +13,9 @@ import pytest
 from spinedb_api import Array
 
 from flextool._errors import FlexToolConfigError
-from flextool.gui import input_facts, solve_reader
-from flextool.gui.solve_reader import SolveInfo
+from flextool import scenario_solves
+from flextool.gui import input_facts
+from flextool.scenario_solves import SolveInfo
 from flextool.sqlite_url import sqlite_url_string
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests.db_utils import new_db
@@ -31,7 +32,7 @@ def loads(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
         return load(source, scenario, **options)
 
     monkeypatch.setattr(input_facts, "load_input", counted)
-    monkeypatch.setattr(solve_reader, "load_input", counted)
+    monkeypatch.setattr(scenario_solves, "load_input", counted)
     return seen
 
 

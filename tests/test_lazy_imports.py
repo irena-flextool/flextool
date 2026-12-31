@@ -3,7 +3,7 @@ nothing of the output writer or the database tools; the FlexTool window's module
 result viewer's matplotlib nor networkx before the window shows.  Each check runs in a fresh interpreter.
 
 By hand: before, ``import flextool`` imported ``flextool.process_outputs`` (matplotlib, pandas, spinedb_api) and
-``flextool.update_flextool``; ``flextool.gui.main_window`` imported ``dialogs.calibrate_dialog`` → ``solve_reader`` →
+``flextool.update_flextool``; ``flextool.gui.main_window`` imported ``dialogs.calibrate_dialog`` → ``scenario_solves`` →
 ``flextool.engine`` and ``result_viewer`` → ``network_graph`` → networkx.
 """
 from __future__ import annotations

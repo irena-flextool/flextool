@@ -23,7 +23,6 @@ import pytest
 from tests.db_utils import named_apart
 from tests.engine._unit_db import RunCache, b64, last_stochastic, utf8
 from tests.model.test_round_trip_storage import ETA, STEPS, _base, _flows, _obj, _round_trip, _tmap, _value
-from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -542,8 +541,8 @@ def test_representative_periods_twin(tmp_path_factory) -> None:
 
 
 def _selection_inputs(tmp_path_factory, which: str, flagged: bool):
-    import spinedb_api as api
-
+    from flextool.representative_periods._built_in_storages import built_in_storages
+    from flextool.representative_periods._scenario_input import read_scenario
     from flextool.representative_periods.netload_inputs import read_netload_inputs
     from flextool.representative_periods.preprocess import _read_region_maps, _read_time_series
     from tests.engine._unit_db import make_db
@@ -558,13 +557,11 @@ def _selection_inputs(tmp_path_factory, which: str, flagged: bool):
         values.append(["group", "g_rp", "use_for_representative_periods", b64("yes", "str")])
     url, scen = make_db(tmp_path_factory, alt=f"st3c_sel_{which}_{flagged}", values=values, base_chain=["init"],
                         entities=entities)
-    with open_database_mapping(url) as db:
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scen))
-        db.fetch_all("parameter_value")
-        netload = read_netload_inputs(db)
-        _profiles, inflows, scalars = _read_time_series(db)
-        _rprof, _rdemand, region_nodes = _read_region_maps(db, ["g_rp"], scalars)
+    data = read_scenario(url, scen)
+    storages = built_in_storages(data)
+    netload = read_netload_inputs(data, storages)
+    _profiles, inflows, scalars = _read_time_series(data, storages)
+    _rprof, _rdemand, region_nodes = _read_region_maps(data, storages, ["g_rp"], scalars)
     return netload, inflows, region_nodes
 
 

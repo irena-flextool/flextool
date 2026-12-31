@@ -28,6 +28,8 @@ import spinedb_api as api
 from spinedb_api import Map
 
 from flextool.representative_periods import preprocess as pp
+from flextool.representative_periods._built_in_storages import built_in_storages
+from flextool.representative_periods._scenario_input import read_scenario
 from flextool.representative_periods.clustering import (
     greedy_convex_hull_clustering,
 )
@@ -35,8 +37,8 @@ from flextool.representative_periods.preprocess import (
     _build_clustering_matrix,
     _build_timeset_duration_map,
     _build_weights_map,
-    _get_timeline_keys,
     _read_time_series,
+    _read_timeline,
     preprocess_representative_periods,
 )
 from flextool.representative_periods.weights import compute_weight_matrix
@@ -166,13 +168,9 @@ def test_default_path_byte_parity(tmp_path: Path):
     assert timeset_name == f"hull_{_N_RP}rp_{_PERIOD_LENGTH}h"
 
     # Recompute the expected selection + Maps via the default pipeline.
-    with open_database_mapping(url) as db:
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config("base")
-        )
-        db.fetch_all("parameter_value")
-        profiles, inflows, _demand = _read_time_series(db)
-        timestep_keys = _get_timeline_keys(db)
+    data = read_scenario(url, "base")
+    profiles, inflows, _demand = _read_time_series(data, built_in_storages(data))
+    _timeline, timestep_keys = _read_timeline(data)
     C, n_base = _build_clustering_matrix(
         profiles, inflows, timestep_keys, _PERIOD_LENGTH
     )

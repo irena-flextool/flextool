@@ -69,6 +69,12 @@ def plain_values(data: InputData, cls: str, name: str, *, text_as_list: bool = F
     out: dict[str, Any] = {}
     for entity, value in given_values(data, cls, name).items():
         if isinstance(value, MapValue):
+            leaves = value.values
+            if not any(leaf is None or isinstance(leaf, MapValue) for leaf in leaves):
+                # (one level without a null, such as an hourly series: the same as below without a list per row)
+                out[entity] = list(zip(value.indexes, map(float, leaves) if isinstance(leaves[0], float) else leaves,
+                                       strict=True))
+                continue
             rows = list(_map_rows(value))
             if not rows:
                 continue

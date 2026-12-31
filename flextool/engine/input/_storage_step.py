@@ -2,8 +2,7 @@
 
 The rules are :mod:`._storage_view`'s (:func:`~._storage_view.build_storage_view`); here they are applied to the run's
 :class:`~flextool.input_data.InputData`, which knows neither storages nor the engine: a step that carries an engine rule
-lives in the engine, and makes the new object with :class:`~flextool.input_data.InputChange`.  The
-representative-period tools, which read a database, get the same view from ``representative_periods._storage_view_mapping``.
+lives in the engine, and makes the new object with :class:`~flextool.input_data.InputChange`.
 """
 from __future__ import annotations
 

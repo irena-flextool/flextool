@@ -9,8 +9,7 @@ unchanged:
 * a run (:func:`~flextool.engine.input._storage_step.with_storages`: the input object that the input derivation
   (``flextool.input_derivation.run``), :class:`~flextool.engine.input._spinedb_reader.SpineDbReader` and the axis names
   read is one with the storages as nodes);
-* the representative-period tools (``representative_periods._storage_view_mapping.storage_view_of``: the view of the
-  scenario-filtered ``DatabaseMapping`` that they read).
+* the representative-period tools (``representative_periods._built_in_storages``, by the same step).
 
 A storage with ``storage_method`` ``node_is_the_storage`` and node X (``storage__node``) becomes:
 

@@ -66,7 +66,7 @@ class TimeStructure:
 
 
 def _says_something(value: Any) -> bool:
-    """Whether a value is more than nulls and empty maps (``db_values.without_nulls``)."""
+    """Whether a value is more than nulls and empty maps."""
     if isinstance(value, (MapValue, ArrayValue)):
         return any(map(_says_something, value.values))
     return value is not None

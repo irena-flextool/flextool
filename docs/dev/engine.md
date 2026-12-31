@@ -201,8 +201,8 @@ take a per-reader fill-in for support of changed defaults.
 (`unit_size_energy` → `virtual_unitsize`, `number_of_existing_storages` → `existing`, `invest_cost_energy` →
 `invest_cost`, …), `storage__profile(S, p)` becomes `node__profile(X, p)` and `group__storage(g, S)` becomes
 `group__storage_node(g, X)`, which only `group_entity` (investment, retirement and cumulative limits) reads.
-Only a `unit_conversion` or the square root of an efficiency makes new numbers.  The representative-period tools, which
-read a database, get the same view from `representative_periods/_storage_view_mapping.storage_view_of`.
+Only a `unit_conversion` or the square root of an efficiency makes new numbers.  The representative-period tools
+make their input with the same step (`representative_periods/_built_in_storages.py`).
 `InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
 `balance` node, two storages on a node, no `unit_size_energy`) are raised there; W-0313 names a storage without
 an active node.

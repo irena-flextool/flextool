@@ -545,13 +545,15 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "the engine too.")
 
 
-#: The code of a run that takes its input from ``InputData``, and in it the loader: the only files that may use the database.
+#: The code of a run, and of the representative-period tools, that takes its input from ``InputData``, and in it the loader: the only files that may use
+#: the database.
 _RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/spinedb_backend",
-             "flextool/cli/cmd_run_flextool.py")
+             "flextool/cli/cmd_run_flextool.py", "flextool/representative_periods/netload_inputs.py",
+             "flextool/representative_periods/_built_in_storages.py")
 _INPUT_LOADER = frozenset({"flextool/input_data/spine.py", "flextool/input_data/_time_series_maps.py",
                            "flextool/input_data/_database_checks.py"})
 #: Packages for databases, and FlexTool's own modules that read values from one.
-_DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "flextool.update_flextool.db_values", "flextool.gui.solve_reader")
+_DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "flextool.scenario_solves")
 #: Functions that open a database or read an open one.
 _DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only", "db_data_version",
                          "read_data_version_ro"})
@@ -626,9 +628,8 @@ def test_a_run_loads_its_input_in_one_place():
     "def f(db):\n    return db.get_parameter_value_items()\n",
     "def f(db):\n    db.fetch_all('entity')\n",
     "def f(db_handle, url):\n    return db_handle.open_database_mapping(url)\n",
-    "from flextool.gui.solve_reader import read_scenario_solves\n",
-    "from flextool.update_flextool import db_values\n",
-    "from flextool.update_flextool.db_values import params_to_dict\n",
+    "from flextool.scenario_solves import read_scenario_solves\n",
+    "from flextool import scenario_solves\n",
     "from flextool.update_flextool.data_version import db_data_version\n",
     "def f(db):\n    return db.get_item('entity', id=1)\n",
     "def f(db):\n    return db.entity(entity_class_name='node', name='west')\n",
