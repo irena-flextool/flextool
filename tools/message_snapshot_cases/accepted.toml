@@ -30,3 +30,9 @@ removed = ["[log ERROR] Input data found in a parameter not of supported type.",
            "    | Parameter: availability", "    | Supported types: ['map']", "    | Parameter type: map",
            "[error *] solve 'y2020_2day_dispatch': invest_periods has a value of a type that FlexTool does not take."]
 added = ["[error *] Values of a type the parameter does not take:", "    |   * a map holding an array under the key 'p2020'; *"]
+
+[[accepted]]
+reason = "the message names the file as the user does, not by the read-only address that FlexTool opens"
+cases = ["err.newer_spine_schema/*"]
+removed = ["[error *] The SpineDB schema of the input database is newer * (The database at 'sqlite:///file:*?mode=ro&uri=true' is not the expected version.)"]
+added = ["[error *] The SpineDB schema of the input database is newer * (The database at '*input.sqlite' is not the expected version.)"]

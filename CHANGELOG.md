@@ -44,6 +44,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   database.
 - **A database that has lost its data version**: a database of a recent FlexTool without the parameter `version` of the class `model` was taken for one of FlexTool 3.0, and the upgrade could change its results: it wrote old
   defaults as values.  It is now refused, also by the upgrade, and the message says what to do.  A real database of FlexTool 3.0 to 3.2, which never had a version, is still upgraded.
+- **Advice to upgrade an older database**: the export, the network view, the calibration window and the commands for representative periods also advised to add `--migrate` to the run command, which does not help there.  Only a run
+  says so now.
 - **`flextool-time-runs --db`** with a database that needs an upgrade stops at once with the message of a run; it started every scenario, and each one failed.
 - **How-to on N-1 security**: a day of the IEEE 118-node network with ten plants as outages takes about 6 seconds, as said under 4.9.0, not 10.
 - **Error for a storage's time series that is off the timeline**: for a built-in storage the message named "alternative None" for some parameters (`efficiency`, `other_operational_cost`, `inflow`, the

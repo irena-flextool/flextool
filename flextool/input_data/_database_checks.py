@@ -9,11 +9,21 @@ from flextool._child_python import quoted_for
 from flextool.sqlite_url import SQLITE_PREFIX, sqlite_file_path
 
 
-def check_version(db, logger: logging.Logger) -> int:
+def _how_to_migrate(location: str, for_run: bool) -> str:
+    """The advice for an older database at *location*; *for_run*: a run is being started, whose command can migrate it."""
+    with_the_run = "or add --migrate to the flextool-run command to migrate it before the run.\n" if for_run else ""
+    return (
+        f"Migrate it first:  flextool-migrate-database {location}\n{with_the_run}"
+        "A frozen database is not migrated in place: add --copy-to NEW.sqlite to migrate a copy and run that.\n"
+        "(The FlexTool window migrates its input sources when it refreshes them, and Spine Toolbox runs the "
+        "'Migrate database' tool before FlexTool.)")
+
+
+def check_version(db, logger: logging.Logger, *, for_run: bool = False) -> int:
     """The data version of the input database, which must be this FlexTool's (:class:`InputVersionError` if not).
 
     The version is read by :func:`~flextool.update_flextool.data_version.stored_data_version` (a missing or unreadable
-    stamp is refused with its message)."""
+    stamp is refused with its message).  *for_run* as in :func:`flextool.input_data.load_input`."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.data_version import (
         DataVersionError, NoDataVersionError, newer_version_message, stored_data_version)
@@ -31,11 +41,7 @@ def check_version(db, logger: logging.Logger) -> int:
         raise InputVersionError(
             f"The input database is at FlexTool data version {found}; this FlexTool needs version "
             f"{FLEXTOOL_DB_VERSION}. FlexTool does not run a database that has not been migrated.\n"
-            f"Migrate it first:  flextool-migrate-database {location}\n"
-            "or add --migrate to the flextool-run command to migrate it before the run.\n"
-            "A frozen database is not migrated in place: add --copy-to NEW.sqlite to migrate a copy and run that.\n"
-            "(The FlexTool window migrates its input sources when it refreshes them, and Spine Toolbox runs the "
-            "'Migrate database' tool before FlexTool.)", "older", found
+            + _how_to_migrate(location, for_run), "older", found
         )
     raise InputVersionError(newer_version_message(found), "newer", found)
 
@@ -71,7 +77,7 @@ def check_defaults(db, *, for_export: bool = False) -> None:
             found, overwritten, path if path is not None and path.is_file() else None))
 
 
-def schema_refusal(db_url: str, exc: Exception) -> InputVersionError:
+def schema_refusal(db_url: str, exc: Exception, *, for_run: bool = False) -> InputVersionError:
     """The refusal of a database whose SpineDB schema revision is not this spinedb_api's.  A local file that is no FlexTool
     database, or that lost its data version, is refused as that: the migration would not help it."""
     from flextool.update_flextool.data_version import (
@@ -88,10 +94,10 @@ def schema_refusal(db_url: str, exc: Exception) -> InputVersionError:
             return InputVersionError(str(lost), "unreadable")
         except DataVersionError:
             pass                    # (a schema that the probe does not know)
-    return InputVersionError(schema_version_message(db_url, exc), "schema")
+    return InputVersionError(schema_version_message(db_url, exc, for_run=for_run), "schema")
 
 
-def schema_version_message(db_url: str, exc: Exception) -> str:
+def schema_version_message(db_url: str, exc: Exception, *, for_run: bool = False) -> str:
     """The run error for an input database whose SpineDB schema revision is not this spinedb_api's."""
     from flextool.update_flextool.db_handle import shown_url
     from flextool.update_flextool.frozen import sqlite_path_from
@@ -102,11 +108,7 @@ def schema_version_message(db_url: str, exc: Exception) -> str:
         return (
             "The SpineDB schema of the input database is older than this FlexTool's spinedb_api, and FlexTool does "
             "not upgrade it when it runs.\n"
-            f"Migrate it first:  flextool-migrate-database {location}\n"
-            "or add --migrate to the flextool-run command to migrate it before the run.\n"
-            "A frozen database is not migrated in place: add --copy-to NEW.sqlite to migrate a copy and run that.\n"
-            "(The FlexTool window migrates its input sources when it refreshes them, and Spine Toolbox runs the "
-            "'Migrate database' tool before FlexTool.)"
+            + _how_to_migrate(location, for_run)
         )
     return (
         "The SpineDB schema of the input database is newer than this FlexTool's spinedb_api (it was written by a "
