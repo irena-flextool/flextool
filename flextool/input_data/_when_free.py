@@ -1,10 +1,16 @@
-"""What FlexTool does while another program has a database locked: how long it waits, and what it says."""
+"""What FlexTool does while another program has a database locked: how long it waits, in what turns, and what it says.
+
+The wait is made of short turns (:meth:`Waiting.turns`).  Inside one turn SQLite waits, and Python handles no signal then, so one
+long wait would keep Ctrl+C and a stop from the FlexTool window waiting too."""
 
 from __future__ import annotations
 
 import logging
 import os
-from typing import Any
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, TypeVar
 
 from flextool._errors import FlexToolConfigError
 from flextool.input_data._data import InputData
@@ -14,11 +20,31 @@ from flextool.update_flextool.db_handle import shown_url
 from flextool.update_flextool.frozen import is_locked
 
 _logger = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 #: After how many seconds of a longer wait for another program the log says what is waited for.
 SAY_AFTER = 30.0
 #: The line of the log, with the name of the database and the seconds of the whole wait.
 WAITING = "Waiting for %s: another program is using it (at most %g s)."
+#: How many seconds SQLite waits in one turn: Ctrl+C and a stop wait at most this long.
+TURN = 1.0
+#: The longest turn, for a read that was locked out after it had begun (:meth:`Waiting.turns`).
+LONGEST_TURN = 5.0
+#: The pause after a turn that ended at once (SQLite does not wait where that could be a deadlock).
+_PAUSE = 0.05
+
+
+class WaitStopped(FlexToolConfigError):
+    """The wait for a database was asked to stop (:attr:`Wait.stop`).  Nothing was written."""
+
+
+@dataclass(frozen=True, slots=True)
+class Wait:
+    """How long a database that another program is using is waited for: *seconds*, or until *stop*, which is asked after each
+    turn, returns a reason."""
+
+    seconds: float
+    stop: Callable[[], str | None] = lambda: None
 
 
 def in_use(name: str, wait: float) -> str:
@@ -26,17 +52,58 @@ def in_use(name: str, wait: float) -> str:
     return f"{name} is in use by another program (waited {wait:g} s): close it, or let it finish, and run the step again."
 
 
-def load_when_free(source: str | os.PathLike[str], scenario: str | None, wait: float, options: dict[str, Any]) -> InputData:
+class Waiting:
+    """One wait for the database *name*, from now or the last :meth:`start`."""
+
+    def __init__(self, name: str, wait: float | Wait) -> None:
+        self._name = name
+        self._wait = wait if isinstance(wait, Wait) else Wait(wait)
+        self.start()
+
+    @property
+    def seconds(self) -> float:
+        return self._wait.seconds
+
+    def start(self) -> None:
+        """Count the time anew."""
+        self._begun, self._said = time.monotonic(), self.seconds <= SAY_AFTER
+
+    def turns(self, attempt: Callable[[float], _T]) -> _T:
+        """What *attempt* returns.  It gets the seconds that SQLite may wait, and is made again as long as the database is locked:
+        its error of the last turn is raised when the time is over, :class:`WaitStopped` when the wait is to stop.
+
+        An attempt that lasted much longer than its turn had begun to read before it was locked out.  The next one gets a longer
+        turn, so that a long read ends also beside a program that writes often."""
+        longest = TURN
+        while True:
+            begun = time.monotonic()
+            turn = min(longest, max(self._begun + self.seconds - begun, 0.0))
+            if not self._said:
+                turn = min(turn, max(self._begun + SAY_AFTER - begun, 0.0))
+            try:
+                return attempt(turn)
+            except Exception as exc:
+                now = time.monotonic()
+                if not is_locked(exc) or now - self._begun >= self.seconds:
+                    raise
+                if reason := self._wait.stop():
+                    raise WaitStopped(f"{reason}, while {self._name} was in use by another program") from exc
+            if not self._said and now - self._begun >= SAY_AFTER:
+                self._said = True
+                _logger.warning(WAITING, self._name, self.seconds)
+            if now - begun > 2 * longest:
+                longest = min(2 * longest, LONGEST_TURN)
+            if now - begun < _PAUSE:
+                time.sleep(_PAUSE)
+
+
+def load_when_free(source: str | os.PathLike[str], scenario: str | None, wait: float | Wait, options: dict[str, Any]) -> InputData:
     """:func:`flextool.input_data.load_when_free`."""
     path = sqlite_file_path(source)
-    turns = [wait] if wait <= SAY_AFTER else [SAY_AFTER, wait - SAY_AFTER]
-    for turn, seconds in enumerate(turns, 1):
-        try:
-            return load_input(source, scenario, lock_timeout=seconds, **options)
-        except Exception as exc:
-            if not is_locked(exc):
-                raise
-            locked = exc
-        if turn < len(turns):
-            _logger.warning(WAITING, path or shown_url(str(source)), wait)
-    raise FlexToolConfigError(in_use(path.name if path else shown_url(str(source)), wait)) from locked
+    waiting = Waiting(str(path or shown_url(str(source))), wait)
+    try:
+        return waiting.turns(lambda seconds: load_input(source, scenario, lock_timeout=seconds, **options))
+    except Exception as exc:
+        if isinstance(exc, WaitStopped) or not is_locked(exc):
+            raise
+        raise FlexToolConfigError(in_use(path.name if path else shown_url(str(source)), waiting.seconds)) from exc

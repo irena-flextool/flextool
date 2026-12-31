@@ -12,7 +12,6 @@ import logging
 import math
 import os
 import sqlite3
-import threading
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -28,16 +27,17 @@ from flextool._errors import FlexToolConfigError
 from flextool.input_data import ArrayValue, MapValue
 from flextool.input_data._builder import scalar_type
 from flextool.input_data._database_checks import check_version, schema_refusal
-from flextool.input_data._when_free import SAY_AFTER, WAITING, in_use
-from flextool.input_data.spine import map_keys
+from flextool.input_data._when_free import TURN, Wait, Waiting, in_use
+from flextool.input_data.spine import map_keys, map_value
 from flextool.input_writer._changes import ByName, Change, InputWriteError, KeptValues, Value, Written
 from flextool.input_writer._checks import Choice, Facts, Plan, PlannedValue, problems
 from flextool.sqlite_url import sqlite_file_path
 from flextool.update_flextool.db_handle import (
     DatabaseNotOpenedError,
+    closed_after,
+    database_mapping,
     database_url,
     named_as_the_user_does,
-    open_database_mapping,
     open_read_only,
     shown_url,
 )
@@ -55,7 +55,7 @@ _SCALARS = (None, "float", "str", "bool")
 
 
 def write_input(target: str | os.PathLike[str], changes: Iterable[Change], message: str, *,
-                extensions: Iterable[str], wait: float) -> Written:
+                extensions: Iterable[str], wait: float | Wait) -> Written:
     """:func:`flextool.input_writer.write_input`."""
     if not message:
         raise ValueError("a write needs a message for the commit")
@@ -71,7 +71,8 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
         changed = writer.apply()
         if changed or added:
             done = Written(changed, tuple(sorted(added)))
-            event.listen(db.engine, "commit", lambda _connection: file.waiting.start())     # (a program that reads stops the commit)
+            if db.engine.dialect.name == "sqlite":
+                event.listen(db.engine, "commit", lambda connection: _commit_when_free(connection, file.waiting))
             event.listen(db.session(), "after_commit", file.is_committed)
             try:
                 db.commit_session(message)
@@ -80,16 +81,39 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
     return done
 
 
-def keep_values(target: str | os.PathLike[str], cls: str, alternative: str, *, wait: float) -> KeptValues:
+def keep_values(target: str | os.PathLike[str], cls: str, alternative: str, *, wait: float | Wait) -> KeptValues:
     """:func:`flextool.input_writer.keep_values`."""
     with _told(target, wait, "read") as file:
         # The address without its filters: a renamer would hide the class.
-        with open_read_only(file.path or clear_filter_configs(str(file.source)), wait) as (db, _instructions):
-            file.waiting.stop()
-            check_version(db, _logger)
-            rows = {(tuple(item["entity_byname"]), item["parameter_definition_name"]): _planned((item["value"], item["type"]))
-                    for item in db.find_parameter_values(entity_class_name=cls, alternative_name=alternative)}
+        source = file.path or clear_filter_configs(str(file.source))
+        rows = file.waiting.turns(lambda seconds: _rows_of(source, cls, alternative, seconds))
     return KeptValues(cls, alternative, rows)
+
+
+def _rows_of(source: str | os.PathLike[str], cls: str, alternative: str, seconds: float) -> dict[tuple[ByName, str], PlannedValue]:
+    with open_read_only(source, seconds) as (db, _instructions):
+        check_version(db, _logger)
+        return {(tuple(item["entity_byname"]), item["parameter_definition_name"]): _planned((item["value"], item["type"]))
+                for item in db.find_parameter_values(entity_class_name=cls, alternative_name=alternative)}
+
+
+def numbers_of(kept: KeptValues) -> list[tuple[ByName, str, tuple, Any]]:
+    """:func:`flextool.input_writer.numbers_of`."""
+    found: list[tuple[ByName, str, tuple, Any]] = []
+    for (byname, parameter), planned in sorted(kept.rows.items(), key=lambda row: row[0]):
+        stored, type_ = planned.stored
+        value = map_value(json.loads(stored)) if type_ == "map" else json.loads(stored)
+        found += [(byname, parameter, *cell) for cell in _cells(stored.decode() if value is None and type_ == "map" else value)]
+    return found
+
+
+def _cells(value: Any) -> Iterator[tuple[tuple, Any]]:
+    if not isinstance(value, MapValue):
+        yield (), value
+        return
+    for key, leaf in zip(value.indexes, value.values):
+        for keys, number in _cells(leaf):
+            yield (key, *keys), number
 
 
 def _planned(stored: Stored) -> PlannedValue:
@@ -183,33 +207,14 @@ def _label_of(name: str, default: str) -> dict[str, str]:
 # -- the open database ---------------------------------------------------------------------------------------
 
 
-class _Waiting:
-    """Tells in the log that a database is waited for, when the wait may last longer than :data:`SAY_AFTER`."""
-
-    def __init__(self, name: str, wait: float) -> None:
-        self._name, self._wait, self._timer = name, wait, None
-
-    def start(self) -> None:
-        self.stop()
-        if self._wait > SAY_AFTER:
-            self._timer = threading.Timer(SAY_AFTER, _logger.warning, [WAITING, self._name, self._wait])
-            self._timer.daemon = True
-            self._timer.start()
-
-    def stop(self) -> None:
-        if self._timer is not None:
-            self._timer.cancel()
-            self._timer = None
-
-
 class _File:
     """The database of one call: where it is, its names for messages, and how far the call has come."""
 
-    def __init__(self, target: str | os.PathLike[str], wait: float) -> None:
+    def __init__(self, target: str | os.PathLike[str], wait: float | Wait) -> None:
         self.source: str | os.PathLike[str] = target
         self.path: Path | None = None
         self.name = self.full_name = os.fspath(target)
-        self.wait, self.waiting = wait, _Waiting(self.full_name, wait)
+        self._wait, self.waiting = wait, Waiting(self.full_name, wait)
         self.locked = self.committed = False
 
     def find(self) -> None:
@@ -221,7 +226,7 @@ class _File:
             self.source = self.path
         self.full_name = str(self.path) if self.path is not None else shown_url(str(self.source))
         self.name = self.path.name if self.path is not None else self.full_name
-        self.waiting = _Waiting(self.full_name, self.wait)
+        self.waiting = Waiting(self.full_name, self._wait)
 
     def is_committed(self, _session: Any) -> None:
         self.committed = True
@@ -239,13 +244,12 @@ class _File:
 
 
 @contextmanager
-def _told(target: str | os.PathLike[str], wait: float, done: str) -> Iterator[_File]:
+def _told(target: str | os.PathLike[str], wait: float | Wait, done: str) -> Iterator[_File]:
     """The place of the database *target*.  What goes wrong in the block is an :class:`InputWriteError`, in which the database
     could not be *done* (``written`` or ``read``); after the commit it is a warning, as the values are in the database."""
     file = _File(target, wait)
     try:
         file.find()
-        file.waiting.start()
         yield file
     except DatabaseNotOpenedError as exc:
         raise InputWriteError(str(exc)) from exc
@@ -258,27 +262,47 @@ def _told(target: str | os.PathLike[str], wait: float, done: str) -> Iterator[_F
             _logger.warning("%s was written.  After that came an error: %s.", file.full_name, _reason(exc))
             return
         if is_locked(exc):
-            said = in_use(file.name, wait)
+            said = in_use(file.name, file.waiting.seconds)
         elif file.locked or not isinstance(exc, SpineDBAPIError):
             said = f"{file.name} could not be {done}: {_reason(exc)}."
         else:
             raise InputWriteError(str(exc)) from exc
         raise InputWriteError(f"{said}  {file.after_a_failed_write()}" if done == "written" else said) from exc
-    finally:
-        file.waiting.stop()
 
 
 @contextmanager
 def _open_for_writing(file: _File) -> Iterator[DatabaseMapping]:
     """The database without the filters of its URL, locked for writing, at this FlexTool's data version."""
     with (named_as_the_user_does(file.full_name),
-          open_database_mapping(file.source, apply_filters=False, sqlite_timeout=file.wait) as db):
+          closed_after(file.waiting.turns(lambda seconds: database_mapping(file.source, apply_filters=False, sqlite_timeout=seconds))) as db):
         if db.engine.dialect.name == "sqlite":
-            db.session().connection().exec_driver_sql("BEGIN IMMEDIATE")
-        file.waiting.stop()
+            sqlite = db.session().connection().connection.driver_connection
+            file.waiting.turns(lambda seconds: _run_waiting(sqlite, "BEGIN IMMEDIATE", seconds))
+            # The changes wait for nobody: a large one goes to the file before the commit where it can, and stays in memory
+            # while another program reads.
+            _wait_at_most(sqlite, 0)
         file.locked = True
         check_version(db, _logger)
         yield db
+
+
+def _wait_at_most(sqlite: sqlite3.Connection, seconds: float) -> None:
+    """From now on a statement waits at most *seconds* for another program."""
+    sqlite.execute(f"PRAGMA busy_timeout = {round(1000 * seconds)}")
+
+
+def _run_waiting(sqlite: sqlite3.Connection, statement: str, seconds: float) -> None:
+    _wait_at_most(sqlite, seconds)
+    sqlite.execute(statement)
+
+
+def _commit_when_free(connection: Any, waiting: Waiting) -> None:
+    """Commit as soon as no other program reads.  SQLite keeps the change and lets nobody begin to read between two turns, so the
+    readers come to an end.  The commit of SQLAlchemy, which comes next, then has nothing to do."""
+    sqlite = connection.connection.driver_connection
+    waiting.start()
+    waiting.turns(lambda seconds: _run_waiting(sqlite, "COMMIT", seconds))
+    _wait_at_most(sqlite, TURN)             # (Spine reads after its commit)
 
 
 def _reason(exc: BaseException) -> str:

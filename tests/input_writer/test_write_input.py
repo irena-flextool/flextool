@@ -23,7 +23,7 @@ from spinedb_api.spine_db_server import closing_spine_db_server
 
 from flextool._errors import InputVersionError
 from flextool._resources import package_data_path
-from flextool.input_data import ArrayValue, MapValue, UnreadValue, load_input
+from flextool.input_data import ArrayValue, MapValue, UnreadValue, _when_free, load_input
 from flextool.input_writer import (
     AddAlternative,
     AddEntity,
@@ -35,6 +35,8 @@ from flextool.input_writer import (
     SetActivity,
     SetScenario,
     SetValue,
+    Wait,
+    WaitStopped,
     keep_values,
     write_input,
 )
@@ -284,7 +286,7 @@ def test_a_locked_file_is_named_and_a_write_waits_for_it(db):
 
 def test_a_reader_at_the_time_of_the_commit_is_waited_for_too(db, monkeypatch, caplog):
     """A running read lets the write begin and stops its commit; a wait that may last longer says so."""
-    monkeypatch.setattr(writer, "SAY_AFTER", 0.2)
+    monkeypatch.setattr(_when_free, "SAY_AFTER", 0.2)
     reader = sqlite3.connect(db, isolation_level=None, check_same_thread=False)
     try:
         reader.execute("BEGIN")
@@ -300,9 +302,60 @@ def test_a_reader_at_the_time_of_the_commit_is_waited_for_too(db, monkeypatch, c
     can_be_renamed(db)
 
 
+def _held(db: Path, how: str) -> sqlite3.Connection:
+    """Another program that writes to the *db*, or that reads it, which stops a commit."""
+    other = sqlite3.connect(db, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE" if how == "writes" else "BEGIN")
+    other.execute("SELECT * FROM entity").fetchone()
+    return other
+
+
+@pytest.mark.parametrize("how", ["writes", "reads"])
+def test_a_wait_can_be_stopped(db, how):
+    """The question comes after each turn, at the start of the write and at its commit."""
+    before, asked = digest(db), []
+
+    def stop() -> str | None:
+        asked.append(True)
+        return "stopped by the test" if len(asked) == 2 else None
+
+    with closing(_held(db, how)), pytest.raises(WaitStopped) as error:
+        write_input(db, [west("inflow", 1.0)], "stopped", wait=Wait(3600.0, stop))
+    assert str(error.value) == f"stopped by the test, while {db} was in use by another program"
+    assert (len(asked), digest(db)) == (2, before)
+    can_be_renamed(db)
+
+
+@pytest.mark.parametrize("how", ["writes", "reads"])
+def test_ctrl_c_ends_a_wait(db, how):
+    before = digest(db)
+    with closing(_held(db, how)), pytest.raises(KeyboardInterrupt):
+        write_input(db, [west("inflow", 1.0)], "ctrl-c", wait=Wait(3600.0, lambda: signal.raise_signal(signal.SIGINT)))
+    assert digest(db) == before
+    can_be_renamed(db)
+
+
+def test_a_large_change_waits_for_a_reader_only_at_its_commit(db, monkeypatch):
+    """It is larger than the memory that SQLite takes for a change (2 MB), so its parts would go to the file earlier.  The reader
+    ends when the commit asks for the first time whether to stop: one turn, and none for each of the parts."""
+    value = MapValue("t", "str", [f"t{i:06}" for i in range(200_000)], [float(i) for i in range(200_000)])
+    other, asked = _held(db, "reads"), []
+
+    def stop() -> None:
+        asked.append(True)
+        other.close()
+
+    try:
+        assert write_input(db, [west("inflow", value)], "large", wait=Wait(3600.0, stop)).changed == 1
+    finally:
+        other.close()
+    assert len(asked) == 1 and stored(db)["node", "west", "inflow", "base"][1] == to_database(
+        Map(value.indexes, value.values, index_name="t"))[0]
+
+
 def test_a_write_that_does_not_wait_says_nothing(db, monkeypatch, caplog):
     """However long its own work takes."""
-    monkeypatch.setattr(writer, "SAY_AFTER", 1.0)
+    monkeypatch.setattr(_when_free, "SAY_AFTER", 1.0)
     apply = writer._Writer.apply
 
     def slowly(self):
@@ -483,7 +536,7 @@ def test_a_windows_path_as_a_text_is_a_file(monkeypatch):
         opened.append(url)
         raise SpineDBAPIError("not here")
 
-    monkeypatch.setattr(writer, "open_database_mapping", mapping)
+    monkeypatch.setattr(writer, "database_mapping", mapping)
     for path in (r"C:\models\calib.sqlite", "C:/models/calib.sqlite", r"\\server\share\calib.sqlite"):
         with pytest.raises(InputWriteError, match="not here"):
             write_input(path, [], "none")

@@ -160,7 +160,7 @@ def open_read_only(
         _refuse_missing_or_empty_sqlite_file(sqlite_url(path), create=False)
         target = read_only_sqlite_url_string(path)
     options = {} if lock_timeout is None else {"sqlite_timeout": lock_timeout}
-    with named_as_the_user_does(path or shown_url(str(target))), _closed_after(_read_only_mapping(target, path, options)) as db:
+    with named_as_the_user_does(path or shown_url(str(target))), closed_after(_read_only_mapping(target, path, options)) as db:
         instructions: dict[int, list[dict]] = {}
         for config in load_filters(configs):
             if config["type"] == VALUE_TRANSFORMER_TYPE:
@@ -240,12 +240,13 @@ def _close_engines_of_failed_open(exc: BaseException) -> None:
 @contextmanager
 def open_database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> Iterator[DatabaseMapping]:
     """:func:`database_mapping` as a context; the session and the engine are closed on exit."""
-    with _closed_after(database_mapping(url, **kwargs)) as db:
+    with closed_after(database_mapping(url, **kwargs)) as db:
         yield db
 
 
 @contextmanager
-def _closed_after(db: DatabaseMapping) -> Iterator[DatabaseMapping]:
+def closed_after(db: DatabaseMapping) -> Iterator[DatabaseMapping]:
+    """The open *db*; its session and engine are closed on exit."""
     try:
         with db:
             yield db

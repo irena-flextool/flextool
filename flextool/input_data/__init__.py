@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder
 from flextool.input_data._change import InputChange
@@ -34,6 +34,9 @@ from flextool.input_data._data import (
     WholeDatabase,
     entity_columns,
 )
+
+if TYPE_CHECKING:
+    from flextool.input_data._when_free import Wait
 
 __all__ = [
     "NUMBER",
@@ -69,10 +72,11 @@ def load_input(source, scenario: str | None = None, **options: Any) -> InputData
     return spine.load_input(source, scenario, **options)
 
 
-def load_when_free(source: str | os.PathLike[str], scenario: str | None = None, *, wait: float, **options: Any) -> InputData:
+def load_when_free(source: str | os.PathLike[str], scenario: str | None = None, *, wait: float | Wait, **options: Any) -> InputData:
     """:func:`load_input` for a tool that writes too (:mod:`flextool.input_writer`), with the waiting time and the words of its
     writes: a database that another program has locked is waited for *wait* seconds, the log says after half a minute which one,
-    and at the end a ``FlexToolConfigError`` names it."""
+    and at the end a ``FlexToolConfigError`` names it.  With a :class:`~flextool.input_data._when_free.Wait` a tool can also stop
+    the wait."""
     from flextool.input_data import _when_free
 
     return _when_free.load_when_free(source, scenario, wait, options)

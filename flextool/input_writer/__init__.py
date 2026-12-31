@@ -11,10 +11,12 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable
 
+from flextool.input_data._when_free import Wait, WaitStopped
 from flextool.input_writer._changes import (
     AddAlternative,
     AddEntity,
     AddToScenario,
+    ByName,
     Change,
     InputWriteError,
     KeptValues,
@@ -40,8 +42,11 @@ __all__ = [
     "SetActivity",
     "SetScenario",
     "SetValue",
+    "Wait",
+    "WaitStopped",
     "Written",
     "keep_values",
+    "numbers_of",
     "write_input",
 ]
 
@@ -50,7 +55,7 @@ WAIT_S = 30.0
 
 
 def write_input(target: str | os.PathLike[str], changes: Iterable[Change], message: str, *,
-                extensions: Iterable[str] = (), wait: float = WAIT_S) -> Written:
+                extensions: Iterable[str] = (), wait: float | Wait = WAIT_S) -> Written:
     """Write the *changes* to the input database *target* (a path, a URL or the address of a Spine DB server; a filter of the
     URL is left out), with the *extensions* that it lacks, in one commit with the text *message*.
 
@@ -58,6 +63,7 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
     activity, values, scenarios.  Nothing to do is no error and no commit.  *wait* is how many seconds a database that
     another program is using is waited for; a wait that may last longer than half a minute is told in the log.  Other programs
     can read meanwhile, but not during a large commit, nor while the commit waits for one that is still reading (at most *wait*).
+    A :class:`Wait` also says when to stop waiting: :class:`WaitStopped`.  Ctrl+C is heard within about a second.
 
     A parameter that FlexTool does not have is written with a value of any type, also of one that its definition does not
     allow: a run does not check it either.
@@ -72,9 +78,17 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
     return spine.write_input(target, changes, message, extensions=extensions, wait=wait)
 
 
-def keep_values(target: str | os.PathLike[str], cls: str, alternative: str, *, wait: float = WAIT_S) -> KeptValues:
+def keep_values(target: str | os.PathLike[str], cls: str, alternative: str, *, wait: float | Wait = WAIT_S) -> KeptValues:
     """The values of the class *cls* in the *alternative* of the input database *target* as they are stored, for
     :class:`PutBack`; empty when there are none.  It only reads, so another program may be writing until its commit."""
     from flextool.input_writer import spine
 
     return spine.keep_values(target, cls, alternative, wait=wait)
+
+
+def numbers_of(kept: KeptValues) -> list[tuple[ByName, str, tuple, object]]:
+    """The *kept* values for a table: ``(byname, parameter, keys, value)`` for each, or for each entry of a map with the keys that
+    lead to it, in the order of the names."""
+    from flextool.input_writer import spine
+
+    return spine.numbers_of(kept)

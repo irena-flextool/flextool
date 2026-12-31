@@ -55,3 +55,51 @@ def test_a_database_that_becomes_free_is_read(path, monkeypatch, caplog):
 def test_another_error_is_that_of_the_loader(path):
     with pytest.raises(FlexToolConfigError, match="no_such"):
         load_when_free(path, "no_such", wait=0.1)
+
+
+class _Clock:
+    """The time of ``Waiting``, which goes on only in the attempts and the pauses."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _turns(monkeypatch, wait, lasting) -> tuple[list[float], float]:
+    """The turns of a wait on a database that stays locked, and the time of its end; the *n*-th attempt lasts *lasting(n, turn)*."""
+    clock, turns = _Clock(), []
+    monkeypatch.setattr(_when_free, "time", clock)
+
+    def attempt(seconds: float) -> None:
+        turns.append(seconds)
+        clock.now += lasting(len(turns), seconds)
+        raise sqlite3.OperationalError("database is locked")
+
+    with pytest.raises((sqlite3.OperationalError, _when_free.WaitStopped)):
+        _when_free.Waiting("in.sqlite", wait).turns(attempt)
+    return turns, clock.now
+
+
+def test_the_turns_of_a_wait_are_short_and_add_up_to_the_whole(monkeypatch):
+    assert _turns(monkeypatch, 3.5, lambda n, turn: turn) == ([1.0, 1.0, 1.0, 0.5], 3.5)
+
+
+def test_a_turn_that_ends_at_once_is_followed_by_a_pause(monkeypatch):
+    turns, end = _turns(monkeypatch, 1.0, lambda n, turn: 0.0)
+    assert 20 <= len(turns) <= 22 and end == pytest.approx(1.05, abs=0.06)
+
+
+def test_a_read_that_was_locked_out_after_it_began_gets_longer_turns(monkeypatch):
+    """Each attempt reads for 10 s before it is locked out: the turns double to at most 5 s."""
+    turns, _ = _turns(monkeypatch, 28.0, lambda n, turn: 10.0)
+    assert turns == [1.0, 2.0, 4.0]
+
+
+def test_a_stop_is_asked_after_each_turn(monkeypatch):
+    answers = iter([None, None, "stopped"])
+    assert _turns(monkeypatch, _when_free.Wait(600.0, lambda: next(answers)), lambda n, turn: turn) == ([1.0] * 3, 3.0)
