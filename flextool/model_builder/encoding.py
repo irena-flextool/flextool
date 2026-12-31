@@ -6,7 +6,7 @@ A map is a MapValue and an array an ArrayValue of flextool.input_data. Two outpu
 """
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from flextool.input_data import ArrayValue, MapValue
@@ -53,13 +53,14 @@ def encode_for_json(value: Any) -> list:
     return [b64, db_type]
 
 
-def changes_of_model_data(data: dict, stacks: Mapping[str, tuple[str, ...]]) -> list[Change]:
+def changes_of_model_data(data: dict, stacks: Mapping[str, tuple[str, ...]], alternatives: Collection[str]) -> list[Change]:
     """The model *data* as changes for the writer of input data.  A scenario of *stacks* (the scenarios that the database has) keeps
-    its other alternatives and their order."""
+    its other alternatives and their order, and an alternative of *alternatives* (those that it has) its description."""
     def byname(name: str | list[str]) -> tuple[str, ...]:
         return (name,) if isinstance(name, str) else tuple(name)
 
-    changes: list[Change] = [AddAlternative(name, description) for name, description in data["alternatives"]]
+    changes: list[Change] = [AddAlternative(name, None if name in alternatives else description)
+                             for name, description in data["alternatives"]]
     changes += [AddEntity(cls, byname(name)) for cls, name, _description in data["entities"]]
     changes += [SetActivity(cls, byname(name), alternative, active) for cls, name, alternative, active in data["entity_alternatives"]]
     changes += [SetValue(cls, byname(name), parameter, alternative, value)

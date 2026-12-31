@@ -79,7 +79,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   window showed the source as being edited (▶) for ever.  FlexTool now takes the unfinished change back when it opens the database: it is then as before that change.  When the file or its folder is read-only, the
   message says so.  Do not delete the `-journal` file yourself: the database is damaged without it.
 - **The development tool `flextool.model_builder`**: a second build into a database in which you put an alternative on top of the generated scenario was refused; the alternative now stays on top.  Descriptions that you
-  changed stay too.  What does not fit the database is a message without a Python traceback.
+  changed stay too, also that of the alternative `generated`.  What does not fit the database is a message without a Python traceback.
 - **A run of a database file that cannot be opened** (missing, empty, damaged, of another program, or with an unfinished change in a read-only folder) now ends with the message alone; a Python traceback came with it.
 - **Conversion to a workbook that is open in Excel**: the message now names the workbook and says to close the programs that use it; it spoke of a database editor.
 - **A database of another Spine tool**: FlexTool advised to upgrade a database that has a class `model` but is not FlexTool's, for example one of SpineOpt, and the upgrade then failed.  It now says that this is no FlexTool

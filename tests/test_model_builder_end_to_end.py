@@ -28,7 +28,7 @@ import pytest
 import yaml
 from spinedb_api import from_database
 
-from flextool.input_writer import AddAlternative, AddToScenario, SetValue, write_input
+from flextool.input_writer import AddAlternative, AddToScenario, SetScenario, SetValue, write_input
 from flextool.model_builder.build_model import ModelBuilder, build_model
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests.db_utils import database_rows, new_db
@@ -177,7 +177,7 @@ def test_a_second_build_into_the_same_database_replaces_the_values(tmp_path: Pat
 
 def test_a_second_build_leaves_what_a_user_added(tmp_path: Path) -> None:
     """An alternative on top of the generated scenario stays there with its value (until now the second build was refused), and
-    the activity that the builder sets is set again."""
+    the activity that the builder sets is set again.  A description that the user changed stays."""
     yaml_path = tmp_path / "spec.yaml"
     yaml_path.write_text(yaml.safe_dump(_SPEC), encoding="utf-8")
     path = tmp_path / "built.sqlite"
@@ -185,12 +185,14 @@ def test_a_second_build_leaves_what_a_user_added(tmp_path: Path) -> None:
     build_model(yaml_path, db_url=url, seed=1)
     built = database_rows(path)
     write_input(url, [AddAlternative("mine"), AddToScenario("generated_scenario", "mine"),
-                      SetValue("commodity", ("natgas",), "price", "mine", 12.0)], "a study")
+                      SetValue("commodity", ("natgas",), "price", "mine", 12.0), AddAlternative("generated", "my notes"),
+                      SetScenario("generated_scenario", ("generated", "mine"), "my scenario")], "a study")
     changed = database_rows(path)
     build_model(yaml_path, db_url=url, seed=1)
     again = database_rows(path)
     assert again == changed
-    assert again["scenarios"] == {"generated_scenario": ("Generated scenario", ("generated", "mine"))}
+    assert again["scenarios"] == {"generated_scenario": ("my scenario", ("generated", "mine"))}
+    assert again["alternatives"]["generated"] == "my notes"
     assert again["values"].pop(("commodity", ("natgas",), "price", "mine")) == ("float", b"12.0")
     assert again["values"] == built["values"]
 

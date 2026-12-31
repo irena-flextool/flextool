@@ -91,7 +91,7 @@ def test_a_storage_is_written_in_the_storage_class(tmp_path):
         assert not [key for key in params if key[0] == "node" and key[1] == name]
 
     url = new_db(tmp_path / "built.sqlite")
-    write_input(url, changes_of_model_data(result, {}), "model")
+    write_input(url, changes_of_model_data(result, {}, ()), "model")
     reader = SpineDbReader(url, scenario=builder.scenario)
 
     def by_node(parameter: str) -> dict[str, object]:

@@ -597,7 +597,7 @@ def build_model(
     # Direct database import
     if db_url is not None:
         there = load_when_free(db_url, wait=WAIT_S, alternatives="all", parameters="names", classes=[])
-        written = write_input(db_url, changes_of_model_data(result, there.whole.scenarios), "Imported generated model")
+        written = write_input(db_url, changes_of_model_data(result, there.whole.scenarios, there.alternatives), "Imported generated model")
         print(f"  Database import: {written.changed} items")
         print(f"  Imported to: {db_url}")
 
