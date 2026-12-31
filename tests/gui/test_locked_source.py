@@ -25,7 +25,7 @@ from flextool.gui.dialogs import calibrate_dialog
 from flextool.gui.settings_io import load_project_settings
 from flextool.update_flextool import frozen
 from flextool.update_flextool.frozen import lock_wait, locked_ro
-from tests.db_utils import new_db
+from tests.db_utils import leave_unfinished_commit, new_db
 from tests.gui.test_gui_messages import _set_version
 from tests.gui.window_kit import boxes, click_row, column, make_database, make_project, press, row
 
@@ -102,6 +102,18 @@ def test_a_refresh_waits_once_and_shortly_for_a_locked_source(open_window, proje
         assert _status(window, C) == "▶"
         window._check_lock_files()
         assert asked[1:] == [0]
+
+
+def test_a_source_whose_writer_was_killed_does_not_stay_in_editing(open_window, project: Path) -> None:
+    """Found when the project opens, and by the 2-second check while it is open."""
+    leave_unfinished_commit(project / C)
+    window = open_window("P")
+    assert _status(window, C) == "✓"
+    leave_unfinished_commit(project / C)
+    window._check_lock_files()
+    assert _status(window, C) == "✓"
+    assert {"u1", "u2"} <= set(column(window.available_tree, "scenario_name"))
+    assert _saved(project) == ({"1|s1", "2|u1"}, ["2|u2", "2|u1"])
 
 
 def test_the_lock_goes_while_the_database_editor_stays_open(open_window, project: Path, monkeypatch) -> None:

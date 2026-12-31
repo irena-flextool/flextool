@@ -321,7 +321,8 @@ and writes them in one commit or not at all: all are checked first, by the rules
 (`_checks.py`, which knows no format), and one error lists everything that does not fit. A value replaces the
 stored one as a whole. `spine.py` is the only module there that knows Spine; it writes new values by id without
 the checks of spinedb-api, so whatever that would refuse has to be found in `_checks.py`. A database that another
-program is using is waited for 30 s, or as long as the tool says. The guard's list `_MAY_WRITE_A_DATABASE` names
+program is using is waited for 30 s, or as long as the tool says. After a full disk the writer takes the
+unfinished change back itself (`left_journal.py`) and says "not changed" only when that worked. The guard's list `_MAY_WRITE_A_DATABASE` names
 who else writes to a database, with the reason; the tools move to the writer one by one.
 
 A database without a version stamp is one of FlexTool 3.0–3.2 (version 0, to be upgraded) only if it has
@@ -900,6 +901,7 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | `self_update.py` (`update_flextool`) | `git pull` + project-side migration. |
 | `db_migration/` (`migrate_database`) | Walk the version chain to the current `FLEXTOOL_DB_VERSION`: `runner.py` walks, one module per step (`v01_v25` .. `v90`), `common.py` the shared helpers, `head.py` the rerunnable step of the current version and its read-only schema check. |
 | `migration_backup.py` | The pre-migration copy (`<db>.premigration.bak`) and its atomic restore on failure; shared by `migrate_database` and the window's upgrade. |
+| `left_journal.py` | A `-journal` that a killed program or a full disk left beside a database: both read-only openings (`db_handle.open_read_only`, `frozen._connect_ro`) let SQLite take the unfinished change back, once; `being_written` asks SQLite's lock whether a running program holds a journal. No code deletes the journal of a database in use, or takes its presence for a writer. |
 | `initialize_database.py` (`initialize_database`) | Create new DB from JSON template. |
 | `ensure_settings_db.py` | Idempotent settings-DB creation. |
 | `test_fixtures.py` | Migrate `tests/fixtures/*.json` to current schema and sync their schema sections. |
