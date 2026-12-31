@@ -2,8 +2,8 @@
 
 The solve list is ``model.solves`` ("Sequence of solves in the model. Array."), the ordered list of the solves that the
 model runs, in the scenario.  Only ``solve`` entities that are active in the scenario count, so a dangling name in
-``model.solves`` gives no row.  As in ``SolveConfig.load``, when no ``model.solves`` is set and exactly one ``solve``
-exists, that solve is the model's.
+``model.solves`` gives no row.  The values are read as ``SolveConfig.load`` reads them (an empty array is no value), and
+as there, when no ``model.solves`` is set and exactly one ``solve`` exists, that solve is the model's.
 
 A solve is an investment solve when its ``invest_periods`` ("Array of periods where investments are allowed.") is there
 and not empty.
@@ -15,11 +15,9 @@ FlexTool window asks :func:`flextool.gui.input_facts.scenario_solves`, which kee
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
 
-from flextool.input_data import ArrayValue, InputData, MapValue, UnreadValue, load_input
+from flextool.input_data import InputData, load_input
 
 
 #: What :func:`solves_of` reads.
@@ -55,16 +53,10 @@ def read_scenario_solves(
 
 def solves_of(data: InputData) -> list[SolveInfo]:
     """The solves that the scenario of *data* runs, in the order of its ``model.solves``."""
+    from flextool.engine.input._input_steps import plain_values  # (the engine: not at the start of the FlexTool window)
+
     existing = [name for (name,) in data.entities("solve")]
-    of_model = dict(_lists(data, "model", "solves"))
+    of_model = plain_values(data, "model", "solves", text_as_list=True)
     listed = [name for names in of_model.values() for name in names] if of_model or len(existing) != 1 else existing
-    investing = {solve for solve, periods in _lists(data, "solve", "invest_periods") if periods}
+    investing = plain_values(data, "solve", "invest_periods")
     return [SolveInfo(name, name in investing) for name in dict.fromkeys(listed) if name in set(existing)]
-
-
-def _lists(data: InputData, entity_class: str, parameter: str) -> Iterator[tuple[str, list[Any]]]:
-    """``(entity, the entries)`` of each value of a parameter that holds a list; a single text is a list of one."""
-    for stored in data.values(entity_class, parameter):
-        value = stored.value
-        if value is not None and not isinstance(value, UnreadValue):
-            yield stored.entity[0], list(value.values) if isinstance(value, ArrayValue | MapValue) else [value]

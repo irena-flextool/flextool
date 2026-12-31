@@ -13,11 +13,15 @@ investment solve (non-empty ``invest_periods``) followed by a dispatch solve
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 from spinedb_api import Array
 
 from flextool._errors import FlexToolConfigError
-from flextool.scenario_solves import read_scenario_solves
+from flextool.engine.input._solve_config import SolveConfig
+from flextool.input_data import load_input
+from flextool.scenario_solves import SolveInfo, read_scenario_solves
 
 from tests.db_utils import new_db
 
@@ -64,3 +68,18 @@ def test_missing_scenario_raises(tmp_path):
     url = _build_db(str(tmp_path / "calib.sqlite"))
     with pytest.raises(FlexToolConfigError, match="no scenario 'no_such_scenario'"):
         read_scenario_solves(url, "no_such_scenario")
+
+
+def test_an_emptied_solve_list_gives_the_sole_solve_as_a_run_does(tmp_path):
+    """A higher alternative with an empty ``model.solves``: an empty array is no value, so the one solve is the model's.
+    Before, the list was empty, and the net-load iteration found no invest solve."""
+    url = new_db(str(tmp_path / "emptied.sqlite"), alternatives=[(ALT, ""), ("emptied", "")],
+                 scenarios=[(SCENARIO, True, "")],
+                 scenario_alternatives=[(SCENARIO, ALT, "emptied"), (SCENARIO, "emptied")],
+                 entities=[("model", MODEL, None), ("solve", INVEST_SOLVE, None)],
+                 parameter_values=[("model", MODEL, "solves", Array([INVEST_SOLVE]), ALT),
+                                   ("model", MODEL, "solves", Array([]), "emptied"),
+                                   ("solve", INVEST_SOLVE, "invest_periods", Array(["y2050"]), ALT)])
+    config = SolveConfig.load(load_input(url, SCENARIO), logging.getLogger(__name__))
+    assert list(config.model_solve.values()) == [[INVEST_SOLVE]]
+    assert read_scenario_solves(url, SCENARIO) == [SolveInfo(INVEST_SOLVE, True)]
