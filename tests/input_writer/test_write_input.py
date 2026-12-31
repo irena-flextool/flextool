@@ -499,7 +499,7 @@ def test_a_value_in_an_alternative_that_goes_is_refused(db):
     MapValue("time", "str", [1], [1.0]), MapValue("time", "text", ["a"], [1.0]), MapValue("time", "date_time", ["noon-ish"], [1.0]),
     MapValue("time", "float", [float("inf")], [1.0]), MapValue("time", "str", ["a"], [ArrayValue("i", "float", [1.0])]),
     ArrayValue("i", "float", [1.0, float("nan")]), ArrayValue("i", "float", ["one"]), ArrayValue("i", "date_time", ["2020-01-01"]),
-    UnreadValue(b"1"), [1.0, 2.0], {"t1": 1.0}, b"1.0",
+    10**400, UnreadValue(b"1"), [1.0, 2.0], {"t1": 1.0}, b"1.0",
 ])
 def test_a_value_that_no_tool_should_give_is_an_error_of_the_tool(db, value):
     before = digest(db)
@@ -516,10 +516,12 @@ def test_other_faults_of_a_tool(db):
                     [PutBack(kept), PutBack(kept)]):
         with pytest.raises(ValueError):
             write_input(db, changes, "fault")
-    with pytest.raises(ValueError):
-        AddEntity("node", "west")
-    with pytest.raises(ValueError):
-        AddEntity("node", (5,))
+    for make in (lambda: AddEntity("node", "west"), lambda: AddEntity("node", (5,)), lambda: AddEntity(None, WEST),
+                 lambda: AddAlternative(5), lambda: RemoveAlternative(None), lambda: SetScenario("s", "base"),
+                 lambda: AddToScenario("s", None), lambda: west(None, 1.0), lambda: west("inflow", 1.0, None),
+                 lambda: SetActivity("node", WEST, 5, True), lambda: RemoveValues("node", None), lambda: RemoveValues("node", "base", 5)):
+        with pytest.raises(ValueError):
+            make()
     with pytest.raises(ValueError):
         write_input(db, [west("inflow", 1.0)], "")
     with pytest.raises(ValueError):

@@ -138,6 +138,8 @@ class Plan:
             builder.add_value(change.cls, change.parameter, change.byname, change.alternative, value, type_)
         except FlexToolConfigError as twice:            # a key that stands twice: its first line, the others are the label
             self.wrong[key] = str(twice).splitlines()[0]
+        except OverflowError as exc:
+            raise ValueError(f"{_label(key)}: {exc}") from exc
 
     def _input_of(self, alternative: str) -> tuple[InputBuilder, dict[str, set[ByName]]]:
         if alternative not in self._inputs:

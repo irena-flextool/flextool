@@ -34,6 +34,13 @@ class Written(NamedTuple):
     extensions: tuple[str, ...]
 
 
+def _texts(owner: object, *attributes: str) -> None:
+    """A name that is no text is a fault of the tool, and not a name that the database lacks."""
+    for attribute in attributes:
+        if not isinstance(getattr(owner, attribute), str):
+            raise ValueError(f"{attribute} of {type(owner).__name__} is a text, not {getattr(owner, attribute)!r}")
+
+
 def _names(owner: object, attribute: str) -> None:
     """Make the sequence of names *attribute* of the change *owner* a tuple.  A single text would be read letter by letter."""
     names = getattr(owner, attribute)
@@ -49,12 +56,18 @@ class AddAlternative:
     name: str
     description: str | None = None
 
+    def __post_init__(self) -> None:
+        _texts(self, "name")
+
 
 @dataclass(frozen=True, slots=True)
 class RemoveAlternative:
     """The alternative goes with its values and its places in scenarios; nothing if it is not there."""
 
     name: str
+
+    def __post_init__(self) -> None:
+        _texts(self, "name")
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +79,7 @@ class SetScenario:
     description: str | None = None
 
     def __post_init__(self) -> None:
+        _texts(self, "name")
         _names(self, "alternatives")
 
 
@@ -76,6 +90,9 @@ class AddToScenario:
     scenario: str
     alternative: str
 
+    def __post_init__(self) -> None:
+        _texts(self, "scenario", "alternative")
+
 
 @dataclass(frozen=True, slots=True)
 class AddEntity:
@@ -85,6 +102,7 @@ class AddEntity:
     byname: ByName
 
     def __post_init__(self) -> None:
+        _texts(self, "cls")
         _names(self, "byname")
 
 
@@ -98,6 +116,7 @@ class SetActivity:
     active: bool
 
     def __post_init__(self) -> None:
+        _texts(self, "cls", "alternative")
         _names(self, "byname")
 
 
@@ -113,6 +132,7 @@ class SetValue:
     value: Value
 
     def __post_init__(self) -> None:
+        _texts(self, "cls", "parameter", "alternative")
         _names(self, "byname")
 
 
@@ -127,6 +147,7 @@ class RemoveValues:
     entity: ByName | None = None
 
     def __post_init__(self) -> None:
+        _texts(self, "cls", "alternative", *(() if self.parameter is None else ("parameter",)))
         if self.entity is not None:
             _names(self, "entity")
 
