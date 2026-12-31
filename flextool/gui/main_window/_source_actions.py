@@ -497,11 +497,6 @@ class SourceActionsMixin:
                 )
                 continue
 
-            if source.status == "ok" and self._open_in_database_editor(source):
-                status_char = STATUS_EDITING
-            else:
-                status_char = status_glyph(source)
-
             # Restore checkbox: if we have saved state, only check those in saved list;
             # otherwise default to CHECK_ON (first load / no saved state)
             if has_saved_state:
@@ -509,19 +504,7 @@ class SourceActionsMixin:
             else:
                 check_char = CHECK_ON
 
-            if source.status in ("error", "old", "newer"):
-                tags = ("error",)
-            elif source.status == "frozen_old":
-                tags = ("retired",)
-            elif source.status == "empty":
-                tags = ("empty",)
-            elif source.external_rel_path:
-                tags = ("external",)
-            else:
-                tags = ()
-            display_name = source.name + source.version_mark
-            if source.external_rel_path:
-                display_name += f"  \u2192  {source.external_rel_path}"
+            display_name, status_char, tags = self._source_row(source)
             # The row is the source's key (its path): an internal and an external file may share a name.
             self.input_sources_tree.insert(
                 "",
@@ -547,6 +530,24 @@ class SourceActionsMixin:
         self._update_input_button_states()
 
         self._messages_recompute(trigger, sources)
+
+    def _source_row(self, source: InputSourceInfo) -> tuple[str, str, tuple[str, ...]]:
+        """The name, the status and the tags of the row of a live source, as it was read last."""
+        if source.status in ("error", "old", "newer"):
+            tags: tuple[str, ...] = ("error",)
+        elif source.status == "frozen_old":
+            tags = ("retired",)
+        elif source.status == "empty":
+            tags = ("empty",)
+        elif source.external_rel_path:
+            tags = ("external",)
+        else:
+            tags = ()
+        name = source.name + source.version_mark
+        if source.external_rel_path:
+            name += f"  \u2192  {source.external_rel_path}"
+        edited = source.status == "ok" and self._open_in_database_editor(source)
+        return name, STATUS_EDITING if edited else status_glyph(source), tags
 
     def _open_in_database_editor(self, source) -> bool:
         """Whether the sqlite *source* is open in a database editor FlexTool knows of (launched, or found when the

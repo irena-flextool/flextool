@@ -24,6 +24,10 @@ from flextool.gui.check_tree import CHECK_ON
 from flextool.gui.main_window._helpers import STATUS_EDITING, _DOCS_MIGRATION, logger
 
 
+#: The reason of :meth:`ExecutionMixin._sqlite_sources_not_current` for a source that another program has locked.
+_LOCKED = "being written by another program"
+
+
 def run_button_text(checked: int) -> str:
     """The label of the run button with *checked* scenarios checked."""
     if checked == 0:
@@ -253,13 +257,14 @@ class ExecutionMixin:
 
     def _sqlite_sources_not_current(self, scenarios: list[ScenarioInfo]) -> dict[Path, str]:
         """The sqlite input sources (their files) of *scenarios* that are not current, each with the reason
-        (read-only probe).
+        (read-only probe; :data:`_LOCKED` for one that another program has locked, after a short wait).
 
         Not current: a FlexTool data version other than this FlexTool's, an
         older SpineDB schema, or a version that cannot be read.
         """
         from flextool.gui.db_version_check import get_target_flextool_version
-        from flextool.update_flextool.frozen import read_db_version_ro, schema_outdated_ro
+        from flextool.gui import input_facts
+        from flextool.update_flextool.frozen import lock_wait, locked_ro, read_db_version_ro, schema_outdated_ro
 
         if self.input_source_mgr is None:
             return {}
@@ -268,6 +273,10 @@ class ExecutionMixin:
         for path in dict.fromkeys(s.source_path for s in scenarios):
             if path.suffix.lower() != ".sqlite":
                 continue
+            with lock_wait(input_facts.PROBE_WAIT_S):
+                if locked_ro(path):
+                    stale[path] = _LOCKED
+                    continue
             version = read_db_version_ro(path)
             if version is None:
                 stale[path] = "could not read the FlexTool version"
@@ -285,22 +294,27 @@ class ExecutionMixin:
         A source changed after the last refresh (an older file copied over it) is
         migrated here through the refresh, with its consent dialogs.  Scenarios of a source that is still
         not current (declined, frozen, failed, unreadable) are left out with a
-        message.
+        message; so are those of a source that another program has locked.
         """
-        stale = self._sqlite_sources_not_current(scenarios)
-        if not stale:
-            return scenarios
-        self._refresh_input_sources()
-        still = self._sqlite_sources_not_current(scenarios)
+        stale = still = self._sqlite_sources_not_current(scenarios)
+        if any(why != _LOCKED for why in stale.values()):
+            self._refresh_input_sources()
+            still = self._sqlite_sources_not_current(scenarios)
         if not still:
             return scenarios
         from flextool.gui.db_version_check import get_target_flextool_version
         from flextool.update_flextool.frozen import read_db_version_ro
 
         target = get_target_flextool_version()
-        newer = {path for path in still if (version := read_db_version_ro(path)) is not None and version > target}
-        older = [path for path in sorted(still) if path not in newer]
+        locked = [path for path in sorted(still) if still[path] == _LOCKED]
+        newer = {path for path in still if path not in locked
+                 and (version := read_db_version_ro(path)) is not None and version > target}
+        older = [path for path in sorted(still) if path not in newer and path not in locked]
         text: list[str] = []
+        if locked:
+            text += ["Another program is writing their input sources:",
+                     message_box.name_list([path.name for path in locked]),
+                     "Run them again when it is done."]
         if older:
             text += ["Their input sources are not up to date and were not upgraded:",
                      message_box.name_list([f"{path.name} ({still[path]})" for path in older]),
@@ -342,7 +356,8 @@ class ExecutionMixin:
 
     @safe_callback
     def _open_calibrate_dialog(self) -> None:
-        """Open (or raise) the non-modal 'Calibrate investments' dialog.
+        """Open the non-modal 'Calibrate investments' dialog, or raise the open one, which then takes the scenarios
+        checked now and reads their solves again.
 
         Operates on the checked available scenarios. The button is gated on
         the checked count by ``_update_add_to_execution_style`` (mirroring the
@@ -358,7 +373,8 @@ class ExecutionMixin:
             existing.deiconify()
             existing.lift()
             existing.focus_force()
-            return
+        else:
+            existing = None
 
         checked = self.avail_scenario_mgr.get_checked_scenarios(self.available_tree)
         if not checked:
@@ -399,6 +415,10 @@ class ExecutionMixin:
             )
             for info in checked
         ]
+
+        if existing is not None:
+            existing.show_scenarios(scenarios)
+            return
 
         from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog  # imports the engine: when first opened
 

@@ -72,11 +72,14 @@ def other_version_tip(source: InputSourceInfo) -> str:
     return f"{source.name} {found}. It was not upgraded, so its scenarios are not listed. Press Refresh to upgrade it."
 
 
-def editing_tip(name: str) -> str:
+def editing_tip(source: InputSourceInfo) -> str:
     """The tooltip of a source open for editing (its row and its scenarios' rows)."""
-    if name.lower().endswith(".sqlite"):
-        return f"{name} is open in the database editor."
-    return f"{name} is open in another program."
+    if source.status == "editing":
+        return (f"{source.name} is open in another program, or being written by it. Its scenarios are listed when "
+                "that is done; their ticks are kept.")
+    if source.name.lower().endswith(".sqlite"):
+        return f"{source.name} is open in the database editor."
+    return f"{source.name} is open in another program."
 
 
 class SourceTreeMixin:
@@ -468,8 +471,8 @@ class SourceTreeMixin:
                 tip_lines.append(ERROR_ROW_TIP)
             else:
                 tip_lines.append("Could not read scenarios (invalid or missing file).")
-        elif status_char == STATUS_EDITING:
-            tip_lines.append(editing_tip(live.name if live is not None else values[1]))
+        elif status_char == STATUS_EDITING and live is not None:
+            tip_lines.append(editing_tip(live))
         if live is not None and live.frozen_note:
             tip_lines.append(live.frozen_note)
         if live is not None and live.version_mark:

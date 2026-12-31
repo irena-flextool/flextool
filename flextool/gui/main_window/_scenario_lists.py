@@ -277,10 +277,12 @@ class ScenarioListsMixin:
         return numbers
 
     def _keys_not_listed_now(self, keys: list[str]) -> list[str]:
-        """Those of the saved scenario *keys* whose source is a database at another data version.  Its scenarios are
-        not listed now and come back with an upgrade, so their order and ticks are kept."""
-        sources = self.input_source_mgr._sources if self.input_source_mgr else []
-        numbers = {s.number for s in sources if s.status in ("old", "newer", "frozen_old")}
+        """Those of the saved scenario *keys* whose live source lists no scenarios only for now: another program has it
+        open or locked, it is at another data version, or it cannot be read.  They come back when it is read, so their
+        order and ticks are kept.  A source whose file is gone has none."""
+        mgr = self.input_source_mgr
+        numbers = {s.number for s in (mgr._sources if mgr else [])
+                   if s.status not in ("ok", "empty") and (s.status != "error" or mgr.resolve_path(s).exists())}
         return [key for key in keys if parse_key(key)[0] in numbers]
 
     def _available_row_source(self, item: str):
@@ -303,7 +305,7 @@ class ScenarioListsMixin:
         if source is None:
             self._hide_available_row_tip()
             return
-        self._show_row_tip("_available_row_tip", event, editing_tip(source.name), wraplength=self._char_width * 60)
+        self._show_row_tip("_available_row_tip", event, editing_tip(source), wraplength=self._char_width * 60)
 
     def _hide_available_row_tip(self) -> None:
         self._hide_row_tip("_available_row_tip")

@@ -34,6 +34,9 @@ T = TypeVar("T")
 
 #: Seconds to wait for a file that another program has locked: the reads may be on the window's thread.
 LOCK_TIMEOUT_S = 1.0
+#: Seconds the sqlite3 probes of a refresh wait for such a file.  A locked source is read again by itself a moment later
+#: (``InputSourceManager.read_again``), so this only has to outlast the commit of a small change.
+PROBE_WAIT_S = 0.25
 
 #: The node parameters that hold a node's location (either name of each pair).  FlexTool does not define them.
 LATITUDE = ("latitude", "lat")

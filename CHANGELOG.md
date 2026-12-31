@@ -18,7 +18,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 ### Improvements
 - **The export to Excel reads the database faster**: 6 seconds instead of 11 for 1000 hourly series, with a quarter less memory.  The workbook is the same.
 - **Calibrate investments and the network view open faster**: the solve list and the network are read without the rest of the database, once until the file changes.
-  When the solves of a scenario cannot be read, for example because parameter defaults were changed, the calibration window now says why.
+  When the solves of a scenario cannot be read, for example because parameter defaults were changed, the calibration window now says why and leaves that scenario out; the others can be calibrated.  It reads the solves again
+  when you press one of its buttons, or *Calibrate investments* in the main window, which now also gives the open window the scenarios that are ticked then.
 - **Representative periods are selected faster**: `python -m flextool.representative_periods.preprocess` and `netload_iterate`, also when started from the calibration window, read only what they need of the scenario, and read it
   once (500 hourly series: 8 seconds instead of 19, and a quarter less memory).  The periods they select are the same, but for the fix below.  A warning about the input is given once, not two to four times.  Both commands take the path of a
   database as well as its address (`sqlite:///...`).
@@ -38,8 +39,10 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **An empty `model.solves` in a higher alternative**: when the scenario has one solve, the calibration window and the net-load iteration now find it, as a run does; they showed no solve.
 - **Net-load clustering**: a unit whose `profile_method` is cleared with a null in a higher alternative has the default `upper_limit` again; until now it was left out of the net load.
 - **Plot colors with an input source that cannot be read**: when one source of a project was damaged, no entity got its color at the start of a run, and *Plot settings* listed no names of a project without results.  Such a
-  source is now left out, and the entities of the others get their colors.  When another program has a source locked, the window waits one second for it instead of standing still.  A source at another data version is left
-  out too; the colors that its entities have stay in the settings.
+  source is now left out, and the entities of the others get their colors.  A source at another data version is left out too; the colors that its entities have stay in the settings.
+- **An input source that another program is writing**: the window stood still until the other program was done.  It now waits a quarter of a second for each such source when the list is refreshed or a run is added, and
+  goes on.  The source shows ▶ and its scenarios are not listed; when the file is free, the window reads it by itself, without *Refresh*.  The ticks and the order of its scenarios are kept, as are those of a source that
+  cannot be read for another reason.  An older database that was locked at the refresh is upgraded at the next one.
 - **Conversion to a workbook that is open in Excel**: the message now names the workbook and says to close the programs that use it; it spoke of a database editor.
 - **A database of another Spine tool**: FlexTool advised to upgrade a database that has a class `model` but is not FlexTool's, for example one of SpineOpt, and the upgrade then failed.  It now says that this is no FlexTool
   database.

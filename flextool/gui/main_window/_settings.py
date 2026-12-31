@@ -670,11 +670,12 @@ class SettingsMixin:
         if not self.current_project:
             return False
 
-        from flextool.scenario_key import folder_key, parse_key
+        from flextool.scenario_key import folder_key, format_key, parse_key
 
         # available_keys: (source_number, scenario_name) for every
         # scenario surfaced by any loaded input source, and the saved ones that are not listed only for now.
-        saved = [*self.project_settings.scenario_order, *self.project_settings.checked_available_scenarios]
+        saved = [*self.project_settings.scenario_order, *self.project_settings.checked_available_scenarios,
+                 *(format_key(number, name) for name, number in self.project_settings.bare_output_owners.items())]
         available_keys: set[tuple[int, str]] = {parse_key(key) for key in self._keys_not_listed_now(saved)}
         if self.input_source_mgr is not None:
             for source in self.input_source_mgr._sources:

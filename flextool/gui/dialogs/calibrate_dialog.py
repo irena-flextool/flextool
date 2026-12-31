@@ -324,6 +324,7 @@ class CalibrateDialog(tk.Toplevel):
         # An RP launch optimistically records the names it reserves here so the
         # next preview / launch sees them without another DB read.
         self._existing_alts: dict[str, set[str]] = {}
+        self._unread_alts: set[str] = set()  # the databases whose names could not be read: empty in the cache
 
         # Tk variables (created before traces are wired).
         self._var_n_rp = tk.StringVar()
@@ -345,9 +346,12 @@ class CalibrateDialog(tk.Toplevel):
         # scenarios), and the union order for stable display.
         self._solve_vars: dict[str, tk.BooleanVar] = {}
         self._solve_order: list[str] = []
+        self._saved_solves = set(self._settings.calib_selected_solves or [])
+        self._scenario_solves: dict[str, list[str]] = {}
+        self._unread_solves: dict[tuple[str, str], str] = {}
 
         self._seed_from_settings()
-        self._build_solve_selection()
+        self._read_solves()
 
         self._advanced_visible = tk.BooleanVar(value=False)
 
@@ -387,33 +391,41 @@ class CalibrateDialog(tk.Toplevel):
         self._var_stall_fraction.set(str(s.calib_stall_fraction))
         self._var_keep_artifacts.set(bool(s.calib_keep_artifacts))
 
-    def _build_solve_selection(self) -> None:
-        """Union the solves across scenarios; seed each check state.
+    def _read_solves(self) -> None:
+        """Read the solves of the scenarios, and union them for the checklist.
 
         Same-named solves collapse to one row (first appearance keeps the
         order; ``has_invest_periods`` is OR-ed so an invest solve in any
         scenario is treated as invest). Initial check state: if the solve name
         is already in ``settings.calib_selected_solves`` use that; otherwise
-        default-check iff it is an investment solve.
+        default-check iff it is an investment solve. A solve read before keeps
+        its check state.
         """
-        prior = set(self._settings.calib_selected_solves or [])
+        self._solve_order = []
         invest_flag: dict[str, bool] = {}
         # Per-scenario solve names, so the RP launch/preview passes each
         # scenario ONLY the selected solves that actually belong to it — a
         # union-checklist solve from another scenario must never reach a
         # scenario that lacks it (the preprocess errors on such a solve).
-        self._scenario_solves: dict[str, list[str]] = {}
-        # Why the solves of a scenario could not be read (its runs would stop for the same reason).
-        self._unread_solves: dict[str, str] = {}
+        self._scenario_solves = {}
+        # Why the solves of a scenario, by (database URL, name), could not be read (its runs would stop for the
+        # same reason): it is left out.
+        self._unread_solves = {}
+        busy: dict[str, str] = {}  # by database: another program has it locked, which is waited for once
         for sc in self._scenarios:
             if getattr(sc, "is_xlsx", False):
                 continue
             name = self._scenario_name(sc)
+            db_url = self._resolve_db_url(sc)
+            if db_url in busy:
+                self._unread_solves[db_url, name] = busy[db_url]
+                continue
             try:
-                path = sqlite_file_path(self._resolve_db_url(sc))
-                solves = input_facts.scenario_solves(path, name)
+                solves = input_facts.scenario_solves(sqlite_file_path(db_url), name)
             except Exception as exc:  # noqa: BLE001 - a bad DB must not break the dialog
-                self._unread_solves[name] = str(exc)
+                self._unread_solves[db_url, name] = str(exc)
+                if isinstance(exc, input_facts.DatabaseBusy):
+                    busy[db_url] = str(exc)
                 logger.warning(
                     "Could not read solves for scenario %r: %s", name, exc,
                 )
@@ -427,19 +439,42 @@ class CalibrateDialog(tk.Toplevel):
                     invest_flag[info.name] |= info.has_invest_periods
 
         for name in self._solve_order:
+            if name in self._solve_vars:
+                continue
             # calib_selected_solves lists only the CHECKED solves, so presence
             # means checked; a never-seen solve defaults to checked iff invest.
-            checked = True if name in prior else invest_flag[name]
-            self._solve_vars[name] = tk.BooleanVar(value=checked)
+            var = tk.BooleanVar(value=name in self._saved_solves or invest_flag[name])
+            var.trace_add("write", lambda *_a: self._flush())
+            self._solve_vars[name] = var
+
+    def show_scenarios(self, scenarios: Sequence[Any]) -> None:
+        """Show *scenarios* in the open window, their solves read now (the main window raised this one)."""
+        self._scenarios = list(scenarios)
+        self._read_again()
+
+    def _read_again(self) -> None:
+        """Read the solves of the scenarios again (a file not changed since is not opened), and show them."""
+        shown = self._solve_order
+        self._read_solves()
+        for db_url in self._unread_alts:
+            self._existing_alts.pop(db_url, None)
+        self._unread_alts.clear()
+        if self._solve_order != shown:
+            for child in self._solve_box.winfo_children():
+                child.destroy()
+            self._build_solve_checklist(self._solve_box)
+        self._refresh_run_state()
+        self._refresh_cli_preview()
 
     @staticmethod
     def _scenario_name(scenario: Any) -> str:
         return getattr(scenario, "name", str(scenario))
 
     def _runnable_scenarios(self) -> list[Any]:
-        """Non-xlsx scenarios — the ones RP / calibrate may write into."""
+        """Non-xlsx scenarios whose solves were read — the ones RP / calibrate may write into."""
         return [
             sc for sc in self._scenarios if not getattr(sc, "is_xlsx", False)
+            and (self._resolve_db_url(sc), self._scenario_name(sc)) not in self._unread_solves
         ]
 
     def _selected_solves(self) -> list[str]:
@@ -490,6 +525,7 @@ class CalibrateDialog(tk.Toplevel):
                     "Could not read alternatives for %s: %s", db_url, exc
                 )
                 self._existing_alts[db_url] = set()
+                self._unread_alts.add(db_url)
         return self._existing_alts[db_url]
 
     def _applicable_solves(self, scenario_name: str) -> list[str]:
@@ -620,7 +656,9 @@ class CalibrateDialog(tk.Toplevel):
         solves_lbl = ttk.Label(rp, text="Solves to (re)build periods for:")
         solves_lbl.pack(anchor="w", padx=8, pady=(6, 0))
         attach_tooltip(solves_lbl, _TIPS["solves"], wraplength=_TIP_WRAP)
-        self._build_solve_checklist(rp)
+        self._solve_box = ttk.Frame(rp)
+        self._solve_box.pack(fill="x")
+        self._build_solve_checklist(self._solve_box)
 
         # Three-way disposition of the freshly built RP alternative.
         rb_detached = ttk.Radiobutton(
@@ -939,7 +977,7 @@ class CalibrateDialog(tk.Toplevel):
             self._var_damping_first, self._var_damping_remaining,
             self._var_stall_fraction, self._var_keep_artifacts,
         ]
-        for var in (*every, *self._solve_vars.values()):
+        for var in every:  # (those of the solves: ``_read_solves``)
             var.trace_add("write", lambda *_a: self._flush())
 
     @staticmethod
@@ -1010,6 +1048,8 @@ class CalibrateDialog(tk.Toplevel):
         )
         s.calib_keep_artifacts = bool(self._var_keep_artifacts.get())
         s.calib_selected_solves = self._selected_solves()
+        if self._unread_solves:  # the choices for solves that are not known now stay
+            s.calib_selected_solves += sorted(self._saved_solves - set(self._solve_vars))
 
         self._refresh_cli_preview()
 
@@ -1022,9 +1062,10 @@ class CalibrateDialog(tk.Toplevel):
     def _refresh_run_state(self) -> None:
         """Set the disabled reason and the button states.
 
-        Both action buttons are disabled when there are no scenarios, ANY
-        scenario is xlsx-backed (its DB writes would be discarded) or the
-        solves of one could not be read (its runs would stop). The
+        Both action buttons are disabled when there are no scenarios or ANY
+        scenario is xlsx-backed (its DB writes would be discarded). A scenario
+        whose solves could not be read (its runs would stop) is left out and
+        named; the buttons stay enabled, as a press reads its solves again. The
         per-action in-flight guard disables only the just-clicked button.
         """
         xlsx = [
@@ -1041,14 +1082,18 @@ class CalibrateDialog(tk.Toplevel):
                 "which would discard the representative-period / calibration "
                 "writes. Convert them to a Spine database first."
             )
-        elif self._unread_solves:
-            name, why = next(iter(self._unread_solves.items()))
-            reason = f"Disabled: the solves of scenario {name} could not be read. {why}"
         else:
             reason = ""
+        base_enabled = reason == ""
+        if base_enabled and self._unread_solves:
+            (_db_url, name), why = next(iter(self._unread_solves.items()))
+            others = [other for _db_url, other in self._unread_solves][1:]
+            reason = (f"Left out: the solves of scenario {name} could not be read. {why}\n"
+                      + (f"Left out too: {', '.join(others)}.\n" if others else "")
+                      + "The buttons read them again. Or untick what is left out in the main window and press Calibrate "
+                        "investments there again.")
         self._reason_var.set(reason)
 
-        base_enabled = reason == ""
         self._rp_button.configure(
             state="normal" if base_enabled and not self._rp_guarded
             else "disabled"
@@ -1103,6 +1148,7 @@ class CalibrateDialog(tk.Toplevel):
           ``"<scenario>_<alternative>"`` scenario carrying the RP alternative,
           leaving the original untouched.
         """
+        self._read_again()
         self._flush()
         s = self._settings
         rp_mode = self._var_rp_mode.get()
@@ -1142,6 +1188,7 @@ class CalibrateDialog(tk.Toplevel):
     # ── Run flow ──────────────────────────────────────────────────────
     def _on_run(self) -> None:
         """Launch one calibration job per runnable scenario."""
+        self._read_again()
         self._flush()
         runnable = self._runnable_scenarios()
         if not runnable:

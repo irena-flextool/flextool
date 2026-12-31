@@ -25,7 +25,6 @@ from flextool.gui.main_window._source_actions import status_glyph
 from flextool.gui.main_window._helpers import (
     LOCK_CHECK_MS,
     STATUS_EDITING,
-    STATUS_OK,
     _DOCS_EXECUTION,
     _STOP_AND_CLOSE,
     _STOP_AND_SWITCH,
@@ -722,13 +721,15 @@ class ProjectMixin:
         """Periodically check lock file status for existing input sources.
 
         Updates the status indicator column in the input sources Treeview
-        without doing a full directory re-scan.
+        without doing a full directory re-scan.  A source that the latest refresh could not read, because another
+        program had it open or locked, is read here as soon as its file is free: until then it stays ▶.
         """
         if self.input_source_mgr is None:
             self._lock_check_timer_id = None
             return
 
         changed = False
+        read = False
 
         for item in self.input_sources_tree.get_children():
             values = self.input_sources_tree.item(item, "values")
@@ -741,21 +742,31 @@ class ProjectMixin:
             if not filepath.exists():
                 continue
 
-            # A lock file, or (sqlite) a database editor FlexTool knows of
-            is_locked = self.input_source_mgr._check_lock(filepath) or self._open_in_database_editor(source)
-            # Also treat sources being pre-converted as locked
-            if not is_locked and filepath in self._xlsx_converting_sources:
-                is_locked = True
+            # A lock file, or a workbook being pre-converted
+            is_locked = self.input_source_mgr._check_lock(filepath) or filepath in self._xlsx_converting_sources
+            if source.status == "editing":
+                if is_locked or not self.input_source_mgr.read_again(source):
+                    is_locked = True  # still not known
+                else:
+                    name, old_status_char, tags = self._source_row(source)
+                    self.input_sources_tree.item(
+                        item, values=(values[0], name, values[2], old_status_char), tags=tags)
+                    read = True
+            # (sqlite) a database editor FlexTool knows of
+            is_locked = is_locked or self._open_in_database_editor(source)
             if is_locked and old_status_char != STATUS_EDITING:
                 self.input_sources_tree.set(item, "status", STATUS_EDITING)
                 changed = True
             elif not is_locked and old_status_char == STATUS_EDITING:
-                # Lock released: the status of the latest refresh (an editing one shows OK until the next refresh)
-                glyph = status_glyph(source)
-                self.input_sources_tree.set(item, "status", STATUS_OK if glyph == STATUS_EDITING else glyph)
+                # Lock released: the status as it was read last
+                self.input_sources_tree.set(item, "status", status_glyph(source))
                 changed = True
 
-        if changed:
+        if read:
+            self._update_available_scenarios()
+            self._update_input_button_states()
+            self._messages_recompute()
+        elif changed:
             self._update_input_button_states()
             # Update editing source background in available scenarios
             self._update_available_scenario_tags()

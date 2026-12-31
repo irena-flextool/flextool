@@ -19,6 +19,9 @@ import hashlib
 import logging
 import shutil
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePath
@@ -154,6 +157,35 @@ def sqlite_path_from(database: str | Path) -> Path | None:
 
 #: Seconds a read-only check waits for a writer's lock before it gives up (and refuses).
 _BUSY_TIMEOUT_S = 5.0
+#: The wait that :func:`lock_wait` sets for its block, in place of :data:`_BUSY_TIMEOUT_S`.
+_wait: ContextVar[float | None] = ContextVar("flextool_lock_wait", default=None)
+
+
+@contextmanager
+def lock_wait(seconds: float) -> Iterator[None]:
+    """In the block, the read-only checks of this module wait *seconds* for a writer's lock (the FlexTool window asks
+    on its own thread, which must not stand still).  Threads started in the block wait as long as ever."""
+    token = _wait.set(seconds)
+    try:
+        yield
+    finally:
+        _wait.reset(token)
+
+
+def locked_ro(path: str | Path) -> bool:
+    """Whether another program has the database *path* locked, so that it cannot be read now (waits as every check
+    here).  ``False`` for a missing file and for one that cannot be read for another reason."""
+    if not Path(path).is_file():
+        return False
+    try:
+        con = _connect_ro(Path(path))
+        try:
+            con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        return "database is locked" in str(exc)
+    return False
 
 
 def ro_uri(path: str | Path | PurePath) -> str:
@@ -175,7 +207,9 @@ def ro_uri(path: str | Path | PurePath) -> str:
 
 def _connect_ro(path: Path, timeout: float | None = None) -> sqlite3.Connection:
     """A read-only connection: never creates the file, never writes, never upgrades (*timeout*: seconds to wait
-    for a writer's lock; ``None`` reads :data:`_BUSY_TIMEOUT_S` at call time, so the module setting applies)."""
+    for a writer's lock; ``None``: that of :func:`lock_wait`, else :data:`_BUSY_TIMEOUT_S`, both read at call time)."""
+    if timeout is None:
+        timeout = _wait.get()
     return sqlite3.connect(ro_uri(path), uri=True, timeout=_BUSY_TIMEOUT_S if timeout is None else timeout)
 
 

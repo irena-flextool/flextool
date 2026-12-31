@@ -332,7 +332,8 @@ class InputSourceInfo:
     # "ok", "error", "empty", "editing", "retired", "frozen_old" (a frozen
     # sqlite older than this FlexTool that the user did not migrate: not runnable)
     # and "old" / "newer" (a sqlite at an older data version or Spine schema, or a newer version, than this FlexTool's).
-    # Only an "ok" one has scenarios.
+    # An "editing" one is open in another program or locked by it, so what is in it is not known now
+    # (``InputSourceManager.read_again``).  Only an "ok" one has scenarios.
     status: str
     scenarios: list[str] = field(default_factory=list)
     # Set when the source lives outside the project; stored as POSIX path

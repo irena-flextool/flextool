@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 from spinedb_api import Array
 
+from flextool.gui import input_facts
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
@@ -357,7 +358,7 @@ def test_dialog_disabled_for_xlsx_scenario(tk_root, tmp_path: Path):
 def test_dialog_says_why_the_solves_of_a_scenario_could_not_be_read(
         tk_root, tmp_path: Path, definition: tuple, named: str):
     """``node.penalty_up`` has the default 5 instead of FlexTool's, or the database is at an older data version: a run and the
-    selection of representative periods stop for it, so the buttons are off and the window says why."""
+    selection of representative periods stop for it, so it is left out and the window says why; a press of a button starts nothing for it."""
     path = tmp_path / "changed.sqlite"
     url = new_db(path, scenarios=[(SCENARIO, True, "")], scenario_alternatives=[(SCENARIO, "base")],
                  alternatives=[("base", "")], parameter_definitions=[definition])
@@ -367,8 +368,51 @@ def test_dialog_says_why_the_solves_of_a_scenario_could_not_be_read(
         resolve_db_url=lambda _sc: url, save_settings=lambda: None)
     try:
         reason = dialog._reason_var.get()
-        assert reason.startswith(f"Disabled: the solves of scenario {SCENARIO} could not be read. ")
-        assert named in reason
-        assert str(dialog._run_button.cget("state")) == str(dialog._rp_button.cget("state")) == "disabled"
+        assert reason.startswith(f"Left out: the solves of scenario {SCENARIO} could not be read. ")
+        assert named in reason and "untick" in reason
+        assert dialog._runnable_scenarios() == [] and dialog._render_calib_cli() == ""
+        dialog._run_button.invoke()             # (the manager is None: a launch would fail)
+        dialog._rp_button.invoke()
+        assert dialog._reason_var.get() == reason
+    finally:
+        dialog.destroy()
+
+
+def test_a_scenario_that_cannot_be_read_stops_no_other_and_loses_no_choice(tk_root, tmp_path: Path, monkeypatch):
+    """Two scenarios of one locked database are waited for once.  The tick saved for its solve ``dispatch_solve`` stays in
+    the settings, and shows when the database is read; the solves of the third scenario are listed all the time."""
+    late, there = _build_db(str(tmp_path / "late.sqlite")), new_db(
+        tmp_path / "there.sqlite", scenarios=[("ok", True, "")], alternatives=[("base", "")],
+        scenario_alternatives=[("ok", "base")], entities=[("model", MODEL, None), ("solve", "own", None)],
+        parameter_values=[("model", MODEL, "solves", Array(["own"]), "base")])
+    locked, asked = [True], []
+    read = input_facts.scenario_solves
+
+    def solves(path, name):
+        asked.append((Path(path).name, name))
+        if locked[0] and Path(path).name == "late.sqlite":
+            raise input_facts.DatabaseBusy(Path(path))
+        return read(path, name)
+
+    monkeypatch.setattr(input_facts, "scenario_solves", solves)
+    settings = ProjectSettings(calib_selected_solves=[DISPATCH_SOLVE])
+    dialog = CalibrateDialog(
+        tk_root, scenarios=[types.SimpleNamespace(name=name, is_xlsx=False, source_number=1)
+                            for name in (SCENARIO, "other", "ok")],
+        project_path=tmp_path, settings=settings, execution_mgr=None, python_exe=sys.executable,
+        resolve_db_url=lambda sc: there if sc.name == "ok" else late, save_settings=lambda: None)
+    try:
+        assert asked == [("late.sqlite", SCENARIO), ("there.sqlite", "ok")]
+        assert dialog._solve_order == ["own"]
+        assert "Left out too: other." in dialog._reason_var.get()
+        assert [sc.name for sc in dialog._runnable_scenarios()] == ["ok"]
+        dialog._solve_vars["own"].set(True)
+        assert settings.calib_selected_solves == ["own", DISPATCH_SOLVE]
+        locked[0] = False
+        dialog.show_scenarios([dialog._scenarios[0], dialog._scenarios[2]])
+        assert dialog._reason_var.get() == ""
+        assert dialog._selected_solves() == [INVEST_SOLVE, DISPATCH_SOLVE, "own"]
+        shown = [w.cget("text") for w in dialog._solve_canvas.winfo_children()[0].winfo_children()]
+        assert shown == [INVEST_SOLVE, DISPATCH_SOLVE, "own"]
     finally:
         dialog.destroy()
