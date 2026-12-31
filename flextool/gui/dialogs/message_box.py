@@ -141,7 +141,7 @@ class MessageBox(ModalBase):
         """*names* in a read-only list, :data:`NAME_LIST_LIMIT` lines high, scrolled (widget name ``names``)."""
         frame = ttk.Frame(self.body)
         frame.pack(fill="x", pady=(self.lh // 2, 0))
-        text = tk.Text(frame, name="names", height=NAME_LIST_LIMIT, width=60, wrap="none",
+        text = tk.Text(frame, name="names", height=NAME_LIST_LIMIT, width=60, wrap="word",
                        font=self.text_fonts["base"], relief="flat", borderwidth=0, highlightthickness=0)
         bar = ttk.Scrollbar(frame, orient="vertical", command=text.yview)
         text.configure(yscrollcommand=bar.set)

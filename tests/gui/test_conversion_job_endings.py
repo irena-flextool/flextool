@@ -310,3 +310,43 @@ def test_a_dropped_preconversion_ends_on_its_own_manager(tmp_path: Path, monkeyp
     [(fn, args)] = posted
     fn(*args)
     assert started_next == []
+
+
+_REFUSED = ["Reading Excel: book.xlsx", "The database refuses 2 items of the workbook:", "  - sheet 'node_c', cell C6: first", "  - sheet 'node_c', cell D7: second",
+            "The rest that can be written: 3 values, 3 entities, 1 alternative and 0 scenarios.", "Nothing was written."]
+
+
+@pytest.mark.parametrize(("lines", "code", "answer", "asked", "ends", "runs"), [
+    (_REFUSED, 3, "rest", True, 0, [["import"], ["import", "--skip-refused"]]),
+    (_REFUSED, 3, None, True, 3, [["import"]]),
+    (["Import complete!"], 0, "rest", False, 0, [["import"]]),
+    (["Traceback"], 1, "rest", False, 1, [["import"]]),
+    ([_REFUSED[1], _REFUSED[2]], 3, "rest", False, 3, [["import"]]),            # nothing would be left
+], ids=["yes", "no", "nothing refused", "another failure", "no rest"])
+def test_the_user_is_asked_about_refused_items(monkeypatch, lines, code, answer, asked, ends, runs):
+    """The dialog has the list of the import, and only a yes runs the import once more, without the refused items."""
+    boxes, cmds, codes = [], [], iter([code, 0])
+
+    def child(_job, cmd, *, cwd, on_line=lambda _line: None):
+        cmds.append(cmd)
+        for line in lines:
+            on_line(line)
+        return next(codes)
+
+    def ask(_window, title, *paragraphs, buttons, **_options):
+        boxes.append((title, paragraphs))
+        assert dict(buttons) == {"Write the rest": "rest", "Cancel": None}
+        return answer
+
+    monkeypatch.setattr(_conversion.message_box, "ask", ask)
+    window = SimpleNamespace(post_to_main=lambda function, *args: function(*args))
+    manager = SimpleNamespace(stream_child=child, append_stdout=lambda *_line: None)
+    assert _conversion.import_asking(window, manager, SimpleNamespace(job_id=7), ["import"], "book.xlsx", Path()) == ends
+    assert cmds == runs
+    assert len(boxes) == asked
+    if asked:
+        (title, (said, items, rest, nothing_yet)), = boxes
+        assert (title, said) == ("Write the rest of the workbook?", "The database refuses some items of 'book.xlsx':")
+        assert items == "sheet 'node_c', cell C6: first\nsheet 'node_c', cell D7: second"
+        assert rest.splitlines()[0] == _REFUSED[4]
+        assert nothing_yet.startswith("Until you answer, nothing is written.")

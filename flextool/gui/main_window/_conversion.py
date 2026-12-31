@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import queue
 import shutil
 import sys
 import threading
@@ -59,6 +60,42 @@ def export_flag_args(flags: Iterable[str]) -> list[str]:
     """The export flags *flags* (names of ``read_self_describing_excel.EXPORT_FLAGS``) as arguments of
     ``cmd_export_to_tabular``."""
     return [f"--{flag.replace('_', '-')}" for flag in flags]
+
+
+def import_asking(window, mgr, job, cmd: list[str], source_name: str, cwd: Path) -> int:
+    """Run the import *cmd* of the workbook *source_name* as a step of *job*, in the job's thread; its exit code.  When the
+    database refuses some of its items, the import has written nothing: the user is asked whether to write the rest,
+    and a yes runs it once more without them."""
+    from flextool.process_inputs.refused_items import EXIT_REFUSED, SKIP_REFUSED, of_output
+
+    lines: list[str] = []
+    returncode = mgr.stream_child(job, cmd, cwd=cwd, on_line=lines.append)
+    refused = of_output(lines) if returncode == EXIT_REFUSED else None
+    if refused is None:
+        return returncode
+    answer: queue.Queue[bool] = queue.Queue()
+    window.post_to_main(_ask_about_refused, window, source_name, refused, answer)
+    if not answer.get():
+        return returncode
+    mgr.append_stdout(job.job_id, "\nWriting the rest without the refused items.")
+    return mgr.stream_child(job, [*cmd, SKIP_REFUSED], cwd=cwd)
+
+
+def _ask_about_refused(window, source_name: str, refused: list[str], answer: queue.Queue[bool]) -> None:
+    """Ask whether the rest of the workbook is written without the *refused* items (the list of the import), and put the
+    answer into *answer*, for which the job waits."""
+    wanted = False
+    try:
+        items = [line.strip().removeprefix("- ") for line in refused if line.startswith("  - ")]
+        wanted = message_box.ask(
+            window, "Write the rest of the workbook?",
+            f"The database refuses some items of '{source_name}':", message_box.all_names(items),
+            "\n".join(line for line in refused[1:] if not line.startswith("  - ")),
+            "Until you answer, nothing is written.  With Cancel nothing is written at all: correct the workbook and try again.",
+            buttons=(("Write the rest", "rest"), ("Cancel", None)), kind="danger", docs=_DOCS_EXCEL,
+        ) == "rest"
+    finally:
+        answer.put(wanted)
 
 
 class ConversionMixin:
@@ -346,7 +383,7 @@ class ConversionMixin:
             success = False
             try:
                 # Step 1: import old Excel into temp sqlite
-                returncode = mgr.stream_child(job, import_cmd, cwd=flextool_root)
+                returncode = import_asking(self, mgr, job, import_cmd, xlsx_path.name, flextool_root)
                 if returncode != 0:
                     mgr.append_stdout(job.job_id, f"\nImport failed (exit code {returncode}).")
                     return
@@ -515,7 +552,7 @@ class ConversionMixin:
         def _worker() -> None:
             success = False
             try:
-                returncode = mgr.stream_child(job, cmd, cwd=flextool_root)
+                returncode = import_asking(self, mgr, job, cmd, source_name, flextool_root)
                 success = returncode == 0
                 failed_stage = None if success else "import"
 
@@ -763,7 +800,7 @@ class ConversionMixin:
         def _worker() -> None:
             success = False
             try:
-                returncode = mgr.stream_child(job, cmd, cwd=flextool_root)
+                returncode = import_asking(self, mgr, job, cmd, source_name, flextool_root)
                 success = returncode == 0
 
                 if success and migrate_db_path:
