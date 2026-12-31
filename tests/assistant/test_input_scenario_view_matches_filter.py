@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from flextool.assistant.inputs import _db
+from flextool.assistant.inputs import _db, _values
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "tests.json"
 #: The scenarios of a pull request; the others run at night.  Between them an entity is inactive by its own
@@ -23,6 +23,7 @@ SCENARIOS = [row[0] for row in json.loads(FIXTURE.read_text(encoding="utf-8"))["
 
 
 def _oracle(db_path: Path, scenario: str) -> tuple[set, dict]:
+    from spinedb_api import from_database
     from spinedb_api.filters.scenario_filter import apply_scenario_filter_to_subqueries
 
     from flextool.update_flextool.db_handle import open_database_mapping
@@ -39,7 +40,8 @@ def _oracle(db_path: Path, scenario: str) -> tuple[set, dict]:
         values = {}
         for v in db.query(db.parameter_value_sq).all():
             cls, byname = entities[v.entity_id]
-            values[(cls, byname, definitions[v.parameter_definition_id])] = (alternatives[v.alternative_id], v.value)
+            values[(cls, byname, definitions[v.parameter_definition_id])] = (
+                alternatives[v.alternative_id], _values.value_key(_values.own_value(from_database(v.value, v.type))))
     return set(entities.values()), values
 
 
@@ -57,7 +59,7 @@ def test_view_equals_the_scenario_filter(input_db: _db.InputDB, tests_db: Path, 
     ours = {(cls, byname) for cls, ents in input_db.entities.items() for byname in ents
             if view.active(cls, byname)[0]}
     assert ours == oracle_entities
-    our_values = {key: (item.alternative, item.value) for key, item in view.winners().items()
+    our_values = {key: (item.alternative, _values.value_key(item.parsed())) for key, item in view.winners().items()
                   if view.active(key[0], key[1])[0]}
     assert our_values == oracle_values
 

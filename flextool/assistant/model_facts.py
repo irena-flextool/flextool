@@ -34,6 +34,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from flextool.assistant.inputs._values import readable
+
 if TYPE_CHECKING:
     from flextool.assistant.context import AssistantContext, ContextSnapshot
 
@@ -231,19 +233,18 @@ class _Data:
     def value(self, cls: str, name: str, parameter: str) -> Any:
         item = self.view.value(cls, (name,), parameter)
         if item is not None:
-            return item.parsed()
+            return readable(item.parsed())
         definition = self.db.definition(cls, parameter)
-        if definition is not None and definition.default_value is not None:
-            return definition.default()
-        return None
+        return readable(definition.default()) if definition is not None else None
 
     def stored(self, cls: str, parameter: str) -> dict[str, Any]:
         """``{entity: value}`` of the active entities of *cls* that have a stored *parameter*."""
         out: dict[str, Any] = {}
         for name in self.active[cls]:
             item = self.view.value(cls, (name,), parameter)
-            if item is not None:
-                out[name] = item.parsed()
+            value = None if item is None else item.parsed()
+            if item is not None and (value is None or readable(value) is not None):
+                out[name] = value
         return out
 
 

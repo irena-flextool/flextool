@@ -201,10 +201,11 @@ MESSAGES: dict[str, str] = {
     "no_run_record": ("This run has no run record (it ran before FlexTool kept run logs, or with an older "
                       "FlexTool). Run the scenario again to get one."),
     "unknown_solve": "The run {run} has no solve named {solve}. Its solves include: {solves}.",
-    "needs_migration": ("This database is at version {db}; this FlexTool uses version {tool}. Some values may be "
-                        "stored under older parameter names. Open the project in the FlexTool window to update it."),
-    "newer_database": ("This database is at version {db}, newer than this FlexTool (version {tool}). Update "
-                       "FlexTool to read all its parameters."),
+    "needs_migration": ("This database is at version {db}; this FlexTool uses version {tool}. FlexTool reads and runs it "
+                        "only after an upgrade: open the project in the FlexTool window and press Refresh, or run "
+                        "flextool-migrate-database, then ask again."),
+    "newer_database": ("This database is at version {db}, newer than this FlexTool (version {tool}), which can neither "
+                       "read nor run it. Update FlexTool, then ask again."),
 }
 
 

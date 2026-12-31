@@ -20,14 +20,17 @@ import functools
 import json
 from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
-from spinedb_api import to_database
+from spinedb_api import from_database, to_database
 
 from flextool._child_python import quoted_for
 from flextool.sqlite_url import sqlite_url_string
 from flextool.update_flextool.extensions import shipped_definition_default, shipped_definitions
 from flextool.update_flextool.shipped_schema import shipped_schema
+
+if TYPE_CHECKING:
+    from flextool.input_data._data import ClassInfo, Definition
 
 #: The data version is stored in this definition's default.
 VERSION_DEFINITION = ("model", "version")
@@ -155,6 +158,32 @@ def differences(definitions: Iterable[tuple[str, str, bytes | None, str | None, 
         if not same:
             out.append(DefaultDifference(cls, name, parsed, default))
     return sorted(out, key=lambda d: (d.entity_class, d.parameter or ""))
+
+
+class _Kind(NamedTuple):
+    """A map, series or array of the input loader as a default: FlexTool ships none, so only its *kind* is told."""
+
+    kind: str
+
+    def type_(self) -> str:
+        return self.kind
+
+
+def input_differences(definitions: Iterable[Definition], classes: Iterable[ClassInfo]) -> list[DefaultDifference]:
+    """:func:`differences` of the definitions and classes that the input loader read of a database with every
+    alternative."""
+    from flextool.input_data._data import ArrayValue, MapValue, UnreadValue
+
+    def row(d: Definition) -> tuple[str, str, bytes | None, str | None, Callable[[], Any]]:
+        value, type_ = d.default, d.default_type
+        if isinstance(value, UnreadValue):
+            return d.entity_class, d.name, value.stored, type_, lambda: from_database(value.stored, type_)
+        if isinstance(value, (MapValue, ArrayValue)):
+            return d.entity_class, d.name, b"null", type_, lambda: _Kind(d.default_origin or type_)
+        return d.entity_class, d.name, None if value is None else b"", type_, lambda: value
+
+    return differences((row(d) for d in definitions if d.installed),
+                       ((c.name, c.active_by_default) for c in classes if c.installed))
 
 
 def _shown(value: Any, shipped: Any = None) -> str:

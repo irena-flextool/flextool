@@ -311,14 +311,14 @@ def test_closest_names() -> None:
 
 
 # ---------------------------------------------------------------------------------------------------------
-# time_range selects by position in the series, on synthetic spinedb_api values
+# time_range selects by position in the series, on synthetic values
 
 
 def _steps(n: int, name: str = "time"):
     """A map t1…t<n> (unpadded names) whose value at t<k> is k."""
-    from spinedb_api import Map
+    from flextool.input_data._data import MapValue
 
-    return Map([f"t{k}" for k in range(1, n + 1)], [float(k) for k in range(1, n + 1)], index_name=name)
+    return MapValue(name, "str", [f"t{k}" for k in range(1, n + 1)], [float(k) for k in range(1, n + 1)])
 
 
 def test_time_range_keeps_the_steps_between_its_bounds_in_series_order() -> None:
@@ -336,9 +336,9 @@ def test_time_range_keeps_the_steps_between_its_bounds_in_series_order() -> None
 def test_time_range_on_a_time_series_takes_iso_bounds() -> None:
     from spinedb_api import TimeSeriesFixedResolution
 
-    from flextool.assistant.inputs._values import summarize
+    from flextool.assistant.inputs._values import own_value, summarize
 
-    series = TimeSeriesFixedResolution("2020-01-01T00:00", "1h", [float(h) for h in range(48)], False, False)
+    series = own_value(TimeSeriesFixedResolution("2020-01-01T00:00", "1h", [float(h) for h in range(48)], False, False))
     out = summarize(series, max_rows=100, time_range=("2020-01-01T00:00", "2020-01-01T23:00"))
     # Hours 0…23 of 1 January (value = hour), the index in ISO form.
     assert out["n"] == 24
@@ -367,11 +367,10 @@ def test_time_range_bounds_reversed_or_missing() -> None:
 
 
 def test_time_range_on_a_period_time_map_keeps_every_period() -> None:
-    from spinedb_api import Map
-
     from flextool.assistant.inputs._values import summarize
+    from flextool.input_data._data import MapValue
 
-    value = Map(["p1", "p2"], [_steps(30), _steps(30)], index_name="period")
+    value = MapValue("period", "str", ["p1", "p2"], [_steps(30), _steps(30)])
     out = summarize(value, max_rows=100, time_range=("t5", "t7"))
     # Steps t5, t6, t7 of each of the two periods.
     assert out["table"] == [["p1", "t5", 5.0], ["p1", "t6", 6.0], ["p1", "t7", 7.0],
@@ -388,26 +387,23 @@ COAL_PLANT_STORED = [
     "net_salvage_value", "retire_max_total", "startup_cost", "startup_method", "virtual_unitsize"]
 
 
-class _NoScan(dict):
-    """The values of a database that may be looked up but never scanned."""
-
-    def _scan(self, *args, **kwargs):
-        raise AssertionError("every stored value was scanned")
-
-    __iter__ = keys = items = values = _scan
-
-
 @pytest.mark.usefixtures("nothing_loaded")
-def test_entity_lookups_use_the_index_of_stored_parameters(ctx, monkeypatch) -> None:
-    """get_entity and stored_parameters read an index built at load, never every stored value.  In
+def test_entity_lookups_scan_no_stored_values(ctx, monkeypatch) -> None:
+    """get_entity and stored_parameters look up the rows of the entity, never every stored value.  In
     scenario coal (init, west, coal) only alternative coal sets values of unit coal_plant: efficiency 0.4 and
     existing 500."""
     from flextool.assistant.inputs import _db
+    from flextool.input_data._data import ValueTable
 
     db = _db.load(ctx.project_path / "input_sources" / "tests.sqlite")
     db.view("coal")
-    db.values = _NoScan(db.values)
-    monkeypatch.setattr(_db.ScenarioView, "winners", _NoScan._scan)
+
+    def scan(*_args, **_kwargs):
+        raise AssertionError("every stored value was scanned")
+
+    monkeypatch.setattr(_db.ScenarioView, "winners", scan)
+    for method in ("stored", "__iter__", "frame"):
+        monkeypatch.setattr(ValueTable, method, scan)
     out = _call(ctx, "get_entity", name=["coal_plant"], scenario="coal")
     unit = {m["entity_class"]: m for m in out["matches"]}["unit"]
     assert [(p["parameter"], p["value"], p["from_alternative"]) for p in unit["parameters"]] == [
@@ -451,8 +447,8 @@ def _scenarios_sharing_values(path):
 
 @pytest.mark.usefixtures("nothing_loaded")
 def test_compare_inputs_parses_only_values_that_differ(tmp_path, tests_db, monkeypatch) -> None:
-    """Shared values (the same item, or the same stored bytes) are never parsed: only c5 (1 vs 1.0,
-    equal once parsed) and c6 (5 vs 6, the one difference) are, two parses each."""
+    """Shared values (the same item, or the same numbers; c5: 1 and 1.0) are never made: only those of c6 (5 vs 6,
+    the one difference) are."""
     from flextool.assistant.context import make_context
     from flextool.assistant.inputs import _db
     from tests.assistant.conftest import make_project
@@ -472,7 +468,7 @@ def test_compare_inputs_parses_only_values_that_differ(tmp_path, tests_db, monke
     out = _call(ctx, "compare_inputs", scenario_a="A", scenario_b="B", entity_class="commodity")
     assert [(d["entities"], d["a"], d["b"]) for d in (dict(zip(out["columns"], r)) for r in out["differences"])] == [
         ([["c6"]], 5.0, 6.0)]
-    assert len(parses) == 4
+    assert len(parses) == 2
 
 
 def _identical_changes(path):
@@ -614,17 +610,17 @@ def test_value_key_tells_values_apart_that_their_summary_does_not() -> None:
     series in another order; 1 and 1.0 are one value."""
     from spinedb_api import Map, TimeSeriesVariableResolution
 
-    from flextool.assistant.inputs._values import STRING_MAX, compact, value_key
+    from flextool.assistant.inputs._values import STRING_MAX, compact, own_value, value_key
 
     long_a, long_b = "x" * STRING_MAX + "a", "x" * STRING_MAX + "b"
     assert compact(long_a) == compact(long_b) and value_key(long_a) != value_key(long_b)
     assert value_key(1) == value_key(1.0) and value_key(1.0) != value_key("1") != value_key(True)
-    m1 = Map(["p1", "p2"], [1.0, 2.0], index_name="period")
-    m2 = Map(["p1", "p2"], [2.0, 1.0], index_name="period")
+    m1 = own_value(Map(["p1", "p2"], [1.0, 2.0], index_name="period"))
+    m2 = own_value(Map(["p1", "p2"], [2.0, 1.0], index_name="period"))
     assert compact(m1) == compact(m2) and value_key(m1) != value_key(m2)
-    assert value_key(m1) == value_key(Map(["p1", "p2"], [1, 2], index_name="period"))
-    ts = TimeSeriesVariableResolution(["2020-01-01T00:00", "2020-01-01T01:00"], [1.0, 2.0], False, False)
-    later = TimeSeriesVariableResolution(["2020-01-01T01:00", "2020-01-01T02:00"], [1.0, 2.0], False, False)
+    assert value_key(m1) == value_key(own_value(Map(["p1", "p2"], [1, 2], index_name="period")))
+    ts = own_value(TimeSeriesVariableResolution(["2020-01-01T00:00", "2020-01-01T01:00"], [1.0, 2.0], False, False))
+    later = own_value(TimeSeriesVariableResolution(["2020-01-01T01:00", "2020-01-01T02:00"], [1.0, 2.0], False, False))
     assert value_key(ts) != value_key(later)
 
 
@@ -694,3 +690,81 @@ def test_the_old_spine_fault_is_not_given_to_the_entities(tmp_path, schema_db_ur
         "probably changed connection.invest_method, storage.invest_method and unit.invest_method: do not give their "
         "values to the entities, but repair the database first with flextool-repair-value-list. ")
     assert "unit.invest_method: cumulative_limits (FlexTool: not_allowed)" in row["problem"]
+
+
+def _with_values(tmp_path, tests_db, values: dict[str, tuple[bytes, str | None]]):
+    """A project with nodes of these names, active in scenario coal, whose ``inflow`` is stored as given (alternative
+    west)."""
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from tests.assistant.conftest import make_project
+
+    path = make_project(tmp_path, tests_db) / "input_sources" / "tests.sqlite"
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        for name in values:
+            db.add_entity(entity_class_name="node", name=name)
+            db.add_entity_alternative(entity_class_name="node", entity_byname=(name,), alternative_name="west", active=True)
+            for parameter in ("inflow", "penalty_up"):
+                db.add_parameter_value(entity_class_name="node", entity_byname=(name,), alternative_name="west",
+                                       parameter_definition_name=parameter, parsed_value=5.0)
+        db.commit_session("test: nodes")
+    con = sqlite3.connect(path)
+    try:
+        for name, (value, kind) in values.items():
+            con.execute("UPDATE parameter_value SET value = ?, type = ? WHERE entity_id = (SELECT id FROM entity WHERE name = ?) "
+                        "AND parameter_definition_id = (SELECT d.id FROM parameter_definition d JOIN entity_class c ON "
+                        "d.entity_class_id = c.id WHERE c.name = 'node' AND d.name = 'inflow')", (value, kind, name))
+        con.commit()
+    finally:
+        con.close()
+    return make_context(path.parent.parent)
+
+
+def test_a_value_that_cannot_be_read_is_reported_and_hides_nothing_else(tmp_path, tests_db) -> None:
+    """``broken`` is no JSON, ``twice`` has the key p1 twice: a run refuses both.  The first is said to be unreadable
+    and why, the second shows its rows with the reason; the other value of the entity is there."""
+    ctx = _with_values(tmp_path, tests_db, {
+        "broken": (b"{no json", "map"),
+        "twice": (b'{"type": "map", "index_type": "str", "index_name": "period", "data": [["p1", 1.0], ["p1", 2.0]]}', "map")})
+    asked = {"entity_class": "node", "parameter": "inflow", "scenario": "coal"}
+    one = _call(ctx, "get_parameter", **asked, entity=["broken"])
+    assert (one["value"], one["kind"], one["shape"]) == (None, "unreadable", "unreadable")
+    assert one["provenance"]["from_alternative"] == "west"
+    assert "could not be read" in one["problem"] and str(tmp_path) not in one["problem"]
+    twice = _call(ctx, "get_parameter", **asked, entity=["twice"])
+    assert twice["table"] == [["p1", 1.0], ["p1", 2.0]] and "The key 'p1' stands twice" in twice["problem"]
+    out = _call(ctx, "get_entity", name=["broken"], scenario="coal")
+    [match] = out["matches"]
+    values = {p["parameter"]: p["value"] for p in match["parameters"]}
+    assert values["inflow"]["kind"] == "unreadable" and values["penalty_up"] == 5.0
+
+
+def test_a_value_that_no_parameter_takes_is_shown_as_stored(tmp_path, tests_db) -> None:
+    """A series is shown as FlexTool reads it, by ``time``; one that repeats, and a duration, which a run refuses, as
+    they are stored."""
+    from spinedb_api import Duration, TimeSeriesFixedResolution, to_database
+
+    series = {name: to_database(TimeSeriesFixedResolution("2020-01-01T00:00", "1h", [1.0, 2.0], False, repeat))
+              for name, repeat in (("series", False), ("repeating", True))}
+    ctx = _with_values(tmp_path, tests_db, {**series, "duration": to_database(Duration("3h"))})
+    asked = {"entity_class": "node", "parameter": "inflow", "scenario": "coal"}
+    rows = [["2020-01-01T00:00:00", 1.0], ["2020-01-01T01:00:00", 2.0]]
+    for name, index in (("series", "time"), ("repeating", "t")):
+        out = _call(ctx, "get_parameter", **asked, entity=[name])
+        assert (out["kind"], out["index_names"], out["table"]) == ("time_series", [index], rows)
+    assert _call(ctx, "get_parameter", **asked, entity=["duration"])["value"] == "3h"
+
+
+def test_a_series_as_a_default_is_named_in_the_problem(tmp_path, tests_db) -> None:
+    from spinedb_api import TimeSeriesFixedResolution, to_database
+
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from tests.assistant.conftest import make_project
+
+    project = make_project(tmp_path, tests_db)
+    with open_database_mapping(f"sqlite:///{(project / 'input_sources' / 'tests.sqlite').as_posix()}") as db:
+        raw, kind = to_database(TimeSeriesFixedResolution("2020-01-01T00:00", "1h", [1.0], False, False))
+        pdef = db.get_item("parameter_definition", entity_class_name="unit", name="efficiency")
+        db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=kind)
+        db.commit_session("test: a series as a default")
+    [row] = _call(make_context(project), "list_sources")["sources"]
+    assert row["problem"].endswith("unit.efficiency: a time series (FlexTool: 1)")

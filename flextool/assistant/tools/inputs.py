@@ -861,7 +861,7 @@ def compare_inputs(ctx: AssistantContext, args: dict) -> Fit:
         if not (va.active(cls, byname)[0] or vb.active(cls, byname)[0]):
             continue
         ia, ib = wa.get(key), wb.get(key)
-        if ia is not None and ib is not None and (ia is ib or (ia.type == ib.type and ia.value == ib.value)):
+        if ia is not None and ib is not None and ia.same_stored(ib):
             continue                       # the same stored value: nothing to parse
         pa = ia.parsed() if ia is not None else None
         pb = ib.parsed() if ib is not None else None

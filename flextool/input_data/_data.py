@@ -663,6 +663,8 @@ class Definition:
     description: str | None = None
     #: ``False``: a definition that the source lacks: the shipped one, or one that a changed input adds.
     installed: bool = True
+    #: :data:`TIME_SERIES` for a default that is a map made of a time series, as :attr:`StoredValue.origin`.
+    default_origin: str | None = None
 
 
 class ParameterGroup(NamedTuple):

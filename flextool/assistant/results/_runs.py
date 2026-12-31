@@ -103,8 +103,13 @@ def _summary(ctx: AssistantContext, source: project.Source) -> dict:
         db, notes = project.open_source(ctx, source)
     except ToolError as exc:
         status = {"old_spine_format": "old_spine_format", "busy": "unreadable", "unreadable": "unreadable",
-                  "not_flextool": "unreadable"}.get(exc.key)
-        out.update(version_status=status, problem=exc.render(ctx.redact))
+                  "not_flextool": "unreadable", "needs_migration": "needs_migration",
+                  "newer_database": "newer"}.get(exc.key)
+        out["version_status"] = status
+        if status in ("needs_migration", "newer"):            # (the row's version_note is the message)
+            out["database_version"] = exc.fields["db"]
+        else:
+            out["problem"] = exc.render(ctx.redact)
         if source.kind == "xlsx" and exc.key in ("not_converted", "converting") and source.path.is_file():
             from flextool.gui.input_sources import InputSourceManager
 

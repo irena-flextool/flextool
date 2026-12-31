@@ -21,6 +21,10 @@ class DataVersionError(ValueError):
     FlexTool.  The message says which and names the file."""
 
 
+class NoDataVersionError(DataVersionError):
+    """The database has no data version and is not a FlexTool database."""
+
+
 class NewerDataVersionError(DataVersionError):
     """The database or workbook is at a data version newer than this FlexTool's."""
 
@@ -60,7 +64,7 @@ def _unreadable(source: str, shown: object) -> DataVersionError:
 
 
 def _missing(source: str) -> DataVersionError:
-    return DataVersionError(
+    return NoDataVersionError(
         f"{source} has no FlexTool data version (model.version) and is not a FlexTool database. Check that it is "
         "the right file.")
 

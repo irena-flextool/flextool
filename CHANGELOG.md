@@ -12,6 +12,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   parameter defaults were changed.  A workbook does not carry changed defaults, so the imported model gave other results without a message.  The message says what to do: upgrade the database
   (`flextool-migrate-database`) or set the defaults back (`flextool-reset-defaults`).  A database whose own list of allowed values lacks FlexTool's default is still exported: that is the way to repair it.
   The command also refuses an address with a scenario or alternative filter; it exported that scenario only.
+- **The AI assistant reads only a database at this FlexTool's data version**: for an older or newer one it says which version the file has and what to do (upgrade the database, or update FlexTool).  Until now it showed the
+  values and scenarios that it found, some under old parameter names.  It still reads a database whose parameter defaults were changed, and says that a run refuses it and why.
 
 ### Improvements
 - **The export to Excel reads the database faster**: 6 seconds instead of 11 for 1000 hourly series, with a quarter less memory.  The workbook is the same.
@@ -20,8 +22,11 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **Representative periods are selected faster**: `python -m flextool.representative_periods.preprocess` and `netload_iterate`, also when started from the calibration window, read only what they need of the scenario, and read it
   once (500 hourly series: 8 seconds instead of 19, and a quarter less memory).  The periods they select are the same.  A warning about the input is given once, not two to four times.  Both commands take the path of a
   database as well as its address (`sqlite:///...`).
+- **The AI assistant needs a third of the memory for a large input database**: about 100 MiB instead of 300 for 1000 hourly series.
 
 ### Fixes
+- **AI assistant and a damaged value**: a value that cannot be read, or a map in which a key stands twice, is now shown as such, with the reason why a run refuses it.  Until now an unreadable one gave "a fault in the
+  assistant tools", also for the other values of the entity.
 - **Excel export of a damaged value**: a value that cannot be read stopped the export with a Python error that did not say where it was.  The message now names the entity, the parameter and the alternative.  A database that
   is not there gives a message too.
 - **Conversion of a database to Excel in the window**: when you chose to replace a workbook of the same name and the conversion failed, the old workbook was gone.  It now stays until the new one is complete;

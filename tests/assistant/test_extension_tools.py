@@ -21,15 +21,15 @@ from flextool._resources import package_data_path
 from flextool.assistant.inputs import _db
 from flextool.assistant.registry import call_tool
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.update_flextool.extensions import FIRST_VERSION, METADATA_PREFIX
+from flextool.update_flextool.extensions import METADATA_PREFIX
 from flextool.update_flextool.initialize_database import initialize_database
 from tests.assistant.conftest import make_project
 
 UC_TITLE = "User constraints"
 
 
-def test_the_assistant_copies_of_the_extension_constants_match() -> None:
-    assert _db.EXTENSION_PREFIX == METADATA_PREFIX and _db.EXTENSIONS_FROM_VERSION == FIRST_VERSION
+def test_the_assistant_copy_of_the_extension_prefix_matches() -> None:
+    assert _db.EXTENSION_PREFIX == METADATA_PREFIX
 
 
 def _database(path: Path, extensions) -> Path:
@@ -97,23 +97,3 @@ def test_describe_parameter_names_the_extension(source) -> None:
     assert constraint["extension"] == UC_TITLE and constraint["installed"] is (kind == "full")
     # the class's own parameters are in its extension: not repeated per row
     assert not any("extension" in p for p in constraint["parameters"])
-
-
-def test_a_newer_core_only_database_still_lacks_the_extension(tmp_path) -> None:
-    """A core-only database at a later data version records its list too: the parameter is not installed (not
-    "stored under another name", as for a parameter the versions may name differently)."""
-    from spinedb_api import to_database
-
-    from flextool.assistant.context import make_context
-    from flextool.update_flextool import FLEXTOOL_DB_VERSION
-
-    path = _database(tmp_path / "db.sqlite", ())
-    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
-        pdef = db.get_item("parameter_definition", entity_class_name="model", name="version")
-        value, type_ = to_database(float(FLEXTOOL_DB_VERSION + 1))
-        db.update_item("parameter_definition", id=pdef["id"], default_value=value, default_type=type_)
-        db.commit_session("newer")
-    ctx = make_context(make_project(tmp_path / "p", path))
-    out = call_tool(ctx, "get_parameter", {"entity_class": "unit", "parameter": "constraint_capacity_coeff",
-                                          "entity": ["u"], "scenario": "s"})
-    assert not out.ok and "belongs to the extension User constraints" in out.message

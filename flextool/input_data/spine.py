@@ -2,7 +2,7 @@
 
 The database is opened once, read-only and without the scenario and alternative filters of its URL, and closed before
 :func:`load_input` returns or raises. The scenario's values are chosen in FlexTool's own code by the rules of Spine's
-scenario filter (:func:`_winners`, :func:`_active_entities`), so that the facts of the whole database come from the same
+scenario filter (:mod:`flextool.input_data._scenario_rules`), so that the facts of the whole database come from the same
 open. Values are read through the public query attributes of ``DatabaseMapping`` (``*_sq``, through which the renamers of
 the URL act), never as its mapped items, and parsed a few at a time without spinedb-api's value objects: the stored
 texts of a large input take many times the memory of its numbers. The value transformers of the URL change them first
@@ -25,7 +25,7 @@ from spinedb_api import DateTime, Duration, SpineDBAPIError, SpineDBVersionError
 from spinedb_api.filters.value_transformer import _transform  # (its rules, without its limit: open_read_only)
 from sqlalchemy import select
 
-from flextool._errors import FlexToolConfigError
+from flextool._errors import FlexToolConfigError, InputVersionError
 from flextool.input_data import _database_checks
 from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder, scalar_type
 from flextool.input_data._data import (
@@ -39,6 +39,7 @@ from flextool.input_data._data import (
     SourceDetails,
     UnreadValue,
 )
+from flextool.input_data._scenario_rules import active_entities, winners
 from flextool.input_data._time_series_maps import _as_map_json
 from flextool.update_flextool.db_handle import database_url, open_read_only, scenario_names, url_filters
 from flextool.update_flextool.shipped_schema import shipped_schema
@@ -113,7 +114,7 @@ def load_input(
                 _database_checks.check_defaults(db, for_export=True)
             data = _Reader(db, scenario, wanted, instructions, version).read()
     except SpineDBVersionError as exc:
-        raise FlexToolConfigError(_database_checks.schema_version_message(os.fspath(source), exc)) from None
+        raise InputVersionError(_database_checks.schema_version_message(os.fspath(source), exc), "schema") from None
     if alternatives == "scenario" and not data.alternatives:
         raise FlexToolConfigError("No alternatives in the scenario, i.e. empty scenario.")
     return data
@@ -184,40 +185,6 @@ class _Head(NamedTuple):
     id: int
     entity: int
     alternative: int
-
-
-# -- the scenario's rules ------------------------------------------------------------------------------------
-
-
-def _active_entities(
-    classes: dict[int, bool],
-    entity_class: dict[int, int],
-    elements: dict[int, list[int]],
-    set_active: Iterable[tuple[int, int, bool]],
-    rank: dict[int, int],
-) -> set[int]:
-    """The entities in the scenario. An entity's own activity is what the highest of the scenario's alternatives that
-    say something of it says, else the default of its class (*classes*); an entity with elements needs its elements
-    active too."""
-    said: dict[int, tuple[int, bool]] = {}
-    for entity, alternative, active in set_active:
-        r = rank.get(alternative)
-        if r is not None and (entity not in said or r > said[entity][0]):
-            said[entity] = (r, bool(active))
-    own = {entity for entity, cls in entity_class.items() if (said[entity][1] if entity in said else classes[cls])}
-    return {entity for entity in own if own.issuperset(elements.get(entity, ()))}
-
-
-def _winners(heads: Iterable[_Head], active: set[int], rank: dict[int, int]) -> list[_Head]:
-    """Of the values of one parameter, for each active entity the one in the highest of the scenario's alternatives (a
-    null too)."""
-    best: dict[int, _Head] = {}
-    for head in heads:
-        if head.entity in active and head.alternative in rank:
-            held = best.get(head.entity)
-            if held is None or rank[head.alternative] > rank[held.alternative]:
-                best[head.entity] = head
-    return list(best.values())
 
 
 # -- reading -------------------------------------------------------------------------------------------------
@@ -351,16 +318,21 @@ class _Reader:
         for row in self._definition_rows:
             key = self._definitions[row.id]
             try:
-                default, type_, _ = stored_value(row.default_value, row.default_type, self._series_stamps)
+                default, type_, origin = stored_value(row.default_value, row.default_type, self._series_stamps)
                 if self._scenario is None:
                     default = _with_floats(default)
             except _DECODE_ERRORS as exc:
                 message = f"The default value of parameter '{key[1]}' of class '{key[0]}' could not be read: {exc}"
                 if self._scenario is not None:
                     raise FlexToolConfigError(message) from exc
-                default, type_ = UnreadValue(row.default_value, message), row.default_type or _NO_TYPE
+                default, type_, origin = UnreadValue(row.default_value, message), row.default_type or _NO_TYPE, None
             self._builder.add_definition(
-                *key, default, type_, value_list=lists.get(row.parameter_value_list_id), description=row.description
+                *key,
+                default,
+                type_,
+                origin=origin,
+                value_list=lists.get(row.parameter_value_list_id),
+                description=row.description,
             )
 
     def _read_entities(self, rank: dict[int, int] | None) -> set[int]:
@@ -399,7 +371,7 @@ class _Reader:
                 db.entity_alternative_sq.c.alternative_id,
                 db.entity_alternative_sq.c.active,
             ).filter(*self._of_read_entities(db.entity_alternative_sq.c.entity_id))
-            active = _active_entities(
+            active = active_entities(
                 {c.id: bool(c.active_by_default) for c in self._classes.values()},
                 {e: cls for e, (cls, _) in entities.items()},
                 elements,
@@ -489,7 +461,7 @@ class _Reader:
             if of_parameter is None:
                 continue
             if self._read_keys is None or key in self._read_keys:
-                chosen = of_parameter if rank is None else _winners(of_parameter, active, rank)
+                chosen = of_parameter if rank is None else winners(of_parameter, rank, active)
                 self._read_parameter(key, chosen, self._instructions.get(definition))
             if key in WHOLE_PARAMETERS:
                 self._read_whole_parameter(key, of_parameter, self._instructions.get(definition))

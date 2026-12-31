@@ -4,38 +4,40 @@ from __future__ import annotations
 import logging
 
 from flextool import run_record
-from flextool._errors import FlexToolConfigError
+from flextool._errors import FlexToolConfigError, InputVersionError
 from flextool._child_python import quoted_for
 from flextool.sqlite_url import SQLITE_PREFIX, sqlite_file_path
 
 
 def check_version(db, logger: logging.Logger) -> int:
-    """The data version of the input database, which must be this FlexTool's (:class:`FlexToolConfigError` if not).
+    """The data version of the input database, which must be this FlexTool's (:class:`InputVersionError` if not).
 
     The version is read by :func:`~flextool.update_flextool.data_version.stored_data_version` (a missing or unreadable
     stamp is refused with its message)."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.data_version import DataVersionError, newer_version_message, stored_data_version
+    from flextool.update_flextool.data_version import (
+        DataVersionError, NoDataVersionError, newer_version_message, stored_data_version)
 
     try:
         found = stored_data_version(db, "The input database")
     except DataVersionError as exc:
-        raise FlexToolConfigError(str(exc)) from None
+        state = "no_version" if isinstance(exc, NoDataVersionError) else "unreadable"
+        raise InputVersionError(str(exc), state) from None
     run_record.active().note_input(db_version=found)
     if found == FLEXTOOL_DB_VERSION:
         return found
     if found < FLEXTOOL_DB_VERSION:
         location = _database_location(db)
-        raise FlexToolConfigError(
+        raise InputVersionError(
             f"The input database is at FlexTool data version {found}; this FlexTool needs version "
             f"{FLEXTOOL_DB_VERSION}. FlexTool does not run a database that has not been migrated.\n"
             f"Migrate it first:  flextool-migrate-database {location}\n"
             "or add --migrate to the flextool-run command to migrate it before the run.\n"
             "A frozen database is not migrated in place: add --copy-to NEW.sqlite to migrate a copy and run that.\n"
             "(The FlexTool window migrates its input sources when it refreshes them, and Spine Toolbox runs the "
-            "'Migrate database' tool before FlexTool.)"
+            "'Migrate database' tool before FlexTool.)", "older", found
         )
-    raise FlexToolConfigError(newer_version_message(found))
+    raise InputVersionError(newer_version_message(found), "newer", found)
 
 
 def check_defaults(db, *, for_export: bool = False) -> None:

@@ -342,11 +342,12 @@ class InputBuilder:
         default: Any = None,
         default_type: str | None = None,
         *,
+        origin: str | None = None,
         value_list: str | None = None,
         description: str | None = None,
     ) -> None:
         self._definitions[entity_class, name] = Definition(
-            entity_class, name, default, default_type, value_list, description
+            entity_class, name, default, default_type, value_list, description, default_origin=origin
         )
 
     def add_value(

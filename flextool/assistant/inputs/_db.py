@@ -1,27 +1,20 @@
-"""Input databases read once, read-only, into plain in-memory tables; the scenario view computed from them.
+"""Input databases as the assistant holds them: every alternative, read once by the input loader; the scenario view.
 
-**Opening**.  The database is opened through a read-only SQLite URI (:func:`db_uri`): ``mode=ro``
-only counts with ``uri=true``, and the path is percent-encoded, because a raw ``#`` or ``%`` in it makes SQLite
-open (and create) another file.  ``sqlite_timeout=5``: an exclusive lock held by a program that saves the
-database makes the open wait at most 5 s, then the tools say the database is busy.  ``model.version`` and the
-behaviour-change markers (``metadata``) are read while the mapping is open (their texts are made only when a tool
-asks for them, :attr:`InputDB.behaviour_notices`: loading a database never imports :mod:`flextool.engine`); then
-exactly :data:`FETCHED` is fetched,
-the mapping is closed (no file handle stays open) and its items are copied into plain tables, reading each item
-type of :data:`FETCHED` from the closed mapping.  The mapping itself is dropped: values stay as the stored bytes
-and are parsed with ``spinedb_api.from_database`` when a tool needs them, so nothing parsed is kept.
+**Opening** (:func:`load_uncached`).  :func:`flextool.input_data.load_input` opens the file read-only, reads every
+alternative and closes it.  An exclusive lock held by a program that saves the database makes the open wait at most
+:data:`SQLITE_TIMEOUT_S`, then the tools say the database is busy.  A database at another data version is refused with
+the advice to upgrade it, or FlexTool, first.  One whose defaults are not FlexTool's is read, although a run refuses it:
+:attr:`InputDB.changed_defaults` says what differs.  The texts of the behaviour-change markers are made only when a tool
+asks for them (:attr:`InputDB.behaviour_notices`): loading a database never imports :mod:`flextool.engine`.
 
-**One unfiltered load per file**.  :class:`InputDB` holds every alternative's values; the scenario view
-(:class:`ScenarioView`) is computed here and kept in a small LRU per database (:data:`VIEW_LRU_SIZE` scenarios;
-a view costs about 40 bytes per stored value, and is rebuilt in well under a second per million): the alternatives in
-rank order, the active entities (the highest-ranked ``entity_alternative`` of the scenario decides, else the class's
-``active_by_default``; a multi-dimensional entity also needs every element active) and the winning value of each
-(class, entity, parameter): the value of the highest-ranked alternative of the scenario.  spinedb-api's scenario filter is the oracle of these rules
-(``tests/assistant/test_input_scenario_view_matches_filter.py``).
+**One unfiltered load per file**.  :class:`InputDB` holds the loader's ``InputData``: the numbers of all values in flat
+arrays, from which a :class:`ValueItem` makes a value when a tool needs it.  The scenario view (:class:`ScenarioView`)
+chooses by the loader's own rules (:mod:`flextool.input_data._scenario_rules`) and holds only the scenario's activity;
+views are kept in a small LRU per database (:data:`VIEW_LRU_SIZE` scenarios).  spinedb-api's scenario filter is the
+oracle of the rules (``tests/assistant/test_input_scenario_view_matches_filter.py``).
 
 Loaded databases are cached by ``(path, mtime_ns, size)``: a database replaced or saved is loaded again.  At most
-:data:`LRU_SIZE` are kept.  An :class:`InputDB` is never changed after it is loaded, so its index of the parameters
-stored per entity (:meth:`InputDB.parameters_of`) never goes stale: a changed file is a new ``InputDB``.
+:data:`LRU_SIZE` are kept.  An :class:`InputDB` is never changed after it is loaded: a changed file is a new ``InputDB``.
 """
 from __future__ import annotations
 
@@ -29,20 +22,22 @@ import functools
 import os
 import threading
 from collections import OrderedDict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
+from flextool._errors import InputVersionError
 from flextool.assistant.errors import ToolError
-from flextool.sqlite_url import read_only_uri_of_posix
+from flextool.assistant.inputs._values import shown
+from flextool.input_data._data import Definition, InputData, ValueTable
+from flextool.input_data._scenario_rules import active_entities, stated_activity, winners
 
 if TYPE_CHECKING:
     from flextool.update_flextool.shipped_defaults import DefaultDifference
 
-FETCHED = (
-    "alternative", "scenario", "scenario_alternative", "entity_class", "entity", "entity_alternative",
-    "parameter_value_list", "list_value", "parameter_definition", "parameter_value",
-)
 SQLITE_TIMEOUT_S = 5
 #: The metadata name prefix of a behaviour-change marker: ``flextool.engine._behaviour_changes.MARKER_PREFIX``
 #: (pinned equal in ``tests/assistant/test_model_facts.py``), here so that a load does not import the engine.
@@ -50,23 +45,10 @@ MARKER_PREFIX = "flextool_behaviour_change:"
 #: The metadata name prefix of an installed extension: ``flextool.update_flextool.extensions.METADATA_PREFIX``
 #: (pinned equal in ``tests/assistant/test_extension_tools.py``).
 EXTENSION_PREFIX = "flextool_extension:"
-#: The data version that introduced the installed list (``extensions.FIRST_VERSION``): a database below it has
-#: every extension.
-EXTENSIONS_FROM_VERSION = 88
 LRU_SIZE = 2
 #: Scenario views kept per database: two is the most one tool uses at once (compare_inputs); a running call
 #: holds its views by reference, so an eviction never affects it.
 VIEW_LRU_SIZE = 2
-
-
-def db_uri(path: Path) -> str:
-    """The read-only SQLite URI of *path* for spinedb-api / SQLAlchemy (:func:`uri_of_posix`)."""
-    return uri_of_posix(Path(path).absolute().as_posix())
-
-
-def uri_of_posix(posix: str) -> str:
-    """:func:`flextool.sqlite_url.read_only_uri_of_posix`: ``sqlite:///file:/a/b%20c.sqlite?mode=ro&uri=true``."""
-    return read_only_uri_of_posix(posix)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,32 +65,55 @@ def source_key(path: Path) -> SourceKey:
 
 @dataclass(frozen=True, slots=True)
 class ValueItem:
-    """One stored value: its alternative, the stored bytes and type (parsed on demand, never cached)."""
+    """One stored value: its alternative and its row in the loader's table (the value is made on demand, never
+    kept)."""
 
     alternative: str
-    value: bytes | None
-    type: str | None
+    table: ValueTable
+    row: int
+
+    @property
+    def entity(self) -> int:
+        """The position of the entity in its class."""
+        return int(self.table.entity[self.row])
 
     def parsed(self) -> Any:
-        from spinedb_api import from_database
+        table, row = self.table, self.row
+        return shown(table.value(row), table.types[row], table.origin(row))
 
-        return from_database(self.value, self.type)
+    def same_stored(self, other: ValueItem) -> bool:
+        """Whether two values of one parameter are the same, without making them; ``False`` may still be equal
+        values."""
+        table, a, b = self.table, self.row, other.row         # (both values of one parameter)
+        if a == b:
+            return True
+        keys = table.keys_of(a)
+        if table.types[a] != table.types[b] or keys is not table.keys_of(b):
+            return False
+        if keys is None:                                      # a null or an unread value
+            return table.unread.get(a) == table.unread.get(b)
+        first, second = int(table.start[a]), int(table.start[b])
+        if table.kinds is None:
+            return np.array_equal(table.numbers[first:first + keys.height], table.numbers[second:second + keys.height])
+        return table.leaves(first, first + keys.height) == table.leaves(second, second + keys.height)
 
 
 @dataclass(frozen=True, slots=True)
 class DefinitionItem:
-    entity_class: str
-    name: str
-    default_value: bytes | None
-    default_type: str | None
-    value_list: str | None
-    description: str | None
+    stored: Definition
     group: str | None
 
-    def default(self) -> Any:
-        from spinedb_api import from_database
+    @property
+    def value_list(self) -> str | None:
+        return self.stored.value_list
 
-        return from_database(self.default_value, self.default_type)
+    @property
+    def description(self) -> str | None:
+        return self.stored.description
+
+    def default(self) -> Any:
+        """The default as :meth:`ValueItem.parsed` gives a value; ``None``: there is none."""
+        return shown(self.stored.default, self.stored.default_type, self.stored.default_origin)
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +131,7 @@ class EntityItem:
     name: str
     elements: tuple[str, ...]        # element names of a multi-dimensional entity (empty for 0-dimensional)
     description: str | None
+    position: int                    # in the class, as the loader's tables count
 
 
 Byname = tuple[str, ...]
@@ -134,27 +140,51 @@ ValueKey = tuple[str, Byname, str]   # (class, entity byname, parameter)
 
 @dataclass
 class InputDB:
-    """One input database, unfiltered, in plain tables."""
+    """One input database with every alternative."""
 
     path: Path
     key: SourceKey
-    version: int | float | str | None
-    markers: dict[str, str]                                 # behaviour-change id -> marker value
-    extensions: frozenset[str] | None                       # installed extensions; None: every one (below 88)
-    alternatives: list[str]
-    scenarios: dict[str, list[str]]                         # scenario -> alternatives, lowest rank first
-    classes: dict[str, ClassItem]
-    entities: dict[str, dict[Byname, EntityItem]]           # class -> byname -> entity
-    entity_alternatives: dict[tuple[str, Byname], dict[str, bool]]
-    definitions: dict[tuple[str, str], DefinitionItem]      # (class, parameter)
-    values: dict[ValueKey, dict[str, ValueItem]]            # -> alternative -> value
-    list_values: dict[str, list[tuple[bytes | None, str | None]]]
-    _by_name: dict[str, dict[str, EntityItem]] = field(default_factory=dict, repr=False)
+    data: InputData
+    version: int = field(init=False)
+    markers: dict[str, str] = field(init=False)             # behaviour-change id -> marker value
+    extensions: frozenset[str] = field(init=False)          # installed extensions
+    classes: dict[str, ClassItem] = field(init=False)
+    entities: dict[str, dict[Byname, EntityItem]] = field(init=False)       # class -> byname -> entity
+    definitions: dict[tuple[str, str], DefinitionItem] = field(init=False)  # (class, parameter)
+    _by_name: dict[str, dict[str, EntityItem]] = field(init=False, repr=False)
+    _tables: dict[str, list[tuple[str, ValueTable]]] = field(init=False, repr=False)  # class -> by parameter name
     _related: dict[tuple[str, str], list[EntityItem]] | None = field(default=None, repr=False)
-    _params_of: dict[tuple[str, Byname], tuple[str, ...]] = field(default_factory=dict, repr=False)
     _views: "OrderedDict[str, ScenarioView]" = field(default_factory=OrderedDict, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _notices: list[str] | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        data, details = self.data, self.data.whole.details
+        self.version = details.version
+        self.markers = {name[len(MARKER_PREFIX):]: str(value) for name, value in details.metadata
+                        if name.startswith(MARKER_PREFIX)}
+        self.extensions = frozenset(name[len(EXTENSION_PREFIX):] for name, _ in details.metadata
+                                    if name.startswith(EXTENSION_PREFIX))
+        self.classes = {name: ClassItem(name, c.dimensions, c.active_by_default, c.description)
+                        for name, c in data.classes.items() if c.installed}
+        self.entities = {}
+        for cls, item in self.classes.items():
+            names, texts = details.entity_names.get(cls, {}), details.entity_descriptions.get(cls, {})
+            self.entities[cls] = {
+                byname: EntityItem(cls, byname, names.get(byname, byname[0]), byname if item.dimensions else (),
+                                   texts.get(byname), position)
+                for position, byname in enumerate(data.whole.entities.get(cls, ()))}
+        self.definitions = {key: DefinitionItem(d, details.group_of.get(key))
+                            for key, d in data.definitions.items() if d.installed}
+        self._by_name = {cls: {e.name: e for e in ents.values()} for cls, ents in self.entities.items()}
+        self._tables = {}
+        for (cls, parameter), table in sorted(data.tables.items(), key=lambda t: t[0]):
+            self._tables.setdefault(cls, []).append((parameter, table))
+
+    @property
+    def scenarios(self) -> Mapping[str, Sequence[str]]:
+        """The alternatives of each scenario, lowest rank first."""
+        return self.data.whole.scenarios
 
     @property
     def behaviour_notices(self) -> list[str]:
@@ -167,15 +197,10 @@ class InputDB:
     @functools.cached_property
     def changed_defaults(self) -> dict[tuple[str, str | None], DefaultDifference]:
         """``{(class, parameter or None for the class's activity): difference}``: the defaults that are not FlexTool's,
-        so that a run of this database stops.  Empty for a database of another data version: the version is then what
-        stops the run."""
-        if version_status(self.version) != "current":
-            return {}
-        from flextool.update_flextool.shipped_defaults import differences
+        so that a run of this database stops."""
+        from flextool.update_flextool.shipped_defaults import input_differences
 
-        found = differences(((d.entity_class, d.name, d.default_value, d.default_type, d.default)
-                             for d in self.definitions.values()),
-                            ((c.name, c.active_by_default) for c in self.classes.values()))
+        found = input_differences(self.data.definitions.values(), self.data.classes.values())
         return {(d.entity_class, d.parameter): d for d in found}
 
     @functools.cached_property
@@ -184,13 +209,6 @@ class InputDB:
         from flextool.update_flextool.value_list_history import overwritten_defaults
 
         return overwritten_defaults(self.path, list(self.changed_defaults.values()))
-
-    def __post_init__(self) -> None:
-        self._by_name = {cls: {e.name: e for e in ents.values()} for cls, ents in self.entities.items()}
-        stored: dict[tuple[str, Byname], set[str]] = {}
-        for cls, byname, parameter in self.values:
-            stored.setdefault((cls, byname), set()).add(parameter)
-        self._params_of = {key: tuple(sorted(names)) for key, names in stored.items()}
 
     def scenario_names(self) -> list[str]:
         return list(self.scenarios)
@@ -207,14 +225,20 @@ class InputDB:
     def class_parameters(self, entity_class: str) -> list[str]:
         return [p for (c, p) in self.definitions if c == entity_class]
 
-    def values_for(self, entity_class: str, byname: Byname, parameter: str) -> dict[str, ValueItem]:
+    def values_for(self, entity_class: str, byname: Byname, parameter: str) -> list[ValueItem]:
         """The value of every alternative that sets it (provenance)."""
-        return self.values.get((entity_class, tuple(byname), parameter), {})
+        table, entity = self.data.tables.get((entity_class, parameter)), self.entity(entity_class, byname)
+        if table is None or entity is None:
+            return []
+        return [_item(table, row) for row in _rows_of_entity(table, entity.position)]
 
     def parameters_of(self, entity_class: str, byname: Byname) -> tuple[str, ...]:
-        """The parameters with a value in some alternative for this entity, by name (from the index built at
-        load)."""
-        return self._params_of.get((entity_class, tuple(byname)), ())
+        """The parameters with a value in some alternative for this entity, by name."""
+        entity = self.entity(entity_class, byname)
+        if entity is None:
+            return ()
+        return tuple(parameter for parameter, table in self._tables.get(entity_class, ())
+                     if _rows_of_entity(table, entity.position))
 
     def stored_parameters(self, entity_class: str, byname: Byname) -> list[str]:
         """The parameters with a value in some alternative for this entity."""
@@ -235,6 +259,11 @@ class InputDB:
                 self._related = related
             return list(self._related.get((entity_class, name), []))
 
+    def elements_of(self, entity: EntityItem) -> list[tuple[str, Byname]]:
+        """``(class, byname)`` of the elements of a multi-dimensional entity."""
+        dimensions = self.classes[entity.entity_class].dimensions
+        return [(cls, self._by_name[cls][name].byname) for cls, name in zip(dimensions, entity.elements)]
+
     def view(self, scenario: str) -> "ScenarioView":
         """The scenario's view, from the LRU of :data:`VIEW_LRU_SIZE` views."""
         with self._lock:
@@ -249,6 +278,16 @@ class InputDB:
             return view
 
 
+def _rows_of_entity(table: ValueTable, position: int) -> range:
+    """The rows of one entity in a table, which is in the order of the entities."""
+    wanted = table.entity.dtype.type(position)                # (of the array's type: numpy converts the array else)
+    return range(int(np.searchsorted(table.entity, wanted)), int(np.searchsorted(table.entity, wanted, side="right")))
+
+
+def _item(table: ValueTable, row: int) -> ValueItem:
+    return ValueItem(table.alternative_names[table.alternative[row]], table, row)
+
+
 class ScenarioView:
     """The input data as one scenario sees it."""
 
@@ -257,83 +296,66 @@ class ScenarioView:
         self.scenario = scenario
         self.ranked: list[str] = list(db.scenarios[scenario])           # lowest rank first; the last wins
         self.rank: dict[str, int] = {alt: i for i, alt in enumerate(self.ranked)}
-        self._winners: dict[ValueKey, ValueItem] = {}
-        for key, by_alt in db.values.items():
-            best: ValueItem | None = None
-            best_rank = -1
-            for alt, item in by_alt.items():
-                r = self.rank.get(alt, -1)
-                if r > best_rank:
-                    best, best_rank = item, r
-            if best is not None:
-                self._winners[key] = best
-        self._own: dict[tuple[str, Byname], tuple[bool, str | None]] = {}
-        self._active: dict[tuple[str, Byname], tuple[bool, str | None]] = {}
+        # What the entities' alternatives say, then who is active: by (class, byname).
+        said = [((cls, byname), alt, active) for cls, of_class in db.data.whole.details.activity.items()
+                for byname, by_alt in of_class.items() for alt, active in by_alt.items()]
+        self._said = stated_activity(said, self.rank)
+        elements = {(cls, e.byname): db.elements_of(e) for cls, item in db.classes.items() if item.dimensions
+                    for e in db.entities[cls].values()}
+        self._active = active_entities({name: c.active_by_default for name, c in db.classes.items()},
+                                       {(cls, byname): cls for cls, ents in db.entities.items() for byname in ents},
+                                       elements, said, self.rank)
 
     # -- values --------------------------------------------------------------------------------------------
 
     def value(self, entity_class: str, byname: Byname, parameter: str) -> ValueItem | None:
         """The value the scenario uses, or ``None`` when none of its alternatives sets one."""
-        return self._winners.get((entity_class, tuple(byname), parameter))
+        return next(iter(winners(self.db.values_for(entity_class, byname, parameter), self.rank)), None)
 
     def overridden(self, entity_class: str, byname: Byname, parameter: str) -> list[ValueItem]:
         """The scenario's other alternatives that set this value, highest rank first (the winner excluded)."""
-        by_alt = self.db.values_for(entity_class, byname, parameter)
-        winner = self.value(entity_class, byname, parameter)
-        others = [v for alt, v in by_alt.items() if alt in self.rank and v is not winner]
-        return sorted(others, key=lambda v: self.rank[v.alternative], reverse=True)
+        stored = [v for v in self.db.values_for(entity_class, byname, parameter) if v.alternative in self.rank]
+        return sorted(stored, key=lambda v: self.rank[v.alternative], reverse=True)[1:]
 
     def outside(self, entity_class: str, byname: Byname, parameter: str) -> list[str]:
         """The alternatives outside the scenario that set this value."""
-        return sorted(alt for alt in self.db.values_for(entity_class, byname, parameter) if alt not in self.rank)
+        return sorted(v.alternative for v in self.db.values_for(entity_class, byname, parameter)
+                      if v.alternative not in self.rank)
 
     def winners(self) -> dict[ValueKey, ValueItem]:
-        return self._winners
+        """Every value that the scenario uses, also of the entities that are not active in it."""
+        out = {}
+        for (cls, parameter), table in self.db.data.tables.items():
+            for item in winners((_item(table, row) for row in range(table.height)), self.rank):
+                out[cls, table.entity_names[item.entity], parameter] = item
+        return out
 
     # -- activity ------------------------------------------------------------------------------------------
 
-    def _own_activity(self, entity_class: str, byname: Byname) -> tuple[bool, str | None]:
-        key = (entity_class, byname)
-        hit = self._own.get(key)
-        if hit is not None:
-            return hit
-        choices = self.db.entity_alternatives.get(key, {})
-        ranked = [(self.rank[alt], alt, active) for alt, active in choices.items() if alt in self.rank]
-        if ranked:
-            _, alt, active = max(ranked)
-            out = (bool(active), None if active else f"it is set inactive in alternative '{alt}'")
-        else:
-            cls = self.db.classes.get(entity_class)
-            by_default = bool(cls.active_by_default) if cls is not None else True
-            out = (by_default, None if by_default else
-                   f"no alternative of the scenario makes it active, and {entity_class} entities are inactive "
-                   "unless an alternative makes them active")
-        self._own[key] = out
-        return out
+    def _why_not(self, entity_class: str, byname: Byname) -> str | None:
+        """Why the entity's own activity is off; ``None`` when it is on."""
+        alt, active = self._said.get((entity_class, byname), (None, False))
+        if alt is not None:
+            return None if active else f"it is set inactive in alternative '{alt}'"
+        cls = self.db.classes.get(entity_class)
+        if cls is None or cls.active_by_default:
+            return None
+        return (f"no alternative of the scenario makes it active, and {entity_class} entities are inactive unless an "
+                "alternative makes them active")
 
     def active(self, entity_class: str, byname: Byname) -> tuple[bool, str | None]:
-        """``(active, reason when not)`` of an entity in this scenario by the Spine rules: the entity's own
-        ``entity_alternative`` / class default, and every element of a multi-dimensional entity active by the same
-        rule."""
+        """``(active, reason when not)`` of an entity in this scenario: its own activity, and every element of a
+        multi-dimensional entity active too."""
         byname = tuple(byname)
-        key = (entity_class, byname)
-        hit = self._active.get(key)
-        if hit is not None:
-            return hit
-        out = self._own_activity(entity_class, byname)
-        if out[0]:
-            entity = self.db.entity(entity_class, byname)
-            cls = self.db.classes.get(entity_class)
-            if entity is not None and cls is not None and len(cls.dimensions) > 1:
-                for dim_class, element in zip(cls.dimensions, entity.elements):
-                    el = self.db.entity_by_name(dim_class, element)
-                    if el is None:
-                        continue
-                    if not self._own_activity(dim_class, el.byname)[0]:
-                        out = (False, f"its {dim_class} '{element}' is not active in the scenario")
-                        break
-        self._active[key] = out
-        return out
+        if (entity_class, byname) in self._active:
+            return True, None
+        reason = self._why_not(entity_class, byname)
+        entity = self.db.entity(entity_class, byname)
+        if reason is None and entity is not None:
+            for (dim_class, element), name in zip(self.db.elements_of(entity), entity.elements):
+                if self._why_not(dim_class, element) is not None:
+                    return False, f"its {dim_class} '{name}' is not active in the scenario"
+        return reason is None, reason
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -352,16 +374,6 @@ def version_status(version: int | float | str | None) -> str:
     if version > FLEXTOOL_DB_VERSION:
         return "newer"
     return "current"
-
-
-def _int_version(raw: Any) -> int | float | str | None:
-    if raw is None:
-        return None
-    try:
-        number = float(raw)
-    except (TypeError, ValueError):
-        return str(raw)
-    return int(number) if number.is_integer() else number
 
 
 def _behaviour_notices(markers: dict[str, str]) -> list[str]:
@@ -392,130 +404,44 @@ def _first_line(exc: BaseException) -> str:
     return text.splitlines()[0] if text else type(exc).__name__
 
 
-def _read_markers(db: Any) -> dict[str, str]:
-    """``{change id: marker value}`` of the behaviour-change markers of an open mapping (as
-    ``flextool.engine._behaviour_changes.read_markers`` reads them)."""
-    out: dict[str, str] = {}
-    for md in db.get_items("metadata"):
-        name = str(md["name"])
-        if name.startswith(MARKER_PREFIX):
-            out[name[len(MARKER_PREFIX):]] = str(md["value"])
-    return out
+def load_uncached(path: Path) -> InputDB:
+    """Read *path* into an :class:`InputDB` (no cache); raises :class:`ToolError`."""
+    from spinedb_api.exception import SpineDBAPIError
 
+    from flextool.input_data import load_input
 
-def closed_mapping(path: Path) -> tuple[Any, Any, dict[str, str], frozenset[str]]:
-    """Open *path* read-only, read ``model.version``, the behaviour-change markers and the installed extensions, fetch
-    :data:`FETCHED` and close the mapping.  Returns ``(closed mapping, raw version, markers, extensions)``; raises
-    :class:`ToolError`."""
-    from spinedb_api import from_database
-    from spinedb_api.exception import SpineDBAPIError, SpineDBVersionError
-
-    from flextool.update_flextool.db_handle import database_mapping
-
-    name = Path(path).name
-    refusal: ToolError | None = None
+    key, name = source_key(path), Path(path).name
+    if key.size == 0:
+        raise ToolError("not_flextool", name=name)
+    refusal: ToolError | None = None              # (raised outside, without the loader's error as its context)
     try:
-        # Opened as a URL object (spinedb-api 0.36.8 percent-decodes a URL string once more: ``%23`` → ``#``),
-        # with any Spine filter query applied as for a string.
-        db = database_mapping(db_uri(path), create=False, upgrade=False,
-                              sqlite_timeout=SQLITE_TIMEOUT_S)
-    except SpineDBVersionError:
-        refusal = ToolError("old_spine_format")
-    except SpineDBAPIError as exc:
-        if _is_locked(exc):
-            refusal = ToolError("busy")
-        elif "revision" in str(exc) or "not a database" in str(exc):
-            refusal = ToolError("not_flextool", name=name)
-        else:
-            refusal = ToolError("unreadable", name=name, reason=_first_line(exc))
+        data = load_input(Path(path), alternatives="all", lock_timeout=SQLITE_TIMEOUT_S)
+    except InputVersionError as exc:
+        refusal = _version_refusal(exc, name)
     except Exception as exc:  # noqa: BLE001 — SQLAlchemy errors of a damaged or locked file
         if _is_locked(exc):
             refusal = ToolError("busy")
-        elif "not a database" in str(exc):
+        elif "not a database" in str(exc) or isinstance(exc, SpineDBAPIError) and "revision" in str(exc):
             refusal = ToolError("not_flextool", name=name)
         else:
             refusal = ToolError("unreadable", name=name, reason=_first_line(exc))
     if refusal is not None:
         raise refusal
-    try:
-        try:
-            db.__enter__()
-            version_item = db.get_parameter_definition_item(entity_class_name="model", name="version")
-            raw_version = (from_database(version_item["default_value"], version_item["default_type"])
-                           if version_item else None)
-            markers = _read_markers(db)
-            extensions = frozenset(str(md["name"])[len(EXTENSION_PREFIX):] for md in db.get_items("metadata")
-                                   if str(md["name"]).startswith(EXTENSION_PREFIX))
-            db.fetch_all(*FETCHED)
-        finally:
-            db.__exit__(None, None, None)
-            db.close()
-    except ToolError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        if _is_locked(exc):
-            raise ToolError("busy") from None
-        raise ToolError("unreadable", name=name, reason=_first_line(exc)) from None
-    if not version_item:
-        raise ToolError("not_flextool", name=name)
-    return db, raw_version, markers, extensions
+    return InputDB(Path(path), key, data)
 
 
-def _tables(db: Any) -> dict[str, Any]:
-    """The plain tables of a closed mapping (every item type of :data:`FETCHED` is read from it)."""
-    find = db.find_by_type
-    alternatives = [a["name"] for a in find("alternative")]
-    scenarios: dict[str, list[tuple[int, str]]] = {s["name"]: [] for s in find("scenario")}
-    for sa in find("scenario_alternative"):
-        scenarios.setdefault(sa["scenario_name"], []).append((sa["rank"], sa["alternative_name"]))
-    classes = {c["name"]: ClassItem(c["name"], tuple(c["dimension_name_list"] or ()), bool(c["active_by_default"]),
-                                    c["description"]) for c in find("entity_class")}
-    entities: dict[str, dict[Byname, EntityItem]] = {name: {} for name in classes}
-    for e in find("entity"):
-        byname = tuple(e["entity_byname"])
-        entities.setdefault(e["entity_class_name"], {})[byname] = EntityItem(
-            e["entity_class_name"], byname, e["name"], tuple(e["element_name_list"] or ()), e["description"])
-    entity_alternatives: dict[tuple[str, Byname], dict[str, bool]] = {}
-    for ea in find("entity_alternative"):
-        entity_alternatives.setdefault((ea["entity_class_name"], tuple(ea["entity_byname"])), {})[
-            ea["alternative_name"]] = bool(ea["active"])
-    list_names = {vl["name"] for vl in find("parameter_value_list")}
-    list_values: dict[str, list[tuple[int, bytes | None, str | None]]] = {name: [] for name in list_names}
-    for lv in find("list_value"):
-        list_values.setdefault(lv["parameter_value_list_name"], []).append((lv["index"], lv["value"], lv["type"]))
-    definitions = {
-        (d["entity_class_name"], d["name"]): DefinitionItem(
-            d["entity_class_name"], d["name"], d["default_value"], d["default_type"], d["parameter_value_list_name"],
-            d["description"], d["parameter_group_name"])
-        for d in find("parameter_definition")
-    }
-    values: dict[ValueKey, dict[str, ValueItem]] = {}
-    for v in find("parameter_value"):
-        key = (v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"])
-        values.setdefault(key, {})[v["alternative_name"]] = ValueItem(v["alternative_name"], v["value"], v["type"])
-    return {
-        "alternatives": alternatives,
-        "scenarios": {s: [alt for _, alt in sorted(rows)] for s, rows in scenarios.items()},
-        "classes": classes,
-        "entities": entities,
-        "entity_alternatives": entity_alternatives,
-        "definitions": definitions,
-        "values": values,
-        "list_values": {k: [(val, typ) for _, val, typ in sorted(rows, key=lambda r: r[0])]
-                        for k, rows in list_values.items()},
-    }
+def _version_refusal(exc: InputVersionError, name: str) -> ToolError:
+    """The loader's refusal in the assistant's words (its own name the path of the file)."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
-
-def load_uncached(path: Path) -> InputDB:
-    """Read *path* into an :class:`InputDB` (no cache)."""
-    key = source_key(path)
-    db, raw_version, markers, extensions = closed_mapping(path)
-    tables = _tables(db)
-    del db
-    version = _int_version(raw_version)
-    below_list = not isinstance(version, (int, float)) or version < EXTENSIONS_FROM_VERSION
-    return InputDB(path=Path(path), key=key, version=version, markers=dict(markers),
-                   extensions=None if below_list else extensions, **tables)
+    if exc.state in ("older", "newer"):
+        return ToolError("needs_migration" if exc.state == "older" else "newer_database", db=exc.found,
+                         tool=FLEXTOOL_DB_VERSION)
+    if exc.state == "schema":
+        return ToolError("old_spine_format")
+    if exc.state == "no_version":
+        return ToolError("not_flextool", name=name)
+    return ToolError("unreadable", name=name, reason=_first_line(exc))
 
 
 _cache: "OrderedDict[SourceKey, InputDB]" = OrderedDict()
