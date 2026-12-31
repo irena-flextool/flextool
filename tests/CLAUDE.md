@@ -1,9 +1,10 @@
 # Test rules (`tests/`)
 
-- **Which tests:** the modules your change touches or that test it (`tools/related_tests.py`), new tests, and
-  `tools/lp_snapshot.py` for model changes; `-n` ≤ 8.  No directory or `-k` keyword sweeps, no "baseline before
-  edits" runs, never a whole `tests/test_scenarios_*.py` module (name the scenarios by node id).  The full suite runs at
-  milestones only (a hook enforces this).  `release_only` tests (fringe, expensive) run only at a minor release,
+- **Which tests:** your new tests and the test files that directly cover the functions you changed
+  (`tools/related_tests.py` without `--run` lists candidates), and `tools/lp_snapshot.py` for the few fixtures that a model
+  change can affect; `-n` ≤ 8.  No directory, `-k` keyword or `related_tests.py --run` sweeps, no "baseline before
+  edits" runs, never a whole `tests/test_scenarios_*.py` module (name the scenarios by node id).  The full gate is a task of
+  its own, after a whole feature (a hook refuses full-suite runs).  `release_only` tests (fringe, expensive) run only at a minor release,
   `pytest -m release_only -n 8`.  Anything that opens Tk windows (`tests/gui`) runs under `xvfb-run -a`, never on the owner's
   display.
 - **Random models** compared with a model of the test's own (`tests/_random_seeds.py`, `@random_models`) are `release_only`: about weekly
