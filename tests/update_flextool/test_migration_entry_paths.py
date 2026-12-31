@@ -273,7 +273,7 @@ def test_an_unreadable_stamp_is_refused_by_every_reader(tmp_path: Path, current_
             dv.db_data_version(mapping)
         with pytest.raises(FlexToolConfigError, match="cannot be read"):
             check_version(mapping, logging.getLogger(__name__))
-    with pytest.raises(dv.DataVersionError, match="cannot be read"):
+    with pytest.raises(FlexToolConfigError, match="cannot be read"):
         read_database(url)
     digest = fz.sha256_of(db)
     with pytest.raises(dv.DataVersionError, match="cannot be read"):
