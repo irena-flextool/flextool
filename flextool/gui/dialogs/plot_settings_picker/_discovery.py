@@ -9,6 +9,7 @@ from pathlib import Path
 from flextool import project_paths
 from flextool.gui import input_facts
 from flextool.gui.dialogs.plot_settings_picker._helpers import _CATEGORY_SECTIONS, logger
+from flextool.source_kinds import SQLITE, patterns
 
 
 class _PickerDiscovery:
@@ -29,7 +30,7 @@ class _PickerDiscovery:
             db_dir = project_root / sub
             if not db_dir.is_dir():
                 continue
-            for path in sorted(db_dir.glob("*.sqlite")):
+            for path in sorted(db_dir.glob(patterns([SQLITE]))):
                 if path.is_file() and project_paths.is_used(path):
                     found.append(path)
         return found

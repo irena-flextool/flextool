@@ -80,11 +80,10 @@ class ConversionMixin:
         if source.external_rel_path:
             return  # an external file is converted in its own folder by hand, never moved into the project
         source_name = source.name
-        ext = Path(source_name).suffix.lower()
 
-        if ext in (".xlsx", ".ods"):
+        if source.kind.converts_to == "database":
             self._convert_xlsx_to_sqlite(source_name)
-        elif ext == ".sqlite":
+        elif source.kind.converts_to == "workbook":
             self._convert_sqlite_to_xlsx(source_name)
 
     # ── Conversion: xlsx → sqlite ────────────────────────────────

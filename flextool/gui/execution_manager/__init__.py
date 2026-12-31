@@ -310,14 +310,9 @@ class ExecutionManager(_JobCommands):
                 if reason is not None:
                     logger.warning("Scenario %s is not run: its name %s.", describe_name(scenario.name), reason)
                     continue
-                is_xlsx = scenario.source_name.lower().endswith(
-                    (".xlsx", ".xls", ".ods")
-                )
                 source_path = scenario.source_path
-                if is_xlsx:
-                    input_db_url = sqlite_url_string(project_paths.intermediate_db(self.project_path, source_path))
-                else:
-                    input_db_url = sqlite_url_string(source_path)
+                input_db_url = sqlite_url_string(
+                    project_paths.run_database(self.project_path, source_path, scenario.kind))
 
                 output_subdir = format_subdir(scenario.source_number, scenario.name)
 
@@ -328,7 +323,7 @@ class ExecutionManager(_JobCommands):
                     source_number=scenario.source_number,
                     output_subdir=output_subdir,
                     input_db_url=input_db_url,
-                    is_xlsx_source=is_xlsx,
+                    is_xlsx_source=scenario.kind.converted_to_run,
                     source_path=source_path,
                 )
                 self._next_id += 1

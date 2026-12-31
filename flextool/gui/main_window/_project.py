@@ -708,8 +708,8 @@ class ProjectMixin:
         mgr = self.input_source_mgr
         if mgr is None:
             return []
-        return [path for source in mgr.scan_input_sources()
-                if (path := mgr.resolve_path(source)).suffix.lower() == ".sqlite"]
+        return [mgr.resolve_path(source) for source in mgr.scan_input_sources()
+                if source.kind.editor == "database editor"]
 
     def _start_lock_check_timer(self) -> None:
         """Start (or restart) the periodic lock file check timer."""

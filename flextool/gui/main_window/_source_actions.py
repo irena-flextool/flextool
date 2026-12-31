@@ -19,6 +19,7 @@ from flextool.gui.dialogs.migration_progress_dialog import MigrationProgressDial
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app
+from flextool.source_kinds import KINDS, suffixes_text
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.data_models import InputSourceInfo
@@ -552,7 +553,7 @@ class SourceActionsMixin:
     def _open_in_database_editor(self, source) -> bool:
         """Whether the sqlite *source* is open in a database editor FlexTool knows of (launched, or found when the
         project opened)."""
-        if not source.name.lower().endswith(".sqlite"):
+        if source.kind.editor != "database editor":
             return False
         return self.db_editor_mgr.is_editor_running(self.input_source_mgr.resolve_path(source))
 
@@ -597,8 +598,8 @@ class SourceActionsMixin:
             self._tell_file_missing(filepath)
             return
 
-        ext = filepath.suffix.lower()
-        if ext in (".xlsx", ".ods"):
+        editor = source.kind.editor
+        if editor == "system":
             if self.input_source_mgr._check_lock(filepath):
                 self._flash_input_source_open(source.key)
                 return
@@ -608,7 +609,7 @@ class SourceActionsMixin:
             except OSError as exc:
                 self._tell_open_failed(exc)
                 return
-        elif ext == ".sqlite":
+        elif editor == "database editor":
             if self.db_editor_mgr.is_editor_running(filepath):
                 self._flash_input_source_open(source.key)
                 return
@@ -639,10 +640,11 @@ class SourceActionsMixin:
                 2000, self._check_db_editor_launch, proc, source_name, filepath
             )
         else:
+            ext = filepath.suffix.lower()
             kind_of_file = f"'{ext}' files" if ext else "files without an extension"
             message_box.tell(
                 self, "This file type cannot be edited here",
-                f"FlexTool opens .sqlite, .xlsx and .ods input sources, not {kind_of_file}.",
+                f"FlexTool opens {suffixes_text(k for k in KINDS if k.editor)} input sources, not {kind_of_file}.",
             )
             return
 

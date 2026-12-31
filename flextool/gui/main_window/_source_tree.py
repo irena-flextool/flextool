@@ -30,12 +30,12 @@ def _folders(count: int) -> str:
 
 
 def updatable_workbook(source: InputSourceInfo) -> bool:
-    """Whether "Update to current version…" is offered for *source*: an ``.xlsx`` in ``input_sources/`` (an
-    external file is never rewritten from the project; FlexTool writes no ``.ods``) at an older data version, not
-    open for editing."""
+    """Whether "Update to current version…" is offered for *source*: a workbook of a kind that FlexTool
+    rewrites (it writes no ``.ods``), in ``input_sources/`` (an external file is never rewritten from the project), at
+    an older data version, not open for editing."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
-    return (source.name.lower().endswith(".xlsx") and not source.external_rel_path and source.status != "editing"
+    return (source.kind.rewritten and not source.external_rel_path and source.status != "editing"
             and source.data_version is not None and source.data_version < FLEXTOOL_DB_VERSION)
 
 
@@ -77,7 +77,7 @@ def editing_tip(source: InputSourceInfo) -> str:
     if source.status == "editing":
         return (f"{source.name} is open in another program, or being written by it. Its scenarios are listed when "
                 "that is done; their ticks are kept.")
-    if source.name.lower().endswith(".sqlite"):
+    if source.kind.editor == "database editor":
         return f"{source.name} is open in the database editor."
     return f"{source.name} is open in another program."
 
@@ -153,25 +153,27 @@ class SourceTreeMixin:
         source = self._sqlite_menu_source(item)
         if source is not None:
             menu.add_separator()
-            menu.add_command(
-                label="Database extensions\u2026",
-                command=lambda s=source: self._on_database_extensions(s),
-            )
-            if source.status == "frozen_old":
+            if source.kind.extended:
                 menu.add_command(
-                    label="Migrate frozen database\u2026",
-                    command=lambda s=source: self._on_migrate_frozen_source(s),
+                    label="Database extensions\u2026",
+                    command=lambda s=source: self._on_database_extensions(s),
                 )
-            if source.frozen_label is None:
-                menu.add_command(
-                    label="Freeze database\u2026",
-                    command=lambda s=source: self._on_freeze_source(s),
-                )
-            else:
-                menu.add_command(
-                    label="Unfreeze database",
-                    command=lambda s=source: self._on_unfreeze_source(s),
-                )
+            if source.kind.frozen:
+                if source.status == "frozen_old":
+                    menu.add_command(
+                        label="Migrate frozen database\u2026",
+                        command=lambda s=source: self._on_migrate_frozen_source(s),
+                    )
+                if source.frozen_label is None:
+                    menu.add_command(
+                        label="Freeze database\u2026",
+                        command=lambda s=source: self._on_freeze_source(s),
+                    )
+                else:
+                    menu.add_command(
+                        label="Unfreeze database",
+                        command=lambda s=source: self._on_unfreeze_source(s),
+                    )
         menu.add_separator()
         menu.add_command(label="Delete", command=self._on_delete_source)
         menu.add_separator()
@@ -216,7 +218,7 @@ class SourceTreeMixin:
         """The live sqlite source of a right-clicked row, for the extensions and Freeze / Unfreeze actions (else
         ``None``)."""
         source = self._source_for_iid(item) if item else None
-        if source is None or not source.name.lower().endswith(".sqlite"):
+        if source is None or not (source.kind.extended or source.kind.frozen):
             return None
         return source
 
@@ -517,11 +519,10 @@ class SourceTreeMixin:
         else:
             self.edit_source_btn.configure(state="disabled")
 
-        # ── Convert: exactly one selected, xlsx, ods or sqlite, status OK, not external ──
+        # ── Convert: exactly one selected, of a kind that converts, status OK, not external ──
         if len(selected) == 1:
             source, status = selected[0]
-            is_convertible = source.name.lower().endswith((".xlsx", ".ods", ".sqlite"))
-            if is_convertible and status == STATUS_OK and not source.external_rel_path:
+            if source.kind.converts_to is not None and status == STATUS_OK and not source.external_rel_path:
                 self.convert_source_btn.configure(state="normal")
             else:
                 self.convert_source_btn.configure(state="disabled")

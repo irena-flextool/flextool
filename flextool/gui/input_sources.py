@@ -6,12 +6,13 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
 from flextool import project_paths
 from flextool.gui.data_models import InputSourceInfo, ProjectSettings, ScenarioInfo
 from flextool.gui.settings_io import save_project_settings
+from flextool.source_kinds import XLSX, SourceKind, kind_of
 from flextool.sqlite_url import sqlite_url_string
 from flextool.scenario_key import (
     LEGACY_SOURCE_NUMBER,
@@ -25,9 +26,6 @@ if TYPE_CHECKING:
     from flextool.update_flextool.shipped_defaults import DefaultDifference
 
 logger = logging.getLogger(__name__)
-
-# File extensions recognised as input sources
-SUPPORTED_EXTENSIONS = project_paths.INPUT_SUFFIXES
 
 
 def _short_lock_wait(method: Callable) -> Callable:
@@ -146,41 +144,30 @@ class InputSourceManager:
     def scan_input_sources(self) -> list[InputSourceInfo]:
         """List files in the input_sources/ directory plus external references.
 
-        Returns an :class:`InputSourceInfo` for each ``.xlsx``, ``.ods``, and
-        ``.sqlite`` file found inside ``input_sources/``, followed by one
+        Returns an :class:`InputSourceInfo` for each file of a listed kind
+        (``source_kinds``) found inside ``input_sources/``, followed by one
         entry per external reference registered in project settings.
         No scenario reading is performed here.
         """
-        sources: list[InputSourceInfo] = []
-        if self.input_dir.is_dir():
-            files = [f for f in sorted(self.input_dir.iterdir())
-                     if f.suffix.lower() in SUPPORTED_EXTENSIONS and f.is_file()]
-            for filepath in project_paths.input_files(files):
-                file_type = filepath.suffix.lstrip(".").lower()
-                sources.append(
-                    InputSourceInfo(
-                        name=filepath.name,
-                        file_type=file_type,
-                        number=0,  # assigned later in refresh()
-                        status="error",  # updated later
-                    )
-                )
+        # number: assigned later in refresh(); status: updated later
+        return [InputSourceInfo(name=name, file_type=kind.name, number=0, status="error", external_rel_path=rel_path)
+                for name, _path, kind, rel_path in self._source_files(lambda kind: kind.listed)]
 
+    def _source_files(
+        self, wanted: Callable[[SourceKind], bool],
+    ) -> Iterator[tuple[str, Path, SourceKind, str | None]]:
+        """``(name, path, kind, external path)`` of each file whose kind is *wanted*: the files in ``input_sources/``,
+        then the external references, which may be gone (their path as the settings have it; ``None`` for the
+        others)."""
+        if self.input_dir.is_dir():
+            files = [f for f in sorted(self.input_dir.iterdir()) if wanted(kind_of(f)) and f.is_file()]
+            for path in project_paths.input_files(files):
+                yield path.name, path, kind_of(path), None
         project_paths.external_refs(self.settings.external_refs, self.project_path)
-        for ext_name, rel_path in self.settings.external_refs.items():
-            ext = Path(ext_name).suffix.lower()
-            if ext not in SUPPORTED_EXTENSIONS:
-                continue
-            sources.append(
-                InputSourceInfo(
-                    name=ext_name,
-                    file_type=ext.lstrip("."),
-                    number=0,
-                    status="error",
-                    external_rel_path=rel_path,
-                )
-            )
-        return sources
+        for name, rel_path in self.settings.external_refs.items():
+            kind = kind_of(name)
+            if wanted(kind):
+                yield name, (self.project_path / rel_path).resolve(), kind, rel_path
 
     def workbook_info(self, filepath: Path) -> ExcelFormatInfo:
         """The format and data version of the workbook *filepath* (``detect_excel_format``), read again only when
@@ -209,12 +196,8 @@ class InputSourceManager:
     def database_paths(self) -> list[Path]:
         """The database each input source of the project is read from: a sqlite file itself, a workbook its
         intermediate database (``project_paths.intermediate_db``, which may not exist yet)."""
-        paths = []
-        for source in self.scan_input_sources():
-            path = self.resolve_path(source)
-            is_workbook = source.name.lower().endswith((".xlsx", ".xls", ".ods"))
-            paths.append(project_paths.intermediate_db(self.project_path, path) if is_workbook else path)
-        return paths
+        return [project_paths.run_database(self.project_path, self.resolve_path(source), source.kind)
+                for source in self.scan_input_sources()]
 
     def add_external_ref(self, filepath: Path) -> tuple[str, str]:
         """Register an external file as an input source.
@@ -589,7 +572,7 @@ class InputSourceManager:
         """Ask each of the ``.sqlite`` files *paths* once whether another program has it locked (:attr:`locked`)."""
         from flextool.update_flextool.frozen import locked_ro
 
-        self.locked = {path.resolve() for path in paths if path.suffix.lower() == ".sqlite" and locked_ro(path)}
+        self.locked = {path.resolve() for path in paths if kind_of(path).spine_database and locked_ro(path)}
 
     def _locked_now(self, path: Path) -> bool:
         """Whether *path*, of which a probe just failed, is locked: since :meth:`_ask_locks` asked it."""
@@ -607,16 +590,16 @@ class InputSourceManager:
         if not filepath.exists():
             source.status = "error"
             return
-        if source.file_type in ("xlsx", "ods"):
+        if source.kind.workbook:
             source.data_version = self.workbook_info(filepath).version
 
         if self._check_lock(filepath) or filepath.resolve() in self.locked:
             source.status = "editing"
             return
-        if source.file_type == "sqlite":
+        if source.kind.spine_database:
             self._read_database(source, filepath)
             return
-        scenarios = (self.read_scenarios_xlsx if source.file_type == "xlsx" else self.read_scenarios_ods)(filepath)
+        scenarios = (self.read_scenarios_xlsx if source.kind is XLSX else self.read_scenarios_ods)(filepath)
         if scenarios is None:
             source.status = "error"
         else:
@@ -631,7 +614,7 @@ class InputSourceManager:
 
         filepath = self.resolve_path(source)
         with lock_wait(0):
-            if source.file_type == "sqlite" and locked_ro(filepath):
+            if source.kind.spine_database and locked_ro(filepath):
                 return False
         self.locked.discard(filepath.resolve())
         self._read_source(source)
@@ -659,6 +642,7 @@ class InputSourceManager:
                         source_number=source.number,
                         source_name=source.name,
                         source_path=self.resolve_path(source),
+                        kind=source.kind,
                     )
                 )
         return result
@@ -760,19 +744,9 @@ class InputSourceManager:
 
         target_version = get_target_flextool_version()
 
-        candidates: list[tuple[str, Path, bool]] = []
-        if self.input_dir.is_dir():
-            for filepath in project_paths.input_files(
-                    f for f in sorted(self.input_dir.iterdir()) if f.suffix.lower() == ".sqlite" and f.is_file()):
-                candidates.append((filepath.name, filepath, False))
-        project_paths.external_refs(self.settings.external_refs, self.project_path)
-        for ext_name, rel_path in self.settings.external_refs.items():
-            if Path(ext_name).suffix.lower() != ".sqlite":
-                continue
-            abs_path = (self.project_path / rel_path).resolve()
-            if not abs_path.is_file():
-                continue
-            candidates.append((ext_name, abs_path, True))
+        candidates = [(name, path, rel_path is not None)
+                      for name, path, _kind, rel_path in self._source_files(lambda kind: kind.upgraded)
+                      if rel_path is None or path.is_file()]
 
         self._remove_leftover_locks(path for _name, path, _external in candidates)
         from flextool.update_flextool.frozen import read_db_version_ro
@@ -886,19 +860,8 @@ class InputSourceManager:
         return candidate
 
     def _registered_sqlite_paths(self) -> list[Path]:
-        paths: list[Path] = []
-        if self.input_dir.is_dir():
-            paths.extend(project_paths.input_files(
-                p for p in sorted(self.input_dir.iterdir())
-                if p.suffix.lower() == ".sqlite" and p.is_file()
-            ))
-        project_paths.external_refs(self.settings.external_refs, self.project_path)
-        for ext_name, rel_path in self.settings.external_refs.items():
-            if Path(ext_name).suffix.lower() == ".sqlite":
-                abs_path = (self.project_path / rel_path).resolve()
-                if abs_path.is_file():
-                    paths.append(abs_path)
-        return paths
+        return [path for _name, path, _kind, rel_path in self._source_files(lambda kind: kind.spine_database)
+                if rel_path is None or path.is_file()]
 
     def _sha256(self, path: Path) -> str:
         from flextool.update_flextool.frozen import sha256_of
@@ -1086,9 +1049,9 @@ class InputSourceManager:
 
         Returns ``True`` if the file appears to be in an editing state.
         """
-        ext = filepath.suffix.lower()
+        kind = kind_of(filepath)
 
-        if ext in (".xlsx", ".ods"):
+        if kind.workbook:
             parent = filepath.parent
             name = filepath.name
 
@@ -1116,7 +1079,7 @@ class InputSourceManager:
 
             return False
 
-        if ext == ".sqlite":
+        if kind.spine_database:
             from flextool.update_flextool.left_journal import being_written
 
             return filepath.with_name(filepath.name + "-wal").exists() or being_written(filepath)

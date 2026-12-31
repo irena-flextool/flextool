@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from flextool import project_paths
+from flextool.source_kinds import kind_of
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,7 @@ def pending_test_copies(paths: Iterable[Path]) -> list[Path]:
 
     pending: list[Path] = []
     for path in paths:
-        if path.suffix.lower() != ".sqlite" or not project_paths.is_copy(path) or not path.is_file():
+        if not kind_of(path).spine_database or not project_paths.is_copy(path) or not path.is_file():
             continue
         try:
             if (read_db_version_ro(path) == FLEXTOOL_DB_VERSION and read_frozen(path) is None

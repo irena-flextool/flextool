@@ -146,7 +146,7 @@ class ExecutionMixin:
                 continue
             # Enhanced check: sqlite sources with a running editor process
             source = self._source_for_iid(item)
-            if source is not None and source.name.lower().endswith(".sqlite"):
+            if source is not None and source.kind.editor == "database editor":
                 if self.db_editor_mgr.has_uncommitted_changes(self.input_source_mgr.resolve_path(source)):
                     editing_source_numbers.add(source.number)
 
@@ -189,10 +189,9 @@ class ExecutionMixin:
         names = [s.name for s in new_scenarios]
         logger.info("Scenarios queued for execution: %s", names)
 
-        # Partition into xlsx and sqlite scenarios
-        xlsx_scenarios = [s for s in new_scenarios
-                          if s.source_name.lower().endswith((".xlsx", ".xls", ".ods"))]
-        sqlite_scenarios = [s for s in new_scenarios if s not in xlsx_scenarios]
+        # Partition into the scenarios of workbooks, converted first, and the ones that run from their source
+        xlsx_scenarios = [s for s in new_scenarios if s.kind.converted_to_run]
+        sqlite_scenarios = [s for s in new_scenarios if not s.kind.converted_to_run]
 
         # Dispatch sqlite scenarios immediately
         if sqlite_scenarios:
@@ -270,9 +269,7 @@ class ExecutionMixin:
             return {}
         target = get_target_flextool_version()
         stale: dict[Path, str] = {}
-        for path in dict.fromkeys(s.source_path for s in scenarios):
-            if path.suffix.lower() != ".sqlite":
-                continue
+        for path in dict.fromkeys(s.source_path for s in scenarios if s.kind.upgraded):
             with lock_wait(input_facts.PROBE_WAIT_S):
                 if locked_ro(path):
                     stale[path] = _LOCKED
@@ -390,27 +387,20 @@ class ExecutionMixin:
         mgr = self.execution_mgr
         project_path = get_projects_dir() / self.current_project
 
-        def _is_xlsx(source_name: str) -> bool:
-            return source_name.lower().endswith((".xlsx", ".xls", ".ods"))
-
         def _resolve_db_url(scenario: Any) -> str:
-            # Mirrors ExecutionManager.add_jobs: xlsx sources run against the
-            # regenerated intermediate sqlite, sqlite sources against the
-            # source's own file.
-            if scenario.is_xlsx:
-                return sqlite_url_string(project_paths.intermediate_db(project_path, scenario.source_path))
-            return sqlite_url_string(scenario.source_path)
+            # As ExecutionManager.add_jobs
+            return sqlite_url_string(project_paths.run_database(project_path, scenario.source_path, scenario.kind))
 
         # The dialog reads only ``name``, ``is_xlsx`` and ``source_number`` (the
         # calibration's result folder ``<name>_<source_number>``) off each
-        # scenario, and ``resolve_db_url`` reads ``source_name`` and
-        # ``source_path``; wrap each ScenarioInfo so it exposes exactly those.
+        # scenario, and ``resolve_db_url`` reads ``source_path`` and
+        # ``kind``; wrap each ScenarioInfo so it exposes exactly those.
         scenarios = [
             SimpleNamespace(
                 name=info.name,
-                is_xlsx=_is_xlsx(info.source_name),
-                source_name=info.source_name,
+                is_xlsx=info.kind.converted_to_run,
                 source_path=info.source_path,
+                kind=info.kind,
                 source_number=info.source_number,
             )
             for info in checked

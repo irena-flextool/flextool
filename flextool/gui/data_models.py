@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from flextool.source_kinds import SourceKind, kind_named, kind_of
+
 if TYPE_CHECKING:
     from flextool import run_record
 
@@ -327,7 +329,7 @@ class SourceRecord:
 class InputSourceInfo:
     """Information about an input source file."""
     name: str
-    file_type: str  # "xlsx" or "sqlite"
+    file_type: str  # the name of its kind (``source_kinds``); of a ghost row, the suffix its file had
     number: int
     # "ok", "error", "empty", "editing", "retired", "frozen_old" (a frozen
     # sqlite older than this FlexTool that the user did not migrate: not runnable)
@@ -357,6 +359,11 @@ class InputSourceInfo:
     other_version: int | None = None
 
     @property
+    def kind(self) -> SourceKind:
+        """What kind of source it is, which says what can be done with it."""
+        return kind_named(self.file_type)
+
+    @property
     def key(self) -> str:
         """The source's identity (``scenario_key.source_key``): its project-relative path.  An internal and an
         external file may have the same name, never the same key."""
@@ -377,11 +384,16 @@ class InputSourceInfo:
 @dataclass
 class ScenarioInfo:
     """Information about an available scenario.  ``source_path`` is the source's file (an external reference
-    resolved), which a run reads: two sources may have the same ``source_name``."""
+    resolved), which a run reads: two sources may have the same ``source_name``.  ``kind`` is the source's kind."""
     name: str
     source_number: int
     source_name: str
     source_path: Path
+    kind: SourceKind = field(default=None)  # type: ignore[assignment]  # by the file, when it is not given
+
+    def __post_init__(self) -> None:
+        if self.kind is None:
+            self.kind = kind_of(self.source_path)
 
 
 @dataclass

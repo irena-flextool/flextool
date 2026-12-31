@@ -50,6 +50,7 @@ from flextool.project_package._solver_config import (
 )
 from flextool.project_package._runs import active_run_message, axis_bounds_for_runs, list_runs, scrub_run_status
 from flextool.project_package._verify import _in_nested_solver_config
+from flextool.source_kinds import kind_of
 
 
 def always_included(project_dir: str | Path, solver_config_dir: object = None) -> dict:
@@ -323,7 +324,7 @@ def _export(
     scratch = Path(tempfile.mkdtemp(prefix=".flextool-export-", dir=zip_path.parent))
     try:
         for i, entry in enumerate(entries):
-            if entry.source is None or not entry.arcname.lower().endswith(".sqlite"):
+            if entry.source is None or not kind_of(entry.arcname).spine_database:
                 continue
             if _sqlite_has_writer_files(entry.source):
                 snapshot = scratch / f"{i}.sqlite"

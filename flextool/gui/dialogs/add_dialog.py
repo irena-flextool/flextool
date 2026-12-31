@@ -16,9 +16,9 @@ from flextool._resources import package_data_path
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.dialogs.file_picker import FilePickerDialog
-from flextool.gui.input_sources import SUPPORTED_EXTENSIONS
 from flextool.gui.project_utils import get_projects_dir
 from flextool.safe_names import typed_name_problem
+from flextool.source_kinds import XLSM, XLSX, kind_of, listed_kinds, patterns, source_filetypes, suffixes_text
 from flextool.sqlite_url import sqlite_url_string
 
 logger = logging.getLogger(__name__)
@@ -101,14 +101,14 @@ def _listed_or_tell(parent: tk.Misc, filename: str) -> bool:
 
 
 def _supported_or_tell(parent: tk.Misc, path: Path) -> bool:
-    """True when *path* has an input-source extension the project lists (``input_sources.SUPPORTED_EXTENSIONS``);
+    """True when *path* is of a kind that the project lists (``source_kinds``);
     otherwise say which ones and return False (a ``.xlsm`` that is not a FlexTool 2.x file, say, which would
     otherwise sit in the project unlisted)."""
-    if path.suffix.lower() in SUPPORTED_EXTENSIONS:
+    if kind_of(path).listed:
         return True
     message_box.tell(
         parent, "FlexTool does not read this file",
-        f"'{path.name}' is not a FlexTool input source: FlexTool reads .xlsx, .ods and .sqlite files.",
+        f"'{path.name}' is not a FlexTool input source: FlexTool reads {suffixes_text(listed_kinds())} files.",
         "Save it as a .xlsx workbook and add that.",
         kind="warning", docs=_DOCS_SOURCES,
     )
@@ -194,7 +194,7 @@ def ask_old_flextool_master(
             title="Select FlexTool 2.0 master workbook (with sensitivity definitions)",
             initialdir=str(initial_dir),
             filetypes=[
-                ("Old FlexTool Excel", "*.xlsm *.xlsx"),
+                ("Old FlexTool Excel", patterns([XLSM, XLSX])),
                 ("All files", "*"),
             ],
             multiple=False,
@@ -220,7 +220,7 @@ def _ask_migration_choice(
         ``"sqlite"`` to convert to Spine DB, ``"excel"`` to migrate and
         keep as Excel, or ``"cancel"`` to do nothing (Cancel, Escape and the window button).
     """
-    if filename.lower().endswith(".xlsx"):
+    if kind_of(filename).rewritten:
         how = ("Convert it to a database (recommended: the database editor can open it), or update the Excel file. "
                "This changes the copy in the project; the file you chose stays as it is.")
         buttons = (("Convert to database", "sqlite"), ("Update Excel", "excel"), ("Cancel", None))
@@ -462,12 +462,7 @@ class AddDialog(tk.Toplevel):
             self,
             title="Select input source files",
             initialdir=str(initial_dir),
-            filetypes=[
-                ("FlexTool inputs", "*.xlsx *.ods *.sqlite"),
-                ("Excel files", "*.xlsx *.ods"),
-                ("SQLite databases", "*.sqlite"),
-                ("All files", "*"),
-            ],
+            filetypes=source_filetypes(),
             multiple=True,
             width=main_window_width,
             height=int(screen_height * 0.75),
@@ -514,7 +509,7 @@ class AddDialog(tk.Toplevel):
             # Validate Excel files before copying
             needs_migration = False
             migration_choice: str | None = None
-            if fp.suffix.lower() in (".xlsx", ".xlsm", ".ods"):
+            if kind_of(fp).workbook:
                 info = detect_excel_format(fp)
 
                 if info.format == ExcelFormat.OLD_V2:
@@ -632,12 +627,7 @@ class AddDialog(tk.Toplevel):
             self,
             title="Select external input source files",
             initialdir=str(initial_dir),
-            filetypes=[
-                ("FlexTool inputs", "*.xlsx *.ods *.sqlite"),
-                ("Excel files", "*.xlsx *.ods"),
-                ("SQLite databases", "*.sqlite"),
-                ("All files", "*"),
-            ],
+            filetypes=source_filetypes(),
             multiple=True,
             width=main_window_width,
             height=int(screen_height * 0.75),
@@ -672,7 +662,7 @@ class AddDialog(tk.Toplevel):
         errors: list[str] = []
         added_names: list[str] = []
         for fp in outside:
-            if fp.suffix.lower() in (".xlsx", ".xlsm", ".ods"):
+            if kind_of(fp).workbook:
                 info = detect_excel_format(fp)
                 if info.format == ExcelFormat.OLD_V2:
                     _tell_ft2_file(self, fp.name)
@@ -864,7 +854,7 @@ class AddDialog(tk.Toplevel):
             title="Select FlexTool 2.0 input data file",
             initialdir=str(initial_dir),
             filetypes=[
-                ("Old FlexTool Excel", "*.xlsm *.xlsx"),
+                ("Old FlexTool Excel", patterns([XLSM, XLSX])),
                 ("All files", "*"),
             ],
             multiple=False,

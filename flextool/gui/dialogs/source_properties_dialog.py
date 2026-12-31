@@ -20,8 +20,6 @@ from flextool.gui.dialogs._modal_base import ModalBase
 if TYPE_CHECKING:
     from flextool.gui.input_sources import InputSourceManager
 
-_TYPES = {"xlsx": "Excel workbook", "ods": "OpenDocument spreadsheet", "sqlite": "SQLite database"}
-
 
 def _size_text(size: int) -> str:
     if size >= 1_000_000:
@@ -102,7 +100,7 @@ def source_properties(source: InputSourceInfo, manager: InputSourceManager) -> l
     """The ``(label, text)`` rows of the Properties dialog of *source*.  *Created* is the file's creation time where
     the system records it (Windows, macOS), else says it is not recorded."""
     path = manager.resolve_path(source)
-    rows = [("Location", str(path)), ("Type", _TYPES.get(source.file_type, source.file_type))]
+    rows = [("Location", str(path)), ("Type", source.kind.title)]
     try:
         st = path.stat()
     except OSError as exc:
@@ -112,9 +110,9 @@ def source_properties(source: InputSourceInfo, manager: InputSourceManager) -> l
     rows += [("Size", _size_text(st.st_size)),
              ("Created", _time_text(birth) if birth is not None else "not recorded on this system"),
              ("Modified", _time_text(st.st_mtime))]
-    if source.file_type == "sqlite":
+    if source.kind.spine_database:
         rows += _database_rows(path)
-    else:
+    elif source.kind.workbook:
         rows += _workbook_rows(path, manager)
     known = source.status not in ("old", "newer", "frozen_old")
     rows.append(("Scenarios", str(len(source.scenarios)) if known else "not read (another data version)"))
