@@ -13,9 +13,11 @@ from typing import Any
 
 from flextool.engine.input._input_steps import explicit_values, rows_of
 from flextool.engine.input._storage_view import (
+    BUILT_IN_ENGINE_PARAMETERS,
     CONNECTION_COEFF_SINK,
     CONNECTION_COST_SINK,
     CONNECTION_FLOW_GROUP_CLASS,
+    CONNECTION_LIFECYCLE,
     CONNECTION_PROFILE_SINK,
     CONNECTION_RESERVE_CLASS,
     EXPLICIT_ONLY,
@@ -32,6 +34,7 @@ from flextool.engine.input._storage_view import (
     STORAGE_RESERVE_CLASS,
     STORAGE_STATE_NODE,
     STORAGE_TIE,
+    BuiltInStorage,
     StorageView,
     build_storage_view,
     fee_to_state_unit,
@@ -41,6 +44,13 @@ from flextool.engine.input._storage_view import (
 from flextool.input_data import InputChange, InputData
 
 ByName = tuple[str, ...]
+
+#: ``{(engine class, parameter): storage parameter}`` of the values that the internal connection and state node of a
+#: built-in storage have from it.  The ``constraint_flow_coeff`` is one of two, by its node (:class:`_Sources`).
+_STORED_AS: dict[tuple[str, str], str] = {
+    **{engine: name for name, engine in BUILT_IN_ENGINE_PARAMETERS.items() if engine[0] != "connection__node"},
+    ("connection", "existing"): "number_of_existing_storages",
+    **{("connection", name): name for name in ("availability", "life_extension_years", *CONNECTION_LIFECYCLE)}}
 
 
 def with_storages(data: InputData, *, warn: bool = False) -> tuple[InputData, StorageView]:
@@ -59,19 +69,20 @@ def with_storages(data: InputData, *, warn: bool = False) -> tuple[InputData, St
     combined limit, cost arcs and coefficient arcs the classes ``storage__tie``, ``storage__combined_limit``,
     ``connection__cost_sink`` and ``connection__coeff_sink`` (read by the model).
 
-    The values keep their numbers and keys; a unit conversion and the square root of an efficiency make new numbers,
-    under the same keys.  Raises the input errors of the storages.  *warn*: gives their warnings and notes too
-    (:func:`~._storage_view.build_storage_view`); the input derivation does, once in a run, and no other reader of the
-    same input."""
+    A value that a storage parameter holds keeps its alternative, and that it is stored as a time series; one that the
+    view works out is in no alternative.  The values keep their numbers and keys; a unit conversion and the square root
+    of an efficiency make new numbers, under the same keys.  Raises the input errors of the storages.  *warn*: gives
+    their warnings and notes too (:func:`~._storage_view.build_storage_view`); the input derivation does, once in a run,
+    and no other reader of the same input."""
     view = _view_of(data, warn)
-    change = InputChange(data)
+    change, source = InputChange(data), _Sources(data)
     for part in view.built_in.values():
         change.add_entity("node", (part.state,))
         for cls, byname in part.entities:
             change.add_entity(cls, byname)
         for cls, byname, name, value in part.values:
-            change.add_value(cls, name, byname, value)
-    _storage_parameters(change, data, view)
+            change.add_value(cls, name, byname, value, *source(part, cls, byname, name))
+    _storage_parameters(change, data, view, source)
     _profile_links(change, data, view)
     _reserve_links(change, data, view)
     # The flow-group memberships, on the internal connection at the storage's node (the class has no parameters).
@@ -80,6 +91,29 @@ def with_storages(data: InputData, *, warn: bool = False) -> tuple[InputData, St
     _group_memberships(change, data, view)
     _internal_classes(change, data, view)
     return change.build(), view
+
+
+class _Sources:
+    """Where the values of the internal entities of the built-in storages of *data* come from."""
+
+    def __init__(self, data: InputData) -> None:
+        self._data = data
+        self._known = set(_parameters(data, "storage"))
+        self._of: dict[str, dict[ByName, tuple[str, str | None]]] = {}
+
+    def __call__(self, part: BuiltInStorage, cls: str, byname: ByName, name: str) -> tuple[str | None, str | None]:
+        """``(alternative, origin)`` of the storage's value that this value of *part* comes from; both ``None`` for a
+        default and for a value that the view made."""
+        stored = _STORED_AS.get((cls, name))
+        if (cls, name) == ("connection__node", "constraint_flow_coeff"):
+            stored = f"constraint_{'charge' if byname[1] == part.state else 'discharge'}_coeff"
+        if stored not in self._known:
+            return None, None
+        if stored not in self._of:
+            self._of[stored] = {
+                storage: (table.alternative_names[table.alternative[row]], table.origin(row))
+                for storage, value, table, row in rows_of(self._data, "storage", stored) if value is not None}
+        return self._of[stored].get((part.storage,), (None, None))
 
 
 def _parameters(data: InputData, cls: str) -> list[str]:
@@ -97,7 +131,8 @@ def _move(change: InputChange, data: InputData, source: tuple[str, str], target:
         if value is not None and converted is value:
             change.share_value(*target, to[byname], table, row)
         else:
-            change.add_value(*target, to[byname], converted, table.alternative_names[table.alternative[row]])
+            change.add_value(*target, to[byname], converted, table.alternative_names[table.alternative[row]],
+                             table.origin(row))
 
 
 def _view_of(data: InputData, warn: bool) -> StorageView:
@@ -141,7 +176,7 @@ def _view_of(data: InputData, warn: bool) -> StorageView:
         warn=warn)
 
 
-def _storage_parameters(change: InputChange, data: InputData, view: StorageView) -> None:
+def _storage_parameters(change: InputChange, data: InputData, view: StorageView, source: _Sources) -> None:
     """The storage parameters and ``node_type`` storage, on the state nodes."""
     state_of = {(storage,): (node,) for storage, node in view.state_node_of().items()}
     known = set(_parameters(data, "storage"))
@@ -160,7 +195,7 @@ def _storage_parameters(change: InputChange, data: InputData, view: StorageView)
         _move(change, data, ("storage", storage_name), ("node", node_name), state_of, in_state_unit)
     for part in view.built_in.values():
         for name, value in part.node_values.items():
-            change.add_value("node", name, (part.state,), value)
+            change.add_value("node", name, (part.state,), value, *source(part, "node", (part.state,), name))
     state_nodes = set(state_of.values())
     change.remove_values("node", "node_type", state_nodes)
     for node in sorted(state_nodes):

@@ -1069,5 +1069,22 @@
    ["unit", "coal_plant", "piecewise_linear_efficiency", {"type": "map", "value": {"index_type": "str", "index_name": "load_share", "data": [["0.5", 0.4], ["1", 0.35]]}}],
    ["group", "electricity", "has_inertia", "yes"],
    ["group", "electricity", "inertia_limit", 5],
-   ["unit__inputNode", ["coal_plant", "coal_market"], "inertia_constant", 3]]}
+   ["unit__inputNode", ["coal_plant", "coal_market"], "inertia_constant", 3]]},
+ {"name": "stray_key_among_time_steps",
+  "from": "written for the message gate: a word, an index name or the period above as a key beside valid time steps",
+  "base": "tests.json", "chain": ["init", "west", "coal", "stray_key_among_time_steps"], "rows": [
+   ["node", "west", "inflow", {"type": "map", "value": {"index_type": "str", "index_name": "time", "data": [["t0001", -1.0], ["t0002", -2.0], ["time", -3.0]]}}],
+   ["commodity", "coal", "price", {"type": "map", "value": {"index_type": "str", "data": [["period", 20.0], ["t0001", 20.0]]}}],
+   ["unit", "coal_plant", "availability", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", {"type": "map", "index_type": "str", "index_name": "time", "data": [["t0001", 1.0], ["p2020", 0.5]]}]]}}]]},
+ {"name": "storage_series_off_the_timeline",
+  "from": "written for the message gate: values of the internal connection and state of a built-in storage, from two alternatives",
+  "base": "tests.json", "chain": ["init", "west", "coal", "storage_sizes", "storage_series_off_the_timeline"],
+  "entities": [["storage", "S"], ["storage__node", ["S", "west"]]],
+  "entity_alternatives": [["storage", ["S"], "storage_sizes", true]], "rows": [
+   ["storage", "S", "storage_method", "round_trip_combined_limit", "storage_sizes"],
+   ["storage", "S", "unit_size_energy", 10, "storage_sizes"],
+   ["storage", "S", "unit_size_flow", 1, "storage_sizes"],
+   ["storage", "S", "other_operational_cost", {"type": "map", "value": {"index_type": "str", "index_name": "time", "data": [["t0001", 1.0], ["t9999", 2.0]]}}, "storage_sizes"],
+   ["storage", "S", "self_discharge_loss", {"type": "time_series", "value": {"index": {"start": "2050-01-01 00:00:00", "resolution": "1h", "ignore_year": false, "repeat": false}, "data": [0.1, 0.2]}}, "storage_sizes"],
+   ["storage", "S", "efficiency", {"type": "time_series", "value": {"index": {"start": "2050-01-01 00:00:00", "resolution": "1h", "ignore_year": false, "repeat": false}, "data": [0.81, 0.64]}}]]}
 ]

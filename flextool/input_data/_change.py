@@ -112,11 +112,17 @@ class InputChange:
         self._add(entity_class, parameter, byname, int(table.alternative[row]), *place)
 
     def add_value(
-        self, entity_class: str, parameter: str, byname: ByName, value: Any, alternative: str | None = None
+        self,
+        entity_class: str,
+        parameter: str,
+        byname: ByName,
+        value: Any,
+        alternative: str | None = None,
+        origin: str | None = None,
     ) -> None:
         """Give the entity a *value*: a number, a text, a boolean, ``None`` (a null), an array or a map. A map of a table
         (:class:`~flextool.input_data._data.MapView`) keeps its place there. *alternative* is ``None`` for a value
-        that is in none."""
+        that is in none, *origin* ``TIME_SERIES`` for new numbers of a map that is stored as a time series."""
         at = -1 if alternative is None else self._alternatives[alternative]
         place = value.place if isinstance(value, MapView) else None
         if place is not None:
@@ -124,7 +130,7 @@ class InputChange:
             return
         self._add(entity_class, parameter, byname, at, None, self._made_count)
         value = value.copied() if isinstance(value, MapView) else value
-        self._made.add(self._made_count, 0, value, _type_of(value), None)
+        self._made.add(self._made_count, 0, value, _type_of(value), origin)
         self._made_count += 1
 
     def build(self) -> InputData:

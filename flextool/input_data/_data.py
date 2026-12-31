@@ -271,8 +271,12 @@ class ValueTable(_Values):
             self.alternative_names[self.alternative[row]],
             self.types[row],
             self.value(row),
-            TIME_SERIES if row in self.from_series else None,
+            self.origin(row),
         )
+
+    def origin(self, row: int) -> str | None:
+        """The :attr:`StoredValue.origin` of a row."""
+        return TIME_SERIES if row in self.from_series else None
 
     def keys_of(self, row: int) -> KeyList | None:
         """The key list of a row; ``None`` for a null and an unread value."""
@@ -387,8 +391,13 @@ class SharedRows(_Values):
             None if alternative < 0 else self.alternative_names[alternative],
             table.types[at],
             table.value(at),
-            TIME_SERIES if at in table.from_series else None,
+            table.origin(at),
         )
+
+    def origin(self, row: int) -> str | None:
+        """:meth:`ValueTable.origin`."""
+        table, at = self.places[row]
+        return table.origin(at)
 
     def key_lists(self) -> list[tuple[KeyList, np.ndarray]]:
         """:meth:`ValueTable.key_lists`, in the order of the rows."""

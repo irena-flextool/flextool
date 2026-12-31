@@ -10,7 +10,17 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._storage_step import with_storages
-from flextool.input_data import ClassInfo, Definition, InputBuilder, InputChange, InputData, MapValue, MapView, SharedRows
+from flextool.input_data import (
+    TIME_SERIES,
+    ClassInfo,
+    Definition,
+    InputBuilder,
+    InputChange,
+    InputData,
+    MapValue,
+    MapView,
+    SharedRows,
+)
 from tests._support.coded_warnings import capture_coded
 
 CLASSES = {"node": (), "storage": (), "connection": (), "storage__node": ("storage", "node"),
@@ -101,6 +111,48 @@ def test_a_unit_conversion_makes_new_numbers_under_the_same_keys(in_kg):
     assert np.shares_memory(loss, in_kg.values("storage", "self_discharge_loss").numbers)
     # The view works out the values that no storage parameter holds: they are in no alternative.
     assert [(v.value, v.alternative) for v in data.values("connection", "transfer_method")] == [("regular", None)]
+
+
+def test_the_values_of_the_internal_parts_keep_where_they_come_from():
+    """Each value that a storage parameter holds has the alternative and the origin of the storage's value, with its own
+    numbers or new ones; a default and what the view works out are in no alternative.  A null cancels the value and the
+    default: no value."""
+    given = {"storage_method": ("base", "round_trip_combined_limit"), "unit_size_energy": ("base", 100.0),
+             "unit_size_flow": ("base", 8.0), "unit_conversion": ("base", 0.5), "inflow": ("low", _time(4.0, -6.0)),
+             "efficiency": ("high", _time(0.81, 0.64)), "other_operational_cost": ("low", 3.0),
+             "constraint_charge_coeff": ("high", _time(1.0, 2.0)), "constraint_discharge_coeff": ("low", _time(3.0, 4.0)),
+             "number_of_existing_storages": ("high", 2.0), "lifetime_technical": ("low", 20.0),
+             "self_discharge_loss": ("high", _time(0.1, 0.2)), "penalty_down": ("high", None)}
+    builder = InputBuilder(["base", "low", "high"], {"s": ["base", "low", "high"]}, "s")
+    for name, dimensions in {**CLASSES, "connection__node": ("connection", "node")}.items():
+        builder.add_class(name, dimensions)
+    builder.add_entity("node", ("x",))
+    builder.add_entity("storage", ("tank",))
+    builder.add_entity("storage__node", ("tank", "x"))
+    for name, (alternative, value) in given.items():
+        kind = "map" if isinstance(value, MapValue) else "str" if isinstance(value, str) else "float"
+        series = TIME_SERIES if name in ("inflow", "efficiency", "self_discharge_loss") else None
+        builder.add_value("storage", name, ("tank",), alternative, value, None if value is None else kind, series)
+    data, _view = with_storages(builder.build())
+
+    def source(cls: str, name: str) -> dict[str, tuple]:
+        return {",".join(v.entity): (v.alternative, v.origin) for v in data.values(cls, name)}
+
+    flow, state = "tank|flow", "tank|state"
+    assert source("connection", "efficiency") == {flow: ("high", TIME_SERIES)}
+    assert source("connection", "other_operational_cost") == {flow: ("low", None)}
+    assert source("connection", "virtual_unitsize") == {flow: ("base", None)}
+    assert source("connection", "existing") == {flow: ("high", None)}
+    assert source("connection", "lifetime_technical") == {flow: ("low", None)}
+    assert source("connection__node", "constraint_flow_coeff") == {
+        f"{flow},{state}": ("high", None), f"{flow},x": ("low", None)}
+    assert source("node", "inflow") == {state: ("low", TIME_SERIES)}
+    assert source("node", "self_discharge_loss") == {state: ("high", TIME_SERIES)}
+    assert source("node", "virtual_unitsize") == {state: ("base", None)}
+    for cls, name, entity in (("connection", "availability", flow), ("connection", "transfer_method", flow),
+                              ("node", "penalty_method", state)):
+        assert source(cls, name) == {entity: (None, None)}, name
+    assert source("node", "penalty_down") == {}
 
 
 def test_the_frame_of_a_converted_map_comes_from_the_columns(in_kg, monkeypatch):

@@ -138,10 +138,6 @@ def validate_node_inflow_not_period(data: InputData, facts: TimeFacts) -> None:
 # ---------------------------------------------------------------------------
 # Time-series keys that are not time steps of any timeline (#205)
 
-#: Keys that the check of the time-series keys passes over (see its known limits).
-_PASSED_OVER = frozenset(("type", "map", "index_type", "str", "date_time", "duration", "index_name", "data", "rank",
-                          "time", "period", "t"))
-
 
 def value_levels(keys: KeyList) -> list[tuple[str, list[str]]]:
     """``[(index_name, keys), ...]`` per level of a map (outer to inner); the keys of a level are those of all its
@@ -150,13 +146,9 @@ def value_levels(keys: KeyList) -> list[tuple[str, list[str]]]:
 
 
 def _nothing_to_report(levels: list[tuple[str, list[str]]], periods: set[str], timesteps: set[str]) -> bool:
-    """Whether every branch hangs under a period of the scenario and every key of the last level is a time step, a word of
-    :data:`_PASSED_OVER`, one of the periods above it or an index name: such a map is not classified."""
-    above = {key for _, keys in levels[:-1] for key in keys}
-    if not above <= periods:
-        return False
-    names = {name for name, _ in levels if name != "x"}
-    return all(key in timesteps or key in _PASSED_OVER or key in above or key in names for key in levels[-1][1])
+    """Whether every branch hangs under a period of the scenario and every key of the last level is a time step: such a
+    map is not classified."""
+    return all(periods.issuperset(keys) for _, keys in levels[:-1]) and timesteps.issuperset(levels[-1][1])
 
 
 _DIGIT = re.compile(r"\d")
@@ -316,16 +308,15 @@ def validate_time_series_keys(data: InputData, facts: TimeFacts) -> None:
     key is never checked; an unnamed level keyed by periods of another scenario is a period level (no value in
     this solve, as documented). An unnamed level of a parameter that also takes a period map, whose keys are neither
     periods nor time steps and do not look like time steps (``p2050``: :func:`_looks_like_time_keys`), is a period
-    map with mistyped keys: :func:`validate_period_keys` stops the run on it.  Known limits: a period-level key
-    that is not a period of the scenario is not reported here, nor are the words of :data:`_PASSED_OVER` where the other keys
-    are time steps (:func:`_nothing_to_report`).
+    map with mistyped keys: :func:`validate_period_keys` stops the run on it.  Known limit: a period-level key
+    that is not a period of the scenario is not reported here.
 
     ``data`` is the input with the storages as the engine models them (``_storage_step.with_storages``): a storage's
-    series is a value of its node.  The keys of a map are classified once for all values that share them.
+    series is a value of its node or its internal connection, in the storage's alternative.  The keys of a map
+    are classified once for all values that share them.
     """
     from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
     from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
-    from flextool.engine.input._storage_view import CONNECTION_PROFILE_SINK, NODE_PARAMETERS, PROFILE_CLASS
 
     periods, timesteps = facts.solve_periods, facts.timesteps
     if not timesteps:
@@ -333,8 +324,6 @@ def validate_time_series_keys(data: InputData, facts: TimeFacts) -> None:
     # The timelines that are not this scenario's: (timeline, alternative, steps).
     own = {name: set(steps) for name, steps in facts.timelines.items()}
     others = [found for found in facts.database_timelines if own.get(found[0]) != found[2]]
-    # The profiles of the internal connections: the message names no alternative for the storage view's values there.
-    internal = {(connection, profile) for connection, _, profile in data.entities(CONNECTION_PROFILE_SINK)}
     lower_steps: dict[str, str] | None = None
 
     def other_steps() -> set[str]:
@@ -380,11 +369,7 @@ def validate_time_series_keys(data: InputData, facts: TimeFacts) -> None:
             if not off:
                 continue
             value = table.row(row)
-            in_view = cls == "connection__profile" and value.entity in internal
-            alternative = None if in_view else value.alternative
-            # (of a storage's value, on its node or connection, the hint does not say that it is a time series)
-            of_storage = alternative is None or cls == PROFILE_CLASS[1] or cls == "node" and par in NODE_PARAMETERS.values()
-            where = f"{cls} {'/'.join(value.entity)!r} parameter {par!r} (alternative {alternative!r})"
+            where = f"{cls} {'/'.join(value.entity)!r} parameter {par!r} (alternative {value.alternative!r})"
             if len(off) == len(keys):
                 first = ", ".join(keys[:3]) + (" ..." if len(keys) > 3 else "")
                 if other_steps().issuperset(keys):
@@ -395,7 +380,7 @@ def validate_time_series_keys(data: InputData, facts: TimeFacts) -> None:
                         lower_steps.setdefault(s.lower(), s)
                 errors.append(
                     f"{where}: none of its {len(keys)} time keys ({first}) is a time step of a timeline."
-                    + _off_keys_hint(keys, lower_steps, facts.timelines, value.origin == TIME_SERIES and not of_storage))
+                    + _off_keys_hint(keys, lower_steps, facts.timelines, value.origin == TIME_SERIES))
                 continue
             if other is None:
                 other = other_steps()

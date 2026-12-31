@@ -280,14 +280,13 @@ def test_period_time_map(tmp_path_factory, extra, error) -> None:
 
 @pytest.mark.parametrize("value, off", [
     ([["p2020", [["t0001", 1.0], ["t0002", 2.0]]]], []),
-    # known limits: a word of _PASSED_OVER, or the period above, among keys that are time steps
-    ([["p2020", [["t0001", 1.0], ["time", 2.0]]]], []),
-    ([["p2020", [["t0001", 1.0], ["p2020", 2.0]]]], []),
-    # beside a key that is reported they are off too
+    # a word that a stored map uses, the index name of the level, the period above: keys like any other
+    ([["p2020", [["t0001", 1.0], ["time", 2.0]]]], ["time"]),
+    ([["p2020", [["t0001", 1.0], ["period", 2.0]]]], ["period"]),
+    ([["p2020", [["t0001", 1.0], ["p2020", 2.0]]]], ["p2020"]),
     ([["p2020", [["t0001", 1.0], ["p2020", 2.0], ["t9999", 3.0]]]], ["p2020", "t9999"]),
 ])
-def test_keys_that_are_passed_over(tmp_path_factory, value, off) -> None:
-    """The words that a stored map is made of, and its periods, are reported only with another key off the timeline."""
+def test_a_stray_key_under_a_period_stops_the_run(tmp_path_factory, value, off) -> None:
     data = [[period, {"type": "map", "index_type": "str", "index_name": "time", "data": inner}] for period, inner in value]
     alt = f"b205_words_{len(value[0][1])}_{value[0][1][1][0]}"
     db = _db(tmp_path_factory, alt, [["unit", "coal_plant", "availability", b64(
@@ -297,18 +296,77 @@ def test_keys_that_are_passed_over(tmp_path_factory, value, off) -> None:
         return
     with pytest.raises(FlexToolConfigError) as err:
         _validate(*db)
-    assert f"2 of its 3 time keys are not time steps of any timeline ({', '.join(off)})." in str(err.value)
+    verb = "is not a time step" if len(off) == 1 else "are not time steps"
+    assert (f"unit 'coal_plant' parameter 'availability' (alternative '{alt}'): {len(off)} of its {len(value[0][1])} time "
+            f"keys {verb} of any timeline ({', '.join(off)}).") in str(err.value), str(err.value)
+
+
+@pytest.mark.parametrize("index_name", ["time", None])
+@pytest.mark.parametrize("key", ["time", "period", "t", "data"])
+def test_a_stray_key_among_the_time_steps_stops_the_run(tmp_path_factory, key, index_name) -> None:
+    """The 72 hourly steps and one key more: 1 of 73, whether the level has a name or not."""
+    alt = f"b205_stray_{key}_{index_name}"
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(*_db(tmp_path_factory, alt, [["node", "west", "inflow", _map([*HOURLY, [key, 1.0]], index_name)]]))
+    assert (f"node 'west' parameter 'inflow' (alternative '{alt}'): 1 of its 73 time keys is not a time step of any "
+            f"timeline ({key}).") in str(err.value), str(err.value)
+
+
+def test_a_stray_key_alone_stops_the_run(tmp_path_factory) -> None:
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(*_db(tmp_path_factory, "b205_stray_alone", [["node", "west", "inflow", _map([["time", 1.0]])]]))
+    assert "none of its 1 time keys (time) is a time step of a timeline." in str(err.value), str(err.value)
+
+
+def _storage_db(tmp_path_factory, alt: str, values: list, entities: list = (), **sizes) -> tuple[str, str]:
+    """Storage ``S`` built into ``west``, with these *values*: its state is ``S|state``, its connection ``S|flow``."""
+    own = {"storage_method": "round_trip_combined_limit", "unit_size_energy": 10.0, "unit_size_flow": 1.0, **sizes}
+    return make_db(tmp_path_factory, alt=alt, base_chain=PLANT_CHAIN,
+                   values=[["storage", "S", name, b64(value)] for name, value in own.items()] + values,
+                   entities=[["storage", "S"], ["storage__node", ["S", "west"]], *entities])
 
 
 def test_a_storages_series_is_named_on_its_node(tmp_path_factory) -> None:
     """The check reads the storages as the engine models them: ``S`` is built into ``west``, its state is ``S|state``."""
     alt = "b205_storage"
-    values = [["storage", "S", name, b64(value)] for name, value in {
-        "storage_method": "round_trip_combined_limit", "unit_size_energy": 10.0, "unit_size_flow": 1.0}.items()]
-    values.append(["storage", "S", "self_discharge_loss", _map([["t0001", 0.1], ["tzzz", 0.1]])])
-    db = make_db(tmp_path_factory, alt=alt, values=values, base_chain=PLANT_CHAIN,
-                 entities=[["storage", "S"], ["storage__node", ["S", "west"]]])
+    db = _storage_db(tmp_path_factory, alt, [
+        ["storage", "S", "self_discharge_loss", _map([["t0001", 0.1], ["tzzz", 0.1]])]])
     with pytest.raises(FlexToolConfigError) as err:
         _validate(*db)
     assert (f"node 'S|state' parameter 'self_discharge_loss' (alternative '{alt}'): 1 of its 2 time keys is not a time "
             "step of any timeline (tzzz).") in str(err.value)
+
+
+_LINK = ["S", "limit"]
+
+
+@pytest.mark.parametrize("name, sizes, shown", [
+    # the same numbers, and new ones (the square root of the efficiency, a unit conversion)
+    ("other_operational_cost", {}, "connection 'S|flow' parameter 'other_operational_cost'"),
+    ("efficiency", {}, "connection 'S|flow' parameter 'efficiency'"),
+    ("inflow", {}, "node 'S|state' parameter 'inflow'"),
+    ("inflow", {"unit_conversion": 0.5}, "node 'S|state' parameter 'inflow'"),
+    ("fee_above", {}, "connection__profile 'S|flow/limit' parameter 'fee_above'"),
+    ("fee_above", {"unit_conversion": 0.5}, "connection__profile 'S|flow/limit' parameter 'fee_above'"),
+])
+def test_a_built_in_storages_series_names_its_alternative_and_type(tmp_path_factory, name, sizes, shown) -> None:
+    """A value on the internal parts of a storage is the user's: the message has its alternative, and says that it is
+    stored as a Spine time series when it is (one of its 2 stamps, 2050-01-01T00:00:00 and an hour later, is no step)."""
+    fee = name == "fee_above"
+    target = ["storage__profile", _LINK] if fee else ["storage", "S"]
+    entities = [["profile", "limit"], ["storage__profile", _LINK]] if fee else []
+    link = [["storage__profile", _LINK, "profile_target", b64("charge", "str")],
+            ["storage__profile", _LINK, "profile_method", b64("upper_limit", "str")],
+            ["profile", "limit", "profile", b64(1.0, "float")]] if fee else []
+    alt = f"b205_built_in_{name}_{len(sizes)}"
+    series = b64({"index": {"start": "2050-01-01T00:00:00", "resolution": "1h", "ignore_year": False, "repeat": False},
+                  "data": [0.5, 0.6]}, "time_series")
+    for value, expected in (
+            (_map([["t0001", 0.5], ["tzzz", 0.5]]), "1 of its 2 time keys is not a time step of any timeline (tzzz)."),
+            (series, "none of its 2 time keys (2050-01-01T00:00:00, 2050-01-01T01:00:00) is a time step of a timeline. "
+                     "It is stored as a Spine time series, which FlexTool reads by its time stamps.")):
+        db = _storage_db(tmp_path_factory, alt, [*link, [*target, name, value]], entities, **sizes)
+        with pytest.raises(FlexToolConfigError) as err:
+            _validate(*db)
+        assert f"{shown} (alternative '{alt}'): {expected}" in str(err.value), str(err.value)
+        assert "None" not in str(err.value), str(err.value)

@@ -2,8 +2,15 @@
 
 Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 
+### Behaviour changes
+- **A stray key in a time series stops the run**: a key such as `time`, `period`, the index name or the period above it, among keys that are valid time steps, is now an
+  input error, like any other key that is no time step.  Until now its value was left out without a message, so a model that ran can stop.  The message names
+  the entity, the parameter, the alternative and the key: remove the key, or rename it to the time step that it stands for.
+
 ### Fixes
 - **How-to on N-1 security**: a day of the IEEE 118-node network with ten plants as outages takes about 6 seconds, as said under 4.9.0, not 10.
+- **Error for a storage's time series that is off the timeline**: for a built-in storage the message named "alternative None" for some parameters (`efficiency`, `other_operational_cost`, `inflow`, the
+  fees of a charge or discharge profile).  It now names the alternative of the value, and says when it is stored as a Spine time series.
 
 ## Release 4.9.0 (31.12.2026) — N-1 security of the network (security-constrained unit commitment); new lines in whole units; the input is read once, so runs start much faster; fixes in retirements, units with several outputs, DC power flow and inertia (data version 91)
 
