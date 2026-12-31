@@ -24,7 +24,7 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.input_data._time_series_maps import read_time_series_as_maps
+from flextool.input_data import MapValue, load_input
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests.engine._unit_db import PLANT_CHAIN, b64, build, make_db, run
 from tests.model.test_time_series_off_timeline import HOURLY
@@ -74,26 +74,20 @@ def test_series_read_as_maps(tmp_path_factory) -> None:
         ["unit", "coal_plant", "availability", _packed(_series([1.0], repeat=True))],
         ["unit", "coal_chp", "availability", _packed(_series([1.0], ignore_year=True))],
     ])
-    first = {"type": "map", "index_type": "str", "rank": 1, "index_name": "time",
-             "data": [["2050-01-01T00:00:00", 0.1], ["2050-01-01T01:00:00", 2.0], ["2050-01-01T02:00:00", 1e-300]]}
-    with open_database_mapping(url) as db:
-        read_time_series_as_maps(db)
-        got = {pv["entity_byname"][0]: pv for pv in db.find_parameter_values(alternative_name="ts_read")}
-        raw_rows = {r.id: (r.type, r.value) for r in db.query(db.parameter_value_sq).all()}
-        assert {name: pv["type"] for name, pv in got.items()} == {
-            "west": "map", "heat": "map", "coal_market": "map", "coal_plant": "time_series", "coal_chp": "time_series"}
-        west = json.loads(got["west"]["value"])
-        assert {k: west[k] for k in ("index_type", "index_name", "data")} == {
-            k: first[k] for k in ("index_type", "index_name", "data")}
-        assert [k for k, _v in json.loads(got["heat"]["value"])["data"]] == ["2050-01-01T00:00:00",
-                                                                             "2050-01-01T03:00:00"]
-        nested = json.loads(got["coal_market"]["value"])
-        assert nested["index_name"] == "branch" and nested["rank"] == 2
-        assert [k for k, _v in nested["data"]] == ["b1"]
-        inner = nested["data"][0][1]
-        assert inner["data"] == first["data"] and inner["index_name"] == "time"
-        assert raw_rows[got["west"]["id"].db_id] == ("map", got["west"]["value"])   # the engine's raw read: the same
-    with open_database_mapping(url) as db:   # without the conversion: the stored time series
+    first = [("2050-01-01T00:00:00", 0.1), ("2050-01-01T01:00:00", 2.0), ("2050-01-01T02:00:00", 1e-300)]
+    data = load_input(url, alternatives="all", parameters=[("node", "inflow"), ("unit", "availability")])
+    got = {row.entity[0]: row for key in (("node", "inflow"), ("unit", "availability"))
+           for row in data.values(*key) if row.alternative == "ts_read"}
+    assert {name: (row.type, row.origin) for name, row in got.items()} == {
+        "west": ("map", "time_series"), "heat": ("map", "time_series"), "coal_market": ("map", "time_series"),
+        "coal_plant": ("time_series", None), "coal_chp": ("time_series", None)}
+    west, heat, branches = (got[name].value for name in ("west", "heat", "coal_market"))
+    assert west.index_name == "time" and list(zip(west.indexes, west.values)) == first
+    assert list(zip(heat.indexes, heat.values)) == [("2050-01-01T00:00:00", 1.0), ("2050-01-01T03:00:00", 2.0)]
+    assert branches.index_name == "branch" and list(branches.indexes) == ["b1"]
+    assert branches.values[0].index_name == "time"
+    assert list(zip(branches.values[0].indexes, branches.values[0].values)) == first
+    with open_database_mapping(url) as db:   # the file keeps the time series
         assert db.find_parameter_values(entity_class_name="node", parameter_definition_name="inflow",
                                         alternative_name="ts_read")[0]["type"] == "time_series"
 
@@ -151,7 +145,7 @@ def test_the_excel_export_reads_a_series_as_its_map(tmp_path_factory) -> None:
     url, _scen = make_db(tmp_path_factory, alt="ts_export", base_chain=PLANT_CHAIN,
                          values=[_inflow(_packed(_series([0.1, 2.0])))])
     value = read_database(url).parameter_values[("node", ("west",), "inflow", "ts_export")]
-    assert isinstance(value, api.Map) and value.index_name == "time"
+    assert isinstance(value, MapValue) and value.index_name == "time"
     assert [str(k) for k in value.indexes] == ["2050-01-01T00:00:00", "2050-01-01T01:00:00"]
     assert list(value.values) == [0.1, 2.0]
 
@@ -195,22 +189,3 @@ def test_the_excel_export_names_a_series_it_cannot_write(tmp_path_factory, capsy
     assert ("node", ("heat",), "inflow", "ts_export_left") in contents.parameter_values
     assert ("Warning: 1 value(s) stored as a Spine time series that repeats or ignores the year are not exported "
             "(FlexTool cannot read them): node west inflow (alternative 'ts_export_left').") in capsys.readouterr().out
-
-
-def test_many_series_are_read_through_several_chunks(tmp_path_factory, monkeypatch) -> None:
-    """The converted texts are bound in chunks (SQLite's text limit); with a chunk of 1 character each value is its
-    own chunk, and every one still reads as its map, also on a second open of the unchanged file."""
-    from flextool.input_data import _time_series_maps
-
-    monkeypatch.setattr(_time_series_maps, "_CHUNK_CHARS", 1)
-    monkeypatch.setattr(_time_series_maps, "_LAST_FILE", [])
-    url, _scen = make_db(tmp_path_factory, alt="ts_chunks", base_chain=PLANT_CHAIN, values=[
-        ["node", node, "inflow", _packed(_series([float(i), 2.0 * i]))] for i, node in enumerate(("west", "heat"), 1)])
-    for _open in range(2):
-        with open_database_mapping(url) as db:
-            read_time_series_as_maps(db)
-            got = {pv["entity_byname"][0]: json.loads(pv["value"])["data"]
-                   for pv in db.find_parameter_values(alternative_name="ts_chunks")}
-        assert got == {"west": [["2050-01-01T00:00:00", 1.0], ["2050-01-01T01:00:00", 2.0]],
-                       "heat": [["2050-01-01T00:00:00", 2.0], ["2050-01-01T01:00:00", 4.0]]}
-    assert len(_time_series_maps._LAST_FILE[2]) == 2

@@ -21,7 +21,6 @@ from flextool._resources import package_data_path
 from flextool.input_data import _database_checks
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import TIME_SERIES, ArrayValue, MapValue, ParameterGroup, UnreadValue, load_input
-from flextool.input_data._time_series_maps import read_time_series_as_maps
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
 from tests.db_utils import FIXTURES, b64, b64_map, new_db
@@ -734,12 +733,11 @@ def walked(value):
 
 
 @pytest.mark.parametrize("scenario", ["coal", "lossless_2way", "all"])
-def test_the_loader_reads_what_the_run_reads_today(fixture_url, scenario):
-    """Against Spine's scenario filter with the time series of today's readers: the entities, the values, their order
+def test_the_loader_reads_what_spines_scenario_filter_gives(fixture_url, scenario):
+    """Against Spine's scenario filter (the fixture holds no time series): the entities, the values, their order
     and types. coal and lossless_2way leave entities out."""
     data = load_input(fixture_url, scenario)
     with open_database_mapping(fixture_url) as db:
-        read_time_series_as_maps(db)
         apply_scenario_filter_to_subqueries(db, scenario)
         classes = {c.id: c.name for c in db.query(db.entity_class_sq)}
         definitions = {p.id: p.name for p in db.query(db.parameter_definition_sq)}
