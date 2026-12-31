@@ -20,7 +20,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **Calibrate investments and the network view open faster**: the solve list and the network are read without the rest of the database, once until the file changes.
   When the solves of a scenario cannot be read, for example because parameter defaults were changed, the calibration window now says why.
 - **Representative periods are selected faster**: `python -m flextool.representative_periods.preprocess` and `netload_iterate`, also when started from the calibration window, read only what they need of the scenario, and read it
-  once (500 hourly series: 8 seconds instead of 19, and a quarter less memory).  The periods they select are the same.  A warning about the input is given once, not two to four times.  Both commands take the path of a
+  once (500 hourly series: 8 seconds instead of 19, and a quarter less memory).  The periods they select are the same, but for the fix below.  A warning about the input is given once, not two to four times.  Both commands take the path of a
   database as well as its address (`sqlite:///...`).
 - **The AI assistant needs a third of the memory for a large input database**: about 100 MiB instead of 300 for 1000 hourly series.
 
