@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from flextool import run_warnings
-from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool._errors import FlexToolConfigError
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests.db_utils import FIXTURES, new_db, plain, stored_values
 
@@ -185,7 +185,7 @@ def test_another_exception_with_the_same_text_is_seen(tool, run_of, tmp_path: Pa
         return run_of()
 
     base, new = fails_with(FlexToolConfigError), fails_with(ValueError)
-    error = "[error flextool.engine.input._solve_state.FlexToolConfigError] no such node\n    | second line\n"
+    error = "[error flextool._errors.FlexToolConfigError] no such node\n    | second line\n"
     assert base.endswith(error)
     code, said = _compare(tool, tmp_path, base, new)
     assert code == 1 and "    +[error builtins.ValueError] no such node" in said
