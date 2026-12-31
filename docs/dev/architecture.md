@@ -295,12 +295,28 @@ as it was given, so a server address leads to none.
 
 One other read of the file is left in a run: the W-0490 check of the migration
 history (`update_flextool/value_list_history.py`), which must speak also for a
-database that the loader refuses. It goes in 5.0.0. A static guard keeps
-database code out of everything but the loader, and holds the list of the files that call
-`load_input` (`tests/test_invariant_guards.py`),
-and `tests/input_data/test_run_input.py` counts the opens of a run. The
-representative-period tools read a scenario with `load_input` too
-(`representative_periods/_scenario_input.py`), only what they use of it.
+database that the loader refuses. It goes in 5.0.0. `tests/input_data/test_run_input.py`
+counts the opens of a run.
+
+The rest of FlexTool reads an input database with `load_input` too, with options for how
+much of it: the representative-period tools (`representative_periods/_scenario_input.py`),
+the calibration, the workbook export, the AI assistant (its `InputDB`), and the window, which
+keeps small facts for each state of a file (`gui/input_facts.py`). A static guard
+(`tests/test_invariant_guards.py`) refuses code that opens a database anywhere else in
+`flextool/`. Its list `_MAY_OPEN_A_DATABASE` names the exceptions with the reason of each:
+
+- `update_flextool/`: migration and the tools that change a database, and the probes of the
+  version, the frozen marker and the extensions, which must work for a database that the loader refuses;
+- the tools that write input data and the importers, with what they read for that;
+- the data dictionary (`docs_build/parameters.py --input-db`), which takes older databases too;
+- copies of a whole file, the settings database, *Output info* and the results database.
+
+The code of a run, the export and the assistant uses no type of spinedb-api either, and
+the guard holds the list of the files among them that call `load_input`.
+
+A database without a version stamp is one of FlexTool 3.0–3.1 (version 0, to be upgraded) only if it has
+FlexTool's `model` class and time structure; another tool's Spine database is refused as no FlexTool
+database (`update_flextool/data_version.py`).
 
 **The object** (`_data.py`)
 
