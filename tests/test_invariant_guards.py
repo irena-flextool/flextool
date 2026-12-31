@@ -576,9 +576,7 @@ _MAY_OPEN_A_DATABASE = {
     "flextool/gui/dialogs/extensions_dialog.py": _EXTENSIONS,
     "flextool/gui/dialogs/source_properties_dialog.py": _EXTENSIONS,
     "flextool/docs_build/parameters.py": "lists the parameters that a database uses, also an older one, which the loader refuses",
-    "flextool/model_builder/build_model.py": _WRITES,
     "flextool/process_inputs/alternative_sheet.py": _WRITES,
-    "flextool/process_inputs/read_matpower.py": _WRITES,
     "flextool/process_inputs/workbook_import.py": f"checks the version of the database that it imports into; {_WRITES}",
     "flextool/process_inputs/write_self_describing_to_db.py": f"checks the version of the database that it imports into; {_WRITES}",
     "flextool/process_inputs/write_to_input_db.py": f"checks the version of the database that it imports into; {_WRITES}",
@@ -604,8 +602,6 @@ _MAY_WRITE_A_DATABASE = {
     "flextool/scenario_key.py": "Output info",
     "flextool/process_inputs/write_to_input_db.py": _OLD_FORMATS,
     "flextool/process_inputs/write_old_flextool_to_db/": _OLD_FORMATS,
-    "flextool/process_inputs/read_matpower.py": _UNTIL_MOVED,
-    "flextool/model_builder/build_model.py": _UNTIL_MOVED,
     "flextool/process_inputs/write_self_describing_to_db.py": _UNTIL_MOVED,
 }
 #: What a write to a Spine database cannot do without: nothing gets there without a commit, and these two commit or write much.

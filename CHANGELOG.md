@@ -24,14 +24,16 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   once (500 hourly series: 8 seconds instead of 19, and a quarter less memory).  The periods they select are the same, but for the fix below.  A warning about the input is given once, not two to four times.  Both commands take the path of a
   database as well as its address (`sqlite:///...`).
 - **A tool that writes to the input database makes its change whole or not at all.**  When a write fails, for example because of a full disk, the database is as it was, and one message lists everything that does not
-  fit it.  Until now a tool that was stopped in the middle could leave a part of the change behind.  This holds for the investment calibration (energy margins) and for the tools for
-  representative periods, also when they put their alternative into a scenario or make a new scenario with it.  When a new selection cannot be written, the earlier one stays.
+  fit it.  Until now a tool that was stopped in the middle could leave a part of the change behind.  This holds for the investment calibration (energy margins), for the tools for
+  representative periods, also when they put their alternative into a scenario or make a new scenario with it, and for the import of MATPOWER cases.  When a new selection cannot be written, the earlier one stays.
   - *A database that another program is using*: the tool says after 30 seconds which file it waits for.  If the file stays in use, the tool ends with a message that names it, and the database is not changed.  It waited half
     an hour without a word and then gave a Python error.  A calibration and a net-load iteration wait 10 minutes, as their solves may have taken hours.  The same holds when these tools read the database.
   - *A calibration that cannot write its margins* saves them in `calibration_reports/<result folder>/margins_not_written.csv` (one row for each node, or for each of its time steps), and then puts the margins of the earlier
     calibration back, as after any failure.  Until now the new margins were lost.  When the earlier ones cannot be put back either, the message says so.
   - *A net-load iteration that cannot go on* because of the database saves the representative periods, the capacities and the full-year costs of the iterations so far in
     `netload_reports/<result folder>/iterations_not_finished.csv` of the output location.  The database keeps the last selection that was written.
+  - *A MATPOWER case that does not fit* (`flextool-read-matpower`): the message names the bus, the branch or the generator, for example a branch to a bus that is not in the file, or a number that is `NaN`, which was imported until
+    now.  On Windows the target can be open in another program, such as Spine Toolbox: the import then writes the case into it.  It stopped with a Python error.
 - **The AI assistant needs a third of the memory for a large input database**: about 100 MiB instead of 300 for 1000 hourly series.
 
 ### Fixes
@@ -55,6 +57,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **A database after a program was stopped in the middle of saving it**, or when the disk was full: the file `<name>.sqlite-journal` stayed beside it, every run ended with "attempt to write a readonly database", and the
   window showed the source as being edited (▶) for ever.  FlexTool now takes the unfinished change back when it opens the database: it is then as before that change.  When the file or its folder is read-only, the
   message says so.  Do not delete the `-journal` file yourself: the database is damaged without it.
+- **The development tool `flextool.model_builder`**: a second build into a database in which you put an alternative on top of the generated scenario was refused; the alternative now stays on top.  Descriptions that you
+  changed stay too.  What does not fit the database is a message without a Python traceback.
 - **A run of a database file that cannot be opened** (missing, empty, damaged, of another program, or with an unfinished change in a read-only folder) now ends with the message alone; a Python traceback came with it.
 - **Conversion to a workbook that is open in Excel**: the message now names the workbook and says to close the programs that use it; it spoke of a database editor.
 - **A database of another Spine tool**: FlexTool advised to upgrade a database that has a class `model` but is not FlexTool's, for example one of SpineOpt, and the upgrade then failed.  It now says that this is no FlexTool

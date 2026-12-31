@@ -18,7 +18,9 @@ Neither model has any node slack: the demand is a demand (a negative inflow) and
 """
 from __future__ import annotations
 
+import base64
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -26,9 +28,10 @@ import pytest
 import yaml
 from spinedb_api import from_database
 
+from flextool.input_writer import AddAlternative, AddToScenario, SetValue, write_input
 from flextool.model_builder.build_model import ModelBuilder, build_model
 from flextool.update_flextool.db_handle import open_database_mapping
-from tests.db_utils import new_db
+from tests.db_utils import database_rows, new_db
 from tests.engine._unit_db import unitsize, utf8
 
 _SPEC = {
@@ -170,3 +173,54 @@ def test_a_second_build_into_the_same_database_replaces_the_values(tmp_path: Pat
     assert list(solve["invest_periods"].values) == list(solve["realized_periods"].values) == ["p2030"]
     (steps,) = [from_database(*value) for key, value in twice.items() if key[2] == "timestep_duration"]
     assert len(steps.indexes) == 12
+
+
+def test_a_second_build_leaves_what_a_user_added(tmp_path: Path) -> None:
+    """An alternative on top of the generated scenario stays there with its value (until now the second build was refused), and
+    the activity that the builder sets is set again."""
+    yaml_path = tmp_path / "spec.yaml"
+    yaml_path.write_text(yaml.safe_dump(_SPEC), encoding="utf-8")
+    path = tmp_path / "built.sqlite"
+    url = new_db(path)
+    build_model(yaml_path, db_url=url, seed=1)
+    built = database_rows(path)
+    write_input(url, [AddAlternative("mine"), AddToScenario("generated_scenario", "mine"),
+                      SetValue("commodity", ("natgas",), "price", "mine", 12.0)], "a study")
+    changed = database_rows(path)
+    build_model(yaml_path, db_url=url, seed=1)
+    again = database_rows(path)
+    assert again == changed
+    assert again["scenarios"] == {"generated_scenario": ("Generated scenario", ("generated", "mine"))}
+    assert again["values"].pop(("commodity", ("natgas",), "price", "mine")) == ("float", b"12.0")
+    assert again["values"] == built["values"]
+
+
+def test_the_values_of_the_json_file(tmp_path: Path) -> None:
+    """The stored form of Spine, which imports the file: by hand, in base64."""
+    yaml_path = tmp_path / "spec.yaml"
+    yaml_path.write_text(yaml.safe_dump({**_SPEC, "periods": {"p2030": 5}}), encoding="utf-8")
+    build_model(yaml_path, output_path=tmp_path / "model.json", seed=1)
+    rows = json.loads((tmp_path / "model.json").read_text(encoding="utf-8"))["parameter_values"]
+    stored = {(cls, name): (base64.b64decode(text).decode(), type_) for cls, _entity, name, (text, type_), _alternative in rows}
+    assert stored["commodity", "price"] == ("10", "float")
+    assert stored["solve", "solve_mode"] == ('"single_solve"', "str")
+    assert stored["solve", "invest_periods"] == ('{"value_type": "str", "data": ["p2030"]}', "array")
+    assert stored["solve", "years_represented"] == (
+        '{"index_type": "str", "rank": 1, "data": [["p2030", 5.0]], "index_name": "period"}', "map")
+
+
+def test_the_command_tells_what_does_not_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    spec = {**_SPEC, "technologies": {"natgas": {"elec": {"ocgt": {"conversion_method": "constant"}}}}}
+    yaml_path = tmp_path / "spec.yaml"
+    yaml_path.write_text(yaml.safe_dump(spec), encoding="utf-8")
+    path = tmp_path / "built.sqlite"
+    url = new_db(path)
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["build_model", str(yaml_path), "--db", url])
+    with pytest.raises(SystemExit) as ended:
+        sys.modules[ModelBuilder.__module__].main()
+    assert ended.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error: built.sqlite was not changed: 2 of the changes do not fit it.")
+    assert "'constant' is not in the list of conversion_method" in err
+    assert path.read_bytes() == before

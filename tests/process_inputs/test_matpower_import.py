@@ -21,10 +21,14 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
+from flextool.input_writer import InputWriteError
+from flextool.process_inputs import workbook_import
 from flextool.process_inputs.read_matpower import create_flextool_db_from_matpower, read_matpower
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -144,15 +148,75 @@ def test_failed_import_leaves_the_target_as_it_was(tmp_path: Path) -> None:
     before = target.read_bytes()
     case = read_matpower(_case_file(tmp_path))
     case.branches.append(MatpowerBranch(1, 9, 0.0, 0.1, 60.0, 0.0, 1))
-    with pytest.raises(RuntimeError, match="Failed to import the data of the MATPOWER case"):
+    with pytest.raises(InputWriteError) as refused:
         create_flextool_db_from_matpower(case, str(target))
+    head, *problems = str(refused.value).splitlines()
+    assert head.startswith("two_bus.sqlite was not changed: ") and "bus_<n> is bus n of the case file" in head
+    (problem,) = problems
+    assert "'line_1_9, bus_1, bus_9': there is no node 'bus_9'" in problem
     assert target.read_bytes() == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["two_bus.m", "two_bus.sqlite"]
 
     missing = tmp_path / "new.sqlite"
-    with pytest.raises(RuntimeError):
+    with pytest.raises(InputWriteError):
         create_flextool_db_from_matpower(case, str(missing))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["two_bus.m", "two_bus.sqlite"]
+
+
+@pytest.mark.parametrize(("old", "new", "said"), [
+    ("];\n%% bus Pg", "\t2\t1\t70\t0\t0\t0\t1\t1\t0\t135\t1\t1.05\t0.95;\n];\n%% bus Pg", "more than one row of mpc.bus has the number 2"),
+    ("1\t2\t0\t0.1\t0\t60", "1\t2\t0\tNaN\t0\t60", "connection 'line_1_2', parameter 'reactance'"),
+    ("2\t0\t0\t0\t0\t1\t100\t1\t50", "7\t0\t0\t0\t0\t1\t100\t1\t50", "'gen_3, bus_7': there is no node 'bus_7'"),
+])
+def test_the_command_tells_a_fault_of_the_case_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], old: str, new: str, said: str,
+) -> None:
+    """A message that names the bus, the line or the generator and the target, no traceback, and no file."""
+    from flextool.cli import cmd_read_matpower
+
+    assert old in CASE
+    target = tmp_path / "new.sqlite"
+    monkeypatch.setattr(sys, "argv", ["flextool-read-matpower", str(_case_file(tmp_path, CASE.replace(old, new))), str(target)])
+    with pytest.raises(SystemExit) as ended:
+        cmd_read_matpower.main()
+    assert ended.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error: new.sqlite was not changed: ") and said in err
+    assert [p.name for p in tmp_path.iterdir()] == ["two_bus.m"]
+
+
+def test_a_target_that_a_program_has_open_gets_the_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows refuses to move a file over one that is open: the case is written into it then.  While the program is writing, the
+    target stays as it was, and the message says what to do."""
+    def refused(*_paths) -> None:
+        raise PermissionError(13, "The process cannot access the file")
+
+    case = read_matpower(_case_file(tmp_path))
+    target = tmp_path / "in.sqlite"
+    with closing(sqlite3.connect(target)) as new, new:
+        new.execute("create table kept (x)")
+    before = target.read_bytes()
+    monkeypatch.setattr(workbook_import.os, "replace", refused)
+    monkeypatch.setattr(workbook_import, "_BUSY_TIMEOUT_S", 0.1)
+    # The program begins to write only once the new database is complete.
+    put = workbook_import._put_in_place
+    with closing(sqlite3.connect(target, isolation_level=None)) as program:
+        def while_writing(work: Path, there: Path) -> None:
+            program.execute("begin immediate")
+            try:
+                put(work, there)
+            finally:
+                program.execute("rollback")
+
+        monkeypatch.setattr(workbook_import, "_put_in_place", while_writing)
+        with pytest.raises(RuntimeError, match=r"in\.sqlite could not be replaced .*close the programs.*not changed"):
+            create_flextool_db_from_matpower(case, str(target))
+        assert target.read_bytes() == before
+        monkeypatch.setattr(workbook_import, "_put_in_place", put)
+        url = create_flextool_db_from_matpower(case, str(target))
+        assert program.execute("select name from scenario").fetchall() == [("dc_opf_test",)]
+    assert _values(url, "connection", "existing") == {("line_1_2",): 60.0, ("line_1_2_2",): 750.0}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.sqlite", "two_bus.m"]
 
 
 def test_alternative_name_of_choice(tmp_path: Path) -> None:

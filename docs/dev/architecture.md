@@ -710,7 +710,7 @@ Spine DB the engine consumes.
 | `cell_workbook.py` | A workbook opened for its cells, or for its sheets as tables (plain Python lists). |
 | `read_self_describing_excel.py` | Self-describing Excel with embedded metadata. |
 | `read_old_flextool.py` | Parse old FlexTool v2 `.xlsm` → `OldFlexToolData`. |
-| `read_matpower.py` | MATPOWER case → import structure. |
+| `read_matpower.py` | MATPOWER case → a new database, written by `flextool.input_writer` beside the target and then put into its place. |
 | `write_to_input_db.py` (`write_to_flextool_input_db`) | Tabular → Spine DB. |
 | `write_self_describing_to_db.py` | Self-describing Excel → Spine DB. |
 | `write_old_flextool_to_db/` (package) | Old FlexTool data → Spine DB (`import_old_flextool_xlsm`, sensitivities, import report). |
@@ -941,7 +941,8 @@ CI-enforced verify chain (`tests.yml::template-check`):
   gives the demand's shape (written as a negative inflow, whatever its sign); fuel
   nodes are `commodity` nodes; the spec's `periods` (`{name: years_represented}`,
   default one year of `p2025`) are all invest and realized periods of the one
-  solve.  `tests/test_model_builder_end_to_end.py` checks a built model against a hand derivation.
+  solve.  It writes through `flextool.input_writer`: a second build into the same
+  database replaces its values and leaves everything else.  `tests/test_model_builder_end_to_end.py` checks a built model against a hand derivation.
 - **`representative_periods`** — greedy convex-hull clustering used at the
   input-preparation stage to pick representative weeks / days.
   `preprocess.preprocess_representative_periods` is the entry point.  It writes the selection, the extension

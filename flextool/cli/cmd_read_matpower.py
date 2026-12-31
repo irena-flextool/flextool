@@ -3,6 +3,7 @@
 import argparse
 import sys
 
+from flextool._errors import FlexToolConfigError
 from flextool.process_inputs.read_matpower import (
     create_flextool_db_from_matpower,
     read_matpower,
@@ -46,12 +47,16 @@ def main() -> None:
     print(f"Reading MATPOWER file: {args.matpower_file}")
     try:
         case = read_matpower(args.matpower_file)
-        print(
-            f"  Parsed: {case.name} — {len(case.buses)} buses, "
-            f"{len(case.generators)} generators, {len(case.branches)} branches, "
-            f"baseMVA={case.base_mva}"
-        )
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}.  {args.target_db} was not changed.", file=sys.stderr)
+        sys.exit(1)
+    print(
+        f"  Parsed: {case.name} — {len(case.buses)} buses, "
+        f"{len(case.generators)} generators, {len(case.branches)} branches, "
+        f"baseMVA={case.base_mva}"
+    )
 
+    try:
         print(f"Writing FlexTool database: {args.target_db}")
         url = create_flextool_db_from_matpower(
             case,
@@ -61,8 +66,11 @@ def main() -> None:
             template_json=args.template_json,
             extensions=selection_from_args(args),
         )
-    except (ValueError, RuntimeError) as exc:
-        print(f"Error: {exc} {args.target_db} was not changed.", file=sys.stderr)
+    except (FlexToolConfigError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except ValueError as exc:       # the extensions or the template that were asked for
+        print(f"Error: {exc}.  {args.target_db} was not changed.", file=sys.stderr)
         sys.exit(1)
     print(f"Import complete! Database URL: {url}")
     print(

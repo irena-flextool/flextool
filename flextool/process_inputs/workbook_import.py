@@ -206,6 +206,16 @@ def _put_in_place(work: Path, target: Path) -> None:
         new.backup(held)
 
 
+def replace_database(work: Path, target: Path) -> None:
+    """Put the complete database *work* into the place of *target* (:func:`_put_in_place`); ``RuntimeError`` with what the user can
+    do when *target* stays as it was."""
+    try:
+        _put_in_place(work, target)
+    except (OSError, sqlite3.Error) as exc:
+        raise RuntimeError(f"{target.name} could not be replaced ({getattr(exc, 'strerror', None) or exc}): close the programs "
+                           "that use it and run the step again; it was not changed.") from exc
+
+
 def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False) -> None:
     """Replace the database *target* (created when missing) by the workbook *source* (or with *csv* a folder of
     FlexTool 3.x CSV files) at the current data version, as the window's conversion makes it: the plan's template,
@@ -244,10 +254,6 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
                                f"{target.name} was not changed.")
         if plan.migrate_after:
             migrate_database(str(work), keep_copy=False)
-        try:
-            _put_in_place(work, target)
-        except (OSError, sqlite3.Error) as exc:
-            raise RuntimeError(f"{target.name} could not be replaced ({getattr(exc, 'strerror', None) or exc}): close the programs "
-                               "that use it and run the step again; it was not changed.") from exc
+        replace_database(work, target)
     finally:
         work.unlink(missing_ok=True)
