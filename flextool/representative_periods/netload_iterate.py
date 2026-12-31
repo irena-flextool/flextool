@@ -39,7 +39,7 @@ Invariants owned here
   in the config and passed as the explicit override to the selector EVERY
   iteration, so the selector never derives a per-iteration name (whose
   force-suffix could change as the forced count varies) and orphans timesets.
-  A stable name lets the selector's purge+rewrite cleanly REPLACE the single
+  A stable name lets the selector's write cleanly REPLACE the single
   timeset each iteration — running N iterations leaves exactly ONE net-load
   timeset alternative, never an accumulation.
 * **No shared warm-start basis.**  The LP columns change whenever the
@@ -72,10 +72,10 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from spinedb_api import Array, SpineDBAPIError, import_data
-from flextool.update_flextool.db_handle import chooses_values, open_database_mapping, url_filters
-from spinedb_api.exception import NothingToCommit
+from spinedb_api import SpineDBAPIError
 
+from flextool.calibrate._db_alt import WAIT_S
+from flextool.calibrate._margins_file import save_rows
 from flextool.calibrate._readers import (
     read_total_system_cost,
     read_unit_capacity_total,
@@ -84,19 +84,30 @@ from flextool.calibrate._solve import run_solve
 from flextool.calibrate._solve_status import assess_solve
 from flextool._errors import FlexToolConfigError
 from flextool.engine.input._input_steps import explicit_values
-from flextool.input_data import MapValue, UnreadValue, load_input
+from flextool.input_data import ArrayValue, MapValue, UnreadValue, load_when_free
+from flextool.input_writer import (
+    AddAlternative,
+    AddToScenario,
+    Change,
+    InputWriteError,
+    RemoveAlternative,
+    SetValue,
+    write_input,
+)
 from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
 )
-from flextool.representative_periods.scenario_stack import (
-    add_alternative_to_scenario,
-)
-from flextool.scenario_solves import read_scenario_solves
+from flextool.scenario_solves import SOLVE_PARAMETERS, SolveInfo, solves_of
 from flextool.sqlite_url import as_db_url
+from flextool.update_flextool.db_handle import chooses_values, url_filters
 
 # Required-output gates for the fail-closed solve assessment, per pass.
 _INVEST_REQUIRED = ("unit_capacity_ed_p", "node_slack_up_d_e")
 _DISPATCH_REQUIRED = ("costs_discounted_p_", "node_slack_up_d_e")
+
+#: The columns of the file of the iterations.  *item* is ``representative_period`` (the *name* is its first time step),
+#: ``capacity`` (of the unit *name*, in *value*) or ``full_year_cost`` (in *value*).
+ITERATIONS_COLUMNS = ("iteration", "item", "name", "value")
 
 
 class NetloadIterError(RuntimeError):
@@ -159,6 +170,11 @@ class NetloadIterConfig:
     keep_best: bool = False
     warm_start: bool = False
     solver_config_dir: Path | tuple[Path, ...] | None = None
+
+    @property
+    def iterations_file(self) -> Path:
+        """Where the iterations go when the database cannot be written."""
+        return self.out_root / "netload_reports" / (self.out_subdir or self.scenario) / "iterations_not_finished.csv"
 
 
 @dataclass
@@ -234,7 +250,7 @@ def _guard_no_timed_energy_margin(url: str, scenario: str) -> None:
     ignored.  The values are the scenario's own (of its highest alternative).
     """
     adder, method = ("node", "energy_margin_adder"), ("node", "energy_margin_method")
-    data = load_input(as_db_url(url), scenario, parameters=[adder, method], classes=["node"])
+    data = load_when_free(as_db_url(url), scenario, wait=WAIT_S, parameters=[adder, method], classes=["node"])
     methods = explicit_values(data, *method)
     for (node,), value in explicit_values(data, *adder).items():
         if (
@@ -253,56 +269,31 @@ def _guard_no_timed_energy_margin(url: str, scenario: str) -> None:
             )
 
 
+def _solves_of_scenario(url: str, scenario: str) -> list[SolveInfo]:
+    """The solves that *scenario* runs, in order."""
+    return solves_of(load_when_free(as_db_url(url), scenario, wait=WAIT_S, parameters=SOLVE_PARAMETERS, classes=["model", "solve"]))
+
+
 def _full_chain_solves(url: str, scenario: str) -> list[str]:
     """Return the scenario's ordered ``model.solves`` names (the full chain)."""
-    return [si.name for si in read_scenario_solves(as_db_url(url), scenario)]
+    return [si.name for si in _solves_of_scenario(url, scenario)]
 
 
 def _write_solves_override_alt(
     url: str, scenario: str, solves: list[str], alt_name: str
 ) -> None:
-    """Set ``model.solves`` = *solves* in a top-of-stack override alternative.
+    """Set ``model.solves`` = *solves* in a top-of-stack override alternative, in one commit.
 
-    Writes (idempotently, replacing the list of an earlier solve) the ``model.solves`` Array
-    onto every ``model`` entity under a dedicated override alternative, then
-    appends that alternative to *scenario*'s stack at the top rank so its value
-    WINS over the baseline solve list.  Re-writing a changed subset UPDATEs the
-    single row in place.  When the database has no ``model`` entity (the
-    auto-wired single-solve case) there is nothing to override, so the natural
-    single solve runs and the override is skipped.
+    Gives every ``model`` entity the list (it replaces that of an earlier solve) in an alternative of its own, on top of
+    *scenario*'s stack so that its value WINS over the baseline solve list.  When the database has no ``model`` entity (the
+    auto-wired single-solve case) there is nothing to override, so the natural single solve runs and the override is skipped.
     """
-    with open_database_mapping(as_db_url(url)) as db:
-        models = [model["name"] for model in db.find_entities(entity_class_name="model")]
-        if not models:
-            return
-        entities = [("model", m) for m in models]
-        pvs = [
-            ("model", m, "solves", Array(list(solves)), alt_name)
-            for m in models
-        ]
-        _count, errors = import_data(
-            db,
-            alternatives=[alt_name],
-            entities=entities,
-            parameter_values=pvs,
-            on_conflict="replace",      # not "merge", which keeps the end of a longer earlier list
-        )
-        assert not errors, errors
-        try:
-            db.commit_session(f"netload solves override: {solves}")
-        except NothingToCommit:
-            pass
-
-        existing = db.get_scenario_alternative_items(scenario_name=scenario)
-        if not any(sa["alternative_name"] == alt_name for sa in existing):
-            next_rank = max((sa["rank"] for sa in existing), default=0) + 1
-            db.add_scenario_alternative(
-                scenario_name=scenario, alternative_name=alt_name, rank=next_rank
-            )
-            try:
-                db.commit_session("netload solves override link")
-            except NothingToCommit:
-                pass
+    models = load_when_free(as_db_url(url), wait=WAIT_S, alternatives="all", parameters="names", classes=["model"]).entities("model")
+    if not models:
+        return
+    changes: list[Change] = [AddAlternative(alt_name), AddToScenario(scenario, alt_name)]
+    changes += [SetValue("model", model, "solves", alt_name, ArrayValue("i", "str", list(solves))) for model in models]
+    write_input(url, changes, f"Net-load iteration: the solves {', '.join(solves)}", wait=WAIT_S)
 
 
 def _solves_override_alt(config: "NetloadIterConfig") -> str:
@@ -313,12 +304,7 @@ def _solves_override_alt(config: "NetloadIterConfig") -> str:
 def _remove_solves_override_alt(url: str, alt_name: str) -> None:
     """Remove the ``model.solves`` override alternative *alt_name* — its value and its scenario links go with it —
     so the scenario runs its own solve chain again.  Nothing to do when it is not there."""
-    with open_database_mapping(as_db_url(url)) as db:
-        item = db.get_alternative_item(name=alt_name)
-        if not item:
-            return
-        db.remove_item("alternative", item["id"])
-        db.commit_session(f"netload solves override removed: {alt_name}")
+    write_input(url, [RemoveAlternative(alt_name)], "Net-load iteration: the solves of the scenario again", wait=WAIT_S)
 
 
 def _read_rep_starts(url: str, timeset_name: str, alternative_name: str) -> tuple[str, ...]:
@@ -329,8 +315,8 @@ def _read_rep_starts(url: str, timeset_name: str, alternative_name: str) -> tupl
     it back from the pinned ``(timeset, alternative)`` so the driver can detect
     when a re-selection reproduces the previous set (convergence).
     """
-    data = load_input(as_db_url(url), alternatives="all", parameters=[("timeset", "timeset_duration")],
-                      classes=["timeset"])
+    data = load_when_free(as_db_url(url), wait=WAIT_S, alternatives="all", parameters=[("timeset", "timeset_duration")],
+                          classes=["timeset"])
     for stored in data.values("timeset", "timeset_duration"):
         if (stored.entity, stored.alternative) == ((timeset_name,), alternative_name):
             if isinstance(stored.value, UnreadValue):
@@ -342,7 +328,7 @@ def _read_rep_starts(url: str, timeset_name: str, alternative_name: str) -> tupl
 def _select(
     url: str, config: NetloadIterConfig, solved_caps: dict[str, float] | None
 ) -> tuple[str, ...]:
-    """Run one net-load selection into the pinned alternative; return its set.
+    """Run one net-load selection into the pinned alternative, on top of the scenario's stack; return its set.
 
     Always passes the PINNED ``alternative_name`` and restricts the
     ``period_timeset`` repoint to the invest solves (so only the invest pass
@@ -359,8 +345,9 @@ def _select(
         solved_caps=solved_caps,
         alternative_name=config.alternative_name,
         solves=list(config.invest_solves),
+        add_to_scenario=True,
+        wait=WAIT_S,
     )
-    add_alternative_to_scenario(url, config.scenario, config.alternative_name)
     return _read_rep_starts(url, timeset_name, config.alternative_name)
 
 
@@ -415,6 +402,13 @@ def run_netload_iteration(
     The ``model.solves`` override alternative is removed at the end, also on a
     failure: the scenario's stack keeps only the representative-period
     alternative.
+
+    A database that another program is using is waited for :data:`WAIT_S`, by
+    each read and write.  When it stays in use (or cannot be written) after the
+    first solve, the iterations so far are saved (:func:`_save_iterations`) and
+    the ``NetloadIterError`` says where; the database keeps the selection that
+    was written last.  Before that the ``FlexToolConfigError`` of the read or
+    write is raised as it is.
     """
     if chooses_values(url_filters(as_db_url(url))):
         raise NetloadIterError(
@@ -422,24 +416,66 @@ def run_netload_iteration(
             "net-load iteration writes. Give the address without the filter; the scenario is an argument of its own.")
     # Fail closed BEFORE any solve if a timed per-cell adder is active.
     _guard_no_timed_energy_margin(url, config.scenario)
+    trajectory: list[NetloadIterRecord] = []
     try:
-        return _iterate(url, config)
-    finally:
-        # The solves override only steers this run's solves: the scenario keeps
-        # its own chain after it, whether the run succeeded or failed.
-        _remove_solves_override_alt(url, _solves_override_alt(config))
+        result = _iterate(url, config, trajectory)
+    except FlexToolConfigError:     # the database cannot be used, before the override was written: there is nothing to take back
+        raise
+    except BaseException as exc:
+        _take_back_solves(url, config, str(exc) or type(exc).__name__, exc)
+        raise
+    # The solves override only steers this run's solves: the scenario keeps
+    # its own chain after it, whether the run succeeded or failed.
+    _take_back_solves(url, config, f"The net-load iteration finished, and its representative periods are in the alternative "
+                                   f"'{config.alternative_name}'.", None)
+    config.iterations_file.unlink(missing_ok=True)      # (of an earlier run that could not write)
+    return result
 
 
-def _iterate(url: str, config: NetloadIterConfig) -> NetloadIterResult:
-    """The selections and solves of :func:`run_netload_iteration`."""
+def _take_back_solves(url: str, config: NetloadIterConfig, outcome: str, why: BaseException | None) -> None:
+    """Remove the override of the solves after the iteration ended with the *outcome* (of the error *why*).  When that fails, one
+    error tells both: the scenario would go on running the solves of the iteration only."""
+    alternative = _solves_override_alt(config)
+    try:
+        _remove_solves_override_alt(url, alternative)
+    except InputWriteError as exc:
+        raise NetloadIterError(
+            f"{outcome}\nThe alternative '{alternative}', which chooses the solves of the iteration, could not be removed: {exc}  "
+            f"If the scenario '{config.scenario}' has it, remove it before you run the scenario.") from (why or exc)
 
+
+def _save_iterations(config: NetloadIterConfig, trajectory: list[NetloadIterRecord]) -> str:
+    """Save what the solves of the iterations gave (:data:`ITERATIONS_COLUMNS`) in the file of *config* and say where it is: the
+    representative periods, the capacities, and the full-year cost where it was solved."""
+    rows: list[tuple] = []
+    for record in trajectory:
+        rows += [(record.iteration, "representative_period", start, "") for start in record.rep_starts]
+        rows += [(record.iteration, "capacity", unit, value) for unit, value in sorted(record.solved_caps.items())]
+        if record.dispatch_cost is not None:
+            rows.append((record.iteration, "full_year_cost", "", record.dispatch_cost))
+    return save_rows(config.iterations_file, ITERATIONS_COLUMNS, rows)
+
+
+def _iterate(url: str, config: NetloadIterConfig, trajectory: list[NetloadIterRecord]) -> NetloadIterResult:
+    """The selections and solves of :func:`run_netload_iteration`; the *trajectory* gets a record for each solved iteration.  When
+    the database cannot be read or written after the first solve, they are saved in a file."""
+    try:
+        return _iterations(url, config, trajectory)
+    except FlexToolConfigError as exc:
+        if not trajectory:
+            raise
+        raise NetloadIterError(
+            f"{exc}\nWhat the {len(trajectory)} iteration(s) so far gave (representative periods, capacities) is "
+            f"{_save_iterations(config, trajectory)}.") from exc
+
+
+def _iterations(url: str, config: NetloadIterConfig, trajectory: list[NetloadIterRecord]) -> NetloadIterResult:
     dispatch_solves = (
         config.dispatch_solves
         if config.dispatch_solves is not None
         else _full_chain_solves(url, config.scenario)
     )
 
-    trajectory: list[NetloadIterRecord] = []
     prev_starts: tuple[str, ...] | None = None
     caps: dict[str, float] = {}
     best_cost: float | None = None
@@ -487,7 +523,8 @@ def _iterate(url: str, config: NetloadIterConfig) -> NetloadIterResult:
         caps = read_unit_capacity_total(assess_dir)
         iterations_run += 1
 
-        dispatch_cost: float | None = None
+        record = NetloadIterRecord(iteration=k, input_caps=input_caps, rep_starts=rep_starts, solved_caps=dict(caps))
+        trajectory.append(record)
         # Keep-best dispatches only MATURE iterations (k >= 1); the bootstrap's
         # default-cap investments are known-bad and never dispatched.
         if config.keep_best and k >= 1:
@@ -498,7 +535,7 @@ def _iterate(url: str, config: NetloadIterConfig) -> NetloadIterResult:
                 required=_DISPATCH_REQUIRED,
                 cache_tag=f"dispatch_{k}",
             )
-            dispatch_cost = read_total_system_cost(d_assess)
+            dispatch_cost = record.dispatch_cost = read_total_system_cost(d_assess)
             if best_cost is None or dispatch_cost < best_cost:
                 best_cost = dispatch_cost
                 best_input_caps = input_caps
@@ -510,15 +547,6 @@ def _iterate(url: str, config: NetloadIterConfig) -> NetloadIterResult:
                 flush=True,
             )
 
-        trajectory.append(
-            NetloadIterRecord(
-                iteration=k,
-                input_caps=input_caps,
-                rep_starts=rep_starts,
-                solved_caps=dict(caps),
-                dispatch_cost=dispatch_cost,
-            )
-        )
         prev_starts = rep_starts
 
     # Choose the final representative set: the keep-best winner if one was
@@ -593,7 +621,7 @@ def _resolve_solves(
     """
     resolved_invest = invest_solves
     if not resolved_invest:
-        infos = read_scenario_solves(as_db_url(url), scenario)
+        infos = _solves_of_scenario(url, scenario)
         resolved_invest = [si.name for si in infos if si.has_invest_periods]
         if not resolved_invest:
             raise NetloadIterError(
@@ -675,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
 
     Returns 0 on success; on a :class:`NetloadIterError` (fail-closed solve, the
     timed-adder guard or a filtered address) and on a database that cannot be
-    read prints the reason to stderr and returns 1.
+    read or written prints the reason to stderr and returns 1.
     """
     parser = build_parser()
     args = parser.parse_args(argv)

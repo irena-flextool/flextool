@@ -28,6 +28,7 @@ from flextool._errors import FlexToolConfigError
 from flextool.input_data import ArrayValue, MapValue
 from flextool.input_data._builder import scalar_type
 from flextool.input_data._database_checks import check_version, schema_refusal
+from flextool.input_data._when_free import SAY_AFTER, WAITING, in_use
 from flextool.input_data.spine import map_keys
 from flextool.input_writer._changes import ByName, Change, InputWriteError, KeptValues, Value, Written
 from flextool.input_writer._checks import Choice, Facts, Plan, PlannedValue, problems
@@ -45,9 +46,6 @@ from flextool.update_flextool.frozen import is_locked
 from flextool.update_flextool.left_journal import JournalLeftError, take_back
 
 _logger = logging.getLogger(__name__)
-
-#: After how many seconds of a longer wait for another program the log says what is waited for.
-SAY_AFTER = 30.0
 
 #: A value as Spine stores it: its text and its type.
 Stored = tuple[bytes, str | None]
@@ -190,8 +188,7 @@ class _Waiting:
     def start(self) -> None:
         self.stop()
         if self._wait > SAY_AFTER:
-            self._timer = threading.Timer(SAY_AFTER, _logger.warning, [
-                "Waiting for %s: another program is using it (at most %g s).", self._name, self._wait])
+            self._timer = threading.Timer(SAY_AFTER, _logger.warning, [WAITING, self._name, self._wait])
             self._timer.daemon = True
             self._timer.start()
 
@@ -257,8 +254,7 @@ def _told(target: str | os.PathLike[str], wait: float, done: str) -> Iterator[_F
             _logger.warning("%s was written.  After that came an error: %s.", file.full_name, _reason(exc))
             return
         if is_locked(exc):
-            said = (f"{file.name} is in use by another program (waited {wait:g} s): close it, or let it finish, and run the step "
-                    "again.")
+            said = in_use(file.name, wait)
         elif file.locked or not isinstance(exc, SpineDBAPIError):
             said = f"{file.name} could not be {done}: {_reason(exc)}."
         else:

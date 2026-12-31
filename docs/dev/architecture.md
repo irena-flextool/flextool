@@ -322,7 +322,9 @@ and writes them in one commit or not at all: all are checked first, by the rules
 stored one as a whole. `spine.py` is the only module there that knows Spine; it writes new values by id without
 the checks of spinedb-api, so whatever that would refuse has to be found in `_checks.py`. A database that another
 program is using is waited for 30 s, or as long as the tool says (the calibration: 10 minutes, as its solves may
-have taken hours; what it still cannot write goes to `margins_not_written.csv` in its report folder). After a full disk the writer takes the
+have taken hours; what it still cannot write goes to `margins_not_written.csv` in its report folder; the net-load
+iteration does the same with `iterations_not_finished.csv`). These tools read with `load_when_free`, which is
+`load_input` with the waiting time and the messages of the writer. After a full disk the writer takes the
 unfinished change back itself (`left_journal.py`) and says "not changed" only when that worked. The guard's list `_MAY_WRITE_A_DATABASE` names
 who else writes to a database, with the reason; the tools move to the writer one by one.
 
@@ -942,7 +944,8 @@ CI-enforced verify chain (`tests.yml::template-check`):
   solve.  `tests/test_model_builder_end_to_end.py` checks a built model against a hand derivation.
 - **`representative_periods`** — greedy convex-hull clustering used at the
   input-preparation stage to pick representative weeks / days.
-  `preprocess.preprocess_representative_periods` is the entry point.
+  `preprocess.preprocess_representative_periods` is the entry point.  It writes the selection, the extension
+  *complex solves* and, for the iteration, the place in the scenario in one commit.
 
 #### Net-load clustering mode
 
@@ -981,11 +984,11 @@ realised investments (sharper than the demand-match default about which periods 
   that iteration's input caps; a final dispatch runs on the chosen set for output.
 - **Stable alternative name.** The full `alternative_name` is pinned once and passed to the selector every
   iteration, so the selector never derives a per-iteration name (whose force-suffix could shift) and orphans
-  timesets: its purge+rewrite replaces the single net-load timeset, so N iterations leave exactly one.
+  timesets: its write replaces the single net-load timeset, so N iterations leave exactly one.
 - **Subset runs via `model.solves`.** `cmd_run_flextool` has no `--solves` flag; the driver writes a dedicated
   `model.solves` OVERRIDE alternative at the top of the stack (as `calibrate._db_alt` does) — the invest solve(s)
   for an invest-only pass, the dispatch solves (or the scenario's full chain) for a dispatch pass.  The override
-  alternative is removed in a `finally` (also on a failure): afterwards the scenario runs its own chain.
+  alternative is removed at the end (also on a failure): afterwards the scenario runs its own chain.
 - **Fail-closed guards.** `_guard_no_timed_energy_margin` refuses a node whose `energy_margin_method` is
   `inflow_adder` with a timed (2-D) `energy_margin_adder` (exclusive with the cap feedback). Every iteration solve is
   `assess_solve`-gated (exit 0, a run record that says succeeded with its parquet written, the required outputs

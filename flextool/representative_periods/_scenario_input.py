@@ -1,8 +1,9 @@
 """The input of a scenario as the representative-period tools read it: only the classes and parameters they use."""
 from __future__ import annotations
 
-from flextool.input_data import InputData, load_input
+from flextool.input_data import InputData, load_when_free
 from flextool.input_derivation._fixed_flow_share import PARAMETER, SIDES
+from flextool.input_writer import WAIT_S
 from flextool.representative_periods._built_in_storages import STORAGE_CLASSES, STORAGE_PARAMETERS
 from flextool.scenario_solves import SOLVE_PARAMETERS
 
@@ -14,8 +15,8 @@ _PARAMETERS = (
     ("group", "use_for_representative_periods"))
 
 
-def read_scenario(source: str, scenario: str) -> InputData:
+def read_scenario(source: str, scenario: str, *, wait: float = WAIT_S) -> InputData:
     """The input of *scenario* in the database *source*, as it is now: nothing is kept from an earlier read.  Raises
     ``FlexToolConfigError`` as a run does, also for a database at another data version (with the advice to upgrade it) and
-    for one whose shipped defaults were changed."""
-    return load_input(source, scenario, parameters=_PARAMETERS, classes=_CLASSES)
+    for one whose shipped defaults were changed, and for one that another program has locked for more than *wait* seconds."""
+    return load_when_free(source, scenario, wait=wait, parameters=_PARAMETERS, classes=_CLASSES)

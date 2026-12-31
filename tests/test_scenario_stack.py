@@ -8,17 +8,21 @@ is built once, on a copy of the session's schema database; each test gets a copy
 from __future__ import annotations
 
 import shutil
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 from spinedb_api import import_data
 
+from flextool._errors import FlexToolConfigError
 from flextool.representative_periods.scenario_stack import (
     add_alternative_to_scenario,
     create_scenario_with_alternative,
     dedup_alternative_name,
 )
 from flextool.update_flextool.db_handle import open_database_mapping
+from tests.db_utils import database_rows
 
 SCENARIO = "stack_scen"
 BASE_ALT = "base_alt"
@@ -140,24 +144,50 @@ def test_create_scenario_idempotent(url):
 
 
 def test_create_scenario_missing_base_raises(url):
-    with pytest.raises(ValueError, match="no_such_scenario"):
+    with pytest.raises(FlexToolConfigError, match="no_such_scenario"):
         create_scenario_with_alternative(
             url, "no_such_scenario", "whatever", RP_ALT
         )
 
 
 def test_create_scenario_missing_alt_raises(url):
-    with pytest.raises(ValueError, match="no_such_alt"):
+    with pytest.raises(FlexToolConfigError, match="no_such_alt"):
         create_scenario_with_alternative(
             url, SCENARIO, f"{SCENARIO}_x", "no_such_alt"
         )
 
 
 def test_missing_scenario_raises(url):
-    with pytest.raises(ValueError, match="no_such_scenario"):
+    with pytest.raises(FlexToolConfigError, match="no_such_scenario"):
         add_alternative_to_scenario(url, "no_such_scenario", RP_ALT)
 
 
 def test_missing_alternative_raises(url):
-    with pytest.raises(ValueError, match="no_such_alt"):
+    with pytest.raises(FlexToolConfigError, match="no_such_alt"):
         add_alternative_to_scenario(url, SCENARIO, "no_such_alt")
+
+
+def test_a_clone_of_ranks_from_0_has_ranks_from_1(url):
+    """Some databases count the ranks from 0.  An append keeps them; a clone has the same order, counted from 1."""
+    with closing(sqlite3.connect(url.removeprefix("sqlite:///"))) as connection, connection:
+        connection.execute("UPDATE scenario_alternative SET rank = -rank")
+        connection.execute("UPDATE scenario_alternative SET rank = -rank - 1")
+    assert _ranks(url, SCENARIO) == [0, 1]
+    create_scenario_with_alternative(url, SCENARIO, "clone", RP_ALT)
+    assert (_stack(url, "clone"), _ranks(url, "clone")) == ([BASE_ALT, MID_ALT, RP_ALT], [1, 2, 3])
+    add_alternative_to_scenario(url, SCENARIO, RP_ALT)
+    assert (_stack(url, SCENARIO), _ranks(url, SCENARIO)) == ([BASE_ALT, MID_ALT, RP_ALT], [0, 1, 2])
+
+
+def test_a_clone_of_a_scenario_that_has_the_alternative_has_it_once_in_its_place(url):
+    create_scenario_with_alternative(url, SCENARIO, "clone", BASE_ALT)
+    assert _stack(url, "clone") == [BASE_ALT, MID_ALT]
+
+
+def test_an_alternative_that_is_not_there_changes_nothing(url):
+    before = database_rows(url.removeprefix("sqlite:///"))
+    with pytest.raises(FlexToolConfigError, match="(?s)stack.sqlite was not changed.*no_such_alt"):
+        create_scenario_with_alternative(url, SCENARIO, "clone", "no_such_alt")
+    with pytest.raises(FlexToolConfigError, match="(?s)stack.sqlite was not changed.*no_such_scenario"):
+        add_alternative_to_scenario(url, "no_such_scenario", RP_ALT)
+    assert database_rows(url.removeprefix("sqlite:///")) == before

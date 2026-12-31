@@ -67,6 +67,7 @@ from pathlib import Path
 
 from flextool import project_paths
 from flextool._child_python import child_env
+from flextool._errors import FlexToolConfigError
 from flextool._solver_config_source import gui_solver_config_ladder
 from flextool.gui.calibrate_commands import (
     build_calibrate_command,
@@ -391,6 +392,8 @@ def _run_aux_subprocess(
     if success and on_success is not None:
         try:
             on_success()
+        except FlexToolConfigError as exc:      # (its message is the whole story)
+            mgr.append_stdout(job.job_id, f"The result could not be put into the scenario: {exc}")
         except Exception as exc:
             logger.exception("Post-success hook for '%s' failed", display_name)
             mgr.append_stdout(

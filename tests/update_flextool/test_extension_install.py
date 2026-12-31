@@ -236,41 +236,22 @@ def test_core_only_database_has_no_stochastics_or_complex_solves(core_db, full_d
 
 def test_representative_periods_tool_installs_complex_solves(core_db, tmp_path, capsys) -> None:
     """The representative-periods tool writes ``representative_period_weights`` into a core-only database: it first
-    installs complex solves and says so."""
-    from spinedb_api import Map
-
+    installs complex solves, in the same commit, and says so."""
+    from flextool.input_data import MapValue
     from flextool.representative_periods.preprocess import _write_results_to_db
     path = _copy(core_db, tmp_path)
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        commits = len(db.get_items("commit"))
     _write_results_to_db(f"sqlite:///{path.as_posix()}", "rp", "rp_alt", "y2020",
-                         Map(["t0001"], [24.0]), Map(["t0001"], [Map(["t0001"], [1.0])]), {})
+                         MapValue("x", "str", ["t0001"], [24.0]),
+                         MapValue("base_period", "str", ["t0001"], [MapValue("representative_period", "str", ["t0001"], [1.0])]), {})
     assert "Installed the extension Complex solves (complex_solves): the representative periods need it." in (
         capsys.readouterr().out)
     with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
         assert read_installed(db) == {CS}
         assert [v["entity_name"] for v in db.get_items("parameter_value")
                 if v["parameter_definition_name"] == "representative_period_weights"] == ["rp"]
-
-
-def test_representative_periods_tool_asks_to_migrate_a_database_without_the_definition(full_db, tmp_path) -> None:
-    """A database at an older data version that lacks ``representative_period_weights`` (before data version 77)
-    stops the tool with the command that migrates it; nothing is written."""
-    from spinedb_api import Map
-
-    from flextool.representative_periods.preprocess import _write_results_to_db
-    path = _copy(full_db, tmp_path)
-    url = f"sqlite:///{path.as_posix()}"
-    with open_database_mapping(url) as db:
-        version = db.get_item("parameter_definition", entity_class_name="model", name="version")
-        raw, value_type = to_database(76.0)
-        db.update_item("parameter_definition", id=version["id"], default_value=raw, default_type=value_type)
-        db.remove_item("parameter_definition", db.get_item("parameter_definition", entity_class_name="timeset",
-                                                          name="representative_period_weights")["id"])
-        db.commit_session("as before data version 77")
-    with pytest.raises(RuntimeError, match="data version 76.*flextool-migrate-database"):
-        _write_results_to_db(url, "rp", "rp_alt", "y2020", Map(["t0001"], [24.0]),
-                             Map(["t0001"], [Map(["t0001"], [1.0])]), {})
-    with open_database_mapping(url) as db:
-        assert not db.get_items("parameter_value")
+        assert len(db.get_items("commit")) == commits + 1
 
 
 def test_selection_for_a_data_template_is_refused(tmp_path) -> None:

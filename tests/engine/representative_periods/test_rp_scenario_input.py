@@ -7,14 +7,17 @@ wind unit; the base periods of two steps start at t01, t03, t05 and t07.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
+from contextlib import closing
 
 import pytest
 import spinedb_api as api
 from spinedb_api import DateTime, Map
 
 import flextool.representative_periods.netload_iterate as ni
+from flextool._errors import FlexToolConfigError
 from flextool.cli import cmd_export_to_tabular
 from flextool.representative_periods import _scenario_input, preprocess
 from flextool.representative_periods._built_in_storages import built_in_storages
@@ -23,6 +26,7 @@ from flextool.representative_periods.netload_inputs import read_netload_inputs
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import database_rows
 from tests.engine.representative_periods.test_netload_iterate import _KEYS, _build_iter_db
 
 _OLDER = (f"UPDATE parameter_definition SET default_value = CAST('{FLEXTOOL_DB_VERSION - 1}.0' AS BLOB) "
@@ -179,8 +183,8 @@ def test_a_selection_reads_the_database_once_and_warns_once(tmp_path, monkeypatc
     url = _build_iter_db(tmp_path / "once.sqlite")
     _import(url, entities=[("storage", "lone")], entity_alternatives=[("storage", "lone", "base", True)])
     loads = []
-    load = _scenario_input.load_input
-    monkeypatch.setattr(_scenario_input, "load_input", lambda *a, **kw: loads.append(a) or load(*a, **kw))
+    load = _scenario_input.load_when_free
+    monkeypatch.setattr(_scenario_input, "load_when_free", lambda *a, **kw: loads.append(a) or load(*a, **kw))
     with capture_coded() as got:
         preprocess.preprocess_representative_periods(url, "base", 2, 2, netload_clustering=True)
     assert loads == [(url, "base")]
@@ -218,3 +222,48 @@ def test_a_null_profile_method_is_the_default(tmp_path) -> None:
         data = read_scenario(url, scenario)
         units[scenario] = list(read_netload_inputs(data, built_in_storages(data)).vre)
     assert units == {"fixed": [], "cleared": ["wind"]}
+
+
+def _commits(url: str) -> int:
+    with open_database_mapping(url) as db:
+        return len(db.get_items("commit"))
+
+
+def test_a_selection_replaces_the_earlier_one_in_one_commit(tmp_path) -> None:
+    """Three periods, then two into the same alternative: its maps have the two only.  Period t05 has the highest demand."""
+    url = _build_iter_db(tmp_path / "again.sqlite")
+    preprocess.preprocess_representative_periods(url, "base", 3, 2, alternative_name="rp", add_to_scenario=True)
+    commits = _commits(url)
+    preprocess.preprocess_representative_periods(url, "base", 2, 2, alternative_name="rp", add_to_scenario=True)
+    assert _commits(url) == commits + 1
+    rows = database_rows(url.removeprefix("sqlite:///"))
+    durations = json.loads(rows["values"]["timeset", ("rp",), "timeset_duration", "rp"][1])["data"]
+    assert len(durations) == 2 and ["t05", 2.0] in durations
+    assert rows["scenarios"]["base"][1] == ("base", "rp")
+
+
+def test_a_selection_that_cannot_be_written_leaves_the_earlier_one(tmp_path, monkeypatch, capsys) -> None:
+    """The database refuses the new values, after the alternative was changed: the earlier selection stays whole, and the command
+    gives one message."""
+    url = _build_iter_db(tmp_path / "earlier.sqlite")
+    path = url.removeprefix("sqlite:///")
+    preprocess.preprocess_representative_periods(url, "base", 3, 2, alternative_name="rp")
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("CREATE TRIGGER full BEFORE UPDATE ON parameter_value BEGIN SELECT RAISE(ABORT, 'the disk is full'); END")
+    before = database_rows(path)
+    monkeypatch.setattr(sys, "argv", ["preprocess", url, "base", "2", "2", "--alternative-name", "rp", "--alternative-description", "new"])
+    with pytest.raises(SystemExit) as ended:
+        preprocess.main()
+    out, err = capsys.readouterr()
+    assert (ended.value.code, err) == (1, "Error: earlier.sqlite could not be written: the disk is full.  It was not changed.\n")
+    assert "Representative period starts: ['t0" in out      # (what it found is in the log)
+    assert database_rows(path) == before
+
+
+def test_a_database_in_use_ends_the_selection_with_its_name(tmp_path) -> None:
+    """Another program is committing: neither the read of the scenario nor anything after it goes on."""
+    url = _build_iter_db(tmp_path / "busy.sqlite")
+    with closing(sqlite3.connect(url.removeprefix("sqlite:///"), isolation_level=None)) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(FlexToolConfigError, match=r"^busy.sqlite is in use by another program \(waited 0.2 s\): close it"):
+            preprocess.preprocess_representative_periods(url, "base", 2, 2, wait=0.2)

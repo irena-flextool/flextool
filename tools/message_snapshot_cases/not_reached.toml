@@ -93,6 +93,10 @@ reason = "two guards against a wrong call, and a URL with a filter that changes 
 sites = ["flextool/input_data/spine.py::load_input"]
 
 [[group]]
+reason = "only the representative-period tools and the calibration wait for a locked database so, no run (tests/input_data/test_load_when_free.py has it)"
+sites = ["flextool/input_data/_when_free.py::load_when_free"]
+
+[[group]]
 reason = "two classes or parameters of one name: only a URL with a filter that renames gives them, and the tool makes scenario filters only (tests/input_data/test_spine_loader.py has it)"
 sites = ["flextool/input_data/spine.py::_Reader._read_definitions"]
 

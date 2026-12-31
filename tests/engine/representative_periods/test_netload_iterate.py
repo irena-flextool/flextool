@@ -18,6 +18,7 @@ writer and read it back.
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,7 +40,7 @@ from flextool.representative_periods.netload_iterate import (
 )
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from tests.db_utils import new_db
+from tests.db_utils import database_rows, new_db
 
 
 # --------------------------------------------------------------------------
@@ -528,3 +529,99 @@ def test_read_total_system_cost_sums_all_categories(tmp_path):
     write_lean_parquet(df, tmp_path / "costs_discounted_p_.parquet")
 
     assert read_total_system_cost(tmp_path) == pytest.approx(12.0)
+
+
+# ---------------------------------------------------------------------------
+# A database that another program is using
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def other_program():
+    """Another program that begins to write to a database: ``begin(url)``; ``end()`` lets it go."""
+    held: list[sqlite3.Connection] = []
+
+    def begin(url: str) -> None:
+        held.append(sqlite3.connect(url.removeprefix("sqlite:///"), isolation_level=None))
+        held[-1].execute("BEGIN IMMEDIATE")
+
+    def end() -> None:
+        while held:
+            held.pop().close()
+
+    yield SimpleNamespace(begin=begin, end=end)
+    end()
+
+
+def _iterate_a_busy_db(tmp_path, monkeypatch, other_program, *, busy_from_solve: int, freed: bool):
+    """Two rounds on a database that another program takes during solve *busy_from_solve* (from 1), and with *freed* lets go before
+    the solves of the scenario are put right.  The iteration waits 0.2 s and not ten minutes.  Returns its error and the url."""
+    url, solves = _build_iter_db(tmp_path / "busy.sqlite"), []
+
+    def solve(u, scenario, *, out_root, **_):
+        solves.append(scenario)
+        if len(solves) == busy_from_solve:
+            other_program.begin(url)
+        return SimpleNamespace(assess_dir=Path(out_root), returncode=0, started_at=0.0)
+
+    remove = ni._remove_solves_override_alt
+
+    def remove_after(*args):
+        if freed:
+            other_program.end()
+        remove(*args)
+
+    monkeypatch.setattr(ni, "WAIT_S", 0.2)
+    monkeypatch.setattr(ni, "_remove_solves_override_alt", remove_after)
+    monkeypatch.setattr(ni, "run_solve", solve)
+    monkeypatch.setattr(ni, "assess_solve", lambda *a, **k: SimpleNamespace(succeeded=True, reason=""))
+    monkeypatch.setattr(ni, "read_unit_capacity_total", lambda a: {"wind": 5.0})
+    monkeypatch.setattr(ni, "read_total_system_cost", lambda a: 1.0)
+    config = NetloadIterConfig(
+        n_rp=2, period_length=2, iterations=1, scenario="base", invest_solves=["invest_solve"], dispatch_solves=None,
+        work_dir=tmp_path / "work", out_root=tmp_path / "out", alternative_name="nl")
+    with pytest.raises(NetloadIterError) as error:
+        run_netload_iteration(url, config)
+    other_program.end()
+    return str(error.value).splitlines(), url
+
+
+def test_iterations_that_cannot_go_on_are_saved(tmp_path, monkeypatch, other_program):
+    """The selection of iteration 1 cannot be written: the set and the capacity of iteration 0 are in the file, the set also in
+    the database, and the scenario has its own solves again."""
+    lines, url = _iterate_a_busy_db(tmp_path, monkeypatch, other_program, busy_from_solve=1, freed=True)
+    saved = tmp_path / "out" / "netload_reports" / "base" / "iterations_not_finished.csv"
+    assert lines == ["busy.sqlite is in use by another program (waited 0.2 s): close it, or let it finish, and run the step again.  "
+                     "It was not changed.",
+                     f"What the 1 iteration(s) so far gave (representative periods, capacities) is in {saved}."]
+    starts = ni._read_rep_starts(url, "nl", "nl")
+    assert len(starts) == 2
+    assert saved.read_text(encoding="utf-8").splitlines() == [
+        "iteration,item,name,value", *(f"0,representative_period,{start}," for start in starts), "0,capacity,wind,5.0"]
+    assert _stack(url, "base") == ["base", "nl"]
+
+
+def test_the_error_names_the_solves_that_could_not_be_taken_back(tmp_path, monkeypatch, other_program):
+    """The database stays in use after a failed write (solve 1), or is taken during the last solve (2, the final dispatch)."""
+    lines, url = _iterate_a_busy_db(tmp_path, monkeypatch, other_program, busy_from_solve=1, freed=False)
+    assert "iterations_not_finished.csv" in lines[1]
+    assert lines[2].startswith("The alternative 'nl_solves', which chooses the solves of the iteration, could not be removed: busy.sqlite is in use")
+    assert _stack(url, "base") == ["base", "nl", "nl_solves"]
+    (tmp_path / "last").mkdir()
+    lines, url = _iterate_a_busy_db(tmp_path / "last", monkeypatch, other_program, busy_from_solve=2, freed=False)
+    assert lines[0] == "The net-load iteration finished, and its representative periods are in the alternative 'nl'."
+    assert "'nl_solves'" in lines[1] and _stack(url, "base") == ["base", "nl", "nl_solves"]
+
+
+def test_a_database_in_use_from_the_start_is_not_changed(tmp_path, other_program, monkeypatch, capsys):
+    """The first write fails: the command says so once, and does not wait again to take back what it never wrote."""
+    url = _build_iter_db(tmp_path / "start.sqlite")
+    before = database_rows(tmp_path / "start.sqlite")
+    monkeypatch.setattr(ni, "WAIT_S", 0.2)
+    other_program.begin(url)
+    code = ni.main([url, "base", "--n-rp", "2", "--period-length", "2", "--iterations", "1", "--output-location", str(tmp_path / "out")])
+    other_program.end()
+    assert (code, capsys.readouterr().err) == (1, (
+        "net-load iteration failed: start.sqlite is in use by another program (waited 0.2 s): close it, or let it finish, and run the "
+        "step again.  It was not changed.\n"))
+    assert database_rows(tmp_path / "start.sqlite") == before and not (tmp_path / "out").exists()

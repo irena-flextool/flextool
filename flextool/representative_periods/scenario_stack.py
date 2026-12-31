@@ -10,14 +10,16 @@ it is part of the scenario's alternative stack.
 :func:`add_alternative_to_scenario` appends the RP alternative at the TOP of a
 scenario's stack (the highest rank, so it wins over the baseline
 ``period_timeset``), computing the next rank from the scenario's existing max.
-It mirrors the ``DatabaseMapping`` open/commit style of the RP writer
-(``preprocess.py::_write_results_to_db``) and is idempotent — an alternative
-already in the stack is left untouched.
+It is idempotent — an alternative already in the stack is left untouched.  The
+net-load iteration does the same within the write of its selection
+(``preprocess_representative_periods(add_to_scenario=True)``).
 """
 
 from __future__ import annotations
 
-from flextool.update_flextool.db_handle import open_database_mapping
+from flextool._errors import FlexToolConfigError
+from flextool.input_data import load_when_free
+from flextool.input_writer import WAIT_S, AddToScenario, Change, SetScenario, write_input
 
 
 def dedup_alternative_name(base: str, taken: set[str]) -> str:
@@ -62,34 +64,11 @@ def add_alternative_to_scenario(
         alternative_name: Name of the alternative to append. Must exist.
 
     Raises:
-        ValueError: If the scenario or the alternative does not exist.
+        InputWriteError: If the scenario or the alternative does not exist, or the database cannot be written; it is then
+            as it was.
     """
-    with open_database_mapping(db_url) as db:
-        # ``get_*_item`` returns an empty dict (falsy) when nothing matches.
-        if not db.get_scenario_item(name=scenario_name):
-            raise ValueError(f"Scenario '{scenario_name}' does not exist in the database.")
-        if not db.get_alternative_item(name=alternative_name):
-            raise ValueError(
-                f"Alternative '{alternative_name}' does not exist in the database."
-            )
-
-        existing = db.get_scenario_alternative_items(scenario_name=scenario_name)
-        # Idempotent: already in the stack (at any rank) → leave it untouched.
-        if any(sa["alternative_name"] == alternative_name for sa in existing):
-            return
-
-        next_rank = max((sa["rank"] for sa in existing), default=0) + 1
-        # ``add_scenario_alternative`` returns the added item and raises
-        # ``SpineDBAPIError`` on failure — let that surface rather than swallow.
-        db.add_scenario_alternative(
-            scenario_name=scenario_name,
-            alternative_name=alternative_name,
-            rank=next_rank,
-        )
-
-        db.commit_session(
-            f"Append alternative '{alternative_name}' to scenario '{scenario_name}'"
-        )
+    write_input(db_url, [AddToScenario(scenario_name, alternative_name)],
+                f"Append alternative '{alternative_name}' to scenario '{scenario_name}'")
 
 
 def create_scenario_with_alternative(
@@ -101,8 +80,8 @@ def create_scenario_with_alternative(
     """Clone *base_scenario_name* into *new_scenario_name* + append *alternative_name*.
 
     Creates *new_scenario_name* as a copy of *base_scenario_name*'s ordered
-    alternative stack (same alternatives, same ranks) and then appends
-    *alternative_name* at ``max(rank) + 1`` so the RP alternative overrides the
+    alternative stack (same alternatives in the same order) and then appends
+    *alternative_name* on top, unless the stack has it, so the RP alternative overrides the
     baseline ``period_timeset``. The base scenario is left completely
     untouched, so the original and the representative-period runs can be
     compared side by side.
@@ -119,55 +98,19 @@ def create_scenario_with_alternative(
         alternative_name: Alternative to append on top. Must exist.
 
     Raises:
-        ValueError: If the base scenario or the alternative does not exist.
+        FlexToolConfigError: If the base scenario or the alternative does not exist, or the database cannot be read or
+            written; it is then as it was.
     """
-    with open_database_mapping(db_url) as db:
-        if not db.get_scenario_item(name=base_scenario_name):
-            raise ValueError(
-                f"Scenario '{base_scenario_name}' does not exist in the database."
-            )
-        if not db.get_alternative_item(name=alternative_name):
-            raise ValueError(
-                f"Alternative '{alternative_name}' does not exist in the database."
-            )
-
-        # Create the new scenario the first time, cloning the base stack. On a
-        # repeat launch the scenario already exists, so only the top-rank append
-        # below runs (idempotent).
-        changed = False
-        if not db.get_scenario_item(name=new_scenario_name):
-            db.add_scenario(name=new_scenario_name)
-            for sa in db.get_scenario_alternative_items(
-                scenario_name=base_scenario_name
-            ):
-                db.add_scenario_alternative(
-                    scenario_name=new_scenario_name,
-                    alternative_name=sa["alternative_name"],
-                    rank=sa["rank"],
-                )
-            changed = True
-
-        existing = db.get_scenario_alternative_items(
-            scenario_name=new_scenario_name
-        )
-        if not any(
-            sa["alternative_name"] == alternative_name for sa in existing
-        ):
-            next_rank = max((sa["rank"] for sa in existing), default=0) + 1
-            db.add_scenario_alternative(
-                scenario_name=new_scenario_name,
-                alternative_name=alternative_name,
-                rank=next_rank,
-            )
-            changed = True
-
-        # Nothing to persist on a fully idempotent repeat call — committing an
-        # unchanged session raises ``NothingToCommit``.
-        if changed:
-            db.commit_session(
-                f"Create scenario '{new_scenario_name}' from "
-                f"'{base_scenario_name}' with alternative '{alternative_name}'"
-            )
+    data = load_when_free(db_url, wait=WAIT_S, alternatives="all", parameters="names", classes=[])
+    stacks = data.whole.scenarios
+    if base_scenario_name not in stacks:
+        raise FlexToolConfigError(f"Scenario '{base_scenario_name}' does not exist in the database.")
+    if new_scenario_name in stacks:     # a repeated launch
+        change: Change = AddToScenario(new_scenario_name, alternative_name)
+    else:
+        change = SetScenario(new_scenario_name, tuple(dict.fromkeys((*stacks[base_scenario_name], alternative_name))))
+    write_input(db_url, [change],
+                f"Create scenario '{new_scenario_name}' from '{base_scenario_name}' with alternative '{alternative_name}'")
 
 
 __all__ = [

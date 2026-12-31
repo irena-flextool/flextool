@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from flextool.input_data import MapValue, MapView, load_input
+from flextool.input_data import MapValue, MapView, load_when_free
 from flextool.input_writer import (
     AddAlternative,
     AddToScenario,
@@ -34,7 +34,7 @@ from flextool.sqlite_url import as_db_url
 # Suffix appended to a scenario name to form its calibration alternative.
 _CALIB_ALT_SUFFIX = "_adeq_calib"
 
-#: How many seconds a write waits for a database that another program is using: hours of solves are not given up for it.
+#: How many seconds a write or a read of a long run waits for a database that another program is using: hours of solves are not given up for it.
 WAIT_S = 600.0
 
 #: The energy margin of a node: the MWh of every time step, or those for each ``(period, time)``.
@@ -98,7 +98,7 @@ def own_energy_margins(url: str, scenario: str) -> dict[str, str]:
     """
     wanted = ("energy_margin_method", "energy_margin_multiplier", "energy_margin_adder")
     values: dict[str, dict[str, object]] = defaultdict(dict)
-    data = load_input(as_db_url(url), scenario, parameters=[("node", name) for name in wanted], classes=["node"])
+    data = load_when_free(as_db_url(url), scenario, wait=WAIT_S, parameters=[("node", name) for name in wanted], classes=["node"])
     for name in wanted:
         for stored in data.values("node", name):
             values[stored.entity[0]][name] = stored.value

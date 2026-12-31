@@ -577,9 +577,6 @@ _MAY_OPEN_A_DATABASE = {
     "flextool/gui/dialogs/source_properties_dialog.py": _EXTENSIONS,
     "flextool/docs_build/parameters.py": "lists the parameters that a database uses, also an older one, which the loader refuses",
     "flextool/model_builder/build_model.py": _WRITES,
-    "flextool/representative_periods/netload_iterate.py": _WRITES,
-    "flextool/representative_periods/preprocess.py": _WRITES,
-    "flextool/representative_periods/scenario_stack.py": _WRITES,
     "flextool/process_inputs/alternative_sheet.py": _WRITES,
     "flextool/process_inputs/read_matpower.py": _WRITES,
     "flextool/process_inputs/workbook_import.py": f"checks the version of the database that it imports into; {_WRITES}",
@@ -607,9 +604,6 @@ _MAY_WRITE_A_DATABASE = {
     "flextool/scenario_key.py": "Output info",
     "flextool/process_inputs/write_to_input_db.py": _OLD_FORMATS,
     "flextool/process_inputs/write_old_flextool_to_db/": _OLD_FORMATS,
-    "flextool/representative_periods/preprocess.py": _UNTIL_MOVED,
-    "flextool/representative_periods/netload_iterate.py": _UNTIL_MOVED,
-    "flextool/representative_periods/scenario_stack.py": _UNTIL_MOVED,
     "flextool/process_inputs/read_matpower.py": _UNTIL_MOVED,
     "flextool/model_builder/build_model.py": _UNTIL_MOVED,
     "flextool/process_inputs/write_self_describing_to_db.py": _UNTIL_MOVED,
@@ -630,7 +624,7 @@ _LOADS_THE_INPUT = frozenset({
     "flextool/engine/solve/_orchestration/_entry.py", "flextool/input_data/__init__.py", "flextool/input_derivation/__init__.py",
     "flextool/engine/input/_db_loader.py", "flextool/engine/input/_solve_config.py", "flextool/engine/input/_timeline.py",
     "flextool/engine/input/_spinedb_reader/__init__.py", "flextool/export_to_tabular/db_reader.py",
-    "flextool/assistant/inputs/_db.py"})
+    "flextool/assistant/inputs/_db.py", "flextool/input_data/_when_free.py"})
 
 
 def _called(node: ast.Call) -> str:
@@ -638,7 +632,7 @@ def _called(node: ast.Call) -> str:
 
 
 def _loads(text: str) -> int:
-    return sum(isinstance(node, ast.Call) and _called(node) == "load_input" for node in ast.walk(ast.parse(text)))
+    return sum(isinstance(node, ast.Call) and _called(node) in ("load_input", "load_when_free") for node in ast.walk(ast.parse(text)))
 
 
 def _database_uses(text: str, *, modules: tuple[str, ...] = _DB_MODULES, methods: bool = True) -> list[str]:
@@ -756,7 +750,8 @@ def test_what_is_refused_where(file, text, refused):
 def test_the_input_is_loaded_in_one_place():
     loads = {path.relative_to(ROOT).as_posix(): _loads(path.read_text(encoding="utf-8"))
              for path in _tracked_python(*_RUN_CODE, _ASSISTANT)}
-    assert {file: count for file, count in loads.items() if count} == dict.fromkeys(_LOADS_THE_INPUT, 1), (
+    assert {file: count for file, count in loads.items() if count} == {
+            **dict.fromkeys(_LOADS_THE_INPUT, 1), "flextool/input_data/__init__.py": 2}, (     # (load_input and load_when_free)
         "load_input reads the whole database again: a function of a run takes the InputData that the run has.  Only the files of "
         "_LOADS_THE_INPUT call it, once each.")
 

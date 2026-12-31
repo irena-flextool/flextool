@@ -21,6 +21,7 @@ from flextool.gui.calibrate_jobs import (
     launch_calibration_jobs,
     launch_rp_jobs,
 )
+from flextool.input_writer import InputWriteError
 from flextool.gui.data_models import ExecutionLimits, ProjectSettings
 from flextool.gui.execution_manager import (
     ExecutionJob,
@@ -224,6 +225,22 @@ def test_rp_on_success_hook_error_surfaces_in_log(tmp_path: Path, monkeypatch) -
     job = _find_job(mgr, "rp:base")
     assert job.status == JobStatus.SUCCESS
     assert any("wiring exploded" in line for line in job.stdout_lines)
+
+
+def test_a_scenario_that_cannot_be_written_gives_the_message_only(tmp_path: Path, monkeypatch, caplog) -> None:
+    """The hook puts the alternative into the scenario; a database in use is told in the job's log, without a traceback."""
+    monkeypatch.setattr(cj, "build_rp_command", lambda *a, **k: _fake_argv("pass"))
+    mgr = _make_manager(tmp_path)
+    runner = _SerialRunner("test")
+
+    def in_use(_scenario: str) -> None:
+        raise InputWriteError("m.sqlite is in use by another program.")
+
+    launch_rp_jobs(mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner, jobs=[
+        RpJobSpec(db_url="sqlite:///m.sqlite", scenario="base", n_rp=4, period_length=24, on_success=in_use)])
+    runner.wait(timeout=30)
+    assert "The result could not be put into the scenario: m.sqlite is in use by another program." in _find_job(mgr, "rp:base").stdout_lines
+    assert not [record for record in caplog.records if record.exc_info]
 
 
 # --------------------------------------------------------------------------- #
