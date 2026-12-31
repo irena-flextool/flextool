@@ -2,6 +2,9 @@
 
 Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 
+### Fixes
+- **How-to on N-1 security**: a day of the IEEE 118-node network with ten plants as outages takes about 6 seconds, as said under 4.9.0, not 10.
+
 ## Release 4.9.0 (31.12.2026) — N-1 security of the network (security-constrained unit commitment); new lines in whole units; the input is read once, so runs start much faster; fixes in retirements, units with several outputs, DC power flow and inertia (data version 91)
 
 Data version 91.  The upgrade renames the DC power flow of a group and moves the choice to leave it out of a solve to a parameter of its

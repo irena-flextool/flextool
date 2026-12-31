@@ -342,7 +342,7 @@ The times below are for the IEEE 118-node network with 177 lines, on one compute
 | Case | Time |
 |---|---|
 | A day of hours, all lines as outages | 4 seconds in the solver (79 with every row at once) |
-| The same with ten plants as outages | about 10 seconds |
+| The same with ten plants as outages | about 6 seconds in all |
 | A day with *integer* start-ups, gap 0.2 % | under three minutes |
 | A year in weekly rolls, all lines | about 7 minutes |
 | A year in weekly rolls, with ten plants | about 14 minutes, without writing the results |
