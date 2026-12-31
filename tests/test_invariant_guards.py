@@ -600,7 +600,8 @@ _MAY_OPEN_A_DATABASE = {
 _DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "flextool.scenario_solves")
 #: Functions that open a database or read an open one.
 _DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only", "create_engine",
-                         "_connect_ro", "db_data_version", "stored_data_version", "read_data_version_ro"})
+                         "_connect_ro", "db_data_version", "stored_data_version", "read_data_version_ro", "export_data",
+                         "read_database_uri"})
 #: Methods of a ``DatabaseMapping``.  (Its ``item`` and ``entities`` are left out: a frame and the input object have them too.)
 _DB_READ = re.compile(r"find_[a-z_]+|get_[a-z_]*items?|fetch_all|query|entity|parameter_value")
 #: The one load of a run and of an export, the function itself, and the load of each function that a caller without the run's input may call.
@@ -620,8 +621,9 @@ def _loads(text: str) -> int:
 
 
 def _database_uses(text: str, *, modules: tuple[str, ...] = _DB_MODULES, methods: bool = True) -> list[str]:
-    """What in the source *text* touches a database: imports of the *modules* (also by name) and of what reads one, openers,
-    and with *methods* calls of its read methods."""
+    """What in the source *text* touches a database: imports of the *modules* (also by name) and of what reads one, each
+    mention of an opener (``read_database`` of polars has the name of a function of ours, so only as ``pl.read_database``), and
+    with *methods* calls of its read methods."""
     def of_a_database(name: str) -> bool:
         return any(name == module or name.startswith(f"{module}.") for module in modules)
 
@@ -632,13 +634,14 @@ def _database_uses(text: str, *, modules: tuple[str, ...] = _DB_MODULES, methods
         elif isinstance(node, ast.ImportFrom):
             found = [alias.name for alias in node.names
                      if alias.name in _DB_OPENERS or of_a_database(f"{node.module}.{alias.name}")]
+        elif isinstance(node, ast.Attribute):
+            found = [node.attr] if node.attr in _DB_OPENERS or node.attr == "read_database" else []
         elif isinstance(node, ast.Call):
             called = _called(node)
             if called in ("import_module", "__import__"):
                 found = [text.value for text in node.args[:1] if isinstance(text, ast.Constant) and of_a_database(str(text.value))]
             else:
-                found = [called] if isinstance(node.func, ast.Attribute) and (
-                    called in _DB_OPENERS or methods and _DB_READ.fullmatch(called)) else []
+                found = [called] if methods and isinstance(node.func, ast.Attribute) and _DB_READ.fullmatch(called) else []
         else:
             continue
         uses += [f"{node.lineno}: {name}" for name in found]
@@ -678,6 +681,11 @@ def test_an_input_database_is_read_only_in_the_loader():
     ("flextool/gui/new.py", "def f(path):\n    import sqlite3\n", True),
     ("flextool/cli/new.py", "import spinedb_api as api\n\n\ndef f(url):\n    return api.DatabaseMapping(url)\n", True),
     ("flextool/gui/new.py", "from flextool.update_flextool.frozen import _connect_ro\n", True),
+    ("flextool/gui/new.py", "import functools\nimport spinedb_api as api\nopener = functools.partial(api.DatabaseMapping)\n", True),
+    ("flextool/gui/new.py", "import spinedb_api\nOpen = spinedb_api.DatabaseMapping\n", True),
+    ("flextool/gui/new.py", "import spinedb_api\n\n\ndef f(url):\n    return spinedb_api.export_data(url)\n", True),
+    ("flextool/gui/new.py", "import polars as pl\n\n\ndef f(q, con):\n    return pl.read_database(q, con)\n", True),
+    ("flextool/gui/new.py", "import polars as pl\n\n\ndef f(q, url):\n    return pl.read_database_uri(q, url)\n", True),
     ("flextool/gui/new.py", "from flextool.input_data import load_input\nfrom spinedb_api import Map, SpineDBAPIError\n", False),
     ("flextool/gui/new.py", "from flextool.update_flextool.frozen import read_db_version_ro\n", False),
     ("flextool/engine/new.py", "from spinedb_api import Map\n", True),
