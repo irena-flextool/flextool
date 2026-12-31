@@ -201,7 +201,8 @@ MESSAGES: dict[str, str] = {
     "unknown_solve": "The run {run} has no solve named {solve}. Its solves include: {solves}.",
     "needs_migration": ("This database is at version {db}; this FlexTool uses version {tool}. FlexTool reads and runs it "
                         "only after an upgrade: open the project in the FlexTool window and press Refresh, or run "
-                        "flextool-migrate-database, then ask again."),
+                        "flextool-migrate-database, then ask again. A frozen database is upgraded as a copy: "
+                        "right-click it in the window, or add --copy-to NEW.sqlite to the command."),
     "newer_database": ("This database is at version {db}, newer than this FlexTool (version {tool}), which can neither "
                        "read nor run it. Update FlexTool, then ask again."),
 }

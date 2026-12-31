@@ -285,6 +285,9 @@ def test_a_database_at_another_version_is_answered_with_what_to_do(tmp_path: Pat
                        ("compare_inputs", {"scenario_a": "coal", "scenario_b": "coal_chp"})):
         out = call_tool(ctx, tool, args)
         assert not out.ok and out.message == said
+    chosen = make_context(project, input_source="tests.sqlite", scenario="coal", front_end="terminal")
+    assert json.loads(call_tool(chosen, "get_gui_context", {}).text)["model_facts"] == said
+    assert ("frozen" in said and "--copy-to" in said) == (version == 77)
     [row] = json.loads(call_tool(ctx, "list_sources", {}).text)["sources"]
     assert (row["database_version"], row["version_status"], row["version_note"]) == (version, status, said)
     assert row["scenarios"] is None and "problem" not in row

@@ -34,6 +34,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from flextool.assistant.errors import ToolError
 from flextool.assistant.inputs._values import readable
 
 if TYPE_CHECKING:
@@ -149,6 +150,18 @@ def facts_for(ctx: AssistantContext, snapshot: ContextSnapshot | None, tier: str
     """The facts of the snapshot's scenario in its input source (the connection's default source, else the only
     one, when it names none), worded for *tier* (internal or user-facing level name; ``None``: not basic).  ``None``
     without a scenario, and on any error (nothing is cached then)."""
+    found = facts_or_refusal(ctx, snapshot, tier)
+    return found if isinstance(found, ScenarioFacts) else None
+
+
+#: The refusals of a database at another version: no question about its input can be answered until it is upgraded, so
+#: the reason is told in the place of the facts.
+_VERSION_REFUSALS = frozenset({"needs_migration", "newer_database", "old_spine_format"})
+
+
+def facts_or_refusal(ctx: AssistantContext, snapshot: ContextSnapshot | None,
+                     tier: str | None) -> ScenarioFacts | ToolError | None:
+    """:func:`facts_for`, or the refusal of an input database at another version."""
     if snapshot is None or not snapshot.scenario:
         return None
     try:
@@ -172,6 +185,8 @@ def facts_for(ctx: AssistantContext, snapshot: ContextSnapshot | None, tier: str
                     _cache.popitem(last=False)
         run = run_facts(ctx, source.name, snapshot.scenario)      # the resolved source (the snapshot may name none)
         return ScenarioFacts(solves, run, basic)
+    except ToolError as exc:
+        return exc if exc.key in _VERSION_REFUSALS else None
     except Exception:  # noqa: BLE001 — the facts are an aid: any failure leaves them out
         return None
 
