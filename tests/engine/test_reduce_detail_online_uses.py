@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import ast
 import os
-import re
 from pathlib import Path
 
 import polars as pl
@@ -306,6 +305,17 @@ CONSUMERS: dict[str, set[str]] = {
     # units online only through process_min_load_eff, the use that keeps them, so a pruned unit has no online term
     # there either; it adds no use of its own.
     "_reserve_report:_flows_at_nodes": {"min_load_efficiency"},
+    # large_failure_method full_subunit_when_online counts integer units online, its row and its report.  A solve that relaxes the integers or leaves
+    # them out counts it as full_subunit_always (test_reserve_failure_methods), so this keeps no units online.
+    "_failure:methods_in_use": {"online_model"},
+    "_failure:full_subunit_terms": {"online_model"},
+    "_reserve:add_constraints": {"online_model"},
+    "_reserve_report:_full_subunits": {"online_model"},
+    # The reserve that a provider could still hold, for a warning only: its room ends at the units online where it has them, else at its capacity.
+    # A provider keeps its units online while the reserves are in the solve (_unit_reserve_rows); without them it holds nothing and is not asked.
+    "_reserve_report:with_free_reserve": {"reserves"},
+    # The idle draw of the units online, only of those that keep it.
+    "_failure:_with_draw": {"min_load_efficiency"},
     "_unit_floors:add_constraints": {"min_load"},
     "core:_prepare": {"online_model"},
     "core:_validate_no_online_dc_lines": {"validation"},
@@ -371,11 +381,24 @@ def test_every_reader_of_the_online_sets_is_classified() -> None:
     assert classes - _NOT_A_USE == set(ONLINE_USES), sorted((classes - _NOT_A_USE) ^ set(ONLINE_USES))
 
 
+def _row_names(source: str) -> set[str]:
+    """The row names in the calls of ``add_cstr``, ``add_twin`` and ``_add_online_limits`` (a tuple of three), each up to its changing part ``{sfx}``."""
+    names = set()
+    for call in ast.walk(ast.parse(source)):
+        called = getattr(call.func, "attr", getattr(call.func, "id", None)) if isinstance(call, ast.Call) else None
+        if called not in ("add_cstr", "add_twin", "_add_online_limits"):
+            continue
+        for argument in call.args[:2]:          # the name is the first one, or the second after the build
+            for name in argument.elts if isinstance(argument, ast.Tuple) else [argument]:
+                text = name.values[0] if isinstance(name, ast.JoinedStr) else name
+                if isinstance(text, ast.Constant) and isinstance(text.value, str):
+                    names.add(text.value)
+    return names
+
+
 def test_every_online_row_family_is_classified() -> None:
     """The row families _online.py declares are those of ONLINE_ROWS."""
-    text = (MODEL_DIR / "_online.py").read_text(encoding="utf-8")
-    names = set(re.findall(r'add_(?:cstr|twin)\(\s*(?:b,\s*)?f?"([A-Za-z_]+?)(?:\{|")', text, flags=re.S))
-    assert names == set(ONLINE_ROWS)
+    assert _row_names((MODEL_DIR / "_online.py").read_text(encoding="utf-8")) == set(ONLINE_ROWS)
 
 
 def _margin_step(tmp_path_factory):

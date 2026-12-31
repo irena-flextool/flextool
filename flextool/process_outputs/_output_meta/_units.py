@@ -314,6 +314,11 @@ DEFAULT_UNITS_ONLY: frozenset[str] = frozenset({
     "nodeGroup_reserve_dt_eegp",
     "nodeGroup_reserve_d_eegp",
     "nodeGroup_reserve_provider_dt_eegee",
+    # The lines of a DC power flow carry power.
+    "n_1_loading_dt_e",
+    "n_1_loading_d_e",
+    "n_1_lost_dt_e",
+    "n_1_lost_d_e",
 })
 
 

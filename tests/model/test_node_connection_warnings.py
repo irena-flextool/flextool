@@ -3,7 +3,7 @@
 
 Each case is a database built from ``schemas/spinedb_schema.json`` (its defaults: ``node_type`` balance,
 ``inflow_method`` use_original, ``transfer_method`` regular) with the entities of the case active in the alternative
-``base``, read through the scenario filter of scenario ``s`` = [base] (as ``input_derivation.run`` reads it).
+``base``, read as the scenario ``s`` = [base].
 """
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ from pathlib import Path
 
 import spinedb_api as api
 
+from flextool.engine.input._storage_step import with_storages
+from flextool.input_data import load_input
 from flextool.input_derivation._validators import warn_node_connections
-from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 from tests._support.coded_warnings import capture_coded
 from tests.db_utils import storage_rows
 from tests.engine._unit_db import PLANT_CHAIN, make_db, run
@@ -57,13 +58,8 @@ def _warnings(tmp_path: Path, schema_db_url: str, entities: list, values: list =
             parameter_values=[[cls, ent, par, val, "base"] for cls, ent, par, val in values],
         )
         db.commit_session("node connection warnings fixture")
-    with open_database_mapping(url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config("s"))
-        with capture_coded() as got:
-            warn_node_connections(StorageViewMapping(db))  # the storages as the run reads them (input_derivation)
+    with capture_coded() as got:
+        warn_node_connections(with_storages(load_input(url, "s"))[0])
     return [(call.code, name, call.details.get(name, "")) for call in got.calls for name in call.names]
 
 

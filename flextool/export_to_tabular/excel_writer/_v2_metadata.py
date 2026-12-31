@@ -201,7 +201,7 @@ def _get_param_data_type(
     # importer collapse the per-row records back into a
     # SpineDB Array(values=[period_names]), preserving the
     # original ``"array"`` type end-to-end.  Downstream code
-    # (``_db_reader.params_to_dict`` / ``periods_to_tuples``)
+    # (``db_values.params_to_dict`` / ``periods_to_tuples``)
     # requires Array — Map<period, period> would silently
     # change the engine's solve identity to a (key, value)
     # tuple and break ``model.solves`` resolution.

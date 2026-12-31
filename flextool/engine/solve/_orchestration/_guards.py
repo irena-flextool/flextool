@@ -1,9 +1,11 @@
 """Loud-and-early guards of the solve chain: the invest-branching and dispatch-realization methods, the rolling
-stochastic nesting errors, the realization solves of stochastic solves, and the Benders handoff guard."""
+stochastic nesting errors, the realization solves of stochastic solves, the Benders handoff guard and the storage
+prices of whole-unit decisions."""
 from __future__ import annotations
 
 import re
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.preprocess.flex_data._handoff_storage import priced_storages
 
 
 def _invest_branching_raw_guard(solve_cfg, base_name: str) -> None:
@@ -23,6 +25,31 @@ def _invest_branching_raw_guard(solve_cfg, base_name: str) -> None:
         raise FlexToolConfigError(
             f"Solve '{base_name}' sets invest_solve_branching_method='{raw}', an unrecognised value. Supported: "
             + ", ".join(f"'{m}'" for m in INVEST_SOLVE_BRANCHING_METHODS) + " (the first is the default).")
+
+
+def refuse_prices_of_whole_units(data, solve_cfg, base_name: str) -> None:
+    """Refuse a solve that hands storage prices to the solves it contains (``storage_nested_method`` *fix_price*) and decides
+    the capacity of a connection in whole units: a MIP has no prices.  *data* is the FlexData of the solve."""
+    from flextool.engine.model._whole_units import deciding
+    from flextool.engine.model.core._storage_windows import _storage_names
+
+    below = solve_cfg.contains_solves.get(base_name) or []
+    below = [below] if isinstance(below, str) else list(below)
+    if data.relax_whole_units or not below or not solve_cfg.plans_to_lower_solve_periods.get(base_name):
+        return
+    storages = _storage_names(data, priced_storages(data.node__storage_nested_method))
+    connections = sorted(deciding(data))
+    if storages and connections:
+        raise FlexToolConfigError(
+            f"The solve '{base_name}' hands the price of stored energy to {_quoted('solve', below)} (storage_nested_method "
+            f"fix_price of {_quoted('storage', storages)}), but it decides the capacity of {_quoted('connection', connections)} in "
+            "whole units (capacity_integrality_method integer), and an integer problem has no prices. Use the "
+            f"storage_nested_method fix_quantity or fix_usage, or leave the whole units out of '{base_name}' "
+            "(reduce_network_detail_method whole_units; it can then decide any size), or use capacity_integrality_method linear.")
+
+
+def _quoted(what: str, names: list[str]) -> str:
+    return f"{what}{'s' if len(names) > 1 else ''} " + ", ".join(f"'{name}'" for name in names)
 
 
 def _rolling_containing_error(solve: str) -> FlexToolConfigError:
@@ -230,7 +257,7 @@ def _spawn_realized_dispatch_siblings(
             # it realizes): name an authored
             # value that is overridden. Printed only (solve-site console
             # convention): the logger writes to the console too.
-            for _line in solve_cfg.reduce_detail_overridden(configured):
+            for _line in solve_cfg.choices_overridden(configured):
                 print(f"Warning: {_line}", flush=True)
             continue
         if not _realization.designation_reaches_committed_window(solve_cfg, p):

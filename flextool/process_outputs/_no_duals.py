@@ -2,7 +2,7 @@
 
 A solve with integer variables has no duals (HiGHS gives zeros for them, the commercial solvers nothing), nor has one whose solver
 returned none that are valid (``engine.output._horizon_dump._duals_valid``).  A solve that leaves all its integers out
-(``reduce_unit_detail_method`` *integers*) is an LP and has them.
+(``reduce_unit_detail_method`` *integers*, and ``reduce_network_detail_method`` *whole_units* where it decides capacity in whole units) is an LP and has them.
 
 * ``write_all_variables`` hands the writers of the duals a :class:`WithoutDuals` block for such a solve and marks the solve (:func:`dual_block`).
 * ``read_variables`` empties the rows of the marked solves (:func:`solves_without_duals`): a table over several solves has 0 where a solve

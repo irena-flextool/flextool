@@ -8,15 +8,20 @@ import re
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 
-#: The values of ``solve.reduce_unit_detail_method`` / ``solve.reduce_system_detail_method`` the engine accepts:
-#: the v79 value lists ``reduce_unit_detail_methods`` / ``reduce_system_detail_methods`` (pinned against the schema
-#: by tests/engine/test_reduce_detail.py).
+#: The values of ``solve.reduce_unit_detail_method`` / ``solve.reduce_system_detail_method`` /
+#: ``solve.reduce_network_detail_method`` the engine accepts: the value lists ``reduce_unit_detail_methods`` /
+#: ``reduce_system_detail_methods`` / ``reduce_network_detail_methods`` (pinned against the schema by
+#: tests/engine/test_reduce_detail.py).
 REDUCE_UNIT_DETAIL_METHODS: tuple[str, ...] = (
     "none", "integers", "integers_ramps", "integers_min_limits", "integers_ramps_min_limits", "online",
     "online_ramps")
 REDUCE_SYSTEM_DETAIL_METHODS: tuple[str, ...] = (
     "none", "reserves", "inertia", "non_synchronous", "inertia_non_synchronous",
-    "reserves_inertia_non_synchronous", "dc_power_flow", "reserves_inertia_non_synchronous_dc_power_flow")
+    "reserves_inertia_non_synchronous")
+REDUCE_NETWORK_DETAIL_METHODS: tuple[str, ...] = (
+    "none", "whole_units", "n_1", "whole_units_n_1", "dc_power_flow", "whole_units_dc_power_flow")
+#: The members of ``solve.n_1_solve_method`` (value list ``n_1_solve_methods``), the default first.
+N_1_SOLVE_METHODS: tuple[str, ...] = ("automatic", "all_constraints", "violated_constraints")
 
 #: The members of ``solve.invest_solve_branching_method`` (value list ``invest_solve_branching_methods``, data version
 #: 84), the default first: which decisions of an investment solve are shared across its forecasts.
@@ -232,9 +237,9 @@ class _SolveAccessors:
         value = "" if raw is None else str(raw).strip().lower()
         return value if value == "within_solve" else "deterministic"
 
-    def _reduce_detail_for(self, solve_name: str, values: dict, param: str, valid: tuple[str, ...]) -> str:
+    def _choice_for(self, solve_name: str, values: dict, param: str, valid: tuple[str, ...]) -> str:
         """The authored ``solve.<param>`` of *solve_name*: its roll suffix stripped, a realization solve mapped to
-        its parent (:attr:`realized_dispatch_parent`), absent or blank -> ``"none"``.  Case and surrounding blanks
+        its parent (:attr:`realized_dispatch_parent`), absent or blank -> the first of *valid*.  Case and surrounding blanks
         are ignored.  An unknown value raises :class:`FlexToolConfigError` naming the solve and the valid values (a
         typo must not silently run the full model)."""
         base = re.sub(r"_roll_\d+$", "", solve_name)
@@ -242,44 +247,57 @@ class _SolveAccessors:
         owner = re.sub(r"_roll_\d+$", "", owner)
         raw = values.get(owner)
         if raw is None or str(raw).strip() == "":
-            return "none"
+            return valid[0]
         value = str(raw).strip().lower()
         if value not in valid:
             raise FlexToolConfigError(
                 f"solve '{owner}': {param} = '{raw}' is not one of {', '.join(valid)}.")
         return value
 
-    def reduce_detail_overridden(self, realization_solve: str) -> list[str]:
-        """The levels an author set on the realization solve *realization_solve* that its parent's levels override
-        (one line per parameter whose authored value differs from the parent's): a realization solve uses the
-        parent's levels, so that its online variables and reserve rows match those of the solve it realizes.  Empty when it sets none, or the same."""
+    def choices_overridden(self, realization_solve: str) -> list[str]:
+        """The choices an author set on the realization solve *realization_solve* that its parent's override (one line per
+        parameter whose authored value differs from the parent's): a realization solve uses the parent's detail levels, so that
+        its online variables and reserve rows match those of the solve it realizes, and is solved as the parent is.  Empty when
+        it sets none, or the same."""
         parent = self.realized_dispatch_parent.get(realization_solve)
         if parent is None:
             return []
         out = []
-        for param, values, resolve in (
-                ("reduce_unit_detail_method", self.reduce_unit_detail_method, self.reduce_unit_detail_for),
-                ("reduce_system_detail_method", self.reduce_system_detail_method, self.reduce_system_detail_for)):
+        same_rows = " (so that its online variables and reserve rows match those of the solve it realizes)"
+        for param, values, resolve, why in (
+                ("reduce_unit_detail_method", self.reduce_unit_detail_method, self.reduce_unit_detail_for, same_rows),
+                ("reduce_system_detail_method", self.reduce_system_detail_method, self.reduce_system_detail_for, same_rows),
+                ("reduce_network_detail_method", self.reduce_network_detail_method, self.reduce_network_detail_for, same_rows),
+                ("n_1_solve_method", self.n_1_solve_method, self.n_1_solve_method_for, "")):
             raw = values.get(realization_solve)
             if raw is None or str(raw).strip() == "":
                 continue
             own, used = str(raw).strip().lower(), resolve(realization_solve)
             if own != used:
                 out.append(f"realization solve '{realization_solve}' sets {param} = '{raw}', but it uses "
-                           f"'{used}', the value of its parent solve '{parent}' (so that its online variables "
-                           "and reserve rows match those of the solve it realizes).")
+                           f"'{used}', the value of its parent solve '{parent}'{why}.")
         return out
 
     def reduce_unit_detail_for(self, solve_name: str) -> str:
         """Resolve ``solve.reduce_unit_detail_method`` for *solve_name* (a roll ``<solve>_roll_N`` and a
         realization solve take the base solve's / the parent's value).  ``"none"`` when not authored."""
-        return self._reduce_detail_for(solve_name, self.reduce_unit_detail_method, "reduce_unit_detail_method",
-                                       REDUCE_UNIT_DETAIL_METHODS)
+        return self._choice_for(solve_name, self.reduce_unit_detail_method, "reduce_unit_detail_method",
+                                REDUCE_UNIT_DETAIL_METHODS)
 
     def reduce_system_detail_for(self, solve_name: str) -> str:
         """Resolve ``solve.reduce_system_detail_method`` for *solve_name*, as :meth:`reduce_unit_detail_for`."""
-        return self._reduce_detail_for(solve_name, self.reduce_system_detail_method,
-                                       "reduce_system_detail_method", REDUCE_SYSTEM_DETAIL_METHODS)
+        return self._choice_for(solve_name, self.reduce_system_detail_method,
+                                "reduce_system_detail_method", REDUCE_SYSTEM_DETAIL_METHODS)
+
+    def reduce_network_detail_for(self, solve_name: str) -> str:
+        """Resolve ``solve.reduce_network_detail_method`` for *solve_name*, as :meth:`reduce_unit_detail_for`."""
+        return self._choice_for(solve_name, self.reduce_network_detail_method,
+                                "reduce_network_detail_method", REDUCE_NETWORK_DETAIL_METHODS)
+
+    def n_1_solve_method_for(self, solve_name: str) -> str:
+        """Resolve ``solve.n_1_solve_method`` for *solve_name*, as :meth:`reduce_unit_detail_for`; ``"automatic"`` when not
+        authored."""
+        return self._choice_for(solve_name, self.n_1_solve_method, "n_1_solve_method", N_1_SOLVE_METHODS)
 
     def rp_storage_window_for(self, solve_name: str) -> "float | None":
         """``solve.representative_period_storage_window`` of *solve_name* (hours), None when not authored (the

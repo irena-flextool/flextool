@@ -15,10 +15,13 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
-from spinedb_api import to_database
+from spinedb_api import import_data, to_database
+from spinedb_api.filters.scenario_filter import scenario_filter_config
+from spinedb_api.filters.tools import append_filter_config
 
 from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
@@ -58,6 +61,40 @@ def _copy(template: Path, folder: Path, name: str = "model.sqlite") -> Path:
     path = folder / name
     shutil.copy2(template, path)
     return path
+
+
+#: Every stored value by class, entity, parameter and alternative; one of a value list as the member it refers to.
+_VALUES = """select ec.name, e.name, pd.name, a.name, pv.type, coalesce(lv.value, pv.value) from parameter_value pv
+ join parameter_definition pd on pd.id = pv.parameter_definition_id join entity e on e.id = pv.entity_id
+ join entity_class ec on ec.id = e.class_id join alternative a on a.id = pv.alternative_id
+ left join list_value lv on pv.type = 'list_value_ref' and lv.id = cast(cast(pv.value as text) as integer) order by 1, 2, 3, 4"""
+
+
+def test_the_filters_of_the_address_do_not_reach_the_migration(tmp_path: Path) -> None:
+    """Spine Toolbox can give the migration an address with a scenario filter.  The steps then saw the values of that
+    scenario only, and left those of the others as they were, or with a member of another value list, without a message.
+    Step 85 makes the node ``tank``, a storage in the alternative ``hidden``, a storage of its own."""
+    old = tmp_path / "old.sqlite"
+    migrate_database(json_to_db(SEED, old), up_to=84, backup=False, keep_copy=False)
+    with open_database_mapping(f"sqlite:///{old.as_posix()}") as db:
+        _count, errors = import_data(
+            db, alternatives=["shown", "hidden"], scenarios=[("only_shown", True)], scenario_alternatives=[("only_shown", "shown")],
+            entities=[("node", "tank")],
+            parameter_values=[("node", "tank", "node_type", "storage", "hidden"), ("node", "tank", "existing", 5.0, "hidden"),
+                              ("node", "tank", "node_type", "balance", "shown")])
+        assert not errors, errors
+        db.commit_session("two alternatives")
+    found = {}
+    for name in ("plain", "filtered"):
+        file = _copy(old, tmp_path / name)
+        address = f"sqlite:///{file.as_posix()}"
+        if name == "filtered":
+            address = append_filter_config(address, scenario_filter_config("only_shown"))
+        migrate_database(address, up_to=85, backup=False, keep_copy=False)
+        with closing(sqlite3.connect(file)) as con:
+            found[name] = con.execute(_VALUES).fetchall()
+    assert ("storage", "tank") in {row[:2] for row in found["plain"] if row[3] == "hidden"}
+    assert found["filtered"] == found["plain"]
 
 
 def _env() -> dict[str, str]:
@@ -220,7 +257,7 @@ def test_an_unreadable_stamp_is_refused_by_every_reader(tmp_path: Path, current_
     exporter and the migration (file unchanged); the probe gives ``None``."""
     import logging
 
-    from flextool.engine.input._db_reader import check_version
+    from flextool.input_data._database_checks import check_version
     from flextool.engine.input._solve_state import FlexToolConfigError
     from flextool.export_to_tabular.db_reader import read_database
     from flextool.sqlite_url import sqlite_url_string

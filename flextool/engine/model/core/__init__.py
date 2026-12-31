@@ -32,13 +32,28 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
                                        model-built cohort c retired in d, retired so far     [_retire_built]
   v_extend_{p,n}[p|n,c,d], v_extended_{p,n}[p|n,d]
                                        cohort c kept beyond its end of life from d, extended in service [_extend]
+  v_{invest,divest}_whole_p[p,d], v_{divest_built,extend}_whole_p[p,c,d]
+                                       whole units of such a decision, integer               [_whole_units]
   v_reserve[p,r,ud,n,d,t]              reserve held by p for n; × unitsize = MW               [_reserve]
   vq_reserve[r,ud,g,d,t]               reserve shortfall, fraction of the requirement scale   [_reserve]
   v_reserve_total[r,ud,g,d,t]          total reserve of a group with n-1 rows, MW             [_reserve]
+  v_reserve_failure[r,ud,g,p_fail,d,t] what one failing subunit takes away (exact_subunit), MW    [_reserve]
+  v_full_unit_fails[p,r,ud,g,d,t]      the failing subunit runs full (exact_subunit)            [_reserve]
+  v_any_subunit_online[p,d,t]          a subunit is online (full_subunit_when_online)           [_reserve]
   v_flow_back[p,source,sink,d,t]       reverse flow of 2-way 1-var and DC arcs; × unitsize = MW
   v_exact_forward[p,d,t]               exclusive_mip connection forward (a built-in storage's [_exact]
                                        charging), binary
   v_angle[n,d,t]                       voltage angle, rad in [−π, π]                          [_dc_power_flow]
+  v_line_in_service[p,d]               a line in whole units has capacity, 0 or 1             [_dc_power_flow]
+  vq_n_1_overload_{forward,back}[p,d,t]
+                                       flow of line p after an outage above its rating, MW    [_n_1_security]
+  v_n_1_deployed[o,n,d,t]              reserve that would replace what outage o loses, in
+                                       units of the largest loss                              [_n_1_injection]
+  v_n_1_replaced[r,ud,g,p_fail,d,t]    reserve that counts for the failure of a process, MW   [_n_1_injection]
+  v_free_capacity[r,ud,g,p_fail,d,t]   what new lines beside a failing one take over, MW      [_free_capacity]
+  v_n_1_switched_flow[p,o,d,t]         change of the transfer of a line in whole units after
+                                       outage o, in units of the most that it can be         [_n_1_switched]
+  v_n_1_area_angle[n,o,d,t]            shift of the angles of an area after outage o, radians [_n_1_switched]
   vq_flow_fix[p,source,sink,d,t]       the part of a market stage's flow fix a roll cannot hold (declared with
                                        flow_fix_eq); × unitsize = MW
   vq_reserve_fix[p,r,ud,n,d,t]         the part of a market stage's reserve award a roll cannot hold (declared
@@ -58,10 +73,15 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       nodeBalancePeriod_eq; node_balance_fix_quantity_eq_lower; storage_follow_quantity_{ge,floor};
                       node_storage_usage_fix_le;
                       stateConstantWithinBlock_eq, nodeBalanceBlock_eq (bind_intraperiod_blocks)
-  Flows & capacity    maxFlow, maxFlow_negCap, maxFlow_back; maxOutputSum(_negCap);
+  Flows & capacity    maxFlow, maxFlow_negCap, maxFlow_back; maxOutputSum(_negCap); fixed_flow_share;
                       combinedFlowLimit (charge + discharge of a combined_limit built-in storage);
                       flow_fix_eq (the flows a market stage holds);
-                      dc_reference_angle_eq, dc_flow_eq [_dc_power_flow]
+                      dc_reference_angle_eq, dc_flow_eq, dc_flow_switched_{max,min}, line_in_service_{max,min} (lines in whole
+                      units) [_dc_power_flow];
+                      n_1_rating_{forward,back}, n_1_injection_rating_{forward,back} + overload penalty [_n_1_security];
+                      n_1_deployment_limit, n_1_replacement, n_1_replaced_upper [_n_1_injection];
+                      n_1_switched_in_service_{forward,back}, n_1_switched_angle_{max,min}, n_1_area_balance (lines in whole
+                      units) [_n_1_switched]
                       (the arc-local families of coarse processes — maxFlow, maxOutputSum, conversion_indirect,
                       conversion_piecewise, minInputShare and profile_flow_* — are written once per coarse step as
                       <family>_coarse [_coarse_flows])
@@ -71,9 +91,10 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       maxFlow_exact_{forward,reverse} (exact connections) [_exact];
                       minFlow_{minload,output_floor,reserve,reserve_arc} [_unit_floors];
                       ramp_{sink,source}_{up,down}_constraint; ramp_change_eq (ramp cost)
-  Investment          max{Invest,Divest}_var_bound[_n], _entity_period_{p,n}, _entity_total[_path][_n];
+  Investment          maxInvest_var_bound[_n]; max{Invest,Divest}_entity_period_{p,n}, _entity_total[_path][_n];
                       maxRetired_existing_{p,n}; divestedBuilt_{p,n}, maxDivest_cohort_{p,n} [_retire_built];
                       extendedCapacity_{p,n}, maxExtend_cohort_{p,n} [_extend];
+                      whole{Invest,Divest,Divest_built,Extend}_p (capacity in whole units) [_whole_units];
                       storage{Invest,Divest,DivestBuilt,Extend}Tie (built-in storages) [_storage_ties]
   Conversion          conversion_indirect (delayed inputs from [_delay]); conversion_piecewise (part-load curves of
                       piecewise_linear units); minInputShare
@@ -93,7 +114,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       constant),
                       divest_built_cost [_retire_built], extend_cost [_extend]
   Feature modules     capacityMargin, inertia_constraint, non_sync_constraint + slack penalties [_group_slack];
-                      reserveBalance_*, reserve_total_upper, reserve_process_*,
+                      reserve_free_capacity [_free_capacity], reserveBalance_*, reserve_failure_{share,full}_*, reserve_failure_any_online, reserve_total_upper, reserve_process_*, fixed_reserve_share,
                       reserve_storage_*
                       + shortfall penalty [_reserve];
                       connection_reserve_* [_reserve_connection];

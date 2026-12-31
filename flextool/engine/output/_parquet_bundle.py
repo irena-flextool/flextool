@@ -276,6 +276,24 @@ for _key, _cols, _idx, _note in (
     )
 del _key, _cols, _idx, _note
 
+# -- raw / N-1 security of the DC power flow (engine.output._n_1_report) ------------------------------------
+for _key, _cols, _idx, _note in (
+    ("n_1_line", ("flow_after", "rating_after", "outage", "outage_kind", "overload", "overload_outage", "overload_outage_kind", "priced",
+                  "hours", "cost"),
+     ("solve", "period", "time", "connection"),
+     "each protected line after its worst outage per realized step of the solve; only with N-1 security."),
+    ("n_1_uncovered", ("uncovered",), ("solve", "period", "time", "outage"),
+     "loss of a unit, a storage or a link that reserve does not cover, per realized step; only with N-1 security and such a loss."),
+    ("n_1_lost", ("lost",), ("solve", "period", "time", "outage"),
+     "power lost by each outage that splits the network per realized step; only with N-1 security and such an outage."),
+):
+    REGISTRY[_key] = ParquetSpec(
+        key=_key, category="raw", filename=f"{_key}__*.parquet",
+        columns=(*_idx, *_cols), indices=_idx, note=_note,
+        producer="flextool.engine.output._n_1_report.write_n_1_report",
+    )
+del _key, _cols, _idx, _note
+
 
 # NOTE: the legacy raw/handoff capacity CSVs (``entity_all_capacity.csv``,
 # ``{unit,connection,node}_capacity__period.csv``) were removed 2026-08-07.
@@ -417,6 +435,12 @@ for _key, _producer, _note in (
     ("node_dc_power_flow",           "out_ancillary.dc_power_flow",      "DC power flow per node; only with DC PF active."),
     ("dc_angle_dt_e",                "out_ancillary.dc_power_flow",      "DC voltage angle per (period,time); only with DC PF active."),
     ("dc_angle_diff_dt_e",           "out_ancillary.dc_power_flow",      "DC angle difference per branch; only with DC PF active."),
+    ("n_1_loading_dt_e",             "out_n_1_security.n_1_security",    "Per-(period,time) loading of each protected line after its worst outage; only with N-1 security."),
+    ("n_1_loading_d_e",              "out_n_1_security.n_1_security",    "Per-period largest loading after an outage, overload hours and energy; only with N-1 security."),
+    ("n_1_worst_outage_dt_e",        "out_n_1_security.n_1_security",    "Per-(period,time) names of the worst outages of each protected line; only with N-1 security."),
+    ("n_1_worst_outage_d_e",         "out_n_1_security.n_1_security",    "Per-period worst outages of each protected line, their kinds and steps; only with N-1 security."),
+    ("n_1_lost_dt_e",                "out_n_1_security.n_1_security",    "Per-(period,time) power lost by the outages that split the network; only with N-1 security."),
+    ("n_1_lost_d_e",                 "out_n_1_security.n_1_security",    "Per-period largest power lost by the outages that split the network; only with N-1 security."),
 ):
     REGISTRY[_key] = _proc(
         _key, note=_note, producer=f"flextool.process_outputs.{_producer}",

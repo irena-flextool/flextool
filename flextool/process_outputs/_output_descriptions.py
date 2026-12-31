@@ -312,6 +312,17 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "dc_angle_dt_e": "Voltage angle of each DC power-flow node in each time step.",
     "dc_angle_diff_dt_e": "Voltage angle difference between the first and the second node of each DC power-flow "
                           "connection in each time step.",
+    # N-1 security of the DC power flow
+    "n_1_loading_dt_e": "Each protected line after its worst outage in each time step: the loading (flow divided by the rating after "
+                        "an outage), the flow, the rating, and the largest overload after any outage.",
+    "n_1_loading_d_e": "Largest loading of each protected line after an outage in the period, the hours a year with an overload and "
+                       "the energy of the overload that the model priced.",
+    "n_1_worst_outage_dt_e": "Names of the outage after which each protected line is fullest and of the outage with the largest overload "
+                             "in each time step (text).",
+    "n_1_worst_outage_d_e": "The outages behind the largest loading and the largest overload of each protected line in the period: "
+                            "name, what fails and the time step (text).",
+    "n_1_lost_dt_e": "Power lost by each outage that splits the DC power-flow network, less what reserve replaces, in each time step.",
+    "n_1_lost_d_e": "Largest power lost by each outage that splits the DC power-flow network, less what reserve replaces, in the period's time steps.",
     # Membership sets
     "group_node": "Membership set: the nodes of each group.",
     "group_process": "Membership set: the units and connections of each group.",

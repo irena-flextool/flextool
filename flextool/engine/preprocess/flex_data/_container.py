@@ -114,6 +114,7 @@ class FlexData:
     p_process_sink_max_share_of_capacity: Param | None = None    # (p, sink) — unit__outputNode.max_share_of_capacity (explicit rows; default 1.0): ramp / maxFlow_online multiplier
     p_process_source_input_share_max: Param | None = None  # (p, source) — unit__inputNode.input_share_max (explicit rows; default 1.0): source-side ramp multiplier (non-indirect arcs)
     p_process_source_input_share_min: Param | None = None  # (p, source) — unit__inputNode.input_share_min (explicit rows; default 0): minInputShare mixing minimum of indirect units
+    p_arc_fixed_flow_share: Param | None = None  # (p, source, sink) — fixed_flow_share, 1 in all on each side of a unit; only of units that split a flow
     p_slope: Param | None = None                 # (p, d, t)
     p_commodity_price: Param | None = None       # (c, d, t)
     pd_neg_cap: pl.DataFrame | None = None       # set: (p, d) where existing<0 AND unitsize<0
@@ -251,6 +252,7 @@ class FlexData:
     process_profile_lower: pl.DataFrame | None = None
     process_profile_fixed: pl.DataFrame | None = None
     p_profile_value: Param | None = None         # (f, d, t)
+    profile_with_share: pl.DataFrame | None = None  # (f, profile) — f: the profile times the fixed_flow_share of an arc, under a name of its own
     # Compliance fees of the flow profiles (priced limits, params/_profile_fees): the arcs whose profile has a fee,
     # with the link's profile_method; the fee of each tier [CUR/MWh], (p, source, sink, f, d, tier) or with t, and
     # the tier's cap [MW], inf = unlimited.  None without a fee on that side.
@@ -408,11 +410,18 @@ class FlexData:
     # the forecasts only these are tied (model._non_anticipativity.na_role "market").  None for every other solve.
     na_market_ties: pl.DataFrame | None = None
     # True when the solve's reduce_unit_detail_method relaxes integers (preprocess._reduce_detail): v_online_integer
-    # and v_exact_forward are then declared continuous.  False (default): integer as authored.
+    # and v_exact_forward are then declared continuous, and a failing subunit counts whether online or not
+    # (model/_failure.py).  False (default): integer as authored.
     relax_integrality: bool = False
+    # True when the solve's reduce_network_detail_method leaves out whole units: the capacity of connections comes in any
+    # size (model/_whole_units.py) and v_line_in_service is continuous (model/_dc_power_flow.py).
+    relax_whole_units: bool = False
     # Connections with the ``exact`` transfer method (internal method_2way_2var_MIP_exclude, override-aware):
     # their direction switch v_exact_forward (model/_exact.py).
     process_exact: pl.DataFrame | None = None                 # set: (p,)
+    # The processes whose capacity decisions are whole units (connection.capacity_integrality_method integer;
+    # model/_whole_units.py), whether or not this solve decides any and whether or not it relaxes them.
+    process_whole_units: pl.DataFrame | None = None           # set: (p,)
     process_minload: pl.DataFrame | None = None              # set: (p,)
     process_min_load_eff: pl.DataFrame | None = None  # (p,) where ct_method=min_load_efficiency (+ single-line piecewise_linear units with an intercept)
     # piecewise_linear units with two or more lines in some period (params/_piecewise.py, the load boundary):
@@ -736,6 +745,9 @@ class FlexData:
     p_process_reserve_upDown_node_max_share: Param | None = None        # (p, r, ud, n)
     p_process_reserve_upDown_node_large_failure_ratio_value: Param | None = None     # (p, r, ud, n)
     p_process_reserve_upDown_node_increase_reserve_ratio_value: Param | None = None  # (p, r, ud, n)
+    process_reserve_failure_method: pl.DataFrame | None = None  # (p, method), Utf8: large_failure_method where it is not whole_flow
+    # The number of units that a line or link had, where only this solve gives it capacity again (_line_capacity.former_count).
+    p_connection_former_count: Param | None = None                      # (p, d), Utf8
     # (p, r, ud, n, d, t), MW, Utf8 keys: the reserve awards a roll of a market stage holds, fixed by the earlier
     # planning rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_reserve``), without the
     # released cells; ``reserve_fix_eq`` (``model._reserve_market``).
@@ -816,7 +828,70 @@ class FlexData:
     # :mod:`flextool._dc_power_flow` for the constraint emission.
     node_dc_power_flow: pl.DataFrame | None = None               # (n,)
     connection_dc_power_flow: pl.DataFrame | None = None         # (p,)
-    node_reference_angle: pl.DataFrame | None = None             # (n,)
+    # The lines that have or can get capacity in each period: the network of the period, with one reference node per
+    # connected part; the steps in which one of them has an availability of 0 (flex_data._dc_network).
+    dc_line_period: pl.DataFrame | None = None                   # (p, d)
+    dc_line_out: pl.DataFrame | None = None                      # (p, d, t)
+    # Lines in whole units that the solve can bring into the network or out of it, the most units of them (and of new lines that are there
+    # already), the bound of |flow − susceptance · angle difference| while they are out.  None without such a line.
+    dc_line_switched: pl.DataFrame | None = None                 # (p, d, new)
+    p_dc_line_most_units: Param | None = None                    # (p, d)
+    p_new_line_one_unit: Param | None = None                      # (p, d) — new lines in whole units; stays without the power flow
+    p_dc_line_big_m: Param | None = None                         # (p, d, t) MW
+    node_reference_angle: pl.DataFrame | None = None             # (n, d)
+    # N-1 security (flex_data._n_1_security): the flow of line p after outage o in the case c (the lines in service, and
+    # how many circuits of each) of the period, the case of each step, the arcs of what fails, the group of each monitored line.
+    n_1_pair: pl.DataFrame | None = None                         # (p, o, d, c, own, factor, share)
+    n_1_case: pl.DataFrame | None = None                         # (d, t, c)
+    n_1_outage_arc: pl.DataFrame | None = None                   # (o, p, source, sink, sign)
+    n_1_line_group: pl.DataFrame | None = None                   # (p, g)
+    # The rows to write instead of all that can bind, in the dtypes of n_1_pair and dt.  A pair that can bind in every step of a
+    # coarse step has all of them or none (one averaged row); one that can bind in a part of it has a row per step, so any of
+    # them.  None after the load: a solve that is repeated with more rows sets it (model._n_1_check.N1Check.rows), on a
+    # ``copy.copy`` of the data, which keeps the attributes for the outputs that are no fields.
+    n_1_rows: pl.DataFrame | None = None                         # (p, o, d, t)
+    # With n_1_rows: the outages and steps of n_1_switched_block whose unknowns and rows are written for their own sake, instead of all.
+    n_1_blocks: pl.DataFrame | None = None                       # (o, d, t)
+    # With n_1_rows: of the outages that take power from the network (n_1_injection) the steps with a block, and the rows of lines in them, instead of all.
+    n_1_injection_blocks: pl.DataFrame | None = None             # (o, d, t)
+    n_1_injection_rows: pl.DataFrame | None = None               # (p, o, d, t)
+    # Outages that take power from the network at a node n (a unit, a storage, a link that leaves it, a line whose outage splits it), replaced
+    # by the reserve of (r, ud, g); their monitored lines p, the connected part of the network of each node, Φ, the share of an injection
+    # at n on line p, and of the lines the nodes on the side of the node after the split.
+    n_1_injection: pl.DataFrame | None = None                    # (o, p, n, r, ud, g)
+    n_1_injection_line: pl.DataFrame | None = None               # (o, p)
+    # The nodes and shares of the units p that fixed_flow_share splits over several nodes of one network; n above can also be such a split node u.
+    n_1_split_node: pl.DataFrame | None = None                   # (p, side, u, n, share)
+    n_1_area: pl.DataFrame | None = None                         # (n, d, c, area, base)
+    n_1_transfer: pl.DataFrame | None = None                     # (p, n, d, c, value)
+    n_1_side: pl.DataFrame | None = None                         # (o, n, d, c)
+    n_1_side_open: pl.DataFrame | None = None                    # (o, n, d, c)
+    # With lines in whole units that the solve can bring into the network or out of it (flex_data._n_1_switched): the flow of such a line p after
+    # outage o, how flows depend on the change of the transfer q, by how much at most, the areas that a new line joins; and the lines in service
+    # and what is checked, for the network that the solve built.
+    n_1_switched: pl.DataFrame | None = None                     # (p, o, d, c, own, factor, angle_own, angle_factor, most_flow, big_m, unit)
+    n_1_switched_factor: pl.DataFrame | None = None              # (p, o, p_switched, d, c, flow, angle)
+    n_1_switched_pair: pl.DataFrame | None = None                # (p, o, d, c, most)
+    n_1_switched_block: pl.DataFrame | None = None               # (o, d, c)
+    n_1_switched_area: pl.DataFrame | None = None                # (p, n, d, c, value)
+    # The same lines after the outages that reserve replaces, whose largest loss the model knows, and the effect on them of what is deployed at a node.
+    n_1_switched_injection: pl.DataFrame | None = None           # (p, o, d, c, new, most, big_m, per_lost, apart)
+    n_1_switched_deployed: pl.DataFrame | None = None            # (p, o, n, d, c, flow, angle)
+    n_1_in_service: pl.DataFrame | None = None                   # (p, d, c, units, whole, covered)
+    n_1_listed_line: pl.DataFrame | None = None                  # (g, p)
+    n_1_listed_outage: pl.DataFrame | None = None                # (g, p, kind, name_of_all)
+    # Only in the data of the network that a solution built (apply_built_network): the lines and links that nothing is known about.
+    n_1_unchecked: pl.DataFrame | None = None                    # (p, d, c)
+    # For the results only: an outage without effect per line, the outages that split the network, what each outage is.
+    n_1_unaffected: pl.DataFrame | None = None                   # (p, d, c, o)
+    n_1_split: pl.DataFrame | None = None                        # (o, p, source, sink, sign, share, d, c)
+    n_1_outage: pl.DataFrame | None = None                       # (o, p, kind)
+    p_post_outage_rating_ratio: Param | None = None              # (p[, d][, t])
+    pdGroup_penalty_n_1_overload: Param | None = None            # (g, d)
+    # New lines in whole units beside a line or link p_fail that alone joins two parts of the network: line p, which ends at `node` on the side of the node n of p_fail,
+    # counts with its free capacity beside the reserve for p_fail, and what it carries after an outage per unit of capacity (flex_data._free_capacity).
+    reserve_free_line: pl.DataFrame | None = None                # (p_fail, n, p, node, d, t)
+    p_reserve_free_rate: Param | None = None                     # (p, d, t)
     p_connection_susceptance: Param | None = None                # (p,)
     # Forward-direction (p, source, sink) mirror of process_source_toSink,
     # used to dedupe DC PF arcs.  process_source_sink doubles up 2-way

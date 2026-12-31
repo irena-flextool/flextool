@@ -178,6 +178,8 @@ Parameters from the `reserve__upDown__unit__node` class should be used to define
 
 If the reserve is provided by a **battery** or other storage (a unit discharging from, or a connection/charger tied to, a *node_is_the_storage* storage node, or a built-in storage with its own `reserve__upDown__storage`), set `reserve_duration` (hours) on the `reserve__upDown__group` entity so the storage actually holds enough energy to sustain the committed reserve power. For example, a 4-hour upward reserve from a battery uses `reserve_duration = 4`: the model then guarantees the battery's stored energy can back its reserve commitment for 4 hours (corrected by the round-trip efficiency). Without `reserve_duration` the reserve is instantaneous-power-only — the battery could commit reserve it has no energy to deliver. The coupling only applies to storage-backed providers; ordinary fuel-fed units are unaffected.
 
+**Reserve for the loss of a plant or an interconnection (N-1).** The `reserve_method` *large_failure_only* makes the requirement follow the largest failure: see [How to cover the loss of an interconnection without a network model](n_1_security.md#how-to-cover-the-loss-of-an-interconnection-without-a-network-model).
+
  ![Add a reserve](../img/concept/reserves.png)
 
 ## How to add a minimum load, start-up and ramp

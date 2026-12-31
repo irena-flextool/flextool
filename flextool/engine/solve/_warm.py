@@ -22,7 +22,7 @@ they are always rebuilt.  The solver configuration (HiGHS options, autoscale
 mode, ``user_bound_scale``, objective scale) is compared by the orchestrator,
 which owns it.
 
-Consumed by ``_orchestration/_cascade.py::_drive_cascade``.
+Consumed by ``_orchestration/_lp_solver.py`` (:class:`LpSolver`).
 """
 from __future__ import annotations
 
@@ -110,7 +110,9 @@ _STRUCTURAL_FIELDS: tuple[str, ...] = (
     "process_source_sink_ramp_cost",
     # Online / UC.
     "process_online", "process_online_linear", "process_online_integer", "process_exact",
+    "process_whole_units",
     "relax_integrality",
+    "relax_whole_units",
     "process_minload", "process_min_load_eff",
     "p_online_dt", "pdt_online_linear", "pdt_online_integer",
     "pdt_uptime_set", "pdt_downtime_set",

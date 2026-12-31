@@ -52,7 +52,7 @@ from spinedb_api.parameter_value import Map
 
 from flextool import units_of_measure as uom
 from flextool.process_outputs._output_meta import FACTOR, result_key_summary
-from flextool.process_outputs.out_storage import names_among_processes
+from flextool.process_outputs.out_storage import storage_names
 from flextool.process_outputs.solve_order import SolveLabels, period_solve_labels
 from flextool.result_table import ResultTable
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
@@ -221,6 +221,13 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
                                                  param="invest_marginal",
                                                  entity_dims=1, has_time=False,
                                                  category=None),
+    # N-1 security.  The values of the worst outages are names; an outage is no entity, so its name is the first index of what it loses.
+    "n_1_loading_dt_e": dict(ec="connection", param="n_1_loading_t", entity_dims=1, has_time=True, category="header"),
+    "n_1_loading_d_e": dict(ec="connection", param="n_1_loading", entity_dims=1, has_time=False, category="header"),
+    "n_1_worst_outage_dt_e": dict(ec="connection", param="n_1_worst_outage_t", entity_dims=1, has_time=True, category="header"),
+    "n_1_worst_outage_d_e": dict(ec="connection", param="n_1_worst_outage", entity_dims=1, has_time=False, category="header"),
+    "n_1_lost_dt_e": dict(ec="model", param="n_1_lost_t", entity_dims=0, fixed_entity=("model",), has_time=True, category="header"),
+    "n_1_lost_d_e": dict(ec="model", param="n_1_lost", entity_dims=0, fixed_entity=("model",), has_time=False, category="header"),
     # --- per-entity cost break-down (period level, category in columns) ---
     # Entity is an INDEX level (named unit/connection/node) and columns are
     # cost categories — same shape as the capacity tables, so they route
@@ -940,7 +947,7 @@ class _Sets:
         connections = set(s.process_connection["process"])
         sources = {p: n for p, n in s.process_source.rows() if p in connections}
         sinks = {p: n for p, n in s.process_sink.rows() if p in connections}
-        return cls(SolveLabels.of(s), set(s.process_unit["process"]), connections, {name: storage for storage, name in names_among_processes(s).items()},
+        return cls(SolveLabels.of(s), set(s.process_unit["process"]), connections, {name: storage for storage, name in storage_names(s).items()},
                    {p: (p, sources[p], sinks[p]) for p in sources if p in sinks})
 
 

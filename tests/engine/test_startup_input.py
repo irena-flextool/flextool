@@ -29,7 +29,6 @@ annualized), ``process_co2_d_eee`` is t/a (annualized ÷ 4/8760); the objective 
 """
 from __future__ import annotations
 
-import logging
 import os
 from pathlib import Path
 
@@ -480,12 +479,14 @@ def test_integers_keeps_the_online_variables_of_a_draw(tmp_path_factory) -> None
 
 
 def test_readers_hide_the_startup_only_arc(tmp_path_factory) -> None:
-    """SpineDbReader and SpineDBBackend leave the startup_only arc out of the entities and of its other parameters
+    """SpineDbReader and InputFrames leave the startup_only arc out of the entities and of its other parameters
     (a conversion_flow_coeff authored on it); startup_arcs() lists both start-up roles; a period-map
     startup_energy on the hidden arc reads as (p, n, d) rows naming the unit and the node."""
+    from flextool.engine.input._input_steps import without_startup_only_arcs
     from flextool.engine.input._spinedb_reader import SpineDbReader
     from flextool.engine.preprocess.params._direct import p_startup_energy_from_source
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.input_data import load_input
+    from flextool.input_derivation._input_frames import InputFrames
 
     ents = _entities([["node", "heat_n", None], ["unit__inputNode", ["cp", "heat_n"], None]])
     values = _values(energy=b64_map({"p2020": 2.0}),
@@ -504,12 +505,9 @@ def test_readers_hide_the_startup_only_arc(tmp_path_factory) -> None:
     energy = utf8(p_startup_energy_from_source(reader, period_filter=dt).frame.lazy().collect())
     assert sorted(energy.select("p", "n", "d", "value").rows()) == [("cp", "heat_n", "p2020", 1.0),
                                                                      ("cp", "oil_n", "p2020", 2.0)]
-    with SpineDBBackend(url, scen) as backend:
-        inputs = backend.entities(classes=["unit__inputNode"], header="unit,node")
-        assert sorted(tuple(r) for r in inputs.filter(pl.col("unit") == "cp").rows()) == [("cp", "coal_n"),
-                                                                                         ("cp", "heat_n")]
-        assert sorted(e["entity_byname"][1] for e in backend.find_entities(entity_class_name="unit__inputNode")
-                      if e["entity_byname"][0] == "cp") == ["coal_n", "heat_n"]
+    inputs = InputFrames(without_startup_only_arcs(load_input(url, scen))[0]).entities(
+        classes=["unit__inputNode"], header="unit,node")
+    assert sorted(inputs.filter(pl.col("unit") == "cp").rows()) == [("cp", "coal_n"), ("cp", "heat_n")]
 
 
 def test_inmemory_reader_lists_the_start_up_arcs() -> None:
@@ -543,16 +541,13 @@ class _Provider:
 
 
 def _check(tmp_path_factory, alt: str, values: list, entities: list, methods: dict[str, str], check):
-    """``check(db, provider)`` on the scenario-filtered database of the model."""
-    import spinedb_api as api
+    """``check(data, modelled, provider)`` on the input of the model's scenario, *modelled* with its storages."""
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=["init"], entities=entities)
-    with open_database_mapping(url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scen))
-        return check(db, _Provider(methods))
+    data = load_input(url, scen)
+    return check(data, with_storages(data)[0], _Provider(methods))
 
 
 ONLINE = {"cp": "method_1way_1var_LP"}
@@ -574,11 +569,10 @@ def test_input_errors(tmp_path_factory, case, values, ents, methods, message) ->
     from flextool.engine.input._solve_state import FlexToolConfigError
     from flextool.input_derivation._validators import validate_startup_inputs
 
-    logger = logging.getLogger("su_check")
     vals = [v for v in _values() if not (case == "E4" and v[2] == "startup_energy")] + values
     with pytest.raises(FlexToolConfigError, match=message):
         _check(tmp_path_factory, f"su_err_{case}", vals, _entities(ents), methods,
-               lambda db, prov: validate_startup_inputs(db, prov, logger))
+               validate_startup_inputs)
 
 
 def test_input_error_stops_the_run(tmp_path_factory) -> None:
@@ -616,10 +610,9 @@ def test_input_warnings(tmp_path_factory, case, values, ents, methods, message) 
                    method="startup_and_input" if case == "W5" else "startup_only")
     # W3: oil_n is a commodity node of no commodity, so the start-up energy goes nowhere.
     ents_all = [e for e in _entities(ents) if case != "W3" or e[:2] != ["commodity__node", ["oil", "oil_n"]]]
-    logger = logging.getLogger("su_check")
     with capture_coded() as got:
         _check(tmp_path_factory, f"su_warn_{case}", vals + values, ents_all, methods,
-               lambda db, prov: validate_startup_inputs(db, prov, logger))
+               validate_startup_inputs)
     code, name, detail = message
     assert [n for call in got.calls if call.code == code for n in call.names] == [name], got.calls
     assert got.detail(code, name) == detail
@@ -632,10 +625,9 @@ def test_flow_parameters_on_a_startup_only_arc_are_not_reported(tmp_path_factory
     values = _values(energy=2.0, method="startup_only", extra=[
         ["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", b64(0.0)],
         ["unit__inputNode", ["cp", "oil_n"], "input_share_max", b64(0.5)]])
-    logger = logging.getLogger("su_check")
     with capture_coded() as got:
         _check(tmp_path_factory, "su_flow_params", values, _entities([]), ONLINE,
-               lambda db, prov: validate_startup_inputs(db, prov, logger))
+               validate_startup_inputs)
     assert got.codes() == [], got.calls
 
 
@@ -646,11 +638,10 @@ def test_arc_checks_skip_the_startup_only_arc(tmp_path_factory) -> None:
 
     values = _values(extra=[["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", b64(0.0)],
                             ["unit__inputNode", ["cp", "oil_n"], "input_share_min", b64(0.3)]])
-    logger = logging.getLogger("su_check")
 
-    def checks(db, prov) -> None:
-        validate_zero_conversion_coeff(db)
-        validate_unit_input_shares(db, prov, logger)
+    def checks(data, _modelled, _provider) -> None:
+        validate_zero_conversion_coeff(data)
+        validate_unit_input_shares(data)
 
     with capture_coded() as got:
         _check(tmp_path_factory, "su_skip", values, _entities(), ONLINE, checks)

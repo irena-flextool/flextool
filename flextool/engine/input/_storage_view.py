@@ -2,13 +2,15 @@
 
 The engine models a storage through the classes it has always had: a node in ``nodeState`` holds the state, and
 the node's parameters carry the capacity, the investment and the state options.  This module is the one place that
-turns the scenario-resolved ``storage`` data into that vocabulary; both input routes apply it at load time, so
+turns the scenario-resolved ``storage`` data into that vocabulary; every reader of the input applies it first, so
 everything below (sets, ``_param_shapes``, cohorts, handoff, rolling, representative periods, stochastics) is
 unchanged:
 
-* the DB reader of the cascade (:class:`~flextool.engine.input._spinedb_reader.SpineDbReader`, its caches);
-* the input derivation (``flextool.input_derivation.run``, through :class:`StorageViewMapping`, a proxy of the
-  scenario-filtered ``DatabaseMapping`` that the backend and the validators read).
+* a run (:func:`~flextool.engine.input._storage_step.with_storages`: the input object that the input derivation
+  (``flextool.input_derivation.run``), :class:`~flextool.engine.input._spinedb_reader.SpineDbReader` and the axis names
+  read is one with the storages as nodes);
+* the representative-period tools (``representative_periods._storage_view_mapping.storage_view_of``: the view of the
+  scenario-filtered ``DatabaseMapping`` that they read).
 
 A storage with ``storage_method`` ``node_is_the_storage`` and node X (``storage__node``) becomes:
 
@@ -82,6 +84,9 @@ import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
+
+from flextool.engine.preprocess._reserve_methods import WHOLE_FLOW
+from flextool.input_data import MapValue, MapView
 
 #: The storage method whose node is the storage.
 NODE_IS_THE_STORAGE = "node_is_the_storage"
@@ -191,8 +196,10 @@ NOT_TIED = "not_tied"
 BUILT_IN_PARAMETERS: tuple[str, ...] = (
     "efficiency", "other_operational_cost", "other_operational_cost_method",
     "inflow", "penalty_up", "penalty_down", "is_non_synchronous", "unit_conversion", "constraint_charge_coeff",
-    "constraint_discharge_coeff", TIE_METHOD, "unit_size_flow", "invest_cost_flow", "fixed_cost_flow",
+    "constraint_discharge_coeff", TIE_METHOD, "unit_size_flow", "invest_cost_flow", "fixed_cost_flow", "large_failure_method",
     *FLOW_CAPACITY_COEFFS)
+#: The values of :data:`BUILT_IN_PARAMETERS` that a ``node_is_the_storage`` storage may have, as they ask for nothing: the default, written out.
+SAME_AS_NONE: dict[str, str] = {"large_failure_method": WHOLE_FLOW}
 #: ``{storage parameter: power of unit_conversion}`` of a built-in storage in its own unit of measure: its state
 #: node is in the node's unit, so its amounts are × c (1) and its prices per storage unit ÷ c (-1).  Shares, counts,
 #: years, choices and efficiencies are unchanged.
@@ -214,7 +221,7 @@ BUILT_IN_ENGINE_PARAMETERS: dict[str, tuple[str, str]] = {
     "efficiency": ("connection", "efficiency"),
     "unit_size_flow": ("connection", "virtual_unitsize"), "invest_cost_flow": ("connection", "invest_cost"),
     "fixed_cost_flow": ("connection", "fixed_cost"), "other_operational_cost": ("connection", "other_operational_cost"),
-    "is_non_synchronous": ("connection", "is_DC"),
+    "is_non_synchronous": ("connection", "is_DC"), "large_failure_method": ("connection", "large_failure_method"),
     "inflow": ("node", "inflow"), "penalty_up": ("node", "penalty_up"), "penalty_down": ("node", "penalty_down"),
     "constraint_charge_coeff": ("connection__node", "constraint_flow_coeff"),
     "constraint_discharge_coeff": ("connection__node", "constraint_flow_coeff"),
@@ -341,35 +348,37 @@ class StorageView:
         return dict(sorted({**self.node_of, **{s: b.state for s, b in self.built_in.items()}}.items()))
 
 
-# -- values: constants and Spine maps ------------------------------------------------------------------------------
+# -- values: constants and maps ------------------------------------------------------------------------------------
 
 
 def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _leaves(value) -> list[float]:
-    """The numbers of a constant or a (nested) Spine ``Map``."""
-    from spinedb_api import Map
+def _with_values(value: MapValue, values: list) -> MapValue:
+    """The map *value* with other *values*; its keys and index name are kept (a map of a table keeps the key list too,
+    and its new numbers are in a table: :meth:`~flextool.input_data.MapView.with_values`)."""
+    if isinstance(value, MapView):
+        return value.with_values(values)
+    return MapValue(value.index_name, value.key_type, value.indexes, values)
 
-    if isinstance(value, Map):
+
+def _leaves(value) -> list[float]:
+    """The numbers of a constant or a (nested) map."""
+    if isinstance(value, MapValue):
         return [x for v in value.values for x in _leaves(v)]
     return [float(value)] if _is_number(value) else []
 
 
 def map_depth(value) -> int:
     """The number of index levels of *value* (0 for a constant)."""
-    from spinedb_api import Map
-
-    return 1 + max((map_depth(v) for v in value.values), default=0) if isinstance(value, Map) else 0
+    return 1 + max((map_depth(v) for v in value.values), default=0) if isinstance(value, MapValue) else 0
 
 
 def _apply(value, fn):
-    """*fn* of every number of *value* (a constant or a nested ``Map``; keys and index names kept)."""
-    from spinedb_api import Map
-
-    if isinstance(value, Map):
-        return Map(list(value.indexes), [_apply(v, fn) for v in value.values], index_name=value.index_name)
+    """*fn* of every number of *value* (a constant or a nested map; keys and index names kept)."""
+    if isinstance(value, MapValue):
+        return _with_values(value, [_apply(v, fn) for v in value.values])
     return fn(float(value))
 
 
@@ -396,16 +405,13 @@ def fee_to_state_unit(value, conversion: float):
     """A ``storage__profile`` compliance fee (:data:`PROFILE_FEES`) of a built-in storage's state or charge, from
     the storage's unit to its state node's (the node's) unit: a price ÷ *conversion*; in a fee ladder (a map level
     named ``tier``) the tiers' ``quantity`` × *conversion* and their ``price`` ÷ *conversion*."""
-    from spinedb_api import Map
-
     if conversion == 1.0 or value is None or isinstance(value, str):
         return value
 
     def convert(v, in_ladder: bool, key):
-        if isinstance(v, Map):
+        if isinstance(v, MapValue):
             inner = in_ladder or v.index_name == "tier"
-            return Map(list(v.indexes), [convert(x, inner, k) for k, x in zip(v.indexes, v.values)],
-                       index_name=v.index_name)
+            return _with_values(v, [convert(x, inner, k) for k, x in zip(v.indexes, v.values)])
         x = float(v)
         return x * conversion if in_ladder and key == "quantity" else x / conversion
 
@@ -577,6 +583,8 @@ def _built_in(storage: str, method: str, node: str, given: Mapping[str, Any], va
                             "availability": shared["availability"],
                             "transfer_method": SIGNED_FLOW if signed else TRANSFER_METHOD[method],
                             "is_DC": str(value("is_non_synchronous") or "no")}
+    if (failure := value("large_failure_method")) is not None:
+        conn["large_failure_method"] = str(failure)
     count = given.get("number_of_existing_storages")
     if count is not None:
         conn["existing"] = count
@@ -744,7 +752,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
         if method != NODE_IS_THE_STORAGE:
             errors.append(f"storage {storage} has storage_method {method}, which this FlexTool does not know.")
             continue
-        extra = sorted(name for name in BUILT_IN_PARAMETERS if name in given)
+        extra = sorted(name for name in BUILT_IN_PARAMETERS if name in given and (name, given[name]) not in SAME_AS_NONE.items())
         if extra:
             errors.append(f"storage {storage} is node_is_the_storage, which takes no {', '.join(extra)} (they belong "
                           "to the built-in storage methods; its node's units and connections charge and discharge "

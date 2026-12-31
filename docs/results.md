@@ -208,6 +208,8 @@ df = pd.DataFrame(table.values.to_numpy().reshape(table.rows.height, table.colum
       stage of a market design fixed but a later stage could hold only in part (at the node's `penalty_up` /
       `penalty_down`, the reserve's `penalty_reserve`; see [Market stages](#market-stages)); only in a run that
       used such a slack in a realized time step.
+    - *N-1 overload penalty* — M[CUR] cost of the flows above the lines' ratings after an outage, at `penalty_n_1_overload`
+      (see [N-1 security](#n-1-security)); only in a run with such an overload in a realized time step.
     - *user constraint fee* / *user constraint period fee* — M[CUR] compliance fees of the user constraints with a
       `fee_above` / `fee_below`, of their rows per time step / per period (see [Compliance fees](#compliance-fees));
       only in a run with a fee. They are part of the total cost, not of the slack penalties.
@@ -320,6 +322,7 @@ The categories mirror the system [Costs](#costs) decomposition, restricted to th
 - in the *annualized* tables every category is the discounted one divided by the period's discount factor, as in the system [Costs](#costs)
 - *upward slack penalty* / *downward slack penalty* (`node` table only) — M[CUR] cost of involuntary demand reduction / increase at the node
 - *flow fix slack penalty* / *reserve fix slack penalty* (`unit`, `connection` and `storage` tables) — M[CUR] cost of the part of a flow or reserve award fixed by a stage of a market design that a later stage could not hold, on the unit or connection whose fix it is (a storage's built-in connection in the `storage` table); only in a run that used such a slack
+- *N-1 overload penalty* (`connection` table only) — M[CUR] cost of the line's flow above its rating after its worst outage; only in a run with such an overload
 - *upward / downward reserve slack penalty*, *inertia slack penalty*, *non-synchronous slack penalty* and *capacity margin penalty* (`group` table only) — M[CUR] the cost of not meeting the group's reserve requirements (summed over its reserves), inertia limit, non-synchronous limit and capacity margin; the capacity margin penalty is the `penalty_cost` of `capacity_margin__d` in the realized investment periods
 
 Attribution rules (matching the LP objective):
@@ -336,7 +339,7 @@ These are period-level tables only — there are no per-timestep per-entity cost
 A solve with integer variables (`startup_method` *integer*, a connection or storage method with *mip*, …) has no prices. Its cells are empty in
 every table of prices and marginal values (node, reserve and CO2 prices, the price of the capacity margin, `invest_marginal`), also when other solves
 of the run have prices, and the run log names the solve. A CO2 price averaged over rolls is that of the rolls with a price. A solve that leaves
-out all its integers (`reduce_unit_detail_method` *integers*, see [Solve sequences](how_to/solve_sequences.md)) has prices.
+out all its integers (`reduce_unit_detail_method` *integers*, and `reduce_network_detail_method` *whole_units* where it decides capacity in whole units, see [Solve sequences](how_to/solve_sequences.md)) has prices.
 To get prices of a model with integers, run the solve without them (for example `startup_method` *linear*). FlexTool 4.8.3 and earlier wrote 0 for these prices.
 
 - `node` entity `price_t` parameter — [CUR/MWh] the cost of one more MWh of demand at that node and time step (the dual of the node's energy balance; positive when more demand would cost more), for every node that maintains an energy balance in each time step (a `balance_within_period` node has its price in `price_period`). It is in the price base of the cost inputs: the discount factor of the period and the years it represents are removed, and it is not weighted by the timestep weight (`timeset_weights`, representative-period weights) or by the branch probability — in a stochastic solve each forecast branch reports its own price, not its probability-weighted contribution (the cost outputs per step are probability-weighted, so price × flow is not the branch's cost row). A step that the objective does not weigh (e.g. a step that `timeset_weights` leaves out) has no price (empty). A node of a group with a coarser `new_stepduration` (and a `bind_intraperiod_blocks` storage node) has one balance per coarse step (per timeset block); its price is that balance's dual, the same at every time step of the coarse step when the steps have the same weight. Within a coarse step the energy may be moved freely between time steps, so for such a node the hour at which a slack (or any flow that only the coarse balance limits) is reported is one of several equally good choices; with a time-varying penalty the solver picks the cheapest hour. For a storage node the price is the value of stored energy.
@@ -572,10 +575,10 @@ only one of two compared scenarios has both a storage and a unit of one name, th
 - `unit__reserve__upDown__node`, `connection__reserve__upDown__node` and `storage__reserve__upDown` (a built-in storage, at its node) `reservation_t` parameter — [MW] reserve provision at each timestep
 - `unit__reserve__upDown__node`, `connection__reserve__upDown__node` and `storage__reserve__upDown` `reservation_average` parameter — [MW] the time-step-weighted average MW over the period's realized steps: Σ_t w·Δt·MW / Σ_t w·Δt with `w` the time-step weight (representative periods weigh by the base periods they stand for). The steps of a solve that left reserves out (`reduce_system_detail_method`) are left out of both sums, not counted as 0 MW. This table does not multiply by `reliability`; the group tables below do.
 - `group__reserve__upDown` entity `requirement_t` parameter — the reserve requirement of each reserve, direction and group at each time step (`reserve__upDown__group__dt`, table `nodeGroup_reserve_dt_eegp`), from the group's requirement constraints evaluated at the solution, by quantity [MW]:
-    - *requirement_timeseries*, *requirement_dynamic*, *requirement_n_1* — the need of each method the group has (`reserve_method`; a column of a method the group does not have is left out): the `reservation`; the flows into and out of the group's nodes × `increase_reserve_ratio` plus the group's demand × its `increase_reserve_ratio`; the largest failure, the flow of a failing unit or connection × `large_failure_ratio` (one requirement per failing process; the raw parquet `output_raw/reserve_group__<solve>.parquet` of a run with `--csv-dump` names the largest one in `n_1_process`)
+    - *requirement_timeseries*, *requirement_dynamic*, *requirement_n_1* — the need of each method the group has (`reserve_method`; a column of a method the group does not have is left out): the `reservation`; the flows into and out of the group's nodes × `increase_reserve_ratio` plus the group's demand × its `increase_reserve_ratio`; the largest failure, the flow of a failing unit or connection × `large_failure_ratio`, or the part of it that fails by its `large_failure_method` ([What fails](reference/reserves.md#what-fails-in-a-large_failure-requirement)). With a full subunit, and with *exact_subunit*, the number is all that the failure takes away, the flow and the reserve that fails with it, and all of *provided* counts against it (one requirement per failing process; the raw parquet `output_raw/reserve_group__<solve>.parquet` of a run with `--csv-dump` names the largest one in `n_1_process`)
     - *requirement* — the need of the binding requirement, the one with the largest deficit (need − counted reserve; among equal ones timeseries, then dynamic, then the failing processes by name; the raw parquet names it in `binding_method` and, for a failure, `binding_process`). This is not always the largest need: when no requirement is short, the binding one is the one closest to being short, and its need can be below another method's. For example, a timeseries need of 90 MW with 100 MW counted (10 MW to spare) and a large-failure need of 80 MW with 85 MW counted (5 MW to spare) give *requirement* = 80 MW. The largest need of the group is the largest of the *requirement_timeseries*, *requirement_dynamic* and *requirement_n_1* columns
     - *provided* — the reserve of the group's providers: Σ reserve × unitsize × `reliability` over the units and connections that hold the reserve at a node of the group (a provider at a node counts in every group that has the node)
-    - *counted* — the reserve the binding requirement counts: *provided*, but for a large-failure requirement without the failing process's own reserve (it cannot cover its own failure). So *shortfall* = *requirement* − *counted* when there is a shortfall
+    - *counted* — the reserve the binding requirement counts: *provided*, but for a large-failure requirement without the own reserve of what fails: all of the process's, or the share of the one subunit or circuit that fails (it cannot cover its own failure); nothing is left out where the requirement holds that reserve already (*requirement_n_1* above). For the failure of a line it includes the free capacity of new lines beside it ([New lines beside a failing line](reference/reserves.md#reserve-that-must-come-through-the-lines)), so it can be more than *provided*. In a time step with a shortfall, only what the lines of a [`dc_power_flow_n_1`](reference/groups.md#n-1-security) network can bring to the failed unit. So *shortfall* = *requirement* − *counted* when there is a shortfall
     - *shortfall* — [MW] the requirement not met (the same as `slack_reserve_t`)
 - `group__reserve__upDown` entity `requirement` parameter — the same per period (`reserve__upDown__group__d`, table `nodeGroup_reserve_d_eegp`): *requirement_avg*, *provided_avg*, *counted_avg* and *shortfall_avg* are time-step-weighted averages over the period's realized steps (Σ_t w·Δt·X / Σ_t w·Δt, the steps of a solve that left reserves out not counted), *requirement_max* and *shortfall_max* the largest step values (not weighted). Compare *requirement_avg* with *counted_avg*, not with *provided_avg*: with a large-failure requirement the failing unit's own reserve is in *provided* but not in *counted*. *requirement_avg* averages the binding requirement, which can come from a different method at different steps.
 - The reserve price of the group (the sum of the duals of its requirements) is `reserve_price__upDown__group__dt` (results database: `group__reserve__upDown` `price_t`; table `reserve_prices_dt_ppg`, see [Prices](#prices)).
@@ -714,6 +717,68 @@ When the network contains DC-power-flow connections / nodes (`is_dc_power_flow =
 - table `dc_angle_dt_e` (not in the results database) — [rad] voltage angle at each timestep
 - table `dc_angle_diff_dt_e` (not in the results database) — [rad] angle difference across the connection at each timestep
 
+### N-1 security
+
+A `dc_power_flow_n_1` group ([N-1 security](reference/groups.md#n-1-security)) has these tables, for the realized time steps. In the
+results database they are parameters of the `connection`: `n_1_loading_t`, `n_1_loading`, `n_1_worst_outage_t` and `n_1_worst_outage`, and of the `model`:
+`n_1_lost_t` and `n_1_lost`, with the name of the outage as the first index. For each protected line they show the **worst outages**, of all outages that are checked: the one after which
+the line is fullest, and the one with the largest overload. **Read them together with the reserve shortfall** (`reserve__upDown__group__dt`): the network
+is N-1 secure only where no line has an overload and reserve covers every outage. Power that nothing replaces flows on no line, so a
+loss without enough reserve shows as a shortfall, not as a loading. The warning W-0411 looks at both. The two outages can differ. When one circuit of a line of 2 × 100 MW
+fails, 150 MW on the circuit that is left is a loading of 1.5 and an overload of 50 MW. When the line beside it fails, 285 MW on both
+circuits is a loading of 1.43 and an overload of 85 MW. Of equally bad outages the first by name is shown.
+
+Where the solve decides on AC lines in whole units (`capacity_integrality_method` *integer*), the tables are those of the network that it built. A line that is not
+there has no values and is no outage. An overload can then follow an outage that the solve did not check, and it is not priced:
+one that a new line keeps from splitting the network. Where a solve that leaves out whole units (`reduce_network_detail_method` *whole_units*) builds such a line in part, nothing is known about the lines of its
+network in that period: they have no values, and the solve is not known to be N-1 secure. What the solve paid for their overloads is still in *overload_energy* and in the costs.
+
+- `n_1_loading_dt_e` — each time step × (connection, parameter):
+    - *loading* — [-] the largest of the flows after an outage divided by the rating after it. Above 1 the network is not N-1 secure; at most 1 is not enough for it (see above).
+      Empty where the line has no rating.
+    - *flow_after* — [MW] the flow after the outage of the loading, positive from the line's first node to its second, with the dispatch of before the outage. After the outage of a
+      unit, a storage, an `is_DC` connection that leaves the network or a line that splits it, it includes the reserve that replaces the power, as the solve chose
+      it. Another use of the reserve could load the lines less, so a loading below 1 or of 1 does not say that this line limits the result.
+    - *rating_after* — [MW] what the line may carry after that outage: capacity × `availability` × `post_outage_rating_ratio`. When
+      it is an outage of one of the line's own circuits, it is the part of the circuits that are left.
+    - *overload* — [MW] the largest flow above the rating after an outage, 0 when the line stays within its rating after all of them.
+- `n_1_worst_outage_dt_e` — each time step × (connection, parameter): the names of the outages. *outage* is the one of the loading and
+  *overload_outage* the one of the overload, empty without an overload. The name is that of the line or `is_DC` connection that fails, with
+  `__all_circuits` when all its circuits or units fail together (`large_failure_method` *whole_flow* with `virtual_unitsize`), and ` (of <line>)` behind that if another connection has this name. Of a line with *whole_flow* the outage of one circuit is
+  there for the line itself only: the loading of the other lines is the one after the outage of all circuits. In two cases it is there for the other lines too, because the outage of all circuits does not cover it: when that outage would
+  split the network without a line that the solve can build, and when the line has coarse time steps (`new_stepduration`) and other lines are in service in only a part of a coarse step. A unit, a storage or an `is_DC` connection
+  that leaves the network, and a line with a `large_failure_ratio` that splits it, has the reserve that replaces its power behind its name, *coal (primary up)*, and also the node or the reserve
+  group where it has several; a storage with the name of a unit or connection is called *coal (storage) (primary up)*, with *(storage)* as in the [reserve tables](#reserves). It is no outage in a time step in which it loses nothing, as a storage that charges.
+- `n_1_loading_d_e` — each period × (connection, parameter): *loading_max* [-], the largest loading; *overload_hours* [h/a], the hours a
+  year with an overload; *overload_energy* [MWh/a], the overload that the model paid `penalty_n_1_overload` for, summed over the period
+  and scaled to a full year. The energy times the penalty is the *N-1 overload penalty* of the costs.
+- `n_1_worst_outage_d_e` — each period × (connection, parameter): the *outage* behind the largest loading, its *time* step, and in
+  *outage_kind* what fails: *line*, *circuit* (one circuit of the line; all of it where only one is in service), *all_circuits*, *link* (an `is_DC` connection), *link_unit* (one of its
+  circuits), *link_all_units*, *unit* or *storage* (the part of it that its `large_failure_method` lets fail). *overload_outage*, *overload_outage_kind* and *overload_time* are the same for the largest overload of the period.
+- `n_1_lost_dt_e` and `n_1_lost_d_e` — [MW] each time step, and the largest of each period, × outage: the power lost by an outage that
+  splits the network: the flow of what fails, less what reserve replaces on the side that received it. Reserve replaces it only where the line has a
+  `large_failure_ratio` at that end ([Outages that split the network](reference/groups.md#n-1-security)). The part without a ratio has no price, and no line is checked after it. Empty in the time steps
+  where the outage does not split the network.
+
+The *overload_energy* can differ from the *overload* of the time steps times their hours:
+
+- It is more where one outage overloads the line in one direction and another outage in the other direction, in the same time step. The
+  model pays for both, and *overload* shows the larger one.
+- It can be less for a line with coarse time steps (`new_stepduration`), when some outages change its flow within a coarse step. The model
+  pays for the average overload of the coarse step after some outages and for the overload of each time step after others.
+
+A period can be shared by two solves, one of which leaves N-1 security out (`reduce_network_detail_method`). The time steps of that solve were
+not checked. They are empty in the tables per time step, and in the tables per period they do not count as hours with an overload. So 0
+*overload_hours* then says nothing about them.
+
+A solve that is not N-1 secure, or not known to be, gives one warning in the run log (W-0411), with the number of lines and time steps and the largest overload,
+its line and its outage, and with the number of outages that reserve does not cover and the largest part, in MW, that is missing. An outage does not count there when
+another one of the same requirement misses as much or more in the step and the units could cover it with the capacity that they have free. The power
+lost by an outage that splits the network gives none where the line has no `large_failure_ratio`; with one, the part that reserve does not cover counts as that of a unit does. An overload also has the cost line *N-1 overload penalty* in the [cost tables](#costs). The cells of a solve that leaves N-1 security out (`reduce_network_detail_method`) are empty.
+
+Where demand is unserved and N-1 security may be the cause, one warning per solve says so (W-0419), with the nodes and how to find out.
+There is none where power is as scarce in all of the network that lines join to the node.
+
 ## Compliance fees
 
 A user constraint with `fee_above` or `fee_below` may deviate from its constant at the fee (see the User
@@ -827,6 +892,7 @@ Slack uses are listed in the [Energy balance in nodes](#energy-balance-in-nodes)
 - `group` entity `slack_inertia_t` / `slack_inertia` — [MWs] inertia shortfall, timestep / annualized
 - `group` entity `slack_nonsync_t` / `slack_nonsync` — [MW] non-synchronous-share shortfall, timestep / annualized
 - `group__reserve__upDown` entity `slack_reserve_t` / `slack_reserve` — [MW] reserve shortfall, timestep / annualized; the requirement it falls short of, and what each provider counts, is in [Reserves](#reserves) (`reserve__upDown__group__dt`)
+- table `n_1_loading_d_e` (not in the results database), *overload_energy* — [MWh/a] flow of the lines above their ratings after an outage, as the model priced it; see [N-1 security](#n-1-security)
 
 For the sign / direction conventions of slacks, see [Slack convention](dev/slack_convention.md). For how block-aware solves (flex-temporal decomposition) feed into these tables, see [Decomposition](dev/decomposition.md) — the result writers operate on the fine-timeline solution, so the tables look as those of a solve without coarse groups. For a solve decomposed with Benders, see the next section.
 
@@ -839,7 +905,7 @@ The final solve needs the memory of the whole model. It runs like the run's othe
 - **A Benders solve followed by other solves** writes its investment and retirement decisions, their costs, its capacity tables and its row of `summary_solve` (objective = the Benders upper bound); the `solve` column names the Benders solve. Its dispatch, prices and operational costs come from the solves after it: a period the Benders solve covers but no later solve does has no dispatch rows. The investment marginal values (`*_invest_marginal__d`, `dual_invest_*`) are not written for it (note W-0571). The next solve receives the invested capacity.
 - **A Benders solve that is the last solve** writes the same investment results (warning W-0570). Its periods have no dispatch: the dispatch tables (flows, node balances, prices, storage, slacks, emissions) have no rows for them, and their operation and penalty cost cells are empty; the earlier solves' results are as usual. When it is the run's only solve, the dispatch tables and the tables per time step are not written, the cost tables have only the investment and fixed cost categories, and `summary_solve` gives the Benders upper bound as the objective with only the investment and fixed cost lines. Add a dispatch solve after it to get the dispatch.
 
-If the final solve fails (infeasible, stopped by a time limit without a solution, the separate solver process of `--save-memory` stopped, or the whole model does not fit in memory while FlexTool builds it), the run says so (warning W-0572) and goes on: the Benders solve writes its investment results as with `off` (whether other solves follow, precede it or not). If the final solve's objective is outside the Benders bounds, W-0572 says so too and the final solve's results are written. The Benders investments are a feasible plan of the whole model, so either case points to numerical trouble or a fault in the decomposition.
+If the final solve fails (infeasible, stopped by a time limit without a solution, the separate solver process of `--save-memory` stopped, or the whole model does not fit in memory while FlexTool builds it, scales it or reads its solution), the run says so (warning W-0572) and goes on: the Benders solve writes its investment results as with `off` (whether other solves follow, precede it or not). If the final solve's objective is outside the Benders bounds, W-0572 says so too and the final solve's results are written. The Benders investments are a feasible plan of the whole model, so either case points to numerical trouble or a fault in the decomposition.
 
 ## Order in plots
 

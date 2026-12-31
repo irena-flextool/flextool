@@ -21,7 +21,7 @@ import pytest
 from spinedb_api import from_database, to_database
 
 from flextool._resources import package_data_path
-from flextool.spinedb_backend import SpineDBBackend
+from flextool.input_data import load_input
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
@@ -127,19 +127,11 @@ def test_base_and_the_floor_hold_the_v56_values(chain) -> None:
 
 
 def _resolved(path: Path, scenario: str) -> tuple[set, dict]:
-    """The enabled reserve provisions and the ``profile_method`` per profile entity in *scenario*, as the engine's
-    reader resolves them."""
-    backend = SpineDBBackend(url_of(path), scenario)
-    try:
-        enabled = {tuple(e["entity_byname"]) for e in backend.find_entities(
-            entity_class_name="reserve__upDown__unit__node")}
-        methods = {(cls, tuple(v["entity_byname"])): v["parsed_value"]
-                   for cls in ("unit__node__profile",)
-                   for v in backend.find_parameter_values(entity_class_name=cls,
-                                                          parameter_definition_name="profile_method")}
-    finally:
-        backend.close()
-    return enabled, methods
+    """The enabled reserve provisions and the ``profile_method`` per profile entity in *scenario*, as a run loads
+    them."""
+    data = load_input(path, scenario)
+    return set(data.entities("reserve__upDown__unit__node")), {
+        ("unit__node__profile", stored.entity): stored.value for stored in data.values("unit__node__profile", "profile_method")}
 
 
 def test_each_scenario_keeps_the_older_behaviour_and_another_alternative_wins(chain, tmp_path) -> None:

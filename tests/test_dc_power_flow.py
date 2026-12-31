@@ -22,16 +22,20 @@ import subprocess
 import sys
 from pathlib import Path
 
+import polars as pl
 import pytest
 from spinedb_api import import_data
 
+from flextool.engine.input._piecewise_curve import CURVE_SCHEMA
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+from flextool.input_data import load_input
 from flextool.input_derivation._specs import METHODS_MAPPING
 from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
 from flextool.input_derivation._process_method import derive_process_method
-from flextool.spinedb_backend import SpineDBBackend
+from flextool.input_derivation._validators import TimeFacts
 from flextool.update_flextool.db_handle import open_database_mapping
+from tests.db_utils import new_db
 
 
 logger = logging.getLogger("test_dc_power_flow")
@@ -42,20 +46,14 @@ logger = logging.getLogger("test_dc_power_flow")
 # ---------------------------------------------------------------------------
 
 
-def _run_dc_pf(db) -> tuple[FlexDataProvider, dict[str, str]]:
-    """Run :func:`derive_dc_power_flow` against an opened
-    :class:`DatabaseMapping`.
+def _run_dc_pf(url: str) -> tuple[FlexDataProvider, dict[str, str]]:
+    """Run :func:`derive_dc_power_flow` on the input in the database *url*.
 
     Returns ``(provider, ct_method_overrides)`` where *provider* holds
     the four DC PF frames under their canonical ``input/<name>`` keys.
     """
-    backend = SpineDBBackend.__new__(SpineDBBackend)
-    backend._db = db  # type: ignore[attr-defined]
-    import spinedb_api as _api
-    backend._api = _api  # type: ignore[attr-defined]
-    provider = FlexDataProvider()
-    overrides = derive_dc_power_flow(backend, provider, logger)
-    return provider, overrides
+    provider, data = FlexDataProvider(), load_input(url, alternatives="all")
+    return provider, derive_dc_power_flow(data, TimeFacts(data), provider, logger)
 
 
 def _column(provider: FlexDataProvider, key: str, column: str) -> list[str]:
@@ -81,46 +79,9 @@ def _susceptance_map(provider: FlexDataProvider) -> dict[str, float]:
 # ---------------------------------------------------------------------------
 
 def _create_test_db(db_path: str) -> str:
-    """Create a Spine DB with FlexTool entity classes + parameter defs.
-
-    Returns the sqlite:/// URL.
-    """
-    url = f"sqlite:///{db_path}"
-    with open_database_mapping(url, create=True) as db:
-        entity_classes = [
-            ("node", ()),
-            ("unit", ()),
-            ("connection", ()),
-            ("group", ()),
-            ("group__node", ("group", "node")),
-            ("group__connection", ("group", "connection")),
-            ("unit__inputNode", ("unit", "node")),
-            ("unit__outputNode", ("unit", "node")),
-            ("connection__node__node", ("connection", "node", "node")),
-        ]
-        parameter_definitions = [
-            ("connection", "transfer_method"),
-            ("connection", "startup_method"),
-            ("connection", "reactance"),
-            ("connection", "existing"),
-            ("connection", "is_DC"),
-            ("unit", "conversion_method"),
-            ("unit", "startup_method"),
-            ("group", "transfer_method"),
-            ("group", "base_MVA"),
-            ("group", "reference_node"),
-            ("group", "candidate_precapacity_to_avoid_big_m"),
-            ("node", "existing"),
-            ("node", "virtual_unitsize"),
-        ]
-        count, errors = import_data(
-            db,
-            entity_classes=entity_classes,
-            parameter_definitions=parameter_definitions,
-        )
-        assert not errors, f"DB init errors: {errors}"
-        db.commit_session("init schema")
-    return url
+    """A database with the shipped schema and the storage parameters that the storage view gives a node; returns its URL."""
+    return new_db(db_path, alternatives=["Base"],
+                  parameter_definitions=[("node", "existing"), ("node", "virtual_unitsize")])
 
 
 def _add_data(url: str, **kwargs) -> None:
@@ -133,23 +94,19 @@ def _add_data(url: str, **kwargs) -> None:
 
 # ---------------------------------------------------------------------------
 # Process-method helper — runs ``derive_process_method``
-# against an opened DatabaseMapping and returns the Provider's
+# on the input in a database and returns the Provider's
 # ``input/process_method`` frame as ``{process: method}``.
 # ---------------------------------------------------------------------------
 
 
 def _run_process_method(
-    db, ct_method_overrides: dict[str, str] | None = None,
+    url: str, ct_method_overrides: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Run :func:`derive_process_method` and return ``{process: method}``."""
-    backend = SpineDBBackend.__new__(SpineDBBackend)
-    backend._db = db  # type: ignore[attr-defined]
-    import spinedb_api as _api
-    backend._api = _api  # type: ignore[attr-defined]
     provider = FlexDataProvider()
     derive_process_method(
-        backend, provider, logger,
-        ct_method_overrides=ct_method_overrides or {},
+        load_input(url, alternatives="all"), provider, logger,
+        ct_method_overrides=ct_method_overrides or {}, curves=pl.DataFrame(schema=CURVE_SCHEMA),
     )
     df = provider.get("input/process_method")
     if df is None or df.height == 0:
@@ -177,7 +134,7 @@ def triangle_db(tmp_path: Path) -> str:
               --- bus_C ---
 
     All connections have reactance=0.1, existing=100.
-    Group ``ac_network`` has transfer_method=dc_power_flow_with_angles, base_MVA=100.
+    Group ``ac_network`` has transfer_method=dc_power_flow_n_0, base_MVA=100.
     """
     db_path = str(tmp_path / "triangle.sqlite")
     url = _create_test_db(db_path)
@@ -208,7 +165,7 @@ def triangle_db(tmp_path: Path) -> str:
         ("connection", "conn_AB", "existing", 100.0),
         ("connection", "conn_BC", "existing", 100.0),
         ("connection", "conn_AC", "existing", 100.0),
-        ("group", "ac_network", "transfer_method", "dc_power_flow_with_angles"),
+        ("group", "ac_network", "transfer_method", "dc_power_flow_n_0"),
         ("group", "ac_network", "base_MVA", 100.0),
         ("node", "bus_A", "existing", 200.0),
         ("node", "bus_B", "existing", 0.0),
@@ -230,10 +187,7 @@ class TestDCPowerFlowDataPipeline:
         """All 3 nodes in the DC PF group appear on the Provider's
         input/node_dc_power_flow frame.
         """
-        with open_database_mapping(triangle_db) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
+        provider, _ = _run_dc_pf(triangle_db)
 
         nodes = _column(provider, "input/node_dc_power_flow", "node")
         assert sorted(nodes) == ["bus_A", "bus_B", "bus_C"]
@@ -242,20 +196,14 @@ class TestDCPowerFlowDataPipeline:
         """All 3 connections appear on the Provider's
         input/connection_dc_power_flow frame.
         """
-        with open_database_mapping(triangle_db) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
+        provider, _ = _run_dc_pf(triangle_db)
 
         conns = _column(provider, "input/connection_dc_power_flow", "process")
         assert sorted(conns) == ["conn_AB", "conn_AC", "conn_BC"]
 
     def test_susceptance_computation(self, triangle_db: str) -> None:
         """Susceptance = base_MVA / reactance = 100 / 0.1 = 1000 for each line."""
-        with open_database_mapping(triangle_db) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
+        provider, _ = _run_dc_pf(triangle_db)
 
         assert _susceptance_map(provider) == pytest.approx(
             {"conn_AB": 1000.0, "conn_AC": 1000.0, "conn_BC": 1000.0}
@@ -263,10 +211,7 @@ class TestDCPowerFlowDataPipeline:
 
     def test_reference_node_auto_detection(self, triangle_db: str) -> None:
         """Auto-selected reference node is bus_A (largest existing=200)."""
-        with open_database_mapping(triangle_db) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
+        provider, _ = _run_dc_pf(triangle_db)
 
         ref_nodes = _column(provider, "input/node_reference_angle", "node")
         assert ref_nodes == ["bus_A"]
@@ -275,19 +220,13 @@ class TestDCPowerFlowDataPipeline:
         """With virtual_unitsize, existing is the number of units: bus_C's 50 × 10 = 500 is larger than bus_A's 200,
         so bus_C is the reference node."""
         _add_data(triangle_db, parameter_values=[("node", "bus_C", "virtual_unitsize", 10.0)])
-        with open_database_mapping(triangle_db) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
+        provider, _ = _run_dc_pf(triangle_db)
 
         assert _column(provider, "input/node_reference_angle", "node") == ["bus_C"]
 
     def test_ct_method_overrides_returned(self, triangle_db: str) -> None:
         """DC PF connections get ct_method override to no_losses_no_variable_cost."""
-        with open_database_mapping(triangle_db) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            _, overrides = _run_dc_pf(db)
+        _, overrides = _run_dc_pf(triangle_db)
 
         assert overrides == {
             "conn_AB": "no_losses_no_variable_cost",
@@ -320,7 +259,7 @@ class TestReferenceNodeSelection:
             parameter_values=[
                 ("connection", "c12", "reactance", 0.2),
                 ("connection", "c12", "existing", 50.0),
-                ("group", "g1", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "g1", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "g1", "base_MVA", 100.0),
                 ("group", "g1", "reference_node", "n2"),
                 # n1 has larger capacity, but explicit ref overrides
@@ -329,10 +268,7 @@ class TestReferenceNodeSelection:
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
+        provider, _ = _run_dc_pf(url)
 
         assert _column(provider, "input/node_reference_angle", "node") == ["n2"]
 
@@ -358,7 +294,7 @@ class TestReferenceNodeSelection:
                 ("connection", "c_bg", "reactance", 0.5),
                 ("connection", "c_ab", "existing", 10.0),
                 ("connection", "c_bg", "existing", 10.0),
-                ("group", "net", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "net", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "net", "base_MVA", 100.0),
                 ("node", "alpha", "existing", 10.0),
                 ("node", "beta", "existing", 500.0),  # largest
@@ -366,10 +302,7 @@ class TestReferenceNodeSelection:
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
+        provider, _ = _run_dc_pf(url)
 
         assert _column(provider, "input/node_reference_angle", "node") == ["beta"]
 
@@ -398,15 +331,12 @@ class TestSusceptanceComputation:
             parameter_values=[
                 ("connection", "line", "reactance", 0.05),
                 ("connection", "line", "existing", 200.0),
-                ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "g", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "g", "base_MVA", 200.0),  # non-default
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
+        provider, _ = _run_dc_pf(url)
 
         susc = _susceptance_map(provider)
         assert susc == pytest.approx({"line": 4000.0})  # 200/0.05
@@ -423,31 +353,28 @@ class TestSusceptanceComputation:
                     ("group", "g1"), ("group", "g2"), ("group__node", ("g1", "n1")), ("group__node", ("g1", "n2")),
                     ("group__node", ("g2", "n1")), ("group__node", ("g2", "n2")), ("group__node", ("g2", "n3"))]
         values = [("connection", c, p, v) for c in ("c12", "c23") for p, v in (("reactance", 0.1), ("existing", 100.0))]
-        values += [("group", g, "transfer_method", "dc_power_flow_with_angles") for g in ("g1", "g2")]
+        values += [("group", g, "transfer_method", "dc_power_flow_n_0") for g in ("g1", "g2")]
         values += [("group", "g1", "base_MVA", 100.0), ("group", "g2", "base_MVA", base_g2)]
         _add_data(url, entities=entities, parameter_values=values)
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            if not error:
-                provider, _ = _run_dc_pf(db)
-                assert _susceptance_map(provider) == pytest.approx({"c12": 1000.0, "c23": 1000.0})
-                return
-            with pytest.raises(FlexToolConfigError) as err:
-                _run_dc_pf(db)
+        if not error:
+            provider, _ = _run_dc_pf(url)
+            assert _susceptance_map(provider) == pytest.approx({"c12": 1000.0, "c23": 1000.0})
+            return
+        with pytest.raises(FlexToolConfigError) as err:
+            _run_dc_pf(url)
         msg = str(err.value)
         assert "different base_MVA" in msg and "'c12' (g1: 100, g2: 200)" in msg and "c23" not in msg, msg
 
     @pytest.mark.parametrize("reactance", [0.0, -0.1, None], ids=["zero", "negative", "missing"])
     def test_line_without_positive_reactance_is_an_error(self, tmp_path: Path, reactance) -> None:
-        """``groups.md``: dc_power_flow_with_angles requires each member line to have a reactance.  A line without a
+        """``groups.md``: dc_power_flow_n_0 requires each member line to have a reactance.  A line without a
         positive one has no susceptance, so its power-flow row would hold its flow at 0: an input error naming it."""
         url = _create_test_db(str(tmp_path / "react.sqlite"))
         values = [
             ("connection", "line", "existing", 100.0),
             ("connection", "ok", "existing", 100.0),
             ("connection", "ok", "reactance", 0.1),
-            ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
+            ("group", "g", "transfer_method", "dc_power_flow_n_0"),
         ]
         if reactance is not None:
             values.append(("connection", "line", "reactance", reactance))
@@ -465,11 +392,8 @@ class TestSusceptanceComputation:
             ],
             parameter_values=values,
         )
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            with pytest.raises(FlexToolConfigError) as err:
-                _run_dc_pf(db)
+        with pytest.raises(FlexToolConfigError) as err:
+            _run_dc_pf(url)
         msg = str(err.value)
         assert "'line'" in msg and "'ok'" not in msg
         assert "reactance" in msg
@@ -503,15 +427,12 @@ class TestIsDCExclusion:
                 ("connection", "dc_link", "reactance", 0.1),
                 ("connection", "dc_link", "existing", 100.0),
                 ("connection", "dc_link", "is_DC", "yes"),
-                ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "g", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "g", "base_MVA", 100.0),
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, overrides = _run_dc_pf(db)
+        provider, overrides = _run_dc_pf(url)
 
         # Only ac_line should be in DC PF
         conns = _column(provider, "input/connection_dc_power_flow", "process")
@@ -549,10 +470,7 @@ class TestGroupTransferMethodOverride:
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, overrides = _run_dc_pf(db)
+        provider, overrides = _run_dc_pf(url)
 
         # Override should be 'regular' (from group), not DC PF
         assert overrides == {"c12": "regular"}
@@ -579,12 +497,9 @@ class TestGroupTransferMethodOverride:
                 ("group", "g", "transfer_method", "regular"),
             ],
         )
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            _provider, overrides = _run_dc_pf(db)
-            assert overrides == {"c": "regular"}
-            assert _run_process_method(db, overrides) == {"c": "not_applicable"}
+        _provider, overrides = _run_dc_pf(url)
+        assert overrides == {"c": "regular"}
+        assert _run_process_method(url, overrides) == {"c": "not_applicable"}
 
     def test_use_connection_transfer_methods_no_override(self, tmp_path: Path) -> None:
         """Group with use_connection_transfer_methods does not override anything."""
@@ -607,10 +522,7 @@ class TestGroupTransferMethodOverride:
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            _, overrides = _run_dc_pf(db)
+        _, overrides = _run_dc_pf(url)
 
         # No override applied
         assert overrides == {}
@@ -644,12 +556,9 @@ class TestProcessMethodWithOverrides:
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            method_map = _run_process_method(
-                db, ct_method_overrides={"line1": "no_losses_no_variable_cost"},
-            )
+        method_map = _run_process_method(
+            url, ct_method_overrides={"line1": "no_losses_no_variable_cost"},
+        )
 
         assert method_map["line1"] == "method_2way_1var_off"
 
@@ -670,10 +579,7 @@ class TestProcessMethodWithOverrides:
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            method_map = _run_process_method(db)
+        method_map = _run_process_method(url)
 
         assert method_map["c12"] == "method_2way_2var_exclude"
 
@@ -694,10 +600,7 @@ class TestProcessMethodWithOverrides:
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            method_map = _run_process_method(db)
+        method_map = _run_process_method(url)
 
         assert method_map["gen"] == "method_1way_1var_off"
 
@@ -721,10 +624,7 @@ class TestProcessMethodWithOverrides:
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            method_map = _run_process_method(db)
+        method_map = _run_process_method(url)
 
         # no_losses_no_variable_cost + no_startup + fork_yes -> method_2way_nvar_off
         assert method_map["c123"] == "method_2way_nvar_off"
@@ -754,15 +654,12 @@ class TestConnectionOutsideGroup:
             parameter_values=[
                 ("connection", "cross_border", "reactance", 0.1),
                 ("connection", "cross_border", "existing", 100.0),
-                ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "g", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "g", "base_MVA", 100.0),
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, overrides = _run_dc_pf(db)
+        provider, overrides = _run_dc_pf(url)
 
         assert overrides == {}
         conns = _column(provider, "input/connection_dc_power_flow", "process")
@@ -770,7 +667,7 @@ class TestConnectionOutsideGroup:
 
 
 # ===================================================================
-# Test 8: Empty DC PF (no groups with dc_power_flow_with_angles)
+# Test 8: Empty DC PF (no groups with dc_power_flow_n_0)
 # ===================================================================
 
 class TestNoDCPowerFlow:
@@ -792,10 +689,7 @@ class TestNoDCPowerFlow:
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, overrides = _run_dc_pf(db)
+        provider, overrides = _run_dc_pf(url)
 
         assert overrides == {}
         assert _column(provider, "input/node_dc_power_flow", "node") == []
@@ -856,9 +750,9 @@ class TestMultipleDCPFGroups:
                 ("connection", "line_a", "existing", 100.0),
                 ("connection", "line_b", "reactance", 0.2),
                 ("connection", "line_b", "existing", 100.0),
-                ("group", "grp_a", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "grp_a", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "grp_a", "base_MVA", 100.0),
-                ("group", "grp_b", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "grp_b", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "grp_b", "base_MVA", 200.0),
                 # Different existing capacities for each group's auto-ref detection
                 ("node", "a1", "existing", 50.0),
@@ -868,10 +762,7 @@ class TestMultipleDCPFGroups:
             ],
         )
 
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, overrides = _run_dc_pf(db)
+        provider, overrides = _run_dc_pf(url)
 
         # All 4 nodes present
         nodes = sorted(_column(provider, "input/node_dc_power_flow", "node"))
@@ -914,7 +805,7 @@ class TestReferencePerNetwork:
             values += [("connection", c, "reactance", 0.1), ("connection", c, "existing", 100.0)]
         for g, members in groups.items():
             entities += [("group", g)] + [("group__node", (g, n)) for n in members]
-            values.append(("group", g, "transfer_method", "dc_power_flow_with_angles"))
+            values.append(("group", g, "transfer_method", "dc_power_flow_n_0"))
         values += [("group", g, "reference_node", n) for g, n in refs.items()]
         values += [("node", n, "existing", v) for n, v in (existing or {}).items()]
         _add_data(url, entities=entities, parameter_values=values)
@@ -922,10 +813,7 @@ class TestReferencePerNetwork:
 
     @staticmethod
     def _refs(url: str) -> list[str]:
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
+        provider, _ = _run_dc_pf(url)
         return _column(provider, "input/node_reference_angle", "node")
 
     def test_groups_sharing_a_node_get_one_reference(self, tmp_path: Path) -> None:

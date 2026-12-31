@@ -11,7 +11,7 @@ The scenario's solve list is read from ``model.solves`` (schema: "Sequence of
 solves in the model. Array."), the authoritative ordered list of solves a model
 runs, resolved under the scenario's alternative stack.  It is intersected with
 the ``solve`` entities that actually exist so a dangling name in ``model.solves``
-cannot fabricate a checklist row.  This mirrors ``SolveConfig.load_from_db``:
+cannot fabricate a checklist row.  This mirrors ``SolveConfig.load``:
 when no ``model.solves`` is defined and exactly one ``solve`` exists, that solve
 is auto-wired as the model's single solve.
 
@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import spinedb_api as api
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from flextool.engine.input._db_reader import (
+from flextool.update_flextool.db_values import (
     DictMode,
     get_single_entities,
     params_to_dict,
@@ -81,7 +81,7 @@ def read_scenario_solves(db_url: str, scenario_name: str) -> list[SolveInfo]:
         )
         existing_solves = get_single_entities(db=db, entity_class_name="solve")
 
-        # Auto-wire the single-solve case exactly as SolveConfig.load_from_db.
+        # Auto-wire the single-solve case exactly as SolveConfig.load.
         if len(model_solves) == 0 and len(existing_solves) == 1:
             model_solves = {"flextool": [existing_solves[0]]}
 

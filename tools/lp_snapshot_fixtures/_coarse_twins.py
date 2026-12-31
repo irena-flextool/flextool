@@ -21,6 +21,7 @@ from ._invest_reserve import (
 )
 from ._limits_fees import _patch_user_constraint_senses
 from ._network_misc import (
+    _patch_dc_n_1,
     _patch_conn_online_1var,
     _patch_conn_online_1var_mip,
     _patch_conn_reserve_exact,
@@ -97,6 +98,7 @@ COARSE_TWINS: dict[str, tuple[str, str, "Callable[[dict], dict] | None"]] = {
     "coarse_nonsync_internal_dc": (_T, "nonsync_internal_dc", _patch_nonsync_internal_dc),
     "coarse_user_constraint_senses": (_T, "user_constraint_senses", _patch_user_constraint_senses),
     "coarse_dc_opf": ("tests/fixtures/case14_dc_power_flow.json", "dc_opf_test", None),
+    "coarse_dc_n_1": ("tests/fixtures/case14_dc_power_flow.json", "dc_n_1", _patch_dc_n_1),
     "coarse_profiles": (_T, "profiles", _patch_profiles),
     "coarse_ramp_reserve_online": (_T, "ramp_reserve_source", _ramp_reserve_source),
     "coarse_wind_battery_round_trip": (_T, "wind_battery_round_trip", None),

@@ -29,9 +29,11 @@ from types import SimpleNamespace
 import pytest
 
 import flextool.calibrate._loop as loop_mod
-from flextool.calibrate import _cli
+from flextool.calibrate import _cli, _db_alt
 from flextool.calibrate._loop import CalibConfig, run_calibration
 from flextool.calibrate._sizing import size_timed
+from flextool.update_flextool.db_handle import open_database_mapping
+from tests.db_utils import new_db
 
 
 def _config(tmp_path: Path, *, iterations: int) -> CalibConfig:
@@ -467,3 +469,93 @@ def test_a_stop_before_a_solve_starts_none(tmp_path, monkeypatch):
         run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5))
     assert state["i"] == -1
     assert state["restored"] == [state["earlier"]]
+
+
+# --- the margins in a real database -----------------------------------------
+
+
+def _stored_margins(url: str) -> dict[tuple[str, str], tuple[bytes, str]]:
+    """``{(node, parameter): (value, type)}`` as stored in the calibration alternative of ``scenA``."""
+    with open_database_mapping(url) as db:
+        return {(v["entity_byname"][0], v["parameter_definition_name"]): (v["value"], v["type"])
+                for v in db.get_parameter_value_items(alternative_name="scenA_adeq_calib")}
+
+
+def _calibrate_real_db(tmp_path, monkeypatch, url, sizing, shortages, ending=None):
+    """Calibrate ``scenA`` of the database *url* with scripted solves: solve ``k`` is short by ``shortages[k]``
+    (``{node: {(period, time): MWh}}``).  With *ending* (an exception) the solve after them ends so.  The investment
+    solve has the periods d1 and d2 with the steps t1 and t2, each of weight 1; W is 1000.  Returns the margins that
+    were stored during each solve."""
+    signals = [{"residual": {n: sum(cells.values()) for n, cells in short.items()}, "curtailment": {}}
+               for short in shortages]
+    state = _install_scripted_solve(monkeypatch, signals)
+    for name in ("own_energy_margins", "write_calib_alt", "calib_alt_node_values", "restore_calib_alt"):
+        monkeypatch.setattr(loop_mod, name, getattr(_db_alt, name))
+    cells = [(d, t) for d in ("d1", "d2") for t in ("t1", "t2")]
+    monkeypatch.setattr(loop_mod, "read_residual_unserved_dt", lambda assess_dir: shortages[state["i"]])
+    monkeypatch.setattr(loop_mod, "timed_increments", lambda residual, dt_slack, url, scenario, *, lam, overshoot: size_timed(
+        dt_slack, residual, [(d, t, t, 1.0) for d, t in cells], dict.fromkeys(cells, 1.0), {"d1": 1.0, "d2": 1.0},
+        lam=lam, overshoot=overshoot))
+    scripted_solve = loop_mod.run_solve
+    seen = []
+
+    def solve(*args, **kwargs):
+        seen.append(_stored_margins(url))
+        if ending is not None and len(seen) > len(shortages):
+            raise ending
+        return scripted_solve(*args, **kwargs)
+
+    monkeypatch.setattr(loop_mod, "run_solve", solve)
+    config = _config(tmp_path, iterations=5)
+    config.sizing = sizing
+    if ending is None:
+        assert run_calibration(url, "scenA", config).stop_reason == "converged"
+    else:
+        with pytest.raises(type(ending)):
+            run_calibration(url, "scenA", config)
+    return seen
+
+
+def _margin_db(tmp_path) -> str:
+    return new_db(tmp_path / "margins.sqlite", alternatives=["base"], scenarios=[("scenA", True)],
+                  scenario_alternatives=[("scenA", "base")],
+                  entities=[("node", "west"), ("node", "east"), ("node", "north")])
+
+
+#: What ends a calibration in the middle: a solve that fails, Ctrl-C.
+_ENDINGS = [loop_mod.CalibError("the solve failed"), KeyboardInterrupt()]
+
+
+#: One way to end with the margins of single steps, the other with a margin of the year.
+UNFINISHED = pytest.mark.parametrize("sizing, ending", [
+    pytest.param("timed", _ENDINGS[0], id="timed-fails"), pytest.param("uniform", _ENDINGS[1], id="uniform-ctrl-c"),
+    pytest.param("timed", _ENDINGS[1], id="timed-ctrl-c", marks=pytest.mark.release_only),
+    pytest.param("uniform", _ENDINGS[0], id="uniform-fails", marks=pytest.mark.release_only)])
+
+
+@UNFINISHED
+def test_an_unfinished_calibration_leaves_exactly_the_earlier_margins(tmp_path, monkeypatch, sizing, ending):
+    """The first calibration gives margins to west (at d1 t2) and east (at d2 t2) and finishes.  The second finds
+    west short at other steps (d1 t1 and d2 t1) and north short, writes its margins and does not finish: the stored
+    values are those of the first, without a time step or a node of the second."""
+    url = _margin_db(tmp_path)
+    _calibrate_real_db(tmp_path, monkeypatch, url, sizing,
+                       [{"west": {("d1", "t2"): 100.0}, "east": {("d2", "t2"): 50.0}}, {}])
+    earlier = _stored_margins(url)
+    assert set(earlier) == {(n, p) for n in ("west", "east") for p in ("energy_margin_method", "energy_margin_adder")}
+
+    seen = _calibrate_real_db(tmp_path, monkeypatch, url, sizing,
+                              [{"west": {("d1", "t1"): 30.0, ("d2", "t1"): 10.0}, "north": {("d1", "t1"): 20.0}}],
+                              ending)
+    assert seen[0] == {}
+    assert {n for n, _ in seen[1]} == {"west", "north"}
+    assert seen[1]["west", "energy_margin_adder"] != earlier["west", "energy_margin_adder"]
+    assert _stored_margins(url) == earlier
+
+
+@pytest.mark.parametrize("sizing, ending", [("timed", _ENDINGS[1])], ids=["timed-ctrl-c"])
+def test_an_unfinished_first_calibration_leaves_no_margins(tmp_path, monkeypatch, sizing, ending):
+    url = _margin_db(tmp_path)
+    seen = _calibrate_real_db(tmp_path, monkeypatch, url, sizing, [{"west": {("d1", "t1"): 30.0}}], ending)
+    assert {n for n, _ in seen[1]} == {"west"}
+    assert _stored_margins(url) == {}

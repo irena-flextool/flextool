@@ -598,7 +598,7 @@ RAMP_JSON = package_data_path("schemas/canonical_databases/howto_ramp_and_start_
 
 def test_empty_parameter_groups_start_collapsed(tmp_path: Path) -> None:
     # howto_ramp_and_start_up: units have values only in the basics and tech_advanced groups.  On unit_c the
-    # columns are ordered by group (basics, investment, retirement, tech_advanced); every group after the first is
+    # columns are ordered by group (basics, investment, retirement, tech_advanced, reserve); every group after the first is
     # an outline group, collapsed (hidden, with ``collapsed`` on the column to its left) when it has no value.
     db = tmp_path / "ramp.sqlite"
     initialize_database(str(RAMP_JSON), str(db))
@@ -616,7 +616,7 @@ def test_empty_parameter_groups_start_collapsed(tmp_path: Path) -> None:
             if not name:
                 break
             groups.setdefault(group_of[name], []).append(col)
-        assert list(groups) == ["basics", "investment", "retirement", "tech_advanced"]
+        assert list(groups) == ["basics", "investment", "retirement", "tech_advanced", "reserve"]
         for group, cols in groups.items():
             assert cols == list(range(cols[0], cols[-1] + 1)), group  # one block per group
             dims = [ws.column_dimensions[get_column_letter(c)] for c in cols]

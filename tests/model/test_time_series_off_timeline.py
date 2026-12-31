@@ -56,11 +56,12 @@ def _db(tmp_path_factory, alt: str, values: list) -> tuple[str, str]:
 
 
 def _validate(url: str, scenario: str) -> None:
-    from flextool.input_derivation._validators import validate_time_series_keys
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
+    from flextool.input_derivation._validators import TimeFacts, validate_time_series_keys
 
-    with SpineDBBackend(url, scenario) as backend:
-        validate_time_series_keys(backend)
+    data = load_input(url, scenario)
+    validate_time_series_keys(with_storages(data)[0], TimeFacts(data))
 
 
 def test_keys_of_another_alternatives_timeline_pass(tmp_path_factory) -> None:
@@ -277,27 +278,37 @@ def test_period_time_map(tmp_path_factory, extra, error) -> None:
         assert f"unit 'coal_plant' parameter 'availability' (alternative 'b205_pt_1'): {error}." in str(err.value)
 
 
-def _fast_path(raw: bytes) -> bool:
-    """``_raw_keys_on_timeline`` with the periods ``p1``, the time steps ``t01`` / ``t02`` and the base words as
-    ``validate_time_series_keys`` builds them."""
-    from flextool.input_derivation._validators._time import _RAW_STRUCTURE, _raw_keys_on_timeline
+@pytest.mark.parametrize("value, off", [
+    ([["p2020", [["t0001", 1.0], ["t0002", 2.0]]]], []),
+    # known limits: a word of _PASSED_OVER, or the period above, among keys that are time steps
+    ([["p2020", [["t0001", 1.0], ["time", 2.0]]]], []),
+    ([["p2020", [["t0001", 1.0], ["p2020", 2.0]]]], []),
+    # beside a key that is reported they are off too
+    ([["p2020", [["t0001", 1.0], ["p2020", 2.0], ["t9999", 3.0]]]], ["p2020", "t9999"]),
+])
+def test_keys_that_are_passed_over(tmp_path_factory, value, off) -> None:
+    """The words that a stored map is made of, and its periods, are reported only with another key off the timeline."""
+    data = [[period, {"type": "map", "index_type": "str", "index_name": "time", "data": inner}] for period, inner in value]
+    alt = f"b205_words_{len(value[0][1])}_{value[0][1][1][0]}"
+    db = _db(tmp_path_factory, alt, [["unit", "coal_plant", "availability", b64(
+        {"index_type": "str", "index_name": "period", "data": data}, "map")]])
+    if not off:
+        _validate(*db)
+        return
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(*db)
+    assert f"2 of its 3 time keys are not time steps of any timeline ({', '.join(off)})." in str(err.value)
 
-    base = frozenset((b"t01", b"t02")) | _RAW_STRUCTURE | {b"time", b"period", b"t"}
-    return _raw_keys_on_timeline(raw, frozenset((b"p1",)), base, {})
 
-
-def test_fast_path_reads_the_period_key_before_each_nested_map():
-    """The period key of a period x time map is the last key before the nested map's ``{"type"``: a canonical value
-    (as spinedb_api writes it, ``type`` first) passes the fast path.  A nested map with ``type`` last has no such
-    start, so it is parsed (False), also when its inner key ``p1`` is not a time step: the inner ``p1`` must not be
-    taken for a period key, which would pass the value and miss the off key."""
-    import spinedb_api as api
-
-    canonical, _ = api.to_database(api.Map(["p1"], [api.Map(["t01", "t02"], [1.0, 2.0])]))
-    assert _fast_path(canonical) is True
-    type_last = (b'{"index_type": "str", "data": [["p1", {"index_type": "str", '
-                 b'"data": [["t01", 1.0], ["t02", 2.0]], "type": "map"}]], "type": "map"}')
-    assert _fast_path(type_last) is False
-    off_inner = (b'{"index_type": "str", "data": [["p1", {"index_type": "str", '
-                 b'"data": [["t01", 1.0], ["p1", 2.0]], "type": "map"}]], "type": "map"}')
-    assert _fast_path(off_inner) is False
+def test_a_storages_series_is_named_on_its_node(tmp_path_factory) -> None:
+    """The check reads the storages as the engine models them: ``S`` is built into ``west``, its state is ``S|state``."""
+    alt = "b205_storage"
+    values = [["storage", "S", name, b64(value)] for name, value in {
+        "storage_method": "round_trip_combined_limit", "unit_size_energy": 10.0, "unit_size_flow": 1.0}.items()]
+    values.append(["storage", "S", "self_discharge_loss", _map([["t0001", 0.1], ["tzzz", 0.1]])])
+    db = make_db(tmp_path_factory, alt=alt, values=values, base_chain=PLANT_CHAIN,
+                 entities=[["storage", "S"], ["storage__node", ["S", "west"]]])
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(*db)
+    assert (f"node 'S|state' parameter 'self_discharge_loss' (alternative '{alt}'): 1 of its 2 time keys is not a time "
+            "step of any timeline (tzzz).") in str(err.value)

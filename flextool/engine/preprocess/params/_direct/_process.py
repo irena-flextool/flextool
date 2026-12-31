@@ -57,9 +57,9 @@ def _p_side_scalar(source: "InputSource", entity_class: str,
             lf = lf.filter(pl.col("value") != 0.0)
         out = lf.select("p", side_dim, "value").collect()
     if remapped:
-        # One-input piecewise_linear units: their input_share_max is an output cap.
-        from flextool.engine.preprocess.params._projection import remap_capacity_coef
-        out = remap_capacity_coef(source, out, side_dim, side_dim, "value")
+        # One-input piecewise_linear units: their input_share_max is an output cap; at most the fixed_flow_share of the arc.
+        from flextool.engine.preprocess.params._fixed_flow_share import share_limits
+        out = share_limits(source, out, side_dim, side_dim, "value")
     if out.height == 0:
         return None
     return Param(("p", side_dim), out.lazy())
@@ -90,10 +90,11 @@ def p_process_sink_min_share_of_min_load_from_source(source: "InputSource") -> P
     (``minFlow_output_floor``), on top of the unit floor ``Σ outputs ≥
     v_online · min_load`` which carries no coefficient.  Explicit rows
     only (``filter_zero=False`` keeps an authored ``0.0``); absent arcs
-    mean no per-output floor.
+    mean no per-output floor.  Outputs with a ``fixed_flow_share``: ``_fixed_flow_share.minimum_shares``.
     """
-    return _p_side_scalar(source, "unit__outputNode", "min_share_of_min_load",
-                          "sink", filter_zero=False)
+    from flextool.engine.preprocess.params._fixed_flow_share import minimum_shares
+    return minimum_shares(source, _p_side_scalar(source, "unit__outputNode", "min_share_of_min_load",
+                                                 "sink", filter_zero=False), "sink")
 
 
 def p_process_sink_max_share_of_capacity_from_source(source: "InputSource") -> Param | None:
@@ -123,10 +124,11 @@ def p_process_source_input_share_min_from_source(source: "InputSource") -> Param
     Smallest share of the unit's current input energy (flow ×
     ``conversion_flow_coeff``) the input must supply while the unit runs
     (``minInputShare``).  Default 0 (no minimum).  Explicit rows only,
-    including an authored ``0.0``.
+    including an authored ``0.0``; times the ``fixed_flow_share`` of the input.
     """
-    return _p_side_scalar(source, "unit__inputNode", "input_share_min",
-                          "source", filter_zero=False)
+    from flextool.engine.preprocess.params._fixed_flow_share import minimum_shares
+    return minimum_shares(source, _p_side_scalar(source, "unit__inputNode", "input_share_min",
+                                                 "source", filter_zero=False), "source")
 
 
 # inertia_constant (§1.14) — relationship scalar, CSV filters zero
@@ -337,7 +339,7 @@ def drop_one_variable_connection_cost(flex_data: object) -> None:
     """Drop ``p_pdt_varCost_process`` (``connection.other_operational_cost``) of the one-variable connections.
 
     A one-variable connection (``process_source_sink_2way_1var``: ``no_losses_no_variable_cost`` without a fork,
-    and the lines of a ``dc_power_flow_with_angles`` group) carries both directions in one signed flow, so a
+    and the lines of a ``dc_power_flow_n_0`` group) carries both directions in one signed flow, so a
     cost on it would be positive one way and negative (a revenue) the other: the cost is treated as zero.
     """
     cost = getattr(flex_data, "p_pdt_varCost_process", None)
@@ -445,6 +447,15 @@ def apply_varcost_params(flex_data: object) -> None:
 
 # ---------------------------------------------------------------------------
 # §1.7, §1.3 — additional Map(period→time) scalars on object classes.
+
+def p_post_outage_rating_ratio_from_source(source: "InputSource",
+                                           period_filter: pl.DataFrame | None = None,
+                                           ) -> Param | None:
+    """``connection.post_outage_rating_ratio`` → Param keyed on ``"p"`` plus ``"d"`` / ``"t"`` where authored; explicit
+    rows only (a connection without a value has the default 1)."""
+    return broadcast_to_period_time(resolve_param_shape(
+        source, "connection", "post_outage_rating_ratio", period_filter=period_filter), "p", period_filter)
+
 
 def p_process_availability_from_source(source: "InputSource",
                                         period_filter: pl.DataFrame | None = None,

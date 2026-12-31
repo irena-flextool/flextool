@@ -15,7 +15,6 @@ from tests.db_utils import new_db
 from tests.engine._unit_db import RunCache, b64
 from tests.model.test_round_trip_storage import R3_BASE, _base, _capacity, _obj, _round_trip
 from tests.model.test_round_trip_storage import _twin_parts as _rt_twin
-from flextool.update_flextool.db_handle import open_database_mapping
 
 _RUNS = RunCache()
 # lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
@@ -255,9 +254,8 @@ def test_w0318_storage_off_on_an_active_node(tmp_path_factory) -> None:
     import json
     from pathlib import Path
 
-    from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
-
-    from flextool.input_derivation._validators import storages_with_values, warn_inactive_storages
+    from flextool.input_data import load_input
+    from flextool.input_derivation._validators import warn_inactive_storages
     from flextool.update_flextool.db_migration import migrate_database
     from tests._support.coded_warnings import capture_coded
     from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative
@@ -273,12 +271,10 @@ def test_w0318_storage_off_on_an_active_node(tmp_path_factory) -> None:
     work = tmp_path_factory.mktemp("w318")
     url = new_db(work / "w318.sqlite", data)
     migrate_database(url, keep_copy=False)
-    with open_database_mapping(url) as db:
-        linked = storages_with_values(db, scenario)
-        assert linked == {"S": "n_on", "T": "n_off"}
-        scenario_filter_from_dict(db, scenario_filter_config(scenario))
-        with capture_coded() as got:
-            warn_inactive_storages(db, linked)
+    data = load_input(url, scenario)
+    assert {name for (name,), alts in data.whole.storage_alternatives.items() if "w318" in alts} == {"S", "T"}
+    with capture_coded() as got:
+        warn_inactive_storages(data)
     assert got.names("W-0318") == ["S"]
 
 

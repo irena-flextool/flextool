@@ -9,7 +9,7 @@ from pathlib import Path
 import matplotlib
 from spinedb_api import from_database, Array
 from flextool import project_paths
-from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_handle import database_url, open_database_mapping
 from flextool.sqlite_url import sqlite_file_path
 
 from flextool.cli._console import run_tool
@@ -133,7 +133,7 @@ def main() -> None:
     plot_file_format = args.plot_file_format
     shared_legend = args.shared_legend
 
-    settings_db_url = args.settings_db_url
+    settings_db_url = database_url(args.settings_db_url) if args.settings_db_url else None
     settings_db_path = sqlite_file_path(settings_db_url)
     if settings_db_path is not None and settings_db_path.exists():
         with open_database_mapping(settings_db_url) as settings_db:

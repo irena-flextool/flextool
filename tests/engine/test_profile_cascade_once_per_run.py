@@ -6,47 +6,41 @@ unroll only their own profiles (never the long time-series ones) and, like every
 
     rows unrolled per run = rows of the scalar + period + period x time profiles      (independent of #rolls)
 
-The database is built in the pytest tmp dir with ``spinedb_api`` (never a checked-in ``.sqlite``).
+The database is the shipped schema with the profiles, built in the pytest tmp dir (never a checked-in ``.sqlite``).
 """
 from __future__ import annotations
+
+from pathlib import Path
 
 import polars as pl
 import pytest
 
 import spinedb_api as api
-from spinedb_api import DatabaseMapping
 
 from flextool.engine import SpineDbReader
 from flextool.engine.preprocess.params._profiles import p_profile_value_lf
+from tests.db_utils import new_db
 
 T = [f"t{i:04d}" for i in range(1, 25)]
 P = ["p2020", "p2025"]
 N_TS = 5
 
 
-def _add(db, name: str, value) -> None:
-    db.add_entity(entity_class_name="profile", name=name)
-    v, t = api.to_database(value)
-    db.add_parameter_value(entity_class_name="profile", entity_byname=(name,), parameter_definition_name="profile",
-                           alternative_name="Base", value=v, type=t)
+def _db(path: Path, profiles: dict) -> str:
+    """The URL of a database whose scenario ``s`` has the *profiles* ``{name: value}``."""
+    rows = [["profile", name, "profile", value, "Base"] for name, value in profiles.items()]
+    return new_db(path, alternatives=["Base"], scenarios=["s"], scenario_alternatives=[["s", "Base"]],
+                  entities=[["profile", name] for name in profiles], parameter_values=rows)
 
 
 @pytest.fixture
 def reader(tmp_path) -> SpineDbReader:
-    url = f"sqlite:///{tmp_path / 'profiles.sqlite'}"
-    db = DatabaseMapping(url, create=True)
-    db.add_entity_class(name="profile")
-    db.add_parameter_definition(entity_class_name="profile", name="profile")
-    db.add_scenario(name="s")
-    db.add_scenario_alternative(scenario_name="s", alternative_name="Base", rank=1)
-    for n in range(N_TS):  # time series first: they decided the index columns of the old whole-table read
-        _add(db, f"ts{n}", api.Map(T, [0.5] * len(T), index_name="time"))
-    _add(db, "per", api.Map(P, [0.2, 0.4], index_name="period"))
-    _add(db, "pt", api.Map(P, [api.Map(T, [0.3] * len(T), index_name="time") for _ in P], index_name="period"))
-    _add(db, "const", 0.7)
-    db.commit_session("profiles")
-    db.close()
-    return SpineDbReader(url, "s")
+    # time series first: they decided the index columns of the old whole-table read
+    profiles = {f"ts{n}": api.Map(T, [0.5] * len(T), index_name="time") for n in range(N_TS)}
+    profiles["per"] = api.Map(P, [0.2, 0.4], index_name="period")
+    profiles["pt"] = api.Map(P, [api.Map(T, [0.3] * len(T), index_name="time") for _ in P], index_name="period")
+    profiles["const"] = 0.7
+    return SpineDbReader(_db(tmp_path / "profiles.sqlite", profiles), "s")
 
 
 def _dt() -> pl.DataFrame:
@@ -87,16 +81,8 @@ def test_non_time_tiers_unroll_only_their_profiles_once(reader, monkeypatch) -> 
 def test_period_profile_next_to_time_series_without_2d(tmp_path) -> None:
     """A period profile next to time-series profiles (no period x time one) reads its values: the period tier no
     longer depends on which entity's shape the whole-table read discovered first."""
-    url = f"sqlite:///{tmp_path / 'p.sqlite'}"
-    db = DatabaseMapping(url, create=True)
-    db.add_entity_class(name="profile")
-    db.add_parameter_definition(entity_class_name="profile", name="profile")
-    db.add_scenario(name="s")
-    db.add_scenario_alternative(scenario_name="s", alternative_name="Base", rank=1)
-    _add(db, "ts0", api.Map(T, [0.5] * len(T), index_name="time"))
-    _add(db, "per", api.Map(P, [0.2, 0.4], index_name="period"))
-    db.commit_session("profiles")
-    db.close()
+    url = _db(tmp_path / "p.sqlite", {
+        "ts0": api.Map(T, [0.5] * len(T), index_name="time"), "per": api.Map(P, [0.2, 0.4], index_name="period")})
     got = _values(p_profile_value_lf(SpineDbReader(url, "s"), _dt()))
     assert got[("per", "p2020", "t0001")] == pytest.approx(0.2)
     assert got[("per", "p2025", "t0024")] == pytest.approx(0.4)

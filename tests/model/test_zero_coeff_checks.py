@@ -12,7 +12,7 @@ alternative ``coal_chp``).
 """
 from __future__ import annotations
 
-
+from flextool.input_data import load_input
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import CHP_CHAIN, PLANT_CHAIN, b64, make_db, run
 
@@ -23,10 +23,8 @@ LIMIT = "up to max_flow_for_unconstrained_variables (1000000)"
 
 def _validate(url: str, scenario: str) -> None:
     from flextool.input_derivation._validators import validate_zero_conversion_coeff
-    from flextool.spinedb_backend import SpineDBBackend
 
-    with SpineDBBackend(url, scenario) as backend:
-        validate_zero_conversion_coeff(backend._db)
+    validate_zero_conversion_coeff(load_input(url, scenario))
 
 
 def test_unit_with_all_outputs_zero_warns_once_per_run(tmp_path_factory) -> None:

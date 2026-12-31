@@ -65,6 +65,7 @@ TIME_AGGREGATION: dict[tuple[str, str], Agg] = {
     ("connection", "availability"): Agg.MEAN,
     ("connection", "efficiency"): Agg.HARMONIC,
     ("connection", "other_operational_cost"): Agg.MEAN,
+    ("connection", "post_outage_rating_ratio"): Agg.MEAN,
     # A compliance fee is a price per unit of deviation per hour (priced limits).
     ("constraint", "fee_above"): Agg.MEAN,
     ("constraint", "fee_below"): Agg.MEAN,
@@ -158,6 +159,7 @@ NOT_TIME_SERIES: frozenset[tuple[str, str]] = frozenset({
     ("group", "penalty_capacity_margin"),
     ("group", "penalty_inertia"),
     ("group", "penalty_non_synchronous"),
+    ("group", "penalty_n_1_overload"),
     ("group", "retire_max_period"),
     ("group", "retire_min_period"),
     ("group", "storage_balance_window"),

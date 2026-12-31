@@ -330,6 +330,14 @@
   ],
   "parameter_value_lists": [
     [
+      "capacity_integrality_methods",
+      "linear"
+    ],
+    [
+      "capacity_integrality_methods",
+      "integer"
+    ],
+    [
       "capacity_margin_methods",
       "none"
     ],
@@ -634,6 +642,46 @@
       "investments_at_reveal_period"
     ],
     [
+      "large_failure_methods_connection",
+      "whole_flow"
+    ],
+    [
+      "large_failure_methods_connection",
+      "equal_circuit_share"
+    ],
+    [
+      "large_failure_methods_storage",
+      "whole_flow"
+    ],
+    [
+      "large_failure_methods_storage",
+      "full_subunit_always"
+    ],
+    [
+      "large_failure_methods_storage",
+      "equal_subunit_share"
+    ],
+    [
+      "large_failure_methods_unit",
+      "whole_flow"
+    ],
+    [
+      "large_failure_methods_unit",
+      "full_subunit_always"
+    ],
+    [
+      "large_failure_methods_unit",
+      "full_subunit_when_online"
+    ],
+    [
+      "large_failure_methods_unit",
+      "equal_subunit_share"
+    ],
+    [
+      "large_failure_methods_unit",
+      "exact_subunit"
+    ],
+    [
       "lifetime_methods",
       "reinvest_automatic"
     ],
@@ -660,6 +708,26 @@
     [
       "minimum_time_methods",
       "none"
+    ],
+    [
+      "n_1_outage_methods",
+      "lines_and_plants"
+    ],
+    [
+      "n_1_outage_methods",
+      "lines"
+    ],
+    [
+      "n_1_solve_methods",
+      "automatic"
+    ],
+    [
+      "n_1_solve_methods",
+      "all_constraints"
+    ],
+    [
+      "n_1_solve_methods",
+      "violated_constraints"
     ],
     [
       "node_type",
@@ -762,6 +830,30 @@
       "release"
     ],
     [
+      "reduce_network_detail_methods",
+      "none"
+    ],
+    [
+      "reduce_network_detail_methods",
+      "whole_units"
+    ],
+    [
+      "reduce_network_detail_methods",
+      "n_1"
+    ],
+    [
+      "reduce_network_detail_methods",
+      "whole_units_n_1"
+    ],
+    [
+      "reduce_network_detail_methods",
+      "dc_power_flow"
+    ],
+    [
+      "reduce_network_detail_methods",
+      "whole_units_dc_power_flow"
+    ],
+    [
       "reduce_system_detail_methods",
       "none"
     ],
@@ -784,14 +876,6 @@
     [
       "reduce_system_detail_methods",
       "reserves_inertia_non_synchronous"
-    ],
-    [
-      "reduce_system_detail_methods",
-      "dc_power_flow"
-    ],
-    [
-      "reduce_system_detail_methods",
-      "reserves_inertia_non_synchronous_dc_power_flow"
     ],
     [
       "reduce_unit_detail_methods",
@@ -1091,11 +1175,15 @@
     ],
     [
       "transfer_methods_group",
-      "dc_power_flow_with_angles"
+      "dc_power_flow_n_0"
     ],
     [
       "transfer_methods_group",
       "unidirectional"
+    ],
+    [
+      "transfer_methods_group",
+      "dc_power_flow_n_1"
     ],
     [
       "yes_no",
@@ -1260,6 +1348,14 @@
       null,
       "[year] Year the existing capacity was built, e.g. 2015.\n- **Needs** `model.start_year`, and must not be after it.\n- **Works only** if `existing` is constant.\n- Give this **or** `age_at_model_start`, not both.\n- Constant.",
       "retirement"
+    ],
+    [
+      "connection",
+      "capacity_integrality_method",
+      "linear",
+      "capacity_integrality_methods",
+      "[choice] Whether the capacity that a solve decides for the connection comes in whole units.\n- `linear` (default): **any** capacity within the limits.\n- `integer`: the solve builds, retires and extends **whole units** of `virtual_unitsize`, which must be above 0.\n- A partial unit in `existing` **stays** until its lifetime ends.\n- `integer`: an AC line **without capacity** leaves the network, and a new AC line is **one unit** at most.\n- At present a solve with such a decision is an **integer problem**: slower, and without prices.",
+      "investment"
     ],
     [
       "connection",
@@ -1477,6 +1573,14 @@
     ],
     [
       "connection",
+      "large_failure_method",
+      "whole_flow",
+      "large_failure_methods_connection",
+      "[choice] How much of the connection fails at once, for the large-failure reserve and for N-1 security.\n- `whole_flow` (default): **all of its flow**, which also covers a common cause such as shared towers.\n- `equal_circuit_share`: **one circuit**, the flow divided by the circuits available.\n- `whole_flow` with N-1 security: the circuits left after the outage of one are checked too.\n- A circuit is one of several parallel units of `virtual_unitsize`, also of a pipeline.",
+      "network"
+    ],
+    [
+      "connection",
       "life_extension_cost",
       null,
       null,
@@ -1538,10 +1642,18 @@
     ],
     [
       "connection",
+      "post_outage_rating_ratio",
+      1.0,
+      null,
+      "[-] Rating of the line after an outage divided by its capacity, e.g. 1.2 (RATE B / RATE A).\n- **Works only** in a group with `transfer_method` `dc_power_flow_n_1`.\n- A value **below 1** is an input error.\n- Constant, period, time or period+time.",
+      "network"
+    ],
+    [
+      "connection",
       "reactance",
       null,
       null,
-      "[p.u.] Per-unit reactance of the line for DC power flow.\n- **Works only** in a group with `transfer_method` `dc_power_flow_with_angles`.\n- The susceptance in the flow equation is `base_MVA` **divided by** the reactance.\n- A DC power-flow line needs a value **above 0**: no value, 0 or a negative value is an input error.\n- Constant.",
+      "[p.u.] Per-unit reactance of the line for DC power flow.\n- **Works only** in a group with `transfer_method` `dc_power_flow_n_0`.\n- The susceptance in the flow equation is `base_MVA` **divided by** the reactance.\n- An AC line (modelled with the DC power flow) needs a value **above 0**: no value, 0 or a negative value is an input error.\n- Constant.",
       "network"
     ],
     [
@@ -1592,7 +1704,7 @@
       {
         "base": "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.",
         "variants": {
-          "transfer_physics": "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group."
+          "transfer_physics": "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_n_0` group."
         }
       },
       "tech_advanced"
@@ -1610,7 +1722,7 @@
       "virtual_unitsize",
       null,
       null,
-      "[MW] Size of one unit: with it, `existing` is the number of units.\n- `integer` start-ups commit **whole units** of this size.\n- Investments and retirements stay **continuous**, and their limits are in MW.\n- **No value** means the existing capacity, or 1000 MW without it.\n- Constant.",
+      "[MW] Size of one unit: with it, `existing` is the number of units.\n- `integer` start-ups commit **whole units** of this size.\n- Investments and retirements are **continuous**, or whole units with `capacity_integrality_method` `integer`.\n- Their limits are in MW.\n- **No value** means the existing capacity, or 1000 MW without it.\n- Constant.",
       "basics"
     ],
     [
@@ -1799,14 +1911,6 @@
     ],
     [
       "group",
-      "candidate_precapacity_to_avoid_big_m",
-      null,
-      null,
-      "[MW] Not applied by the model: a DC line without existing capacity carries no flow until invested in.\n- Give such a line a **small `existing`** yourself, e.g. 0.1 MW.\n- Constant.",
-      "network"
-    ],
-    [
-      "group",
       "capacity_margin_absolute",
       null,
       null,
@@ -1983,6 +2087,22 @@
     ],
     [
       "group",
+      "n_1_monitored_lines",
+      "no",
+      "yes_no",
+      "[yes/no] Whether the connections of this group are the lines that N-1 security protects.\n- N-1 security limits their flow **after each outage**.\n- **Works only** for lines of a group with `transfer_method` `dc_power_flow_n_1`.\n- Without such a group, **every line** of the `dc_power_flow_n_1` group is protected.",
+      "network"
+    ],
+    [
+      "group",
+      "n_1_outage_method",
+      "lines_and_plants",
+      "n_1_outage_methods",
+      "[choice] What N-1 security takes as outages when the group has no outage list of its own.\n- `lines_and_plants` (default): every line, and each unit, storage and `is_DC` connection whose loss a **reserve** must cover.\n- `lines`: every line, and of the `is_DC` connections the ones **inside** the network. No units, storages or other connections.\n- **Works only** with `transfer_method` `dc_power_flow_n_1`.\n- **No effect** when the group has units, storages or connections as members: they are the outages.",
+      "network"
+    ],
+    [
+      "group",
       "new_stepduration",
       null,
       null,
@@ -2015,6 +2135,14 @@
     ],
     [
       "group",
+      "penalty_n_1_overload",
+      5000.0,
+      null,
+      "[CUR/MWh] Penalty for the flow of a line after an outage above its rating.\n- **Works only** with `transfer_method` `dc_power_flow_n_1`.\n- Any overload means that the network is **not N-1 secure**.\n- Constant or period.",
+      "network"
+    ],
+    [
+      "group",
       "penalty_non_synchronous",
       5000.0,
       null,
@@ -2042,7 +2170,7 @@
       "reference_node",
       null,
       null,
-      "[name] Reference node of DC power flow, whose angle is fixed to zero.\n- Each **connected network** of DC power-flow lines has one reference node.\n- Groups that share a node are one network: two reference nodes named in one network are an error.\n- **No value** picks the node with the largest existing capacity in the network.\n- A node outside the group is ignored with a warning.\n- Constant.",
+      "[name] Reference node of DC power flow, whose angle is fixed to zero.\n- Each **connected network** of AC lines has one reference node.\n- Groups that share a node are one network: two reference nodes named in one network are an error.\n- **No value** picks the node with the largest existing capacity in the network.\n- A node outside the group is ignored with a warning.\n- Constant.",
       "network"
     ],
     [
@@ -2106,7 +2234,7 @@
       "transfer_method",
       "use_connection_transfer_methods",
       "transfer_methods_group",
-      "[choice] Transfer method of all connections between the group's nodes, over their own.\n- `use_connection_transfer_methods` (default): the group sets **no override**.\n- `regular`, `exclusive_mip`, `variable_cost_only`, `no_losses_no_variable_cost`: **every** member uses it.\n- `unidirectional`: every member flows **one way**, from the first node to the second.\n- `dc_power_flow_with_angles`: the members use **DC power flow**, each with a `reactance` above 0.\n- `is_DC` connections keep their own method.\n- Groups that set different overrides for one connection are an input error.",
+      "[choice] Transfer method of all connections between the group's nodes, over their own.\n- `use_connection_transfer_methods` (default): the group sets **no override**.\n- `regular`, `exclusive_mip`, `variable_cost_only`, `no_losses_no_variable_cost`: **every** member uses it.\n- `unidirectional`: every member flows **one way**, from the first node to the second.\n- `dc_power_flow_n_0`: the members use **DC power flow**, each with a `reactance` above 0.\n- `dc_power_flow_n_1`: as `dc_power_flow_n_0`, and the flows stay within the ratings **after each outage** too.\n- `is_DC` connections keep their own method.\n- Groups that set different overrides for one connection are an input error.",
       "network"
     ],
     [
@@ -2192,7 +2320,7 @@
     [
       "model",
       "version",
-      90.0,
+      91.0,
       null,
       "[version number] Data version of the database.\n- Constant.",
       "model"
@@ -2322,7 +2450,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] Share of the connection's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Its **own reserve** does not count.\n- Constant.",
+      "[-] Share of the connection's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- `large_failure_method` of the connection says **how much** of it fails at once.\n- The **own reserve** of what fails does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -2394,7 +2522,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] Share of the storage's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n- Its **own reserve** does not count.\n- Constant.",
+      "[-] Share of the storage's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n- `large_failure_method` of the storage says **how much** of it fails at once.\n- The **own reserve** of what fails does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -2426,7 +2554,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] Share of the unit's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Its **own reserve** does not count.\n- Constant.",
+      "[-] Share of the unit's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- `large_failure_method` of the unit says **how much** of it fails at once.\n- The **own reserve** of what fails does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -2561,6 +2689,14 @@
     ],
     [
       "solve",
+      "n_1_solve_method",
+      "automatic",
+      "n_1_solve_methods",
+      "[choice] How a solve with N-1 security finds the outages that matter.\n- `automatic` (default): as `all_constraints` for **small** problems and `violated_constraints` for large ones.\n- `all_constraints`: **one solve** with every outage.\n- `violated_constraints`: solved **several times**, each time with the outages that the last solution did not survive.\n- The cost is **the same**.\n- Among equally good dispatches the choice can differ.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
       "new_stepduration",
       null,
       null,
@@ -2601,10 +2737,18 @@
     ],
     [
       "solve",
+      "reduce_network_detail_method",
+      "none",
+      "reduce_network_detail_methods",
+      "[choice] Network detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `whole_units`: connections with `capacity_integrality_method` `integer` can get **any** capacity.\n- `n_1`: the solve has **no N-1 security**, and keeps the DC power flow.\n- `whole_units_n_1`: **both** of these are left out.\n- `dc_power_flow`: AC lines are **lossless transport** limited by their capacity, without angles or N-1 security.\n- `whole_units_dc_power_flow`: as `dc_power_flow`, and **any** capacity.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
       "reduce_system_detail_method",
       "none",
       "reduce_system_detail_methods",
-      "[choice] System detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `reserves`: the solve has **no reserve** requirements.\n- `inertia`: the solve has **no inertia** limits.\n- `non_synchronous`: the solve has **no non-synchronous** share limits.\n- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity.\n- The other members leave out **each named part**, and the capacity margin is always kept.",
+      "[choice] System detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `reserves`: the solve has **no reserve** requirements.\n- `inertia`: the solve has **no inertia** limits.\n- `non_synchronous`: the solve has **no non-synchronous** share limits.\n- The other members leave out **each named part**, and the capacity margin is always kept.",
       "solve_advanced"
     ],
     [
@@ -3001,6 +3145,14 @@
       "yes_no",
       "[yes/no] Whether the discharge counts as non-synchronous generation.\n- It counts in the **non-synchronous limit** of the groups of the storage's node.",
       "network"
+    ],
+    [
+      "storage",
+      "large_failure_method",
+      "whole_flow",
+      "large_failure_methods_storage",
+      "[choice] How much of the storage fails at once, for the reserve of its `large_failure_ratio`.\n- `whole_flow` (default): **all of its flow**, which also covers a common cause such as the grid connection.\n- `full_subunit_always`: the full flow of **one subunit**, whenever one is available.\n- `equal_subunit_share`: the flow divided by the subunits available, **too low** when one runs alone.\n- The subunits are the `number_of_existing_storages`, each of `unit_size_flow`.",
+      "reserve"
     ],
     [
       "storage",
@@ -3614,6 +3766,14 @@
     ],
     [
       "unit",
+      "large_failure_method",
+      "whole_flow",
+      "large_failure_methods_unit",
+      "[choice] How much of the unit fails at once, for the reserve of its `large_failure_ratio`.\n- `whole_flow` (default): **all of its flow**, which also covers a common cause such as the fuel supply.\n- `full_subunit_always`: one **full subunit**, whenever one is available, also when the unit stands still.\n- `full_subunit_when_online`: one full subunit while **any subunit is online**.\n- `full_subunit_when_online` needs `integer` start-ups, else it works as `full_subunit_always`.\n- `equal_subunit_share`: the flow divided by the subunits available, which is **too low at part load**.\n- `exact_subunit`: the flow, but at most one full subunit.\n- `exact_subunit` is **only for a few time steps or very small systems**.\n- `exact_subunit` makes the solve an integer problem, which is slow and has no prices.\n- In place of `exact_subunit` use `full_subunit_when_online` or `full_subunit_always`.\n- A subunit is one unit of `virtual_unitsize`, which all methods but `whole_flow` need.",
+      "reserve"
+    ],
+    [
+      "unit",
       "life_extension_cost",
       null,
       null,
@@ -3779,6 +3939,14 @@
     ],
     [
       "unit__inputNode",
+      "fixed_flow_share",
+      null,
+      null,
+      "[-] Fixed share of the unit's input that comes from this node, e.g. 0.6.\n- The inputs with a share **always** keep these shares of their sum, and so does the reserve held there.\n- The shares of a unit's inputs must **sum to 1**. Inputs without a share stay free.\n- Limits that are a share of the capacity (profile, ramp, reserve) count **times the share**.\n- Constant.",
+      "basics"
+    ],
+    [
+      "unit__inputNode",
       "inertia_constant",
       null,
       null,
@@ -3895,6 +4063,14 @@
       1.0,
       null,
       "[-] Weight of this output flow in the unit's conversion, e.g. 1.2 for an output that takes more fuel per MWh.\n- It enters the **conversion equation**, not the node balance.\n- 0 takes the flow **out of** the capacity, ramp and minimum load limits.\n- Constant.",
+      "basics"
+    ],
+    [
+      "unit__outputNode",
+      "fixed_flow_share",
+      null,
+      null,
+      "[-] Fixed share of the unit's output that goes to this node, e.g. 0.6.\n- The outputs with a share **always** keep these shares of their sum, and so does the reserve held there.\n- The shares of a unit's outputs must **sum to 1**. Outputs without a share stay free.\n- Limits that are a share of the capacity (profile, ramp, reserve) count **times the share**.\n- Constant.",
       "basics"
     ],
     [
@@ -4059,6 +4235,12 @@
       "connection",
       "build_year",
       "float",
+      0
+    ],
+    [
+      "connection",
+      "capacity_integrality_method",
+      "str",
       0
     ],
     [
@@ -4273,6 +4455,12 @@
     ],
     [
       "connection",
+      "large_failure_method",
+      "str",
+      0
+    ],
+    [
+      "connection",
       "life_extension_cost",
       "float",
       0
@@ -4354,6 +4542,24 @@
       "payback_time",
       "map",
       1
+    ],
+    [
+      "connection",
+      "post_outage_rating_ratio",
+      "float",
+      0
+    ],
+    [
+      "connection",
+      "post_outage_rating_ratio",
+      "map",
+      1
+    ],
+    [
+      "connection",
+      "post_outage_rating_ratio",
+      "map",
+      2
     ],
     [
       "connection",
@@ -4795,12 +5001,6 @@
     ],
     [
       "group",
-      "candidate_precapacity_to_avoid_big_m",
-      "float",
-      0
-    ],
-    [
-      "group",
       "capacity_margin_absolute",
       "float",
       0
@@ -5029,6 +5229,18 @@
     ],
     [
       "group",
+      "n_1_monitored_lines",
+      "str",
+      0
+    ],
+    [
+      "group",
+      "n_1_outage_method",
+      "str",
+      0
+    ],
+    [
+      "group",
       "new_stepduration",
       "float",
       0
@@ -5072,6 +5284,18 @@
     [
       "group",
       "penalty_inertia",
+      "map",
+      1
+    ],
+    [
+      "group",
+      "penalty_n_1_overload",
+      "float",
+      0
+    ],
+    [
+      "group",
+      "penalty_n_1_overload",
       "map",
       1
     ],
@@ -5635,6 +5859,12 @@
     ],
     [
       "solve",
+      "n_1_solve_method",
+      "str",
+      0
+    ],
+    [
+      "solve",
       "new_stepduration",
       "float",
       0
@@ -5680,6 +5910,12 @@
       "realized_periods",
       "map",
       2
+    ],
+    [
+      "solve",
+      "reduce_network_detail_method",
+      "str",
+      0
     ],
     [
       "solve",
@@ -6056,6 +6292,12 @@
     [
       "storage",
       "is_non_synchronous",
+      "str",
+      0
+    ],
+    [
+      "storage",
+      "large_failure_method",
       "str",
       0
     ],
@@ -6775,6 +7017,12 @@
     ],
     [
       "unit",
+      "large_failure_method",
+      "str",
+      0
+    ],
+    [
+      "unit",
       "life_extension_cost",
       "float",
       0
@@ -6967,6 +7215,12 @@
     ],
     [
       "unit__inputNode",
+      "fixed_flow_share",
+      "float",
+      0
+    ],
+    [
+      "unit__inputNode",
       "inertia_constant",
       "float",
       0
@@ -7112,6 +7366,12 @@
     [
       "unit__outputNode",
       "conversion_flow_coeff",
+      "float",
+      0
+    ],
+    [
+      "unit__outputNode",
+      "fixed_flow_share",
       "float",
       0
     ],
@@ -7350,6 +7610,11 @@
       ],
       [
         "connection",
+        "post_outage_rating_ratio",
+        "transfer_physics"
+      ],
+      [
+        "connection",
         "reactance",
         "transfer_physics"
       ],
@@ -7411,11 +7676,6 @@
       [
         "group",
         "base_MVA",
-        "transfer_physics"
-      ],
-      [
-        "group",
-        "candidate_precapacity_to_avoid_big_m",
         "transfer_physics"
       ],
       [
@@ -7485,6 +7745,16 @@
       ],
       [
         "group",
+        "n_1_monitored_lines",
+        "transfer_physics"
+      ],
+      [
+        "group",
+        "n_1_outage_method",
+        "transfer_physics"
+      ],
+      [
+        "group",
         "non_synchronous_limit",
         "reserves"
       ],
@@ -7492,6 +7762,11 @@
         "group",
         "penalty_capacity_margin",
         "complex_investments"
+      ],
+      [
+        "group",
+        "penalty_n_1_overload",
+        "transfer_physics"
       ],
       [
         "group",
@@ -7700,6 +7975,16 @@
       ],
       [
         "solve",
+        "n_1_solve_method",
+        "transfer_physics"
+      ],
+      [
+        "solve",
+        "reduce_network_detail_method",
+        "transfer_physics"
+      ],
+      [
+        "solve",
         "reduce_system_detail_method",
         "complex_solves"
       ],
@@ -7811,6 +8096,11 @@
       [
         "storage",
         "is_non_synchronous",
+        "reserves"
+      ],
+      [
+        "storage",
+        "large_failure_method",
         "reserves"
       ],
       [
@@ -7927,6 +8217,11 @@
         "unit",
         "end_of_life_method",
         "complex_investments"
+      ],
+      [
+        "unit",
+        "large_failure_method",
+        "reserves"
       ],
       [
         "unit",
@@ -8231,6 +8526,46 @@
         "stochastics"
       ],
       [
+        "large_failure_methods_storage",
+        "equal_subunit_share",
+        "reserves"
+      ],
+      [
+        "large_failure_methods_storage",
+        "full_subunit_always",
+        "reserves"
+      ],
+      [
+        "large_failure_methods_storage",
+        "whole_flow",
+        "reserves"
+      ],
+      [
+        "large_failure_methods_unit",
+        "equal_subunit_share",
+        "reserves"
+      ],
+      [
+        "large_failure_methods_unit",
+        "exact_subunit",
+        "reserves"
+      ],
+      [
+        "large_failure_methods_unit",
+        "full_subunit_always",
+        "reserves"
+      ],
+      [
+        "large_failure_methods_unit",
+        "full_subunit_when_online",
+        "reserves"
+      ],
+      [
+        "large_failure_methods_unit",
+        "whole_flow",
+        "reserves"
+      ],
+      [
         "lifetime_methods",
         "no_reinvestment",
         "complex_investments"
@@ -8246,6 +8581,31 @@
         "complex_investments"
       ],
       [
+        "n_1_outage_methods",
+        "lines",
+        "transfer_physics"
+      ],
+      [
+        "n_1_outage_methods",
+        "lines_and_plants",
+        "transfer_physics"
+      ],
+      [
+        "n_1_solve_methods",
+        "all_constraints",
+        "transfer_physics"
+      ],
+      [
+        "n_1_solve_methods",
+        "automatic",
+        "transfer_physics"
+      ],
+      [
+        "n_1_solve_methods",
+        "violated_constraints",
+        "transfer_physics"
+      ],
+      [
         "realization_release_methods",
         "keep",
         "reserves"
@@ -8256,9 +8616,34 @@
         "reserves"
       ],
       [
-        "reduce_system_detail_methods",
+        "reduce_network_detail_methods",
         "dc_power_flow",
-        "complex_solves"
+        "transfer_physics"
+      ],
+      [
+        "reduce_network_detail_methods",
+        "n_1",
+        "transfer_physics"
+      ],
+      [
+        "reduce_network_detail_methods",
+        "none",
+        "transfer_physics"
+      ],
+      [
+        "reduce_network_detail_methods",
+        "whole_units",
+        "transfer_physics"
+      ],
+      [
+        "reduce_network_detail_methods",
+        "whole_units_dc_power_flow",
+        "transfer_physics"
+      ],
+      [
+        "reduce_network_detail_methods",
+        "whole_units_n_1",
+        "transfer_physics"
       ],
       [
         "reduce_system_detail_methods",
@@ -8288,11 +8673,6 @@
       [
         "reduce_system_detail_methods",
         "reserves_inertia_non_synchronous",
-        "complex_solves"
-      ],
-      [
-        "reduce_system_detail_methods",
-        "reserves_inertia_non_synchronous_dc_power_flow",
         "complex_solves"
       ],
       [
@@ -8407,7 +8787,12 @@
       ],
       [
         "transfer_methods_group",
-        "dc_power_flow_with_angles",
+        "dc_power_flow_n_0",
+        "transfer_physics"
+      ],
+      [
+        "transfer_methods_group",
+        "dc_power_flow_n_1",
         "transfer_physics"
       ],
       [

@@ -5,7 +5,7 @@ A.17: ``_delay.load_data`` returns a blank dict when the feature is
 inactive (no ``solve_data/process_delayed.csv``); ``has_feature`` is
 False on the resulting FlexData-shaped object.
 
-A.18: pin the truncated π literal ``_PI_LITERAL = 3.14159265`` used as
+A.18: pin the truncated π literal ``ANGLE_BOUND = 3.14159265`` used as
 the ±bound on ``v_angle``.  Regression-pin: a refactor that swaps to
 ``math.pi`` would silently change LP coefficients vs flextool's MPS
 golden output.
@@ -67,9 +67,9 @@ def test_angle_var_bounds_pi_literal(tmp_path: Path):
     silently shift LP coefficients vs flextool's MPS bit pattern.
     """
     # Hand-calc: literal is the documented 8-digit truncation of π.
-    assert _dc_power_flow._PI_LITERAL == 3.14159265
+    assert _dc_power_flow.ANGLE_BOUND == 3.14159265
     # Sanity: NOT equal to math.pi (would be 3.141592653589793).
-    assert _dc_power_flow._PI_LITERAL != math.pi
+    assert _dc_power_flow.ANGLE_BOUND != math.pi
 
     # Minimal DC PF setup: 1 node, 1 connection, 1 timestep.
     d = SimpleNamespace(
@@ -85,6 +85,6 @@ def test_angle_var_bounds_pi_literal(tmp_path: Path):
     b = SimpleNamespace(m=Problem(), d=d, v_angle=None, has_coarse_proc=False)
     _dc_power_flow.add_variables(b)
     v_angle = b.v_angle
-    # Hand-calc: bounds are ±_PI_LITERAL == ±3.14159265 exactly.
+    # Hand-calc: bounds are ±ANGLE_BOUND == ±3.14159265 exactly.
     assert v_angle.lower == -3.14159265
     assert v_angle.upper == 3.14159265

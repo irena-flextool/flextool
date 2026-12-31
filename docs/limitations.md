@@ -25,6 +25,7 @@ FlexTool is a linear (or mixed-integer) optimisation model of an energy system. 
 
 - **No start-up fuel.** A start-up costs only `startup_cost` [CUR/MW]: it uses no fuel or heat, and there is no shut-down cost and no hot, warm or cold start.
 - **Fuel use is piecewise linear and convex.** With `conversion_method` *min_load_efficiency* the fuel use is a straight line from minimum load to full load; with *piecewise_linear* it is linear between the points of a part-load curve. A curve whose incremental heat rate falls from one segment to the next (a non-convex curve) is not accepted, and the curve cannot vary in time.
+- **The failure of one subunit is known only with yes/no variables.** Without them a large_failure reserve requirement covers all of a plant's flow (default), a full subunit whether the plant runs or not, or an equal share that is too low at part load (`large_failure_method`). In the solve that builds a plant or can retire it, *full_subunit_always* covers its whole flow. See [What fails](reference/reserves.md#what-fails-in-a-large_failure-requirement).
 - **A part-load curve is a lower bound on the input.** A *piecewise_linear* curve with two or more segments requires the input to be at least the curve's fuel use. Where extra input costs nothing or pays (a surplus or free input, a negative price or CO2 credit, a reserve or a minimum on the input), the input can be above the curve; a warning after the solve gives the amount. See [Part-load efficiency curve](reference/units.md#part-load-efficiency-curve-piecewise_linear).
 - **No parameter that keeps a unit online.** A unit can be made to produce (a profile, a flow group floor), but there is no parameter that fixes its online status alone.
 
@@ -81,17 +82,16 @@ FlexTool is a linear (or mixed-integer) optimisation model of an energy system. 
 
 ## User constraints and policy targets
 
-- **Constraints on flows hold in every time step.** A user constraint with flow, state or online terms is written for each time step, and its `constant` is a constant or a value per period, not per time step.
+- **The right-hand side of a user constraint per time step does not change within a period.** The `constant` of a constraint with a row for each time step is one value, or one value per period.
 
-    There is no user constraint on a period's total flows, such as "renewables make at least 30 % of the year's
-    electricity". The cumulative limits of a flow group (`min_cumulative_flow`, `max_cumulative_flow`) are
-    absolute amounts (an average flow in MW), not shares: compute the amount outside FlexTool. See
-    [User constraints](reference/user_constraints.md#rows-per-period-or-per-time-step) and
-    [Flow groups](reference/flow_groups.md#cumulative-and-instant-flow-limits).
+    Limits on totals are possible. `constraint_period_method` *period_total* limits the total of a period, such as "renewables
+    make at least 30 % of the year's electricity", and *window_total* the total of each window of hours, with a `constant` that
+    can also change over time. See [User constraints](reference/user_constraints.md#rows-per-period-or-per-time-step).
 
 ## Networks
 
-- **No AC power flow.** A connection moves energy with losses as a share of the flow, or the network uses a linear DC power flow (`dc_power_flow_with_angles`). Voltages, reactive power and AC losses are not modelled.
+- **No AC power flow.** A connection moves energy with losses as a share of the flow, or the network uses a linear DC power flow (`dc_power_flow_n_0`). Voltages, reactive power and AC losses are not modelled.
+- **N-1 security is preventive.** With `dc_power_flow_n_1` the dispatch before an outage must be secure as it is: no redispatch, HVDC set points or phase shifters after the outage. After the outage of a unit, a storage or a link that leaves the network the reserve that replaces its power is used where it suits the lines best; real units share by droop, so this is optimistic. A unit at several nodes of one network can be an outage only with a `fixed_flow_share` that ties all of its flows there: a split that varies cannot. After an outage that splits the network nothing is required, and no line is checked, unless the line has a `large_failure_ratio`; then only the side with the ratio is checked, not the other one. New lines can be planned with it only in whole units (`capacity_integrality_method` *integer*). Then the outages that split the network of the lines that exist are not checked as line outages, also when a new line holds it together: the dispatch solve after it checks them, so it can be stricter than the investment solve. See the how-to [N-1 security and new lines](how_to/n_1_security.md).
 
 ## Time, foresight and uncertainty
 

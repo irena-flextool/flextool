@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 import polars as pl
+from flextool import run_warnings
 from flextool.engine.input._axis_enums import alias_to_axis
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 from flextool.engine.preprocess.flex_data._container import FlexData
@@ -22,6 +23,7 @@ from flextool.engine.preprocess.flex_data._handoff_storage import (
     _storage_usage_mwh,
     is_rp_solve,
     long_duration_storages,
+    priced_storages,
 )
 
 
@@ -413,18 +415,15 @@ def build_handoff_from_solution(
     # weights.  polar_high's ``Solution.dual`` is the HiGHS shadow price ∂obj/∂rhs, so a storage node whose
     # energy is worth +C has dual +C·s·w and price +C.  A step with zero weight has no price (dropped).  This
     # overrides the parent passthrough above whenever this solve has a fix_price node with a price at a fix step.
-    fp_nodes: set[str] = set()
-    if nsm_df is not None and nsm_df.height > 0 and "method" in nsm_df.columns:
-        fp_nodes = set(
-            nsm_df.filter(pl.col("method") == "fix_price")["node"]
-            .cast(pl.Utf8).to_list()
-        )
-    if (fp_nodes
-            and fs_steps_df is not None
-            and fs_steps_df.height > 0
-            and {"period", "step"}.issubset(fs_steps_df.columns)
-            and sol is not None
-            and flex_data is not None):
+    # A solve without valid duals (a MIP, a solver that returns none) hands no price of its own, never 0: warning W-0669.
+    fp_nodes = priced_storages(nsm_df)
+    hands_prices = bool(fp_nodes and sol is not None and flex_data is not None and fs_steps_df is not None
+                        and fs_steps_df.height > 0 and {"period", "step"}.issubset(fs_steps_df.columns))
+    from flextool.engine.output._horizon_dump import _duals_valid
+    if hands_prices and not _duals_valid(sol):
+        from flextool.engine.model.core._storage_windows import _storage_names
+        run_warnings.warn_grouped("W-0669", _storage_names(flex_data, fp_nodes), solve=solve_name)
+    elif hands_prices:
         from flextool.engine.output._prices import solution_node_prices
 
         s_obj = 1.0 if scale_the_objective is None else float(scale_the_objective)
@@ -433,7 +432,7 @@ def build_handoff_from_solution(
                        .select(pl.col("period").cast(pl.Utf8).alias("d"), pl.col("step").cast(pl.Utf8).alias("t"))
                        .unique())
         picked = (prices
-                  .filter(pl.col("n").is_in(sorted(fp_nodes)) & pl.col("price").is_not_null())
+                  .filter(pl.col("n").is_in(fp_nodes) & pl.col("price").is_not_null())
                   .join(fs_steps_fp, on=["d", "t"], how="inner")
                   .sort("n", "d", "t"))
         if picked.height > 0:

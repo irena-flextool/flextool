@@ -32,6 +32,10 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from tests._support.result_frames import table, tables
 
 
+#: The parameters of a results database: 86 of FlexTool 4.8.4, and of N-1 security ``n_1_loading`` and ``n_1_worst_outage`` of a connection and ``n_1_lost`` of the
+#: model, each by period and by step (``_t``): 6.
+N_PARAMETERS = 92
+
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
 # ---------------------------------------------------------------------------
@@ -134,7 +138,7 @@ def test_ensure_results_db_creates_schema(tmp_path):
     ensure_results_db(url)
     with open_database_mapping(url) as db:
         assert len(db.get_entity_class_items()) == 14
-        assert len(db.get_parameter_definition_items()) == 86
+        assert len(db.get_parameter_definition_items()) == N_PARAMETERS
         assert [a["name"] for a in db.get_alternative_items()] == ["Base"]
     # idempotent: second call is a no-op and does not raise
     ensure_results_db(url)
@@ -523,7 +527,7 @@ def test_concurrent_cold_start_creates_one_valid_db(tmp_path):
     assert not leftovers, f"leftover temp DBs: {leftovers}"
     with open_database_mapping(url) as db:
         assert len(db.get_entity_class_items()) == 14
-        assert len(db.get_parameter_definition_items()) == 86
+        assert len(db.get_parameter_definition_items()) == N_PARAMETERS
 
     # The DB stays usable for an append after the concurrent create.
     write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df()}), StubS(), url,
@@ -683,7 +687,7 @@ def test_top_up_restores_missing_param_def(tmp_path):
         assert it["description"].startswith(expected_unit), (
             f"restored description missing derived unit {expected_unit!r}: "
             f"{it['description']!r}")
-        assert len(db.get_parameter_definition_items()) == 86
+        assert len(db.get_parameter_definition_items()) == N_PARAMETERS
 
     # End-to-end: the previously-crashing write now round-trips.
     s = StubS()
@@ -740,7 +744,7 @@ def test_top_up_restores_missing_entity_class(tmp_path):
         assert any(p["entity_class_name"] == "group"
                    for p in db.get_parameter_definition_items())
         assert len(db.get_entity_class_items()) == 14
-        assert len(db.get_parameter_definition_items()) == 86
+        assert len(db.get_parameter_definition_items()) == N_PARAMETERS
 
 
 def test_top_up_excludes_alternatives(tmp_path):
@@ -774,7 +778,7 @@ def test_concurrent_top_up_on_stale_shared_db(tmp_path):
     ensure_results_db(url)
     _remove_param_def(url, "node", "cost_annualized")
     with open_database_mapping(url) as db:
-        assert len(db.get_parameter_definition_items()) == 85
+        assert len(db.get_parameter_definition_items()) == N_PARAMETERS - 1
 
     ctx = mp.get_context("spawn")
     n = 6
@@ -786,7 +790,7 @@ def test_concurrent_top_up_on_stale_shared_db(tmp_path):
         defs = db.get_parameter_definition_items(
             entity_class_name="node", name="cost_annualized")
         assert len(defs) == 1, f"expected exactly one def, got {len(defs)}"
-        assert len(db.get_parameter_definition_items()) == 86
+        assert len(db.get_parameter_definition_items()) == N_PARAMETERS
         assert len(db.get_entity_class_items()) == 14
 
     # No leftover temp DBs; the sidecar lock (if present) is not held.

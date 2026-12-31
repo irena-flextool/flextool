@@ -48,6 +48,9 @@ Modules
 * ``_memory`` — memory / phase diagnostics, heap release, the cross-level retention audit.
 * ``_steps`` — :class:`OrchestrationStep`, :class:`SnapshotSolution`, the objective-scale outputs.
 * ``_guards`` — guards of the solve chain and the realization solves of stochastic solves.
+* ``_lp_solver`` — one solve: :class:`LpSolver` builds, scales, solves, unscales and judges the LP of given data.
+* ``_repeated_solves`` — a problem solved several times without a part of its rows, each time with those that the last solution breaks.
+* ``_n_1_rounds`` — the rows of N-1 security for it.
 * ``_cascade`` — the master loop, :func:`_drive_cascade`.
 * ``_entry`` — :func:`run_orchestration` and :func:`run_chain_from_db`.
 """

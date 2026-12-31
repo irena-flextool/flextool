@@ -658,6 +658,8 @@ class RunRecorder:
                 "warm_used": None,
                 "benders": None,
                 "reduced": None,
+                "times_solved": None,
+                "times_solved_in_full": None,
                 "log_anchor": log_anchor,
             }
             solves = self._status["solves"]
@@ -671,18 +673,29 @@ class RunRecorder:
             self._write()  # throttled: the heartbeat writes it within a second
 
     @_flushing
-    def solve_reduced(self, unit: str, system: str, summary: str | None) -> None:
-        """The running solve left out detail (``solve.reduce_unit_detail_method`` / ``reduce_system_detail_method``):
-        ``reduced`` = the two levels and the run-log line that says what was left out.  Every roll of a reduced
-        solve carries the levels; only its first roll carries the line (``summary`` None on the later rolls), so
-        a long rolling run does not repeat it."""
+    def solve_reduced(self, unit: str, system: str, network: str, summary: str | None) -> None:
+        """The running solve left out detail (``solve.reduce_unit_detail_method`` / ``reduce_system_detail_method`` /
+        ``reduce_network_detail_method``): ``reduced`` = the three levels and the run-log line that says what was left
+        out.  Every roll of a reduced solve carries the levels; only its first roll carries the line (``summary`` None
+        on the later rolls), so a long rolling run does not repeat it."""
         with self._lock:
             entry = self._current
             if entry is None:
                 return
-            entry["reduced"] = {"unit": str(unit), "system": str(system),
+            entry["reduced"] = {"unit": str(unit), "system": str(system), "network": str(network),
                                 "summary": None if summary is None else str(summary)[:_MESSAGE_LIMIT]}
             self._write()
+
+    @_flushing
+    def solve_repeated(self, solves: int, in_full: int) -> None:
+        """The running solve was solved *solves* times, each time with more N-1 rows (``solve.n_1_solve_method``): ``times_solved``,
+        None of a solve that is solved once by its method.  *in_full* of them (``times_solved_in_full``) were of the problem itself: all of an LP; the others of
+        a problem with integers were without these or with fixed ones, to find most of the rows."""
+        with self._lock:
+            if self._current is not None:
+                self._current["times_solved"] = int(solves)
+                self._current["times_solved_in_full"] = int(in_full)
+                self._write()
 
     @_flushing
     def solve_classified(

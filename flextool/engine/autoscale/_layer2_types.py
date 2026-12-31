@@ -141,6 +141,11 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # flextool/engine/model/_exact.py add_variables: the direction switch of an exact connection (binary, a
     # direction, not a capacity: no unitsize multiplier).
     "v_exact_forward": VarFamily(QuantityType.DIMENSIONLESS),
+    # flextool/engine/model/_whole_units.py add_constraints: the whole units of each capacity decision (integer).
+    "v_invest_whole_p": VarFamily(QuantityType.DIMENSIONLESS),
+    "v_divest_whole_p": VarFamily(QuantityType.DIMENSIONLESS),
+    "v_divest_built_whole_p": VarFamily(QuantityType.DIMENSIONLESS),
+    "v_extend_whole_p": VarFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py add_variables
     "v_startup_integer": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
     # flextool/engine/model/_online.py add_variables
@@ -180,6 +185,12 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     "vq_reserve": VarFamily(QuantityType.POWER),
     # flextool/engine/model/_reserve.py add_variables (total reserve of an n-1 group, MW)
     "v_reserve_total": VarFamily(QuantityType.POWER),
+    # flextool/engine/model/_reserve.py add_variables (what one failing subunit takes away, MW)
+    "v_reserve_failure": VarFamily(QuantityType.POWER),
+    # flextool/engine/model/_reserve.py add_variables (binary: one subunit at full output fails; its coefficient is that subunit, MW)
+    "v_full_unit_fails": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
+    # flextool/engine/model/_reserve.py add_variables (binary: a subunit is online; its coefficient in the requirement is one subunit, MW)
+    "v_any_subunit_online": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
 
     # ── Commodity ladder.  v_trade is DIMENSIONLESS; row coef
     # ``unitsize`` turns it into ENERGY for the ladder caps and the
@@ -222,6 +233,21 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # ``v_angle`` (radians).  Dimensionless in our taxonomy.
     # flextool/engine/model/_dc_power_flow.py add_variables
     "v_angle": VarFamily(QuantityType.DIMENSIONLESS),
+    # Whether a line in whole units has capacity (0 or 1).
+    "v_line_in_service": VarFamily(QuantityType.DIMENSIONLESS),
+    # flextool/engine/model/_n_1_security.py add_variables: flow of a line after an outage above its rating, MW.
+    "vq_n_1_overload_forward": VarFamily(QuantityType.POWER),
+    "vq_n_1_overload_back": VarFamily(QuantityType.POWER),
+    # flextool/engine/model/_n_1_injection.py add_variables: reserve after the outage of a unit, a storage or a link, MW.  The
+    # deployments are counted in units of the largest loss, their coefficient (InjectionPlan.units).
+    "v_n_1_deployed": VarFamily(QuantityType.DIMENSIONLESS),
+    "v_n_1_replaced": VarFamily(QuantityType.POWER),
+    # flextool/engine/model/_free_capacity.py add_variables: what new lines beside a failing one can take over, MW.
+    "v_free_capacity": VarFamily(QuantityType.POWER),
+    # flextool/engine/model/_n_1_switched.py add_variables: change of the transfer of a line in whole units after an outage, in units
+    # of the most that it can be, its coefficient (n_1_switched), and of the voltage angles of an area, radians as v_angle.
+    "v_n_1_switched_flow": VarFamily(QuantityType.DIMENSIONLESS),
+    "v_n_1_area_angle": VarFamily(QuantityType.DIMENSIONLESS),
     # ``v_flow_back`` mirrors v_flow on the reverse direction.
     # flextool/engine/model/core/_variables.py _declare_variables
     "v_flow_back": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
@@ -374,16 +400,17 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # Exact entry: the "ramp" prefix above would otherwise catch it.
     "ramp_change_eq": CstrFamily(QuantityType.DIMENSIONLESS),
 
-    # ── Investment caps — entity scope.  v_invest / v_divest ≤ max_units: a count of units (of unitsize /
+    # ── Investment caps — entity scope.  v_invest ≤ max_units: a count of units (of unitsize /
     # state_unitsize), not MW or MWh, so DIMENSIONLESS like the invest columns themselves.
     # flextool/engine/model/core/_invest.py _eq_invest_max_units
     "maxInvest_var_bound": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/core/_invest.py _eq_invest_max_units
-    "maxDivest_var_bound": CstrFamily(QuantityType.DIMENSIONLESS),
-    # flextool/engine/model/core/_invest.py _eq_invest_max_units
     "maxInvest_var_bound_n": CstrFamily(QuantityType.DIMENSIONLESS),
-    # flextool/engine/model/core/_invest.py _eq_invest_max_units
-    "maxDivest_var_bound_n": CstrFamily(QuantityType.DIMENSIONLESS),
+    # flextool/engine/model/_whole_units.py add_constraints: units of the decision = its whole units
+    "wholeInvest_p": CstrFamily(QuantityType.DIMENSIONLESS),
+    "wholeDivest_p": CstrFamily(QuantityType.DIMENSIONLESS),
+    "wholeDivest_built_p": CstrFamily(QuantityType.DIMENSIONLESS),
+    "wholeExtend_p": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/core/_invest.py _eq_invest_period_caps
     "maxInvest_entity_period_p": CstrFamily(QuantityType.POWER),
     # flextool/engine/model/core/_invest.py _eq_invest_period_caps
@@ -667,6 +694,11 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "minInputShare": CstrFamily(QuantityType.DIMENSIONLESS),
     # Coarse processes, averaged over each coarse step — flextool/engine/model/_coarse_flows.py add_cstr.
     "minInputShare_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
+    # model/core/_flows.py _eq_fixed_flow_share, model/_reserve.py: flows and reserves in fixed shares, unit-count flow units
+    "fixed_flow_share": CstrFamily(QuantityType.DIMENSIONLESS),
+    "fixed_flow_share_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
+    "fixed_reserve_share": CstrFamily(QuantityType.DIMENSIONLESS),
+    "fixed_reserve_share_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py add_constraints (minimum_uptime_<sfx>)
     "minimum_uptime": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py add_constraints (minimum_downtime_<sfx>)
@@ -677,9 +709,36 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "dc_flow_eq": CstrFamily(None),
     # The row rule on coarse steps (a coarse line between coarse-angle nodes) — _coarse_flows.add_row_rule_cstr.
     "dc_flow_eq_coarse": CstrFamily(None),
+    # The same for a line in whole units that can be out of the network, with the bound M (MW) on the right-hand side.
+    "dc_flow_switched_max": CstrFamily(QuantityType.POWER),
+    "dc_flow_switched_max_coarse": CstrFamily(QuantityType.POWER),
+    "dc_flow_switched_min": CstrFamily(QuantityType.POWER),
+    "dc_flow_switched_min_coarse": CstrFamily(QuantityType.POWER),
+    # flextool/engine/model/_dc_power_flow.py _eq_line_in_service: units in service against 0 or 1
+    "line_in_service_max": CstrFamily(QuantityType.DIMENSIONLESS),
+    "line_in_service_min": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_dc_power_flow.py _eq_reference_angle — fixed-zero angle
     # at the reference node; RHS=0, skip per-row scaling.
     "dc_reference_angle_eq": CstrFamily(None),
+    # flextool/engine/model/_n_1_security.py add_constraints (and the row rule on coarse steps)
+    "n_1_rating_forward": CstrFamily(QuantityType.POWER),
+    "n_1_rating_forward_coarse": CstrFamily(QuantityType.POWER),
+    "n_1_rating_back": CstrFamily(QuantityType.POWER),
+    "n_1_rating_back_coarse": CstrFamily(QuantityType.POWER),
+    "n_1_injection_rating_forward": CstrFamily(QuantityType.POWER),
+    "n_1_injection_rating_back": CstrFamily(QuantityType.POWER),
+    # flextool/engine/model/_n_1_switched.py add_constraints
+    "n_1_switched_in_service_forward": CstrFamily(QuantityType.POWER),
+    "n_1_switched_in_service_back": CstrFamily(QuantityType.POWER),
+    "n_1_switched_angle_max": CstrFamily(QuantityType.POWER),
+    "n_1_switched_angle_min": CstrFamily(QuantityType.POWER),
+    "n_1_area_balance": CstrFamily(QuantityType.POWER),
+    # flextool/engine/model/_n_1_injection.py add_constraints
+    "n_1_deployment_limit": CstrFamily(QuantityType.POWER),
+    "n_1_replacement": CstrFamily(QuantityType.POWER),
+    "n_1_replaced_upper": CstrFamily(QuantityType.POWER),
+    # flextool/engine/model/_free_capacity.py add_constraints
+    "reserve_free_capacity": CstrFamily(QuantityType.POWER),
 
     # ── Reserve.
     # flextool/engine/model/_reserve.py add_constraints
@@ -689,6 +748,12 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # flextool/engine/model/_reserve.py add_constraints (reserveBalance_up_n_1_eq / _down_n_1_eq)
     "reserveBalance_up_n_1_eq": CstrFamily(QuantityType.POWER),
     "reserveBalance_down_n_1_eq": CstrFamily(QuantityType.POWER),
+    # flextool/engine/model/_reserve.py add_constraints (reserve_failure_{share,full}_{up,down}, reserve_failure_any_online)
+    "reserve_failure_share_up": CstrFamily(QuantityType.POWER),
+    "reserve_failure_share_down": CstrFamily(QuantityType.POWER),
+    "reserve_failure_any_online": CstrFamily(QuantityType.DIMENSIONLESS),
+    "reserve_failure_full_up": CstrFamily(QuantityType.POWER),
+    "reserve_failure_full_down": CstrFamily(QuantityType.POWER),
     # flextool/engine/model/_reserve.py add_constraints.  RHS 0, but typed POWER so its
     # v_reserve · unitsize entries bucket as POWER like in the n-1 rows.
     "reserve_total_upper": CstrFamily(QuantityType.POWER),

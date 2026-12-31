@@ -1,7 +1,7 @@
 """The defaults of a database compared with FlexTool's shipped ones (``schemas/spinedb_schema.json``): the parameter
 defaults and the ``active_by_default`` of the entity classes.
 
-FlexTool runs only a database with its own defaults (``engine/input/_db_reader.check_defaults``): some readers take the
+FlexTool runs only a database with its own defaults (``input_data/_database_checks.check_defaults``): some readers take the
 database's default, some take it only while no entity of the class has a value, and some have FlexTool's in Python.
 
 :func:`default_differences` is the comparison over an open ``DatabaseMapping``: one read of all parameter definitions

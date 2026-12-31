@@ -210,6 +210,7 @@ CHANGES_MODEL: dict[str, str] = {
     "W-0650": "the CO2 limits are split evenly over time",
     "W-0660": "the part of the storage window before the solve is not balanced",
     "W-0663": "the part of the window before the solve is not counted",
+    "W-0669": "the storage gets no price from the solve above",
 }
 
 #: ``{code: spec}`` of every code in use, in code order.
@@ -228,7 +229,7 @@ RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-
                                   # empty method defaults, which the upgrade to data version 90 puts back
                                   "W-0491",
                                   # input that cannot be read as written, or is missing: the run stops with an error
-                                  "W-0309", "W-0400", "W-0402", "W-0102"})
+                                  "W-0309", "W-0311", "W-0312", "W-0400", "W-0402", "W-0102"})
 
 
 def docs_url(code: str) -> str:

@@ -24,8 +24,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
+from spinedb_api import from_database
 
 from flextool.model_builder.build_model import ModelBuilder, build_model
+from flextool.update_flextool.db_handle import open_database_mapping
 from tests.db_utils import new_db
 from tests.engine._unit_db import unitsize, utf8
 
@@ -144,3 +146,27 @@ def test_the_seed_decides_the_random_values(tmp_path: Path) -> None:
 def test_periods_must_name_positive_years(periods) -> None:
     with pytest.raises(ValueError, match="(?i)period"):
         ModelBuilder({**_SPEC, "periods": periods}, seed=1).build()
+
+
+def test_a_second_build_into_the_same_database_replaces_the_values(tmp_path: Path) -> None:
+    """Two periods with 24 steps, then one period with 12 steps into the same database: no period and no step of
+    the first build stays in the values of the second, which are those of a build into a new database."""
+    def build(url: str, **changes) -> dict[tuple, tuple]:
+        yaml_path = tmp_path / "spec.yaml"
+        yaml_path.write_text(yaml.safe_dump({**_SPEC, **changes}), encoding="utf-8")
+        build_model(yaml_path, db_url=url, seed=1)
+        with open_database_mapping(url) as db:
+            return {(v["entity_class_name"], v["entity_byname"], v["parameter_definition_name"], v["alternative_name"]):
+                    (v["value"], v["type"]) for v in db.find_parameter_values()}
+
+    second = {"periods": {"p2030": 5}, "profile_lengths": 12}
+    url = new_db(tmp_path / "twice.sqlite")
+    build(url, periods={"p2025": 5, "p2030": 5})
+    twice = build(url, **second)
+    once = build(new_db(tmp_path / "once.sqlite"), **second)
+    assert twice == once
+    solve = {key[2]: from_database(*value) for key, value in twice.items() if key[0] == "solve"}
+    assert list(solve["period_timeset"].indexes) == list(solve["years_represented"].indexes) == ["p2030"]
+    assert list(solve["invest_periods"].values) == list(solve["realized_periods"].values) == ["p2030"]
+    (steps,) = [from_database(*value) for key, value in twice.items() if key[2] == "timestep_duration"]
+    assert len(steps.indexes) == 12

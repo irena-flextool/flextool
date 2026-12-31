@@ -1,7 +1,8 @@
 """SpineDB → Provider pipeline validators.
 
-Each validator consumes a :class:`spinedb_api.DatabaseMapping` (or a
-:class:`SpineDBBackend` exposing one as ``._db``) and either:
+Each validator consumes the run's :class:`~flextool.input_data.InputData`, as the loader made it for the names and
+values that the user gave and after ``with_storages`` for what the engine makes of the storages; none reads the
+database.  A check that needs what the derivations made reads the Provider too.  It either:
 
 * raises :class:`FlexToolConfigError` for hard misconfigurations that
   would silently corrupt the solve (e.g. zero ``step_duration``), or
@@ -20,10 +21,10 @@ The validators live as their own package because:
 
 Modules, by topic:
 
-- ``_common``: parameter-value rows and the value readers and numeric screens the checks share.
+- ``_common``: the value readers the checks share: texts, methods or their defaults, the first bad number of a value.
 - ``_value_types``: values of a type the parameter does not take (the schema's type list).
 - ``_time_facts``: the periods and time steps of the scenario and of the whole database
-  (:class:`DatabaseTimeFacts`, :func:`database_time_facts`), the solves that run, the period-axis parameters.
+  (:class:`TimeFacts`), the solves that run, the period-axis parameters.
 - ``_time``: timelines without durations, ``inflow`` keyed by period, time-series keys off every timeline.
 - ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps, per-period price
   ladders without a period of the solves that run.
@@ -36,7 +37,8 @@ Modules, by topic:
 - ``_constraint_keys``: keys of the user-constraint coefficients that name no constraint.
 - ``_limits``: limits that a method or switch needs and the scenario does not give, and the group limits with their
   switches (:data:`GROUP_LIMITS`).
-- ``_sanity``: storages with values, profile links, the basic value checks and profiles entered as percent.
+- ``_whole_units``: capacity decided in whole units (``capacity_integrality_method``): the unit size and the limits.
+- ``_sanity``: inactive storages with values, profile links, the basic value checks and profiles entered as percent.
 
 The validators keep no module state.  ``input_derivation.run`` calls them in its own order, in stages whose errors
 come in one message (``_raise_together``).
@@ -44,11 +46,7 @@ come in one message (``_raise_together``).
 
 from __future__ import annotations
 
-from flextool.input_derivation._validators._time_facts import (
-    _scenario_time_vocab as _scenario_time_vocab,
-    database_time_facts,
-    DatabaseTimeFacts,
-)
+from flextool.input_derivation._validators._time_facts import TimeFacts
 from flextool.input_derivation._validators._time import (
     validate_node_inflow_not_period,
     validate_time_series_keys,
@@ -71,11 +69,13 @@ from flextool.input_derivation._validators._network import (
     validate_group_limit_flags,
     validate_group_output_memberships,
     validate_ladder_methods,
+    validate_large_failure_methods,
     validate_non_sync_one_variable_connections,
     validate_units_of_measure,
     warn_node_connections,
 )
 from flextool.input_derivation._validators._processes import (
+    startup_only_arcs as startup_only_arcs,
     validate_min_load_efficiency_inputs,
     validate_min_share_of_min_load,
     validate_piecewise_linear_inputs,
@@ -84,11 +84,11 @@ from flextool.input_derivation._validators._processes import (
     validate_zero_conversion_coeff,
     warn_existing_not_whole_units as warn_existing_not_whole_units,
 )
+from flextool.input_derivation._validators._whole_units import WHOLE_UNIT_CLASSES as WHOLE_UNIT_CLASSES
+from flextool.input_derivation._validators._whole_units import validate_whole_units, whole_unit_entities
 from flextool.input_derivation._validators._sanity import (
-    storages_with_values as storages_with_values,
     validate_basic_sanity,
     validate_profile_links,
-    value_alternatives,
     warn_inactive_storages as warn_inactive_storages,
     warn_profiles_as_percent,
 )
@@ -101,6 +101,7 @@ __all__ = [
     "validate_min_load_efficiency_inputs",
     "validate_piecewise_linear_inputs",
     "validate_ladder_methods",
+    "validate_large_failure_methods",
     "validate_group_output_memberships",
     "validate_connection_node_memberships",
     "validate_connection_nodes",
@@ -115,11 +116,11 @@ __all__ = [
     "validate_period_keys",
     "validate_names",
     "validate_value_types",
-    "database_time_facts",
-    "DatabaseTimeFacts",
+    "TimeFacts",
     "validate_profile_links",
+    "validate_whole_units",
+    "whole_unit_entities",
     "validate_zero_conversion_coeff",
     "validate_basic_sanity",
     "warn_profiles_as_percent",
-    "value_alternatives",
 ]

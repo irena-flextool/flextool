@@ -32,6 +32,7 @@ ROW_HELPERS: frozenset[tuple[str, str]] = frozenset({
     ("core", "_ramp_family"),
     ("_cumulative_invest", "_group_period_limit_online"),
     ("_online", "_add_max_input_flow_online"),
+    ("_online", "_add_online_limits"),
     ("_storage_ties", "_tie"),
 })
 

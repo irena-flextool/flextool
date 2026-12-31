@@ -1,15 +1,11 @@
 import logging
-from contextlib import ExitStack
-import spinedb_api as api
-from flextool import run_record
-from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from pathlib import Path
 
-from flextool.engine.input._db_reader import check_version, schema_version_message
+from flextool import run_record
 from flextool.engine.input._solve_config import SolveConfig
 from flextool.engine.input._timeline import TimelineConfig
-from flextool.engine.input._solve_state import PathConfig, RunnerState, FlexToolConfigError
+from flextool.engine.input._solve_state import PathConfig, RunnerState
+from flextool.input_data import InputData, load_input
 from flextool.cli._timing import TimingRecorder
 from flextool.run_options import RunOptions
 
@@ -20,8 +16,9 @@ class FlexToolRunner:
     The cascade derives the input itself (``engine.solve._orchestration``); this class only assembles the
     run state.
 
-    A database that cannot be run (no scenario, an empty scenario, a version older than the tool) raises
-    :class:`FlexToolConfigError` with the reason; the CLI logs it and records it as the run's error.
+    *input_data* is the run's input as the loader made it; without it the scenario *scenario_name* (or that of the
+    URL's scenario filter) is read here.  A database that cannot be run raises ``FlexToolConfigError`` with the
+    reason (:func:`flextool.input_data.load_input`); the CLI logs it and records it as the run's error.
     """
 
     def __init__(
@@ -38,6 +35,7 @@ class FlexToolRunner:
         run_options: "RunOptions | None" = None,
         timeset_warned: "set[tuple] | None" = None,
         logger: "logging.Logger | None" = None,
+        input_data: InputData | None = None,
     ):
         # The logger of the configuration loads and the run checks (run_chain_from_db passes the run's).
         logger = logger if logger is not None else logging.getLogger(__name__)
@@ -72,57 +70,23 @@ class FlexToolRunner:
             work_folder=resolved_work_folder,
             solver_option_files=solver_option_files,
         )
-        # read the data in
-        # open connection to input db
-        if scenario_name:
-            scen_config = api.filters.scenario_filter.scenario_filter_config(scenario_name)
-        with ExitStack() as _db_stack:
-            try:
-                db = _db_stack.enter_context(open_database_mapping(input_db_url))
-            except api.SpineDBVersionError as exc:
-                raise FlexToolConfigError(schema_version_message(input_db_url, exc)) from None
-            read_time_series_as_maps(db)   # Spine time series are read as time maps
-            if scenario_name:
-                api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
-            else:
-                scen_names = db.get_scenario_items()
-                if len(scen_names) == 0:
-                    raise FlexToolConfigError("No scenario found")
-                scenario_name=scen_names[0]['name']
-            # The Work dir / DB URL / Scenario / Output header is
-            # now printed once by ``cmd_run_flextool.main`` before
-            # the cascade starts.  The previous multi-line INFO
-            # here duplicated the Scenario line and split related
-            # metadata across the startup log; drop it.
-            _scenario_alternatives = db.get_scenario_alternative_items(scenario_name=scenario_name)
-            if len(_scenario_alternatives) == 0:
-                raise FlexToolConfigError("No alternatives in the scenario, i.e. empty scenario.")
-            # The run record lists the scenario's alternatives in rank order.
-            run_record.active().note_input(alternatives=[
-                item["alternative_name"]
-                for item in sorted(_scenario_alternatives, key=lambda item: item["rank"])
-            ])
+        # A direct caller's load; the run gives the input it has read (``input_data``).
+        if input_data is None:
+            input_data = load_input(input_db_url, scenario_name, logger=logger)
+        # The run record lists the scenario's alternatives in rank order.
+        run_record.active().note_input(alternatives=list(input_data.alternatives))
+        # Solve-level fields — delegated to SolveConfig
+        solve = SolveConfig.load(input_data, logger)
+        # The run's solver settings are checked before anything else of the run (the timeline included):
+        # an option a solver refuses stops the run before its first solve.
+        from flextool.engine.solve._solver_dispatch import check_run_solver_settings
+        check_run_solver_settings(solve, logger)
+        # Timeline-level fields — delegated to TimelineConfig
+        timeline = TimelineConfig.load(input_data)
 
-            # Pre-warm both entity and parameter_value caches so
-            # every find_* call downstream (SolveConfig, TimelineConfig,
-            # input_writer) hits memory.  Adding fetch_all("entity")
-            # matches the spinedb-api docs' performance guidance and
-            # mirrors the engine _solve_config / _timeline
-            # load_from_db_url paths.
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            check_version(db=db, logger=logger)
-            # Solve-level fields — delegated to SolveConfig
-            solve = SolveConfig.load_from_db(db=db, logger=logger)
-            # The run's solver settings are checked before anything else of the run (the timeline included):
-            # an option a solver refuses stops the run before its first solve.
-            from flextool.engine.solve._solver_dispatch import check_run_solver_settings
-            check_run_solver_settings(solve, logger)
-            # Timeline-level fields — delegated to TimelineConfig
-            timeline = TimelineConfig.load_from_db(db=db, logger=logger)
-
-        # Post-DB initialization of timeline
+        # Initialization of timeline
         timeline.create_assumptive_parts(solve)
+        solve.check_contained_solves_have_timesets()
         # ``timeset_warned``: the warnings this run printed already (see validate_timeset_blocks).
         timeline.validate_timeset_blocks(solve, timeset_warned)
         timeline.create_timeline_from_timestep_duration(solve)

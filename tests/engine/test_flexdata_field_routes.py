@@ -182,7 +182,10 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "p_entity_previously_invested_capacity", "p_entity_invested", "p_entity_divested",
         "p_entity_carried_commission", "p_entity_carried_in_construction", "p_entity_retired_carried"),
     "set by reduce_unit_detail_method on the loaded FlexData": ("relax_integrality",),
+    "set by reduce_network_detail_method on the loaded FlexData": ("relax_whole_units",),
     "not set by the load: model/core/ computes it on the build": ("nodeState_dt",),
+    "not set by the load: the N-1 rows and blocks chosen for one of several solves of the same data": ("n_1_rows", "n_1_blocks", "n_1_injection_blocks", "n_1_injection_rows"),
+    "not set by the load: what N-1 security does not check in the network that a solution built": ("n_1_unchecked",),
     "the periods of the run in the order of time (_co2_carry.co2_totals_over_run), not model contents of the solve": (
         "co2_period_order",),
     "from the DB overlay; the dump has the run's own table of the same name (snapshot_processed_inputs)": (
@@ -195,7 +198,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "edl_invest_lines_run", "edl_divest_lines", "edl_existing_credit_lines", "edl_existing_replacement_lines",
         "cdl_divest_built_lines", "cdl_extend_lines"),
     f"{_OVERLAY} (arc capacity and input shares)": (
-        "p_arc_max_cap_coef", "p_indirect_input_cap", "process_source_sink_uncapped",
+        "p_arc_max_cap_coef", "p_arc_fixed_flow_share", "p_indirect_input_cap", "process_source_sink_uncapped",
         "p_process_sink_max_share_of_capacity", "p_process_sink_min_share_of_min_load",
         "p_process_source_input_share_max", "p_process_source_input_share_min", "process_source_sink_2way_1var"),
     f"{_OVERLAY} (user constraints)": (
@@ -230,7 +233,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "p_reserve_upDown_group_penalty_reserve", "p_reserve_upDown_group_reserve_duration",
         "p_reserve_upDown_group_increase_reserve_ratio", "p_process_reserve_upDown_node_max_share",
         "p_process_reserve_upDown_node_large_failure_ratio_value",
-        "p_process_reserve_upDown_node_increase_reserve_ratio_value"),
+        "p_process_reserve_upDown_node_increase_reserve_ratio_value", "process_reserve_failure_method"),
     f"{_OVERLAY} (cumulative invest and flow limits)": (
         "ed_invest_min_period", "ed_divest_min_period", "ed_cumulative_max_capacity", "ed_cumulative_min_capacity",
         "p_group_invest_max_period", "p_group_invest_min_period", "p_group_retire_max_period",

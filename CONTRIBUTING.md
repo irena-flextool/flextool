@@ -85,6 +85,19 @@ probes) carry the `release_only` marker: no CI job runs them, the default
 minor release (x.Y.0) with `pytest -m release_only -n 8`.  Mark a test
 `release_only` only when a cheaper test of the same behaviour stays per commit.
 
+The tests that compare random networks and plants with a model of their own (N-1 security, lines
+in whole units, reserve for a failure) are `release_only` too. Run them with a series of networks
+that nobody has run, about weekly while this code changes and before a minor release:
+
+```bash
+RANDOM_SERIES=$(date +%Y%m%d) pytest -m release_only -n 8 \
+    tests/model/test_*random*.py tests/engine/test_reserve_full_subunit.py
+```
+
+`20270104-20270107` runs four series, no value the fixed networks. A failure names its seed or
+series, and the same series gives it again; what it finds becomes a hand case in the ordinary
+suite, not a fixed seed. `tests/_random_seeds.py` has the rules for a new test of this kind.
+
 On a pull request the "Tests" workflow runs the suite on Linux with Python 3.14, and
 on Windows and macOS every folder but `tests/engine` and `tests/model`, of which only
 the tests marked `platform`. LP results on Windows and macOS are tested once a week, the
@@ -111,7 +124,8 @@ gh run list --workflow tests.yml --status success --limit 10
 python tools/ci_durations.py <run id> <run id> <run id>   # reads GitHub, writes tests/ci_durations.json
 ```
 A new test module needs no entry (it weighs a default per test); delete the entry
-of a module that you delete.
+of a module that you delete. Before the first run of a branch with many new modules,
+`python tools/ci_durations.py --local <log of pytest --durations=0>` adds estimates.
 
 Run a specific test file:
 ```bash
@@ -140,6 +154,22 @@ python tools/lp_snapshot.py snapshot -j 8 _audit_reports/lp_new --fixtures base,
 python tools/lp_snapshot.py compare --against-current --canonical _audit_reports/lp_new     # no "before" run needed
 python tools/lp_snapshot.py current --install _audit_reports/lp_new                         # then keep it as current
 ```
+
+### Message snapshot gate (input reading and checks)
+
+A change to `flextool/input_data/`, `flextool/input_derivation/`, `flextool/engine/input/` or `flextool/spinedb_backend/` that should not change what a run says is checked with `tools/message_snapshot.py`: it runs each case up to the first LP build and records, in order, every warning and note (code, names, values, details), every other log line and the class and text of the error. Only folders and the time and memory figures of the progress rows are masked. Each case runs with the scenario name and with a Spine Toolbox filter URL. The cases are the scenarios of the test and example databases, the patched fixtures of `lp_snapshot`, and an error corpus (`tools/message_snapshot_cases/*.json`): a few rows on a fixture per message.
+
+```bash
+python tools/message_snapshot.py snapshot _audit_reports/msg_base --fast -j 4   # before the change: 106 cases, 3 to 4 min with 4 processes
+python tools/message_snapshot.py snapshot _audit_reports/msg_new --fast -j 4    # after
+python tools/message_snapshot.py compare _audit_reports/msg_base _audit_reports/msg_new
+python tools/message_snapshot.py snapshot _audit_reports/msg_base -j 4          # every case (958), before a merge: about 35 min
+python tools/message_snapshot.py tally _audit_reports/msg_base -v               # which codes, raise statements and texts no case reached
+```
+
+- **A message changed on purpose** goes into `tools/message_snapshot_cases/accepted.toml` with its reason. An entry that matches no difference any more fails the comparison: delete it once the change is in both snapshots.
+- **A new check or message** gets a case in the error corpus. `tally` fails for a `raise` or a code of these packages that no case reaches, unless `not_reached.toml` gives the reason.
+- **Not covered**: messages of the LP build, of later solves and of the outputs; and a wrong value that no message shows, which `lp_snapshot` is for.
 
 ### Plot snapshot gate (plot code)
 
@@ -187,7 +217,7 @@ When the FlexTool database schema needs to change (new parameters, renamed entit
 
 1. **Add the step to `flextool/update_flextool/db_migration/`** — a new module `v<N>.py` with `_migrate_v<N>_schema_batch(db)`, and its `elif next_version == N:` at the end of the chain in `runner._apply_step` (shared helpers are in `common.py`). Increment the version number in `flextool/update_flextool/__init__.py`.
 
-   While a version is unreleased, schema entries (definitions, value lists and members, descriptions) may be appended to the tables of its step instead of a new version: `sync_master_json_template` reruns the unreleased steps (`RERUNNABLE_HEAD_STEP`; empty now, as 90 was released with 4.8.2: the next schema change is version 91, which stands there until its release), and the repository databases are regenerated from their sources (`materialize` rebuilds a canonical file whose schema differs). A database already stamped with that version by a development build is not repaired: only copies are migrated with branch code (below).
+   While a version is unreleased, schema entries (definitions, value lists and members, descriptions) may be appended to the tables of its step instead of a new version: `sync_master_json_template` reruns the unreleased steps (`RERUNNABLE_HEAD_STEP`; now version 91, until the release of 4.9.0), and the repository databases are regenerated from their sources (`materialize` rebuilds a canonical file whose schema differs). A database already stamped with that version by a development build is not repaired: only copies are migrated with branch code (below).
 
    **Unreleased versions never touch real databases.** While a data version is being implemented, only copies made in
    a temporary folder are migrated with branch code: never open a real database with a development build (use a

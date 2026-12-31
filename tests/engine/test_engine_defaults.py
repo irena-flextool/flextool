@@ -1,6 +1,6 @@
 """The engine's own defaults are those of the shipped schema.
 
-A run needs a database with FlexTool's defaults (``_db_reader.check_defaults``), but the readers do not all take them
+A run needs a database with FlexTool's defaults (``_database_checks.check_defaults``), but the readers do not all take them
 from it: some have the value in Python.  Two ties:
 
 * the named constants, against ``schemas/spinedb_schema.json``;
@@ -30,6 +30,9 @@ from flextool.update_flextool.extensions import shipped_definition_default, ship
 from flextool.update_flextool.fixture_schema import unpack_value
 from tests.db_utils import FIXTURES, new_db
 from tests.engine._lp_rows import assert_same_lp
+from tests.engine._unit_db import b64, make_db
+from tests.model._n_1_db import SOLVE
+from tests.model.test_n_1_injection import _replaced_by
 
 ENTITIES = ("unit", "connection", "storage")
 
@@ -104,3 +107,34 @@ def test_the_engine_reads_the_shipped_defaults(tmp_path, fixture, scenario) -> N
     for relying, written in zip(_lps(tmp_path, fixture, scenario, False), _lps(tmp_path, fixture, scenario, True),
                                 strict=True):
         assert_same_lp(relying, written)
+
+
+#: Of N-1 security, whole units and how much fails.
+N_1_AND_FAILURES = [("group", "n_1_monitored_lines"), ("group", "n_1_outage_method"), ("group", "penalty_n_1_overload"),
+                    ("solve", "n_1_solve_method"), ("solve", "reduce_network_detail_method"), ("connection", "capacity_integrality_method"),
+                    ("connection", "large_failure_method"), ("connection", "post_outage_rating_ratio"), ("storage", "large_failure_method"),
+                    ("unit", "large_failure_method")]
+
+
+@pytest.mark.solver
+def test_a_network_with_n_1_security_reads_the_shipped_defaults(tmp_path_factory) -> None:
+    """The town of ``test_n_1_injection`` with a failing storage in the place of U, a storage that is its node, and a group without N-1 security
+    whose connection is no AC line: every default written out is the same LP."""
+    model = _replaced_by("storage", listed=True).node("W", reserve=False).add("storage", "pond", storage_method="node_is_the_storage", unit_size_energy=10.0,
+                                                                                      number_of_existing_storages=1.0)
+    model.add("storage__node", ["pond", "W"]).node("V", reserve=False).link("pipe", "W", "V", existing=10.0)
+    model.add("group", "others").add("group__connection", ["others", "pipe"])
+    entities, values = model.rows()
+    names = {cls: sorted({e[1] for e in entities if e[0] == cls}) for cls in ("group", "connection", "storage", "unit")} | {"solve": [SOLVE]}
+    given = {(v[0], str(v[1]), v[2]) for v in values}
+    written = [[cls, name, parameter, b64(DEFAULTS[cls, parameter])] for cls, parameter in N_1_AND_FAILURES for name in names[cls]
+               if (cls, name, parameter) not in given]
+    relying, with_all = (_step(tmp_path_factory, alt, entities, rows) for alt, rows in (("rely", values), ("written", values + written)))
+    assert relying.flex_data.n_1_injection is not None
+    assert_same_lp(relying, with_all)
+
+
+def _step(tmp_path_factory, alt: str, entities: list, values: list):
+    url, scenario = make_db(tmp_path_factory, alt=alt, entities=entities, values=values, base_chain=["init"])
+    [step] = run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp(alt), keep_solutions=True).values()
+    return step

@@ -266,7 +266,7 @@ def _cost_case() -> tuple:
     r = SimpleNamespace(
         cost_commodity_dt=dt({"coal": [1 * m, 2 * m, 3 * m]}, "commodity"), sales_commodity_dt=dt({"elec": [0.0, 0.0, 1 * m]}, "commodity"),
         cost_co2_dt=pd.Series([1 * m, 0.0, 0.0], index=STEPS), cost_process_other_operational_cost_dt=dt({"u": [0.0, 1 * m, 0.0], "S|flow": [0.0, 0.0, 1 * m]}, "process"),
-        **_no_costs("cost_startup_dt", "cost_ramp_dt"), **_no_costs("costPenalty_inertia_dt", "costPenalty_non_synchronous_dt", level="group"),
+        **_no_costs("cost_startup_dt", "cost_ramp_dt", "costPenalty_n_1_overload_dt"), **_no_costs("costPenalty_inertia_dt", "costPenalty_non_synchronous_dt", level="group"),
         costPenalty_node_state_upDown_dt=up, costPenalty_reserve_upDown_dt=dt({("r", "up", "g"): [1 * m, 0.0, 0.0], ("q", "up", "g"): [1 * m, 0.0, 0.0]}, "reserve", "updown", "node_group"),
         costLines_d=lines, costFixedPreExisting_d=fixed.sum(axis=1), costFixedInvested_d=invested.sum(axis=1), costFixedDivested_d=none.sum(axis=1),
         costPenalty_capacity_margin_d=margin.sum(axis=1), costPenalty_capacity_margin_dg=margin,
@@ -453,17 +453,19 @@ def test_reserves_of_a_built_in_storage_with_two_processes() -> None:
 
 
 def test_inertia_of_online_units_and_of_flows() -> None:
-    """Unit g is online: 2 units of 100 MW x 5 s at elec = 1000 MWs; motor m has no online variable: its input flow 10, 20, 30 MW x 3 s.  Group b has no unit:
+    """Unit g is online: 2 units of 100 MW x 5 s at elec = 1000 MWs; motor m has no online variable: its input flow 10, 20, 30 MW x 3 s.  The constants of the
+    other row (for flows 9 s of g, for units online 7 s of m) count for neither.  Group b has no unit:
     no column for its inertia, and an empty largest flow; the largest into elec is g's 40, 50, 60 MW."""
     arcs = [("g", "g", "elec"), ("g", "coal", "g"), ("m", "elec", "m"), ("m", "m", "work")]
     s = SimpleNamespace(
         dt_realize_dispatch=STEPS, process_source_sink_alwaysProcess=members(arcs, "process", "source", "sink"), process_online=members(["g"], "process"),
         process_source=members([("g", "coal"), ("m", "elec")], "process", "source"), process_sink=members([("g", "elec"), ("m", "work")], "process", "sink"),
         groupInertia=members(["b", "a"], "group"), group_node=members([("a", "elec"), ("b", "coal_yard"), ("a", "coal")], "group", "node"))
+    rows = pd.Index(["inertia_constant", "inertia_constant_online"], name="param")
     par = SimpleNamespace(
         entity_unitsize=pd.Series({"g": 100.0, "m": 1.0}).rename_axis("entity"),
-        process_source=pd.DataFrame([[0.0, 3.0], [1.0, 1.0]], index=pd.Index(["inertia_constant", "other"], name="param"), columns=s.process_source),
-        process_sink=pd.DataFrame([[5.0, 0.0], [1.0, 1.0]], index=pd.Index(["inertia_constant", "other"], name="param"), columns=s.process_sink))
+        process_source=pd.DataFrame([[0.0, 3.0], [0.0, 7.0]], index=rows, columns=s.process_source),
+        process_sink=pd.DataFrame([[9.0, 0.0], [5.0, 0.0]], index=rows, columns=s.process_sink))
     flows = {arcs[0]: [40.0, 50.0, 60.0], arcs[1]: [100.0] * 3, arcs[2]: [10.0, 20.0, 30.0], arcs[3]: [1.0] * 3}
     r = SimpleNamespace(process_online_dt=dt({"g": [2.0, 2.0, 0.0]}, "process"), flow_dt=dt(flows, "process", "source", "sink"))
     tables = output_frames(inertia_results, par, s, None, r)
@@ -553,9 +555,9 @@ def test_inertia_at_both_sides_of_a_process_at_one_node() -> None:
         dt_realize_dispatch=STEPS, process_source_sink_alwaysProcess=members(arcs, "process", "source", "sink"),
         process_online=members(["o"], "process"), process_sink=at_sink,
         groupInertia=members(["a"], "group"), group_node=members([("a", "elec"), ("a", "work")], "group", "node"))
-    row = pd.Index(["inertia_constant"], name="param")
+    rows = pd.Index(["inertia_constant", "inertia_constant_online"], name="param")       # equal without a split of the flows
     par = SimpleNamespace(entity_unitsize=pd.Series({"r": 1.0, "o": 10.0}).rename_axis("entity"),
-                          process_source=pd.DataFrame([[3.0, 1.0]], index=row, columns=at_source), process_sink=pd.DataFrame([[5.0, 4.0, 2.0]], index=row, columns=at_sink))
+                          process_source=pd.DataFrame([[3.0, 1.0]] * 2, index=rows, columns=at_source), process_sink=pd.DataFrame([[5.0, 4.0, 2.0]] * 2, index=rows, columns=at_sink))
     flows = {arc: [10.0] * 3 for arc in arcs} | {("r", "r", "elec"): [20.0] * 3}
     r = SimpleNamespace(process_online_dt=dt({"o": [2.0] * 3}, "process"), flow_dt=dt(flows, "process", "source", "sink"))
     tables = output_frames(inertia_results, par, s, None, r)

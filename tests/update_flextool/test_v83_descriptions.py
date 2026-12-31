@@ -82,8 +82,12 @@ def test_v25_to_83_descriptions_are_the_shipped_ones(v82_schema_db_url: str, tmp
     diffs = {key for key, text in held.items() if key in shipped and text != (shipped[key] or "")}
     assert diffs == {("node", "penalty_up")}
     assert held[("node", "penalty_up")] == "my own text"
-    for cls in ("unit", "connection"):
-        assert held[(cls, "virtual_unitsize")] == _at_current((cls, "virtual_unitsize"), NEW_UNIT_SIZE), cls
+    size = _at_current(("unit", "virtual_unitsize"), NEW_UNIT_SIZE)
+    assert held[("unit", "virtual_unitsize")] == size
+    # Step 91: a connection can be decided in whole units.
+    assert held[("connection", "virtual_unitsize")] == size.replace(
+        "stay **continuous**, and their limits are in MW.",
+        "are **continuous**, or whole units with `capacity_integrality_method` `integer`.\n- Their limits are in MW.")
     assert held[("group", "co2_method")] == _at_current(("group", "co2_method"), NEW_CO2_METHOD)
     assert "solver" not in lists and solver == "solvers"
     assert runner._current_version_ro(_path(url), None) == FLEXTOOL_DB_VERSION

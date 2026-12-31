@@ -14,13 +14,14 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from spinedb_api import Array, Map, TimeSeriesVariableResolution, to_database
+from spinedb_api import Array, DateTime, Map, TimeSeriesVariableResolution, to_database
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.input_data import load_input
+from flextool.input_derivation._piecewise import parse_piecewise_curves
 from flextool.input_derivation._process_method import derive_process_method
-from flextool.input_derivation._validators import validate_piecewise_linear_inputs, validate_startup_inputs
+from flextool.input_derivation._validators import TimeFacts, validate_piecewise_linear_inputs, validate_startup_inputs
 from tests._support.coded_warnings import capture_coded
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from flextool.update_flextool.db_handle import open_database_mapping
 
 O1 = Map([0.4, 0.7, 1.0], [0.30, 0.40, 0.42])
@@ -64,18 +65,23 @@ def _db(tmp_path: Path, schema_db_url: str, entities: list, values: list) -> str
     return url
 
 
+def _validate(url: str) -> None:
+    """``validate_piecewise_linear_inputs`` as a run calls it."""
+    data = load_input(url, alternatives="all")
+    facts = TimeFacts(data)
+    validate_piecewise_linear_inputs(data, facts, parse_piecewise_curves(data))
+
+
 def _check(tmp_path, schema_db_url, caplog, units: list[tuple[list, list]], extra_values=(), extra_entities=()):
     """``(error text or None, coded warnings)`` of ``validate_piecewise_linear_inputs``: one ``<code> <name>:
     <details>`` text per case."""
     ents = [e for u in units for e in u[0]] + list(extra_entities)
     vals = [v for u in units for v in u[1]] + list(extra_values)
     url = _db(tmp_path, schema_db_url, ents, vals)
-    logger = logging.getLogger("test_piecewise_validation")
     error = None
-    with capture_coded() as got, open_database_mapping(url) as db:
-        read_time_series_as_maps(db)   # as every run reads the database
+    with capture_coded() as got:
         try:
-            validate_piecewise_linear_inputs(db, logger)
+            _validate(url)
         except FlexToolConfigError as err:
             error = str(err)
     return error, _cases(got)
@@ -209,6 +215,29 @@ def test_E10_level_one_is_a_period(tmp_path, schema_db_url, caplog) -> None:
             "not a period of the database") in error
 
 
+def test_one_reading_serves_the_classifier_and_the_check(tmp_path, schema_db_url) -> None:
+    """The frame has every valid curve, also that of a period the input does not have (pY); the errors name the unknown
+    periods first, and the points only of the known ones: pX (it ends at 0.7) once it is a period."""
+    short = Map([0.4, 0.7], [0.30, 0.40])
+    ents, vals = _unit("G", curve=Map(["pX", "p2030", "pY", "p2035"], [short, O1, RISING, short], **PERIOD))
+    curves = parse_piecewise_curves(load_input(_db(tmp_path, schema_db_url, ents, vals), alternatives="all"))
+    assert curves.frame.rows() == [
+        ("G", "p2030", 0.4, 0.30), ("G", "p2030", 0.7, 0.40), ("G", "p2030", 1.0, 0.42),
+        ("G", "pY", 0.4, 0.30), ("G", "pY", 1.0, 0.42)]
+    unknown = ("unit 'G', parameter 'piecewise_linear_efficiency': level 1 of the value is a period, but '{}' is not a "
+               "period of the database")
+    ends = "unit 'G' (period {}): the curve must end at full load (load share 1); it ends at 0.7"
+    assert curves.errors("G", {"p2030", "p2035"}) == [unknown.format("pX"), unknown.format("pY"), ends.format("p2035")]
+    assert curves.errors("G", {"p2030", "p2035", "pX", "pY"}) == [ends.format("pX"), ends.format("p2035")]
+    assert curves.errors("no curve", set()) == []
+
+
+def test_E6_an_efficiency_that_is_a_date(tmp_path, schema_db_url, caplog) -> None:
+    curve = Map([0.5, 1.0], [0.4, DateTime("2025-01-01T00:00:00")])
+    error, _ = _check(tmp_path, schema_db_url, caplog, [_unit("G", curve=curve)])
+    assert "unit 'G': efficiency at load 1 is '2025-01-01T00:00:00'; it must be above 0" in error
+
+
 def test_E10_load_level_named_period(tmp_path, schema_db_url, caplog) -> None:
     error, _ = _check(tmp_path, schema_db_url, caplog, [_unit("A", curve=Map([0.4, 1.0], [0.3, 0.42], **PERIOD))])
     assert "level 1 of the value is named 'period', but that is the load share level" in error
@@ -316,8 +345,9 @@ def _classify(url: str, caplog) -> tuple[dict[str, str], list[str], _Provider]:
     provider = _Provider()
     provider.put("input/process__startup_method",
                  pl.DataFrame({"process": ["B"], "startup_method": ["binary"]}))
-    with capture_coded() as got, open_database_mapping(url) as db:
-        derive_process_method(db, provider, logger, ct_method_overrides={})
+    data = load_input(url, alternatives="all")
+    with capture_coded() as got:
+        derive_process_method(data, provider, logger, ct_method_overrides={}, curves=parse_piecewise_curves(data).frame)
     pm = provider.get("input/process_method")
     return dict(zip(pm["process"].to_list(), pm["method"].to_list())), _cases(got), provider
 
@@ -351,11 +381,11 @@ def test_W4_only_startup_only_inputs(tmp_path, schema_db_url, caplog) -> None:
              ("unit__inputNode", ("U", "fuel"), "startup_energy", 1.0)]
     url = _db(tmp_path, schema_db_url, ents, vals)
     _methods, _infos, provider = _classify(url, caplog)
-    logger = logging.getLogger("test_piecewise_w4")
-    with capture_coded() as got, open_database_mapping(url) as db:
-        validate_startup_inputs(db, provider, logger)
+    data = load_input(url, alternatives="all")
+    with capture_coded() as got:
+        validate_startup_inputs(data, data, provider)
         with pytest.raises(FlexToolConfigError, match="unit 'U': a piecewise_linear unit needs at least one input"):
-            validate_piecewise_linear_inputs(db, logger)
+            _validate(url)
     assert "W-0210 U: piecewise_linear" in _cases(got)
 
 
@@ -422,9 +452,9 @@ def test_a_clean_model_prints_nothing(tmp_path, schema_db_url):
     url = _db(tmp_path, schema_db_url, *_unit("plain", ct="constant_efficiency", curve=None))
     run_warnings.start_run()
     try:
-        with capture_coded() as got, open_database_mapping(url) as db:
-            validate_min_load_efficiency_inputs(db, logging.getLogger("test"))
-            validate_piecewise_linear_inputs(db, logging.getLogger("test"))
+        with capture_coded() as got:
+            validate_min_load_efficiency_inputs(load_input(url, alternatives="all"))
+            _validate(url)
         assert got.lines() == [] and got.codes() == []
         assert run_warnings.tally() == {} and run_warnings.tally_lines() == []
     finally:

@@ -17,12 +17,17 @@ Hand-derived expectations:
 """
 from __future__ import annotations
 
+import os
+import socket
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import openpyxl
 import pytest
 from spinedb_api import to_database
+from spinedb_api.spine_db_server import closing_spine_db_server
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -35,6 +40,55 @@ def _run(monkeypatch, *argv: str) -> None:
 
     monkeypatch.setattr(sys, "argv", ["flextool-read-tabular-input", *argv])
     cmd_read_tabular_input.main()
+
+
+def test_the_target_behind_a_spine_db_server_is_its_file(tmp_path) -> None:
+    """Spine Toolbox gives the address of a server; before, the step said that the input must be a local sqlite file."""
+    from flextool.cli.cmd_read_tabular_input import _target_path
+
+    with closing_spine_db_server(new_db(tmp_path / "in.sqlite")) as server:
+        assert _target_path(server) == tmp_path / "in.sqlite"
+
+
+def _numbers(path: Path, *numbers: int) -> Path:
+    with closing(sqlite3.connect(path)) as con, con:
+        con.execute("create table t (x)")
+        con.executemany("insert into t values (?)", [(n,) for n in numbers])
+    return path
+
+
+def test_a_target_that_a_program_has_open_gets_the_new_content(tmp_path, monkeypatch) -> None:
+    """Windows refuses to move a file over one that is open, as the target is in the server of Spine Toolbox.  A program
+    that is writing to it stops the step, and the target stays as it was."""
+    from flextool.process_inputs import workbook_import
+
+    def refused(*_paths) -> None:
+        raise PermissionError(13, "The process cannot access the file")
+
+    monkeypatch.setattr(workbook_import.os, "replace", refused)
+    monkeypatch.setattr(workbook_import, "_BUSY_TIMEOUT_S", 0.1)
+    target, work = _numbers(tmp_path / "in.sqlite", 1), _numbers(tmp_path / "in.import.sqlite", 2, 3)
+    with closing(sqlite3.connect(target, isolation_level=None)) as server:
+        assert server.execute("select x from t").fetchall() == [(1,)]
+        server.execute("begin immediate")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            workbook_import._put_in_place(work, target)
+        server.execute("rollback")
+        assert server.execute("select x from t").fetchall() == [(1,)]
+        workbook_import._put_in_place(work, target)
+        assert server.execute("select x from t").fetchall() == [(2,), (3,)]
+
+
+def test_a_spine_db_server_that_has_stopped_is_named(tmp_path, monkeypatch, capsys) -> None:
+    from flextool.cli import cmd_migrate_database
+
+    with socket.socket() as free:       # a port that nothing listens on
+        free.bind(("127.0.0.1", 0))
+        address = f"http://127.0.0.1:{free.getsockname()[1]}"
+    assert cmd_migrate_database.main([address]) == 1
+    assert f"{address} does not answer" in capsys.readouterr().err
+    with pytest.raises(SystemExit, match="does not answer"):
+        _run(monkeypatch, address, "--tabular-file-path", os.fspath(tmp_path / "none.xlsx"))
 
 
 def _current_db(path: Path, node: str, alternative: str = "Base", inflow: float = -1.0) -> str:

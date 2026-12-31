@@ -42,10 +42,10 @@ def test_a_dc_reference_node_outside_its_group_stops_the_run(tmp_path_factory) -
                 ["group", "dc", None], ["group__node", ["dc", "west"], None], ["group__node", ["dc", "east"], None]]
     values = [["connection", "w_e", "existing", b64(100.0, "float")],
               ["connection", "w_e", "reactance", b64(0.1, "float")],
-              ["group", "dc", "transfer_method", b64("dc_power_flow_with_angles", "str")],
+              ["group", "dc", "transfer_method", b64("dc_power_flow_n_0", "str")],
               ["group", "dc", "reference_node", b64("coal_market", "str")]]
     msg = _error(tmp_path_factory, "dc_ref_outside", values, PLANT_CHAIN, entities)
-    assert msg == ("The reference_node of a dc_power_flow_with_angles group must be one of its member nodes: group "
+    assert msg == ("The reference_node of a DC power-flow group must be one of its member nodes: group "
                    "'dc' has reference_node 'coal_market'.  Choose a member node (group__node) of the group, or leave "
                    "reference_node out (FlexTool then picks one).")
 
@@ -53,11 +53,10 @@ def test_a_dc_reference_node_outside_its_group_stops_the_run(tmp_path_factory) -
 def test_an_unreadable_price_ladder_stops_the_run(tmp_path_factory) -> None:
     """A one-level ladder: the run's value-type check stops it first; the ladder derivation, read on its own (as a
     caller without the type check would), stops too instead of skipping the ladder."""
-    import logging
-
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+    from flextool.input_data import load_input
     from flextool.input_derivation._commodity_ladder import derive_commodity_ladder_annual
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.input_derivation._validators import TimeFacts
 
     ladder = b64({"index_type": "str", "index_name": "tier", "data": [["1", 30.0], ["2", 60.0]]}, "map")
     values = [["commodity", "coal", "price_method", b64("price_ladder_annual", "str")],
@@ -66,8 +65,9 @@ def test_an_unreadable_price_ladder_stops_the_run(tmp_path_factory) -> None:
     assert ("commodity 'coal', parameter 'price_ladder_annual' (alternative 'ladder_one_level'): a map with 1 index "
             "level; price_ladder_annual takes a map with 2 or 3 index levels.") in msg, msg
     url, scen = make_db(tmp_path_factory, alt="ladder_one_level_direct", values=values, base_chain=PLANT_CHAIN)
-    with SpineDBBackend(url, scen) as backend, pytest.raises(FlexToolConfigError) as err:
-        derive_commodity_ladder_annual(backend, FlexDataProvider(), logging.getLogger("ladder"))
+    data = load_input(url, scen)
+    with pytest.raises(FlexToolConfigError) as err:
+        derive_commodity_ladder_annual(data, TimeFacts(data), FlexDataProvider())
     assert str(err.value) == (
         "The price ladder of commodity 'coal' cannot be read: price_ladder_annual is a 1-level map.  Give the ladder "
         "as a map tier → {price, quantity} or period → tier → {price, quantity}.")

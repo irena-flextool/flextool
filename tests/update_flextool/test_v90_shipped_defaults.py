@@ -48,6 +48,10 @@ SHARE = ("reserve__upDown__unit__node", "max_share")
 NESTED = ("storage", "storage_nested_method")
 FORMER = {PROFILE: "none", ("storage__profile", "profile_method"): "none", SHARE: None,
           ("reserve__upDown__connection__node", "max_share"): None, ("reserve__upDown__storage", "max_share"): None}
+#: The method parameters that version 91 adds with their default: a database of FlexTool 4.8.1 has none that could be empty.
+ADDED_BY_91 = {("group", "n_1_monitored_lines"), ("group", "n_1_outage_method"), ("connection", "capacity_integrality_method"),
+               ("unit", "large_failure_method"), ("storage", "large_failure_method"), ("connection", "large_failure_method"),
+               ("solve", "reduce_network_detail_method"), ("solve", "n_1_solve_method")}
 SCENARIOS = {"S1": ["x"], "S2": ["x", "hi"], "S3": ["lo", "x"]}
 FLOOR = "former_defaults_from_v90_migration"
 HELD = {"unset": (), "above": ("hi",), "own": ("x",), "below": ("lo",), "cancelled": ("x", "hi"),
@@ -265,11 +269,11 @@ def test_former_default_homes(held, scenarios, absent, homes, left) -> None:
 
 
 def test_emptied_method_defaults_are_put_back(schema_db_url, tmp_path) -> None:
-    """Every method default emptied, and entities that rely on them.  A run used FlexTool's default for the unit: nothing
+    """Every method default of version 89 emptied, and entities that rely on them.  A run used FlexTool's default for the unit: nothing
     is written.  It read none for the profile link and *node_is_the_storage* for the storage: written.  It did not
     enforce the constraint: named, nothing written."""
     path = tmp_path / "emptied.sqlite"
-    with _at_89(schema_db_url, path, dict.fromkeys(shipped_method_defaults())) as db:
+    with _at_89(schema_db_url, path, dict.fromkeys(shipped_method_defaults().keys() - ADDED_BY_91)) as db:
         _scenarios(db, {"S1": ["x"]})
         for cls, name in (("unit", "u"), ("node", "n"), ("profile", "p"), ("storage", "s"), ("constraint", "c")):
             db.add_entity(entity_class_name=cls, name=name)
@@ -441,7 +445,8 @@ def test_the_step_run_again_changes_nothing(schema_db_url, tmp_path) -> None:
 def test_the_tables_are_the_shipped_method_defaults() -> None:
     table = {(cls, name): member for cls, methods in V90_METHOD_DEFAULTS.items() for name, member in methods.items()}
     table.update({key: change.new for key, change in V90_CHANGED_DEFAULTS.items() if key[1] != "max_share"})
-    assert table == shipped_method_defaults()
+    assert ADDED_BY_91 <= shipped_method_defaults().keys()
+    assert table == {key: member for key, member in shipped_method_defaults().items() if key not in ADDED_BY_91}
 
 
 @pytest.mark.parametrize(("a", "b", "same"), [

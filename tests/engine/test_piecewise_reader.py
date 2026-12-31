@@ -74,9 +74,10 @@ def _db(tmp_path_factory, curves: dict) -> str:
 
 def _reader(url: str):
     from flextool.engine.input._spinedb_reader import SpineDbReader
+    from flextool.input_data import load_input
     from flextool.spinedb_backend._axis_enums import build_scenario_axis_enums
 
-    enums, contract = build_scenario_axis_enums(url, "s")
+    enums, contract = build_scenario_axis_enums(load_input(url, "s"))
     return SpineDbReader(url, "s", axis_enums=enums, contract=contract), enums
 
 
@@ -118,29 +119,31 @@ def test_constant_curve_equals_its_period_map(built) -> None:
 
 
 def test_flags_and_methods(built) -> None:
-    """Flags: engine (SpineDbReader) = input derivation (DatabaseMapping); the methods of the run's process
+    """Flags: engine (SpineDbReader) = input derivation (the curves of the input object); the methods of the run's process
     classification (``input/process_method``, which the engine reads)."""
     from flextool.engine.preprocess.params._derived._process_method import _piecewise_flags
+    from flextool.input_data import load_input
     from flextool.input_derivation._piecewise import parse_piecewise_curves
     from flextool.input_derivation._process_method import derive_process_method
 
     url, reader, _enums = built
-    with open_database_mapping(url) as db:
-        parsed = parse_piecewise_curves(db)
-        frames: dict[str, pl.DataFrame] = {}
+    data = load_input(url, alternatives="all")
+    parsed = parse_piecewise_curves(data)
+    frames: dict[str, pl.DataFrame] = {}
 
-        class _Provider:
-            def has(self, key):
-                return key in frames
+    class _Provider:
+        def has(self, key):
+            return key in frames
 
-            def get(self, key):
-                return frames[key]
+        def get(self, key):
+            return frames[key]
 
-            def put(self, key, frame):
-                frames[key] = frame
+        def put(self, key, frame):
+            frames[key] = frame
 
-        derive_process_method(db, _Provider(), logging.getLogger("test_piecewise_reader"), ct_method_overrides={})
-    assert parsed.errors == {}
+    derive_process_method(data, _Provider(), logging.getLogger("test_piecewise_reader"), ct_method_overrides={},
+                          curves=parsed.frame)
+    assert {unit: parsed.errors(unit, set(PERIODS)) for unit in parsed.by_unit} == dict.fromkeys(CURVES, [])
     assert _piecewise_flags(reader).equals(unit_flags_frame(parsed.frame))
     pm = frames["input/process_method"]
     methods = dict(zip(pm["process"].to_list(), pm["method"].to_list()))

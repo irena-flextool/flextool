@@ -17,12 +17,16 @@ import polars as pl
 import pytest
 from spinedb_api import to_database
 
+from flextool.engine.input._piecewise_curve import CURVE_SCHEMA
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.input_data import load_input
 from flextool.input_derivation._method_constants import startup_class
 from flextool.input_derivation._process_method import derive_process_method
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import b64, make_db, run, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
+
+NO_CURVES = pl.DataFrame(schema=CURVE_SCHEMA)
 
 pytestmark = pytest.mark.solver
 
@@ -105,8 +109,8 @@ def test_w0228_names_the_stored_member(tmp_path: Path, schema_db_url: str) -> No
         def put(self, key: str, frame: pl.DataFrame) -> None:
             self.frames[key] = frame
 
-    with capture_coded() as got, open_database_mapping(f"sqlite:///{path}") as db:
-        derive_process_method(db, _Provider(), logging.getLogger(__name__), ct_method_overrides={})
+    with capture_coded() as got:
+        derive_process_method(load_input(path, alternatives="all"), _Provider(), logging.getLogger(__name__), ct_method_overrides={}, curves=NO_CURVES)
     assert [(c.code, n, c.details.get(n)) for c in got.calls for n in c.names if c.code == "W-0228"] == [
         ("W-0228", "x", "ct_method regular, startup_method integer, fork_method fork_yes")]
 
@@ -142,8 +146,7 @@ def _derive_units(tmp_path: Path, schema_db_url: str, units: dict[str, dict[str,
         def put(self, key: str, frame: pl.DataFrame) -> None:
             self.frames[key] = frame
 
-    with open_database_mapping(f"sqlite:///{path}") as db:
-        derive_process_method(db, _Provider(), logging.getLogger(__name__), ct_method_overrides={})
+    derive_process_method(load_input(path, alternatives="all"), _Provider(), logging.getLogger(__name__), ct_method_overrides={}, curves=NO_CURVES)
 
 
 def test_min_load_efficiency_without_online_variables_is_an_error(tmp_path: Path, schema_db_url: str) -> None:

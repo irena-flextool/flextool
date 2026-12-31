@@ -231,6 +231,7 @@ def fix_slack_rows(sol, flex_data) -> "pl.DataFrame | None":
     from flextool.engine.model._reserve_market import reserve_fix_penalty
     from flextool.engine.model.core._flows import flow_fix_penalty
     from flextool.engine.output._coarse_flows import expand_coarse
+    from flextool.engine.output._solution_frames import step_hours
 
     if sol is None or flex_data is None:
         return None
@@ -242,13 +243,7 @@ def fix_slack_rows(sol, flex_data) -> "pl.DataFrame | None":
         # A roll without fixed market decisions has no slack (and its FlexData may have no p_unitsize).
         return None
     unitsize = keys_utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("__us")), ("p",))
-    weight = (keys_utf8(flex_data.p_step_duration.frame.select("d", "t", pl.col("value").cast(pl.Float64).alias("__dt")),
-                    ("d", "t")))
-    tw = getattr(flex_data, "p_timestep_weight", None)
-    if tw is not None and tw.frame.height > 0:
-        weight = (weight.join(keys_utf8(tw.frame.select("d", "t", pl.col("value").cast(pl.Float64).alias("__tw")),
-                                    ("d", "t")), on=["d", "t"], how="left")
-                  .with_columns((pl.col("__dt") * pl.col("__tw").fill_null(1.0)).alias("__dt")).drop("__tw"))
+    weight = step_hours(flex_data).rename({"hours": "__dt"})
     parts = []
     for kind, var, fix_name, entity, penalty in specs:
         fix = getattr(flex_data, fix_name)

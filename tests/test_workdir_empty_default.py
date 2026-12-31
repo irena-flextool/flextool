@@ -9,7 +9,7 @@ What this test asserts
 ----------------------
 
 1. ``workdir/input/`` is empty of CSVs.  ``input_derivation.run`` and
-   the SpineDBBackend spec loops now populate the Provider; no
+   the frames of the spec lists populate the Provider; no
    ``input/*.csv`` should hit disk in default mode.
 2. The preprocessing **writer-port cascade** does not leak any of its
    canonical ``solve_data/*.csv`` outputs to disk.  We assert this via
@@ -68,7 +68,7 @@ class TestWorkdirEmptyByDefault:
     ) -> None:
         """``workdir/input/`` has no CSVs in default mode.
 
-        The SpineDBBackend spec loops feed every
+        The frames of the spec lists feed every
         ``input/*.csv`` frame directly into the Provider via
         :func:`flextool.input_derivation.run`.  No disk emission
         happens unless ``--csv-dump`` is on.
@@ -93,7 +93,7 @@ class TestWorkdirEmptyByDefault:
         assert not input_csvs, (
             f"workdir/input/ should have no CSVs without --csv-dump; "
             f"found {[p.name for p in input_csvs]}.  This means a "
-            f"SpineDBBackend spec loop or a writer-port _write call "
+            f"frame of the spec lists or a writer-port _write call "
             f"still hits disk; route it through provider.put()."
         )
 

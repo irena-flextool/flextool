@@ -74,13 +74,14 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [year] Calendar year the existing capacity was built (age = model.start_year - build_year). Constant.
     ('build_year', 'unit'): QuantityType.DIMENSIONLESS,
     # [year] Calendar year the existing capacity was built (age = model.start_year - build_year). Constant.
-    ('candidate_precapacity_to_avoid_big_m', 'group'): QuantityType.POWER,
-    # [MW] Small pre-existing capacity assigned to investment candidate connections in DC power flow groups that have zero existing capacity. This...
+    ('capacity_integrality_method', 'connection'): QuantityType.DIMENSIONLESS,
     ('capacity_margin_absolute', 'group'): QuantityType.POWER,
     # [MW] Capacity the group needs above its demand at every time step of an investment period (capacity_margin_method absolute).
     ('capacity_margin_relative', 'group'): QuantityType.FRACTION,
     # [-] Capacity margin as a share of the group's peak demand (capacity_margin_method relative_of_peak_demand).
     ('max_share_of_capacity', 'unit__outputNode'): QuantityType.FRACTION,
+    ('fixed_flow_share', 'unit__outputNode'): QuantityType.FRACTION,
+    ('fixed_flow_share', 'unit__inputNode'): QuantityType.FRACTION,
     # [factor, default 1.0] Fraction of the unit's capacity (existing + invested - retired) available to this edge's upper cap (maxToSink / maxFro...
     ('min_share_of_min_load', 'unit__outputNode'): QuantityType.FRACTION,
     # [factor, default 1.0] Fraction of the unit's capacity imposed as a lower cap on this edge when online (combined multiplicatively with the un...
@@ -319,6 +320,10 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Whether the connection is DC. Its flow into a group with a non-synchronous limit counts as non-synchronous, in both directions. Default no.
     ('is_non_synchronous', 'unit__outputNode'): QuantityType.DIMENSIONLESS,
     # Chooses whether the unit is synchronously connected to this node.
+    ('large_failure_method', 'connection'): QuantityType.DIMENSIONLESS,
+    # Choice of what fails at once: whole_flow, equal_circuit_share.
+    ('large_failure_method', 'unit'): QuantityType.DIMENSIONLESS,
+    # Choice of what fails at once: whole_flow, full_subunit_always, full_subunit_when_online, equal_subunit_share, exact_subunit.
     ('large_failure_ratio', 'reserve__upDown__connection__node'): QuantityType.FRACTION,
     # [factor] With a large_failure method, the reserve must cover the loss of this connection's flow times this ratio. Its own reserve does not c...
     ('large_failure_ratio', 'reserve__upDown__unit__node'): QuantityType.FRACTION,
@@ -407,6 +412,12 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Per-node toggle: 'regular' keeps balance-slack (penalty) vars, 'off' removes them.
     ('penalty_non_synchronous', 'group'): QuantityType.PRICE_PER_ENERGY,
     # [CUR/MWh] Penalty for violating the non synchronous constraint. Constant or period.
+    ('penalty_n_1_overload', 'group'): QuantityType.PRICE_PER_ENERGY,
+    # [CUR/MWh] Penalty for the flow of a line after an outage above its rating. Constant or period.
+    ('n_1_monitored_lines', 'group'): QuantityType.DIMENSIONLESS,
+    ('n_1_outage_method', 'group'): QuantityType.DIMENSIONLESS,
+    ('post_outage_rating_ratio', 'connection'): QuantityType.FRACTION,
+    # [-] Rating of the line after an outage divided by its capacity. Constant, period, time or period+time.
     ('penalty_reserve', 'reserve__upDown__group'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/MW] Penalty for violating a reserve constraint. Constant.
     ('penalty_up', 'node'): QuantityType.PRICE_PER_ENERGY,
@@ -583,7 +594,11 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('reduce_unit_detail_method', 'solve'): QuantityType.DIMENSIONLESS,
     # Detail of units and connections this solve leaves out (none, integers, ..., online_ramps).
     ('reduce_system_detail_method', 'solve'): QuantityType.DIMENSIONLESS,
-    # System detail this solve leaves out (reserves, inertia, non_synchronous, dc_power_flow, combinations).
+    # System detail this solve leaves out (reserves, inertia, non_synchronous, combinations).
+    ('reduce_network_detail_method', 'solve'): QuantityType.DIMENSIONLESS,
+    # Network detail this solve leaves out (none, n_1, dc_power_flow).
+    ('n_1_solve_method', 'solve'): QuantityType.DIMENSIONLESS,
+    # How a solve with N-1 security finds the outages that matter (automatic, all_constraints, violated_constraints).
     ('storage_binding_method', 'node'): QuantityType.DIMENSIONLESS,
     # Choice how the storage state will be maintained over discontinuous timelines. Seven cycle-scope methods (the state-continuity family): 'bind...
     ('storage_nested_method', 'node'): QuantityType.DIMENSIONLESS,

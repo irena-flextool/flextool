@@ -1,0 +1,468 @@
+"""Read a Spine database into an :class:`~flextool.input_data._data.InputData`.
+
+The database is opened once, read-only and without the scenario and alternative filters of its URL, and closed before
+:func:`load_input` returns or raises. The scenario's values are chosen in FlexTool's own code by the rules of Spine's
+scenario filter (:func:`_winners`, :func:`_active_entities`), so that the facts of the whole database come from the same
+open. Values are read through the public query attributes of ``DatabaseMapping`` (``*_sq``, through which the renamers of
+the URL act), never as its mapped items, and parsed a few at a time without spinedb-api's value objects: the stored
+texts of a large input take many times the memory of its numbers. The value transformers of the URL change them first
+(:func:`_transformed`).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal, NamedTuple
+
+from spinedb_api import DateTime, Duration, SpineDBAPIError, SpineDBVersionError, from_database, to_database
+from spinedb_api.filters.value_transformer import _transform  # (its rules, without its limit: open_read_only)
+
+from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.input_data import _database_checks
+from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder, scalar_type
+from flextool.input_data._data import TIME_SERIES, ArrayValue, ByName, InputData, MapValue, ParameterKey, UnreadValue
+from flextool.input_data._time_series_maps import _as_map_json
+from flextool.update_flextool.db_handle import database_url, open_read_only, scenario_names, url_filters
+from flextool.update_flextool.shipped_schema import shipped_schema
+
+_logger = logging.getLogger(__name__)
+
+#: How many stored values are in memory at a time (an hourly year of a map is about 0.4 MB of text), and how many ids
+#: one query names.
+_ROWS_AT_A_TIME = 16
+_IDS_PER_QUERY = 900
+
+#: What a stored value that does not decode can raise while it is read (``ValueError``: no JSON, or a key that is no
+#: number or date).
+_DECODE_ERRORS = (
+    SpineDBAPIError,
+    ValueError,
+    KeyError,
+    TypeError,
+    IndexError,
+    AttributeError,
+    ArithmeticError,
+    RecursionError,
+)
+
+
+def load_input(
+    source: str | os.PathLike[str],
+    scenario: str | None = None,
+    *,
+    alternatives: Literal["scenario", "all"] = "scenario",
+    parameters: Iterable[str | ParameterKey] | Literal["names"] | None = None,
+    logger: logging.Logger | None = None,
+) -> InputData:
+    """The input in the database *source* (a path, a URL or the address of a Spine DB server).
+
+    *alternatives*: ``"scenario"`` reads the active entities and the values of one scenario, named by *scenario* or by
+    the scenario filter of the URL (Spine Toolbox); ``"all"`` every entity and the values of every alternative.
+    *parameters* are the values to read: all, a list of classes and ``(class, parameter)`` pairs, or ``"names"`` for
+    none. Classes, entities and definitions are read in any case.
+
+    Raises ``FlexToolConfigError`` for a database that is not at this FlexTool's version and, when a scenario is read,
+    for one whose parameter defaults are not FlexTool's (both before any value is read), for an unknown scenario, one without alternatives, a value that cannot be read and a key that stands twice in one map."""
+    if alternatives not in ("scenario", "all"):
+        raise ValueError(f"alternatives must be 'scenario' or 'all', not {alternatives!r}")
+    if alternatives == "all":
+        if scenario is not None:
+            raise ValueError("a load of all alternatives takes no scenario")
+    if isinstance(source, str):
+        source = database_url(source)
+    if alternatives == "scenario" and scenario is None:
+        scenario = _scenario_of(url_filters(source))
+    wanted = _wanted(parameters)
+    try:
+        with open_read_only(source) as (db, instructions):
+            _database_checks.check_version(db, logger or _logger)
+            if alternatives == "scenario":  # (the input of a run)
+                _database_checks.check_defaults(db)
+            data = _Reader(db, scenario, wanted, instructions).read()
+    except SpineDBVersionError as exc:
+        raise FlexToolConfigError(_database_checks.schema_version_message(os.fspath(source), exc)) from None
+    if alternatives == "scenario" and not data.alternatives:
+        raise FlexToolConfigError("No alternatives in the scenario, i.e. empty scenario.")
+    return data
+
+
+def _scenario_of(filters: list[dict]) -> str:
+    names = scenario_names(filters)
+    if len(names) != 1:
+        raise FlexToolConfigError("No scenario to read: name one, or use a database URL with one scenario filter.")
+    return names[0]
+
+
+def _wanted(parameters: Iterable[str | ParameterKey] | Literal["names"] | None) -> _Wanted:
+    if parameters is None:
+        return _Wanted()
+    if parameters == "names":
+        return _Wanted(frozenset(), frozenset())
+    if isinstance(parameters, str):
+        raise ValueError(f"parameters must be None, 'names' or a list, not {parameters!r}")
+    listed = list(parameters)
+    return _Wanted(
+        frozenset(p for p in listed if isinstance(p, str)),
+        frozenset(tuple(p) for p in listed if not isinstance(p, str)),
+    )
+
+
+@dataclass(frozen=True)
+class _Wanted:
+    """The classes and parameters whose values are read (both ``None``: all)."""
+
+    classes: frozenset[str] | None = None
+    parameters: frozenset[ParameterKey] | None = None
+
+    @property
+    def all(self) -> bool:
+        return self.classes is None
+
+    @property
+    def names_only(self) -> bool:
+        return not self.all and not self.classes and not self.parameters
+
+    def among(self, known: set[ParameterKey]) -> frozenset[ParameterKey] | None:
+        """The wanted ones of the *known* parameters; ``None`` for all. A name that is not known is an error of the
+        caller."""
+        if self.all:
+            return None
+        missing = [*sorted(self.classes - {cls for cls, _ in known}), *map(".".join, sorted(self.parameters - known))]
+        if missing:
+            raise ValueError(f"no such class or parameter: {', '.join(missing)}")
+        return frozenset(key for key in known if key[0] in self.classes or key in self.parameters)
+
+
+class _Head(NamedTuple):
+    """A stored value without the value itself."""
+
+    id: int
+    entity: int
+    alternative: int
+
+
+# -- the scenario's rules ------------------------------------------------------------------------------------
+
+
+def _active_entities(
+    classes: dict[int, bool],
+    entity_class: dict[int, int],
+    elements: dict[int, list[int]],
+    set_active: Iterable[tuple[int, int, bool]],
+    rank: dict[int, int],
+) -> set[int]:
+    """The entities in the scenario. An entity's own activity is what the highest of the scenario's alternatives that
+    say something of it says, else the default of its class (*classes*); an entity with elements needs its elements
+    active too."""
+    said: dict[int, tuple[int, bool]] = {}
+    for entity, alternative, active in set_active:
+        r = rank.get(alternative)
+        if r is not None and (entity not in said or r > said[entity][0]):
+            said[entity] = (r, bool(active))
+    own = {entity for entity, cls in entity_class.items() if (said[entity][1] if entity in said else classes[cls])}
+    return {entity for entity in own if own.issuperset(elements.get(entity, ()))}
+
+
+def _winners(heads: Iterable[_Head], active: set[int], rank: dict[int, int]) -> list[_Head]:
+    """Of the values of one parameter, for each active entity the one in the highest of the scenario's alternatives (a
+    null too)."""
+    best: dict[int, _Head] = {}
+    for head in heads:
+        if head.entity in active and head.alternative in rank:
+            held = best.get(head.entity)
+            if held is None or rank[head.alternative] > rank[held.alternative]:
+                best[head.entity] = head
+    return list(best.values())
+
+
+# -- reading -------------------------------------------------------------------------------------------------
+
+
+class _Reader:
+    """One load of the open database *db*."""
+
+    def __init__(self, db, scenario: str | None, wanted: _Wanted, instructions: dict[int, list[dict]]) -> None:
+        self._db = db
+        self._scenario = scenario
+        self._wanted = wanted
+        self._instructions = instructions
+        self._series_stamps: dict[str, list[str]] = {}
+
+    def read(self) -> InputData:
+        db = self._db
+        self._alternatives = {a.id: a.name for a in db.query(db.alternative_sq).order_by(db.alternative_sq.c.id)}
+        rank = self._read_scenarios()
+        self._read_definitions()
+        self._read_keys = self._wanted.among(set(self._definitions.values()) | set(shipped_schema().parameters))
+        self._builder = InputBuilder(
+            list(self._alternatives.values()),
+            self._scenarios,
+            self._scenario,
+            metadata={m.name: m.value for m in db.query(db.metadata_sq)},
+            read=self._read_keys,
+        )
+        active = self._read_entities(rank)
+        self._add_definitions()
+        if not self._wanted.names_only:
+            self._read_values(rank, active)
+        return self._builder.build()
+
+    def _read_scenarios(self) -> dict[int, int] | None:
+        """The rank of each alternative (by id) of the scenario; ``None`` for a load of all alternatives."""
+        db = self._db
+        names = {s.id: s.name for s in db.query(db.scenario_sq).order_by(db.scenario_sq.c.id)}
+        ranks: dict[int, dict[int, int]] = {scenario: {} for scenario in names}
+        for row in db.query(db.scenario_alternative_sq):
+            ranks[row.scenario_id][row.alternative_id] = row.rank
+        self._scenarios = {
+            names[s]: [self._alternatives[a] for a in sorted(ranked, key=ranked.get)] for s, ranked in ranks.items()
+        }
+        if self._scenario is None:
+            return None
+        if self._scenario not in self._scenarios:
+            raise FlexToolConfigError(f"The input database has no scenario '{self._scenario}'.")
+        return next(ranks[s] for s, name in names.items() if name == self._scenario)
+
+    def _read_definitions(self) -> None:
+        db = self._db
+        self._classes = {c.id: c for c in db.query(db.entity_class_sq).order_by(db.entity_class_sq.c.id)}
+        rows = db.query(db.wide_parameter_definition_sq).order_by(db.wide_parameter_definition_sq.c.id).all()
+        self._definition_rows = rows
+        self._definitions: dict[int, ParameterKey] = {
+            p.id: (self._classes[p.entity_class_id].name, p.name) for p in rows
+        }
+        for what, names in (
+            ("classes", [c.name for c in self._classes.values()]),
+            ("parameters", [".".join(key) for key in self._definitions.values()]),
+        ):
+            if twice := sorted({name for name in names if names.count(name) > 1} if len(set(names)) < len(names) else ()):
+                raise FlexToolConfigError(
+                    f"Two {what} of the input database have the same name: {', '.join(twice)}. A renamer in the address of the "
+                    "database (a Data Transformer in Spine Toolbox) gives one of them the name of the other: change it there."
+                )
+
+    def _add_definitions(self) -> None:
+        db = self._db
+        lists = {row.id: row.name for row in db.query(db.parameter_value_list_sq)}
+        members: dict[str, list] = {name: [] for name in lists.values()}
+        for row in db.query(db.list_value_sq).order_by(db.list_value_sq.c.index):
+            members[lists[row.parameter_value_list_id]].append(from_database(row.value, row.type))
+        for name, values in members.items():
+            self._builder.add_value_list(name, values)
+        for row in self._definition_rows:
+            key = self._definitions[row.id]
+            try:
+                default, type_, _ = stored_value(row.default_value, row.default_type, self._series_stamps)
+            except _DECODE_ERRORS as exc:
+                raise FlexToolConfigError(
+                    f"The default value of parameter '{key[1]}' of class '{key[0]}' could not be read: {exc}"
+                ) from exc
+            self._builder.add_definition(
+                *key, default, type_, value_list=lists.get(row.parameter_value_list_id), description=row.description
+            )
+
+    def _read_entities(self, rank: dict[int, int] | None) -> set[int]:
+        """Add the classes and entities; the ids of the active ones."""
+        db = self._db
+        dimensions: dict[int, list[str]] = defaultdict(list)
+        for row in db.query(db.entity_class_dimension_sq).order_by(db.entity_class_dimension_sq.c.position):
+            dimensions[row.entity_class_id].append(self._classes[row.dimension_id].name)
+        for cls in self._classes.values():
+            self._builder.add_class(
+                cls.name, dimensions[cls.id], active_by_default=bool(cls.active_by_default), description=cls.description
+            )
+        entities = {
+            e.id: (e.class_id, e.name)
+            for e in db.query(db.entity_sq.c.id, db.entity_sq.c.class_id, db.entity_sq.c.name).order_by(
+                db.entity_sq.c.id
+            )
+        }
+        elements: dict[int, list[int]] = defaultdict(list)
+        element = db.entity_element_sq
+        for row in db.query(element).order_by(element.c.entity_id, element.c.position):
+            elements[row.entity_id].append(row.element_id)
+        if rank is None:
+            active = set(entities)
+        else:
+            said = db.query(
+                db.entity_alternative_sq.c.entity_id,
+                db.entity_alternative_sq.c.alternative_id,
+                db.entity_alternative_sq.c.active,
+            )
+            active = _active_entities(
+                {c.id: bool(c.active_by_default) for c in self._classes.values()},
+                {e: cls for e, (cls, _) in entities.items()},
+                elements,
+                said,
+                rank,
+            )
+        self._bynames: dict[int, ByName] = {}
+        for entity, (cls, name) in entities.items():
+            parts = elements.get(entity)
+            self._bynames[entity] = byname = tuple(entities[part][1] for part in parts) if parts else (name,)
+            self._builder.add_entity(self._classes[cls].name, byname, active=entity in active)
+        return active
+
+    def _read_values(self, rank: dict[int, int] | None, active: set[int]) -> None:
+        """Choose the values without reading them, then read those: the scenario's, and the facts of the whole
+        database."""
+        sq = self._db.parameter_value_sq
+        heads: dict[int, list[_Head]] = defaultdict(list)
+        # (by id, so that the values of equal entities and alternatives come in the same order on every system)
+        for row in self._db.query(
+            sq.c.id, sq.c.parameter_definition_id, sq.c.entity_id, sq.c.alternative_id, sq.c.type
+        ).order_by(sq.c.id):
+            heads[row.parameter_definition_id].append(_Head(row.id, row.entity_id, row.alternative_id))
+            self._builder.note_stored(
+                *self._definitions[row.parameter_definition_id],
+                self._bynames[row.entity_id],
+                self._alternatives[row.alternative_id],
+                null=row.type is None,
+            )
+        for definition, key in self._definitions.items():
+            of_parameter = heads.pop(definition, None)
+            if of_parameter is None:
+                continue
+            if self._read_keys is None or key in self._read_keys:
+                chosen = of_parameter if rank is None else _winners(of_parameter, active, rank)
+                self._read_parameter(key, chosen, self._instructions.get(definition))
+            if key in WHOLE_PARAMETERS:
+                self._read_whole_parameter(key, of_parameter, self._instructions.get(definition))
+
+    def _read_parameter(self, key: ParameterKey, heads: Sequence[_Head], instructions: list[dict] | None) -> None:
+        for head, stored, stored_type in self._stored(heads):
+            byname, alternative = self._bynames[head.entity], self._alternatives[head.alternative]
+            try:
+                stored, stored_type = _transformed(stored, stored_type, instructions)
+                value, type_, origin = stored_value(stored, stored_type, self._series_stamps)
+                self._builder.add_value(*key, byname, alternative, value, type_, origin)
+            except _DECODE_ERRORS as exc:
+                raise FlexToolConfigError(
+                    "Input data found in a parameter could not be read."
+                    f"\nEntity class: {key[0]}"
+                    f"\nEntity: {','.join(byname)}"
+                    f"\nAlternative: {alternative}"
+                    f"\nParameter: {key[1]}"
+                    f"\nParameter type: {stored_type}"
+                    f"\nReason: {_spine_error(stored, stored_type) or exc}"
+                ) from exc
+
+    def _read_whole_parameter(self, key: ParameterKey, heads: Sequence[_Head], instructions: list[dict] | None) -> None:
+        for head, stored, stored_type in self._stored(heads):
+            byname, alternative = self._bynames[head.entity], self._alternatives[head.alternative]
+            try:
+                stored, stored_type = _transformed(stored, stored_type, instructions)
+                self._builder.add_whole_value(
+                    *key, byname, alternative, *stored_value(stored, stored_type, self._series_stamps)
+                )
+            except _DECODE_ERRORS:  # it may belong to another scenario: only a value of this one stops the run
+                self._builder.add_whole_value(*key, byname, alternative, UnreadValue(stored), stored_type)
+
+    def _stored(self, heads: Sequence[_Head]) -> Iterator[tuple[_Head, bytes, str | None]]:
+        """The stored form and type of each value, a few in memory at a time."""
+        sq = self._db.parameter_value_sq
+        by_id = {head.id: head for head in heads}
+        ids = sorted(by_id)
+        for first in range(0, len(ids), _IDS_PER_QUERY):
+            query = self._db.query(sq.c.id, sq.c.value, sq.c.type).filter(
+                sq.c.id.in_(ids[first : first + _IDS_PER_QUERY])
+            )
+            for id_, stored, stored_type in query.yield_per(_ROWS_AT_A_TIME):
+                yield by_id[id_], stored, stored_type
+
+
+# -- the stored forms ----------------------------------------------------------------------------------------
+
+
+def _transformed(stored: bytes, type_: str | None, instructions: list[dict] | None) -> tuple[bytes, str | None]:
+    """The stored form and type of a value after the *instructions* of the value transformers of the URL."""
+    return to_database(_transform(from_database(stored, type_), instructions)) if instructions else (stored, type_)
+
+
+def stored_value(
+    stored: bytes | None, type_: str | None, stamps_seen: dict[str, list[str]]
+) -> tuple[Any, str | None, str | None]:
+    """``(value, type, origin)`` of a stored value, as :meth:`InputBuilder.add_value` takes them. Raises one of
+    :data:`_DECODE_ERRORS`."""
+    parsed = None if stored is None else json.loads(stored)
+    if parsed is None:
+        return None, None, None
+    if not isinstance(parsed, dict):
+        if isinstance(parsed, list):
+            raise ValueError("a list is no parameter value")
+        if type_ in (None, "float", "str", "bool"):
+            return parsed, type_ or scalar_type(parsed), None
+    elif type_ is None:
+        raise ValueError("a value without a type is no number, text or boolean")
+    origin = None
+    if type_ == "time_series" or type_ == "map" and b'"time_series"' in stored:
+        as_map = _as_map_json(parsed, type_, stamps_seen)
+        if as_map is not None:
+            parsed, type_, origin = as_map, "map", TIME_SERIES
+    value = map_value(parsed) if type_ == "map" else _array_value(parsed) if type_ == "array" else None
+    if value is None:  # (kept as stored, but for the time series in it that are maps)
+        value = UnreadValue(stored if origin is None else json.dumps(parsed).encode())
+    return value, type_, origin
+
+
+def map_value(node: dict) -> MapValue | None:
+    """The map of its stored form; ``None`` when it holds something that is neither a map, a number nor a text."""
+    data = node["data"]
+    keys, leaves = (
+        (list(data), list(data.values()))
+        if isinstance(data, dict)
+        else ([key for key, _ in data], [leaf for _, leaf in data])
+    )
+    if any(type(leaf) is dict for leaf in leaves):
+        for at, leaf in enumerate(leaves):
+            if type(leaf) is dict:
+                branch = map_value(leaf) if leaf["type"] == "map" else None
+                if branch is None:
+                    return None
+                leaves[at] = branch
+    key_type = node["index_type"]
+    return MapValue(node.get("index_name") or "x", key_type, _keys(key_type, keys), leaves)
+
+
+def _array_value(node: dict) -> ArrayValue | None:
+    value_type = node.get("value_type", "float")
+    if value_type not in ("float", "str"):
+        return None
+    convert = float if value_type == "float" else str
+    return ArrayValue(
+        node.get("index_name", "i"), value_type, [value if value is None else convert(value) for value in node["data"]]
+    )
+
+
+def _keys(key_type: str, keys: list) -> list:
+    if key_type == "str":
+        return keys if all(type(key) is str for key in keys) else [str(key) for key in keys]
+    if key_type == "float":
+        return [float(key) for key in keys]
+    if key_type in ("date_time", "duration"):  # one form of each, whichever the database holds
+        convert = DateTime if key_type == "date_time" else Duration
+        return [str(convert(key)) for key in keys]
+    raise ValueError(f"unknown index_type '{key_type}'")
+
+
+def key_text(key_type: str, key: Any) -> str:
+    """One map key or array entry of a value that is kept unread, as a text in the form that :func:`_keys` gives it; as it
+    is stored when it is no *key_type*."""
+    try:
+        return str(_keys(key_type, [key])[0])
+    except _DECODE_ERRORS:
+        return str(key)
+
+
+def _spine_error(stored: bytes, type_: str | None) -> Exception | None:
+    """What spinedb-api says of a value that cannot be read, for the message."""
+    try:
+        from_database(stored, type_)
+    except Exception as exc:  # noqa: BLE001 - whatever it raises is the reason
+        return exc
+    return None

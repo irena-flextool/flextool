@@ -24,8 +24,8 @@
       "source_type": "entity_class_union",
       "source": ["unit", "connection"],
       "filter": "scenario_filter",
-      "column_synonyms": ["process", "p_fail"],
-      "note": "FlexTool convention: 'process' = unit ∪ connection. Cascade column synonym: 'process'. 'p_fail' is model-internal: the failing process of an n-1 reserve row (model/_reserve.py)."
+      "column_synonyms": ["process", "p_fail", "p_switched"],
+      "note": "FlexTool convention: 'process' = unit ∪ connection. Cascade column synonym: 'process'. 'p_fail' is model-internal: the failing process of an n-1 reserve row (model/_reserve.py); 'p_switched': the line in whole units whose transfer changes a flow after an outage (model/_n_1_switched.py)."
     },
     {
       "name": "c",

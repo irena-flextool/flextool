@@ -13,9 +13,9 @@ import numpy as np
 import spinedb_api as api
 from spinedb_api import DatabaseMapping, import_data, Map
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
+from flextool.input_data._time_series_maps import read_time_series_as_maps
 
-from flextool.engine.input._db_reader import DictMode, params_to_dict
+from flextool.update_flextool.db_values import DictMode, params_to_dict
 from flextool.gui.solve_reader import read_scenario_solves
 from flextool.representative_periods import force_include
 from flextool.representative_periods.clustering import greedy_convex_hull_clustering
@@ -25,7 +25,7 @@ from flextool.representative_periods.netload import (
     demand_match_default_caps,
 )
 from flextool.representative_periods._built_in_storages import built_in_storages
-from flextool.representative_periods.netload_inputs import read_netload_inputs, split_series
+from flextool.representative_periods.netload_inputs import output_shares, read_netload_inputs, split_series
 from flextool.representative_periods.weights import compute_weight_matrix
 
 
@@ -86,13 +86,13 @@ def _read_region_maps(
     db: DatabaseMapping,
     region_groups: list[str],
     demand_scalars: dict[str, float],
-) -> tuple[dict[str, list[str]], dict[str, float], dict[str, list[str]]]:
+) -> tuple[dict[str, dict[str, float]], dict[str, float], dict[str, list[str]]]:
     """Build node-group demand-weighting maps for force-include (structural).
 
     For each named region group, resolve its member nodes via ``group__node``
     membership, then:
 
-    * ``region_profiles[r]`` = profile names attached (via ``unit__node__profile``)
+    * ``region_profiles[r]`` = ``{profile: weight}`` of the profiles attached (via ``unit__node__profile``)
       to a node that is a member of region ``r``.
     * ``region_demand[r]`` = the scalar demand over region ``r``'s member nodes:
       ``Σ max(0, −demand_scalars[node])`` (demand is negative inflow; a positive
@@ -124,20 +124,29 @@ def _read_region_maps(
             # A built-in storage's state node is in the groups of its node.
             region_node_sets[group_name].update(state_nodes_of.get(node_name, ()))
 
-    # node -> profiles attached to it
-    node_profiles: dict[str, list[str]] = {}
+    # node -> {profile: weight}: 1, and of a unit whose fixed_flow_share splits its output over nodes, the share of each of them, whichever has the profile.
+    split = output_shares(db)
+    node_profiles: dict[str, list[tuple[str, str, float]]] = {}
     for item in db.get_entity_items(entity_class_name="unit__node__profile"):
-        _unit, node_name, profile_name = item["element_name_list"]
-        node_profiles.setdefault(node_name, []).append(profile_name)
+        unit, node_name, profile_name = item["element_name_list"]
+        shares = split.get(unit, {})
+        for node, share in (shares if node_name in shares else {node_name: 1.0}).items():
+            node_profiles.setdefault(node, []).append((profile_name, unit, share))
 
-    region_profiles: dict[str, list[str]] = {}
+    region_profiles: dict[str, dict[str, float]] = {}
     region_demand: dict[str, float] = {}
     region_nodes: dict[str, list[str]] = {}
     for region in region_groups:
         nodes = region_node_sets[region]
-        profs: list[str] = []
-        for node_name in nodes:
-            profs.extend(node_profiles.get(node_name, []))
+        # A profile counts once in a region, with the largest weight of its units there: each unit's shares in the region added up.
+        of_unit: dict[tuple[str, str], dict[str, float]] = {}
+        for node_name in sorted(nodes):
+            for profile_name, unit, share in node_profiles.get(node_name, []):
+                if share > 0.0:
+                    of_unit.setdefault((profile_name, unit), {})[node_name] = share
+        profs: dict[str, float] = {}
+        for (profile_name, _unit), at in of_unit.items():
+            profs[profile_name] = max(profs.get(profile_name, 0.0), min(1.0, round(sum(at.values()), 12)))
         region_profiles[region] = profs
         region_nodes[region] = sorted(nodes)
         region_demand[region] = sum(
@@ -631,7 +640,7 @@ def preprocess_representative_periods(
 
         # Node-group demand-weighting / per-region maps (only when region
         # groups requested).
-        region_profiles: dict[str, list[str]] | None = None
+        region_profiles: dict[str, dict[str, float]] | None = None
         region_demand: dict[str, float] | None = None
         region_nodes: dict[str, list[str]] | None = None
         if region_groups:

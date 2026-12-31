@@ -134,7 +134,7 @@ def test_flow_cstr_idx_source_plus_sink_dedup(tmp_path: Path):
 def test_flow_cstr_idx_via_provider_utf8_coef_column(tmp_path: Path):
     """Regression: ``p_process_node_constraint_flow_coeff``
     arrives from the Provider with an all-Utf8 schema (the canonical
-    ``_rows_to_frame`` output of :class:`SpineDBBackend`).  The loader
+    frames of the spec lists).  The loader
     must cast ``coef`` to Float64 before ``group_by(...).agg(coef.sum())``
     or polars raises ``InvalidOperationError: 'sum' operation not supported
     for dtype 'str'`` (``flex_data/_load_features.py::_load_user_constraints``).
@@ -148,7 +148,7 @@ def test_flow_cstr_idx_via_provider_utf8_coef_column(tmp_path: Path):
     pss = pl.DataFrame({"p": ["p1"], "source": ["n_x"], "sink": ["n_y"]})
     _write(inp / "constraint__sense.csv", "constraint,sense\nc1,equal\n")
 
-    # All-Utf8 schema as the SpineDBBackend / _rows_to_frame produces.
+    # All-Utf8 schema as the frames of the spec lists have it.
     coef_frame = pl.DataFrame(
         {
             "process": ["p1", "p1"],

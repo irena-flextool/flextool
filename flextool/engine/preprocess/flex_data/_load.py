@@ -56,6 +56,9 @@ from flextool.engine.preprocess.flex_data._readers import (
 )
 from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._coarse import _apply_coarse_frames, _apply_coarse_process_frames
+from flextool.engine.preprocess.flex_data._dc_network import apply_dc_line_outages, apply_dc_network, apply_switched_lines
+from flextool.engine.preprocess.flex_data._free_capacity import apply_free_capacity
+from flextool.engine.preprocess.flex_data._n_1_security import apply_former_count, apply_n_1_security
 from flextool.engine.preprocess.flex_data._load_topology import (
     _load_inflow_unmargined,
     _load_node,
@@ -81,7 +84,9 @@ from flextool.engine.preprocess.flex_data._load_features import (
     _load_user_constraints,
     _load_varcost,
 )
-from flextool.engine.preprocess.flex_data._load_ramp_online import _load_online, _load_ramp, _read_process_exact
+from flextool.engine.preprocess.flex_data._load_ramp_online import (
+    _load_online, _load_ramp, _read_process_exact, _read_process_whole_units,
+)
 from flextool.engine.preprocess.flex_data._load_storage import _load_storage
 from flextool.engine.preprocess.flex_data._load_windows import (
     _load_roll_closes,
@@ -452,6 +457,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         online = _load_online(inp, sd, dt, proc["pss"], source=db_reader,
                               provider=provider)
         online["process_exact"] = _read_process_exact(inp, provider=provider)
+        online["process_whole_units"] = _read_process_whole_units(provider=provider)
         ramp = _load_ramp(inp, sd, proc["pss"], dt=dt, provider=provider)
         # The online carry lands on the ramp's seam roots: one adjacency for ramp, min up / down and online.
         if online.get("p_roll_continue_online") is not None and ramp.get("dt_ramp_carry") is not None:
@@ -794,6 +800,9 @@ def load_flextool(source: "Path | str | FlexInputSource",
         from flextool.engine.preprocess.params import _derived as _drv_k1
         from flextool.engine.preprocess.params._piecewise import apply_piecewise_curves
         apply_piecewise_curves(flex_data, db_reader, provider)
+        # Units that split a flow in fixed shares: their arcs, and the profiles of these.
+        from flextool.engine.preprocess.params._fixed_flow_share import apply_fixed_flow_shares
+        apply_fixed_flow_shares(flex_data, db_reader)
         # One-variable connections: an efficiency that is not a unit conversion is not used.
         _drv_k1.apply_one_variable_efficiency(flex_data, db_reader)
 
@@ -835,6 +844,9 @@ def load_flextool(source: "Path | str | FlexInputSource",
             apply_delay_shifts(flex_data, read_handoff_frame(provider, _dk.HANDOFF_DELAY_HISTORY)
                                if provider is not None else None)
 
+        # The DC power-flow lines and reference nodes of each period (the coarse frames below read them).
+        apply_dc_network(flex_data, provider)
+
         # Coarse new_stepduration groups: the coarse steps of their nodes, from this solve's own steps (every
         # solve, roll, nested and stochastic sub-solve).
         _apply_coarse_frames(flex_data, sd, provider=provider)
@@ -869,6 +881,13 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # Units / connections whose every balance node is coarse: their coarse steps.  After every set the
         # rule reads (process_minload above included).
         _apply_coarse_process_frames(flex_data)
+
+        # The steps in which a DC power-flow line is out, and with them the N-1 factors of each step's network.
+        apply_dc_line_outages(flex_data)
+        apply_switched_lines(flex_data, db_reader, provider)
+        apply_former_count(flex_data, provider, db_reader)
+        apply_free_capacity(flex_data, db_reader)
+        apply_n_1_security(flex_data, provider, db_reader)
 
         _warn_fractional_integer_unit_counts(flex_data, db_reader)
         warn_links_without_headroom(flex_data, db_reader)

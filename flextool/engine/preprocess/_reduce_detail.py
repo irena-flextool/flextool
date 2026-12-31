@@ -1,4 +1,5 @@
-"""Solve-level detail reduction: ``solve.reduce_unit_detail_method`` / ``solve.reduce_system_detail_method``.
+"""Solve-level detail reduction: ``solve.reduce_unit_detail_method`` / ``solve.reduce_system_detail_method`` /
+``solve.reduce_network_detail_method``.
 
 :func:`apply_reduce_detail` takes the :class:`FlexData` that ``load_flextool`` built for a sub-solve and returns the
 reduced data the rest of the cascade sees (the build, warm-start reuse, Benders, the handoff and the per-roll
@@ -14,7 +15,8 @@ Unit detail (``reduce_unit_detail_method``; the parts each value takes are in :d
 * ``integers`` — ``relax_integrality`` (``v_online_integer`` continuous, same names and rows) and ``process_exact``
   cleared: an ``exact`` connection behaves as ``regular`` (both directions keep their own flow and losses, only the
   direction binary and its two rows go; an ``exclusive_mip`` built-in storage, whose connection is ``exclusive_mip``,
-  behaves as ``simultaneous_allowed``).
+  behaves as ``simultaneous_allowed``).  ``large_failure_method`` *exact_subunit* and *full_subunit_when_online* work as
+  *full_subunit_always* (``model/_failure``).  Capacity in whole units is not of this level but of the network's.
 * ``ramps`` — ramp limits and ramp costs: the four ramp-limit sets, the ramp speeds, the ramp-cost set and its
   ``p_ramp_cost_arc``, and the carried roll-end flow (``p_roll_continue_flow`` and its duration; nothing reads it
   without them).  ``dt_ramp_link`` / ``dt_online_wrap`` / ``dt_ramp_carry`` stay: online_change and the minimum
@@ -78,11 +80,18 @@ System detail (``reduce_system_detail_method``; the value is its parts joined in
   on the reserve variables and drops out.
 * ``inertia`` — the inertia groups, arcs, constants, limits and penalties (:data:`INERTIA_FIELDS`).
 * ``non_synchronous`` — the non-synchronous groups, arcs, limits and penalties (:data:`NON_SYNC_FIELDS`).
-* ``dc_power_flow`` — the angle model (:data:`DC_FIELDS`).  The lines of a ``dc_power_flow_with_angles`` group were
+
+Network detail (``reduce_network_detail_method``; the parts each value takes are in :data:`NETWORK_PARTS`, the fields each part
+clears in :data:`NETWORK_FIELDS`):
+
+* ``whole_units`` — ``relax_whole_units``: capacity decisions in whole units (``capacity_integrality_method`` *integer*) come in any
+  size (``model/_whole_units``), and ``v_line_in_service`` is continuous.
+* ``n_1`` — the security rows (:data:`N_1_FIELDS`): a ``dc_power_flow_n_1`` group runs as ``dc_power_flow_n_0``.
+* ``dc_power_flow`` — both, the angle model (:data:`DC_FIELDS`).  The lines of a ``dc_power_flow_n_0`` group were
   given ``no_losses_no_variable_cost`` by the input derivation, so they keep their two-way flow, capacity and
   node-balance terms: lossless transport limited by their capacity.
 
-The capacity margin is never reduced.  The report's ``notes`` name the interactions of the two levels (units whose
+The capacity margin is never reduced.  The report's ``notes`` name the interactions of the levels (units whose
 reserve now comes from built capacity, inertia groups counted from flows, downward reserve reaching down to zero
 flow).
 """
@@ -97,8 +106,12 @@ import polars as pl
 from polar_high import Param
 
 from flextool.engine.input._axis_enums import frame_of
-from flextool.engine.input._solve_config import REDUCE_SYSTEM_DETAIL_METHODS, REDUCE_UNIT_DETAIL_METHODS
+from flextool.engine.input._solve_config import (
+    REDUCE_NETWORK_DETAIL_METHODS, REDUCE_SYSTEM_DETAIL_METHODS, REDUCE_UNIT_DETAIL_METHODS,
+)
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.model import _whole_units
+from flextool.engine.preprocess._reserve_methods import EXACT_SUBUNIT
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data import FlexData
@@ -118,7 +131,7 @@ UNIT_PARTS: dict[str, frozenset[str]] = {
 }
 
 #: The system parts, in the fixed word order of the value names.
-SYSTEM_TOKENS: tuple[str, ...] = ("reserves", "inertia", "non_synchronous", "dc_power_flow")
+SYSTEM_TOKENS: tuple[str, ...] = ("reserves", "inertia", "non_synchronous")
 
 #: FlexData fields cleared (set to None) by each unit part.
 RAMP_FIELDS: tuple[str, ...] = (
@@ -180,7 +193,8 @@ RESERVE_FIELDS: tuple[str, ...] = (
     "p_reserve_upDown_group_penalty_reserve", "p_reserve_upDown_group_reserve_duration",
     "p_reserve_upDown_group_increase_reserve_ratio", "p_process_reserve_upDown_node_max_share",
     "p_process_reserve_upDown_node_large_failure_ratio_value",
-    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "p_fix_reserve", "reserve_released_dt",
+    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "process_reserve_failure_method", "p_fix_reserve", "reserve_released_dt",
+    "reserve_free_line", "p_reserve_free_rate",
 )
 INERTIA_FIELDS: tuple[str, ...] = (
     "groupInertia", "process_sink_inertia", "process_source_inertia", "pdtGroup_inertia_limit",
@@ -192,12 +206,28 @@ NON_SYNC_FIELDS: tuple[str, ...] = (
 )
 DC_FIELDS: tuple[str, ...] = (
     "node_dc_power_flow", "connection_dc_power_flow", "node_reference_angle", "p_connection_susceptance",
-    "process_source_toSink_dc",
+    "process_source_toSink_dc", "dc_line_period", "dc_line_out", "dc_line_switched", "p_dc_line_most_units", "p_dc_line_big_m",
 )
 SYSTEM_FIELDS: dict[str, tuple[str, ...]] = {
     "reserves": RESERVE_FIELDS, "inertia": INERTIA_FIELDS, "non_synchronous": NON_SYNC_FIELDS,
-    "dc_power_flow": DC_FIELDS,
 }
+N_1_FIELDS: tuple[str, ...] = (
+    "n_1_pair", "n_1_case", "n_1_outage_arc", "n_1_line_group", "n_1_rows", "n_1_blocks", "n_1_injection_blocks", "n_1_injection_rows", "n_1_unchecked", "n_1_unaffected", "n_1_split", "n_1_outage",
+    "n_1_injection", "n_1_injection_line", "n_1_split_node", "n_1_area", "n_1_transfer", "n_1_side", "n_1_side_open",
+    "n_1_switched", "n_1_switched_factor", "n_1_switched_pair", "n_1_switched_block", "n_1_switched_area", "n_1_switched_injection", "n_1_switched_deployed", "n_1_in_service", "n_1_listed_line", "n_1_listed_outage",
+    "p_post_outage_rating_ratio", "pdGroup_penalty_n_1_overload",
+)
+#: The parts of network detail each ``reduce_network_detail_method`` value leaves out.
+NETWORK_PARTS: dict[str, frozenset[str]] = {
+    "none": frozenset(),
+    "whole_units": frozenset({"whole_units"}),
+    "n_1": frozenset({"n_1"}),
+    "whole_units_n_1": frozenset({"whole_units", "n_1"}),
+    "dc_power_flow": frozenset({"n_1", "dc_power_flow"}),
+    "whole_units_dc_power_flow": frozenset({"whole_units", "n_1", "dc_power_flow"}),
+}
+#: FlexData fields cleared (set to None) by each network part; *whole_units* sets ``relax_whole_units`` instead.
+NETWORK_FIELDS: dict[str, tuple[str, ...]] = {"n_1": N_1_FIELDS, "dc_power_flow": DC_FIELDS}
 
 
 @dataclasses.dataclass
@@ -207,15 +237,17 @@ class ReduceReport:
     ``removed``: feature -> sorted names of the entities (processes, or user constraints for
     ``user_constraints``) it was left out for; only features with something left out appear.  Keys:
     ``integer_online`` (units / connections with startup_method integer now continuous),
-    ``exact`` (exact connections now regular), ``ramp_limits``, ``ramp_costs``, ``min_load``,
+    ``exact`` (exact connections now regular), ``exact_subunit`` (units whose
+    ``large_failure_method`` works as *full_subunit_always*), ``ramp_limits``, ``ramp_costs``, ``min_load``,
     ``min_share_of_min_load``, ``min_up_down``, ``online``, ``startup_energy`` (units whose start-up input draw went
     with the online variables), ``online_unused`` (online variables without a use left out under ``integers*``),
     ``min_load_efficiency`` (run at their full-load efficiency: every one under ``online*``, those more efficient
     at min load under ``*_min_limits``), ``piecewise_linear`` (multi-line curves run at their full-load
     efficiency), ``piecewise_capacity_form`` (under ``integers*``: curves rebuilt without online variables),
-    ``user_constraints`` (left out whole); system keys ``reserves`` (the reserve
+    ``user_constraints`` (left out whole); system and network keys ``reserves`` (the reserve
     groups with a requirement as ``reserve__upDown__group``, or every reserve group when none has one),
-    ``inertia`` / ``non_synchronous`` (the groups), ``dc_power_flow`` (the connections now lossless transport).
+    ``inertia`` / ``non_synchronous`` (the groups), ``dc_power_flow`` (the connections now lossless transport), ``n_1`` (the lines no longer protected),
+    ``whole_units`` (the connections whose capacity decisions come in any size).
     ``notes``: interaction facts for the run log, each present only when both
     sides are in the solve: ``fractional_online_constraints`` (user constraints that now count fractional units
     online), ``reserves_from_capacity`` (units / connections left without online variables that keep a reserve:
@@ -228,6 +260,7 @@ class ReduceReport:
 
     unit: str = "none"
     system: str = "none"
+    network: str = "none"
     removed: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     notes: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     warnings: list[str] = dataclasses.field(default_factory=list)
@@ -270,6 +303,15 @@ def system_parts(value: str) -> frozenset[str]:
     if rest:
         raise FlexToolConfigError(f"reduce_system_detail_method = '{value}': cannot read the part '{rest}'.")
     return frozenset(parts)
+
+
+def network_parts(value: str) -> frozenset[str]:
+    """The network parts of a resolved ``reduce_network_detail_method`` value; an unknown value raises."""
+    parts = NETWORK_PARTS.get(value)
+    if parts is None:
+        raise FlexToolConfigError(
+            f"reduce_network_detail_method = '{value}' is not one of {', '.join(REDUCE_NETWORK_DETAIL_METHODS)}.")
+    return parts
 
 
 # ---------------------------------------------------------------------------
@@ -603,6 +645,12 @@ def _prune_online(d: "FlexData", procs: set[str], new: dict) -> None:
 # the transform
 
 
+def _exact_subunits(d: "FlexData") -> set[str]:
+    """The units with ``large_failure_method`` *exact_subunit*, a yes/no variable per step also without integer start-ups."""
+    methods = d.process_reserve_failure_method
+    return set() if methods is None else _names(methods.filter(pl.col("method") == EXACT_SUBUNIT))
+
+
 def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
                  sparts: frozenset[str] = frozenset()) -> dict:
     """The changed fields of the unit parts ``parts`` (field -> new value); fills ``report``.  ``sparts``: the
@@ -623,6 +671,10 @@ def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
         if exact:
             removed["exact"] = sorted(exact)
             new["process_exact"] = None
+        failing = set() if "reserves" in sparts else _exact_subunits(d)
+        if failing:
+            removed["exact_subunit"] = sorted(failing)
+            new["relax_integrality"] = True
     if "ramps" in parts:
         limits = set().union(*(_names(getattr(d, f"process_source_sink_ramp_limit_{k}"))
                                for k in ("sink_up", "sink_down", "source_up", "source_down")))
@@ -634,7 +686,8 @@ def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
         clear(RAMP_FIELDS)
     if "min_limits" in parts:
         min_load = _names(d.process_minload)
-        cmin = _positive_names(d.p_process_sink_min_share_of_min_load) & min_load
+        # The floors of the units with a fixed_flow_share follow from their shares.
+        cmin = (_positive_names(d.p_process_sink_min_share_of_min_load) & min_load) - _positive_names(d.p_arc_fixed_flow_share)
         min_time = _names(d.pdt_uptime_set) | _names(d.pdt_downtime_set)
         if min_load:
             removed["min_load"] = sorted(min_load)
@@ -734,10 +787,21 @@ def _reduce_system(d: "FlexData", parts: frozenset[str], report: ReduceReport) -
         removed["inertia"] = sorted(_names(d.groupInertia, "g"))
     if "non_synchronous" in parts and _names(d.groupNonSync, "g"):
         removed["non_synchronous"] = sorted(_names(d.groupNonSync, "g"))
-    if "dc_power_flow" in parts and _has_rows(d.node_dc_power_flow) and _names(d.connection_dc_power_flow):
-        removed["dc_power_flow"] = sorted(_names(d.connection_dc_power_flow))
     return {f: None for part in SYSTEM_TOKENS if part in parts for f in SYSTEM_FIELDS[part]
             if getattr(d, f) is not None}
+
+
+def _reduce_network(d: "FlexData", parts: frozenset[str], report: ReduceReport) -> dict:
+    """The changed fields of the network parts ``parts`` (field -> new value); fills ``report.removed``."""
+    new: dict = {f: None for part, fields in NETWORK_FIELDS.items() if part in parts for f in fields if getattr(d, f) is not None}
+    if "whole_units" in parts and (whole := _whole_units.deciding(d)):
+        report.removed["whole_units"] = sorted(whole)
+        new["relax_whole_units"] = True
+    if "n_1" in parts and _names(d.n_1_line_group):
+        report.removed["n_1"] = sorted(_names(d.n_1_line_group))
+    if "dc_power_flow" in parts and _has_rows(d.node_dc_power_flow) and _names(d.connection_dc_power_flow):
+        report.removed["dc_power_flow"] = sorted(_names(d.connection_dc_power_flow))
+    return new
 
 
 def _interaction_notes(d: "FlexData", uparts: frozenset[str], sparts: frozenset[str],
@@ -762,22 +826,27 @@ def _interaction_notes(d: "FlexData", uparts: frozenset[str], sparts: frozenset[
             report.notes["inertia_from_flows"] = hit
 
 
-def apply_reduce_detail(d: "FlexData", unit: str = "none", system: str = "none") -> tuple["FlexData", ReduceReport]:
+def apply_reduce_detail(d: "FlexData", unit: str = "none", system: str = "none", network: str = "none"
+                        ) -> tuple["FlexData", ReduceReport]:
     """The reduced data of one sub-solve and what was left out.
 
-    ``unit`` / ``system`` are the resolved values (``SolveConfig.reduce_unit_detail_for`` /
-    ``reduce_system_detail_for``).  Returns ``d`` itself when nothing is reduced; otherwise a shallow copy (frames
-    not changed are shared, extra attributes such as the axis vocabulary are kept) with the changed fields replaced.
-    An unknown value raises :class:`FlexToolConfigError`.
+    ``unit`` / ``system`` / ``network`` are the resolved values (``SolveConfig.reduce_unit_detail_for`` /
+    ``reduce_system_detail_for`` / ``reduce_network_detail_for``).  Returns ``d`` itself when nothing is reduced;
+    otherwise a shallow copy (frames not changed are shared, extra attributes such as the axis vocabulary are kept)
+    with the changed fields replaced.  An unknown value raises :class:`FlexToolConfigError`.
     """
-    report = ReduceReport(unit=unit, system=system)
+    report = ReduceReport(unit=unit, system=system, network=network)
     uparts = unit_parts(unit)
     sparts = system_parts(system)
-    if not uparts and not sparts:
+    nparts = network_parts(network)
+    if not uparts and not sparts and not nparts:
         return d, report
     new = _reduce_unit(d, uparts, report, sparts) if uparts else {}
     new.update(_reduce_system(d, sparts, report))
+    new.update(_reduce_network(d, nparts, report))
     _interaction_notes(d, uparts, sparts, report)
+    if "reserves" in sparts and "n_1" not in nparts and _has_rows(d.n_1_injection):
+        report.notes["n_1_lines_only"] = sorted(d.n_1_injection["o"].to_list())
     if not new:
         return d, report
     out = copy.copy(d)
@@ -792,13 +861,15 @@ def apply_reduce_detail(d: "FlexData", unit: str = "none", system: str = "none")
 # the run-log line
 
 
-#: How :func:`summary_line` words each key of ``ReduceReport.removed`` (unit keys, then system keys) and of
+#: How :func:`summary_line` words each key of ``ReduceReport.removed`` (unit keys, then system and network keys) and of
 #: ``ReduceReport.notes``; a ``{}`` takes the entities.  Kept in this order in the line.
 _REMOVED_TEXT: dict[str, str] = {
     "online": "online variables and start-up costs left out for {}",
     "integer_online": "integer units online made continuous for {}",
     "online_unused": "online variables left out (nothing in this solve uses them) for {}",
     "exact": "exclusive_mip connections behave as regular for {}",
+    "whole_units": "capacity decided in any size, not in whole units, for {}",
+    "exact_subunit": "large_failure_method exact_subunit works as full_subunit_always for {}",
     "ramp_limits": "ramp limits left out for {}",
     "ramp_costs": "ramp costs left out for {}",
     "min_load": "min load left out for {}",
@@ -811,16 +882,19 @@ _REMOVED_TEXT: dict[str, str] = {
     "reserves": "reserves left out for {}",
     "inertia": "inertia limits left out for {}",
     "non_synchronous": "non-synchronous limits left out for {}",
+    "n_1": "N-1 security left out for {}",
     "dc_power_flow": "DC power flow left out: lossless transport limited by capacity for {}",
 }
-_UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "ramp_limits", "ramp_costs",
+_UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "exact_subunit", "ramp_limits", "ramp_costs",
               "min_load", "min_share_of_min_load", "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
-_SYSTEM_KEYS = ("reserves", "inertia", "non_synchronous", "dc_power_flow")
+_SYSTEM_KEYS = ("reserves", "inertia", "non_synchronous")
+_NETWORK_KEYS = ("whole_units", "n_1", "dc_power_flow")
 _NOTE_TEXT: dict[str, str] = {
     "reserves_from_capacity": "the reserves of {} now come from built capacity, not online capacity",
     "inertia_from_flows": "inertia of {} is now counted from flows, not from units online",
     "downward_reserve_to_zero": "the downward reserve of {} now reaches down to zero flow, not to min load",
     "fractional_online_constraints": "{} now count fractional units online",
+    "n_1_lines_only": "N-1 security does not check {}, whose power reserves would replace",
 }
 #: Names listed in full up to this count; above it the line gives the count only.
 _NAMES_MAX = 5
@@ -840,7 +914,7 @@ def _entities(key: str, names: list[str], units: set[str]) -> str:
         return _counted(names, "reserve group", "reserve groups")
     if key in ("inertia", "non_synchronous"):
         return _counted(names, "group", "groups")
-    if key == "dc_power_flow":
+    if key in ("n_1", "dc_power_flow"):
         return _counted(names, "connection", "connections")
     unit = [p for p in names if p in units]
     conn = [p for p in names if p not in units]
@@ -854,6 +928,8 @@ def _note_entities(key: str, names: list[str], units: set[str]) -> str:
         return _counted(names, "group", "groups")
     if key == "fractional_online_constraints":
         return _counted(names, "user constraint", "user constraints")
+    if key == "n_1_lines_only":
+        return _counted(names, "outage", "outages")
     return _entities("online", names, units)
 
 
@@ -880,6 +956,8 @@ def summary_line(report: ReduceReport, d: "FlexData", solve: str) -> str:
         out.append(level("reduce_unit_detail_method", report.unit, _UNIT_KEYS))
     if report.system != "none":
         out.append(level("reduce_system_detail_method", report.system, _SYSTEM_KEYS))
+    if report.network != "none":
+        out.append(level("reduce_network_detail_method", report.network, _NETWORK_KEYS))
     notes = [_NOTE_TEXT[k].format(_note_entities(k, v, units)) for k, v in report.notes.items() if v]
     if notes:
         text = "; ".join(notes)
@@ -895,7 +973,7 @@ def summary_line(report: ReduceReport, d: "FlexData", solve: str) -> str:
 #: online variables and their cells (:func:`output_entities`).
 OUTPUT_FEATURES: dict[str, tuple[str, ...]] = {
     "online": ("process_online", "process_online_linear", "process_online_integer"), "reserves": RESERVE_FIELDS, "inertia": INERTIA_FIELDS,
-    "non_synchronous": NON_SYNC_FIELDS, "dc_power_flow": DC_FIELDS,
+    "non_synchronous": NON_SYNC_FIELDS, "n_1": N_1_FIELDS, "dc_power_flow": DC_FIELDS,
 }
 
 

@@ -366,6 +366,15 @@ def pdGroup_penalty_inertia_from_source(source: "InputSource",
     return _group_penalty_from_source(source, "penalty_inertia", period_filter)
 
 
+def pdGroup_penalty_n_1_overload_from_source(source: "InputSource",
+                                             period_filter: pl.DataFrame | None = None,
+                                             ) -> Param | None:
+    """``group.penalty_n_1_overload`` → ``Param(("g","d"))``: authored value, else the schema default; zero rows
+    dropped.  See :func:`_group_penalty_from_source`.
+    """
+    return _group_penalty_from_source(source, "penalty_n_1_overload", period_filter)
+
+
 def pdtGroup_non_synchronous_limit_from_source(source: "InputSource",
                                                 period_filter: pl.DataFrame | None = None,
                                                 *,

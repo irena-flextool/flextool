@@ -180,6 +180,17 @@ def _read_process_exact(inp: Path, *, provider: "object | None" = None) -> "pl.D
     return ex if ex.height > 0 else None
 
 
+def _read_process_whole_units(*, provider: "object | None" = None) -> "pl.DataFrame | None":
+    """``process_whole_units`` (p,): the processes whose capacity decisions are whole units
+    (``input/process_whole_units``, ``input_derivation``).  None when there is none."""
+    from flextool.engine.preprocess import _provider_keys as K
+
+    frame = provider.get(K.INPUT_PROCESS_WHOLE_UNITS) if provider is not None else None
+    if frame is None or frame.height == 0:
+        return None
+    return frame.select(pl.col("process").cast(pl.Utf8)).pipe(rename_to_axis, {"process": "p"})
+
+
 def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
                   pss: pl.DataFrame | None,
                   *, source: "InputSource | None" = None,

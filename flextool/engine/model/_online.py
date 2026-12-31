@@ -28,7 +28,7 @@ from polar_high import Param, Sum, Where
 from flextool.engine.input._axis_enums import rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess.params._ramp_links import online_free_start_cells
-from flextool.engine.model import _capacity, _coarse_flows
+from flextool.engine.model import _capacity, _coarse_flows, _fixed_shares
 from flextool.engine.model._common import (
     _capped_arcs, _coef_factor, _drop_uncapped, _has_rows, _indirect_input_cap,
     _indirect_sum_arcs, _utf8_keys, _var_view,
@@ -392,40 +392,14 @@ def add_constraints(b: "_Build") -> None:
             if red is not None:
                 row1, row2, over2, over3, row3 = _reduction_terms(red, kappa, v_startup, v_shutdown, sfx)
                 fine_red = row1
-                if over2.height > 0:
-                    shutdown_rows = (over2, {"online": online_rhs, **row2})
-                if over3.height > 0:
-                    branch_rows = (over3, {"online": online_rhs, **row3})
+                shutdown_rows, branch_rows = (over2, row2), (over3, row3)
             if red_c is not None:
                 # A coarse process: the reduction on the coarse grid (start-ups at b, shut-downs at b⁺).
                 coarse_red, row2, over2, over3, row3 = _reduction_terms(
                     red_c, kappa, _coarse_flows.at_step(b, v_startup), v_shutdown, f"_coarse{sfx}", tcol="b_first")
-                if over2.height > 0:
-                    coarse_shutdown = (over2, row2)
-                if over3.height > 0:
-                    coarse_branch = (over3, row3)
-            _coarse_flows.add_cstr(b, f"maxFlow_online{sfx}",
-                                   over=over_pss_online, sense="<=",
-                                   lhs_terms=online_lhs,
-                                   rhs_terms=online_rhs_terms, fine_rhs=fine_red, coarse_rhs=coarse_red)
-            if shutdown_rows is not None:
-                m.add_cstr(f"maxFlow_online_shutdown{sfx}",
-                           over=shutdown_rows[0], sense="<=",
-                           lhs_terms=online_lhs,
-                           rhs_terms=shutdown_rows[1])
-            if coarse_shutdown is not None:
-                _coarse_flows.add_twin(b, f"maxFlow_online_shutdown{sfx}", over=coarse_shutdown[0], sense="<=",
-                                       lhs_terms=online_lhs, rhs_terms={"online": online_rhs},
-                                       coarse_rhs=coarse_shutdown[1])
-            if branch_rows is not None:
-                m.add_cstr(f"maxFlow_online_shutdown_branch{sfx}",
-                           over=branch_rows[0], sense="<=",
-                           lhs_terms=online_lhs,
-                           rhs_terms=branch_rows[1])
-            if coarse_branch is not None:
-                _coarse_flows.add_twin(b, f"maxFlow_online_shutdown_branch{sfx}", over=coarse_branch[0], sense="<=",
-                                       lhs_terms=online_lhs, rhs_terms={"online": online_rhs},
-                                       coarse_rhs=coarse_branch[1])
+                coarse_shutdown, coarse_branch = (over2, row2), (over3, row3)
+            _add_online_limits(b, (f"maxFlow_online{sfx}", f"maxFlow_online_shutdown{sfx}", f"maxFlow_online_shutdown_branch{sfx}"),
+                               over_pss_online, online_lhs, online_rhs_terms, (fine_red, coarse_red), shutdown=(shutdown_rows, coarse_shutdown), branch=(branch_rows, coarse_branch))
 
         # ─── EQ. ─── maxFlow_back_online_{linear,integer} ────────────────────
         # ─────────────────────────────────────────────────────────────────────
@@ -740,20 +714,23 @@ def _add_max_input_flow_online(b: "_Build", sfx: str, online_set: "pl.DataFrame"
         cap_c = _coarse_flows.average(b, Param(("p", "source", "sink", "d", "t"), cap)).frame
         c1, c2, c_over2, c_over3, c3 = _reduction_terms(red_c, cap_c, _coarse_flows.at_step(b, v_startup),
                                                         v_shutdown, f"_in_coarse{sfx}", tcol="b_first")
-    _coarse_flows.add_cstr(b, f"maxInputFlow_online{sfx}", over=over, sense="<=", lhs_terms=lhs,
-                           rhs_terms=rhs_terms, fine_rhs=row1, coarse_rhs=c1)
-    if over2 is not None and over2.height > 0:
-        b.m.add_cstr(f"maxInputFlow_online_shutdown{sfx}", over=over2, sense="<=", lhs_terms=lhs,
-                     rhs_terms={"online": rhs, **row2})
-    if c_over2 is not None and c_over2.height > 0:
-        _coarse_flows.add_twin(b, f"maxInputFlow_online_shutdown{sfx}", over=c_over2, sense="<=", lhs_terms=lhs,
-                               rhs_terms={"online": rhs}, coarse_rhs=c2)
-    if over3 is not None and over3.height > 0:
-        b.m.add_cstr(f"maxInputFlow_online_shutdown_branch{sfx}", over=over3, sense="<=", lhs_terms=lhs,
-                     rhs_terms={"online": rhs, **row3})
-    if c_over3 is not None and c_over3.height > 0:
-        _coarse_flows.add_twin(b, f"maxInputFlow_online_shutdown_branch{sfx}", over=c_over3, sense="<=",
-                               lhs_terms=lhs, rhs_terms={"online": rhs}, coarse_rhs=c3)
+    _add_online_limits(b, (f"maxInputFlow_online{sfx}", f"maxInputFlow_online_shutdown{sfx}", f"maxInputFlow_online_shutdown_branch{sfx}"),
+                       over, lhs, rhs_terms, (row1, c1), shutdown=((over2, row2), (c_over2, c2)), branch=((over3, row3), (c_over3, c3)))
+
+
+def _add_online_limits(b: "_Build", names: "tuple[str, str, str]", over: "pl.DataFrame", lhs: dict, rhs: dict, events: "tuple[dict, dict]", *,
+                       shutdown: tuple, branch: tuple) -> None:
+    """The rows *names* (of every step over *over*, of a shut-down, of a shut-down at a branch point), with the capacity in service *rhs*, and the start-up and shut-down terms *events*
+    of the fine and the coarse rows.  *shutdown* and *branch*: ``((rows, events) of the fine, … of the coarse processes)``, None or without rows where there are none."""
+    rows, flow, online, fine, coarse = _fixed_shares.limits_at_one_node(b, over, lhs, rhs, *events)
+    _coarse_flows.add_cstr(b, names[0], over=rows, sense="<=", lhs_terms=flow, rhs_terms=online, fine_rhs=fine, coarse_rhs=coarse)
+    for label, (of_fine, of_coarse) in zip(names[1:], (shutdown, branch), strict=True):
+        if of_fine is not None and _has_rows(of_fine[0]):
+            rows, flow, terms = _fixed_shares.limits_at_one_node(b, of_fine[0], lhs, {**rhs, **of_fine[1]})
+            b.m.add_cstr(label, over=rows, sense="<=", lhs_terms=flow, rhs_terms=terms)
+        if of_coarse is not None and _has_rows(of_coarse[0]):
+            rows, flow, online, terms = _fixed_shares.limits_at_one_node(b, of_coarse[0], lhs, rhs, of_coarse[1])
+            _coarse_flows.add_twin(b, label, over=rows, sense="<=", lhs_terms=flow, rhs_terms=online, coarse_rhs=terms)
 
 
 def _cap_reduction(b: "_Build", arcs: "pl.DataFrame", *,
@@ -898,7 +875,8 @@ def _successor_steps(d) -> "pl.LazyFrame":
 def _min_load_share(b: "_Build", base: "pl.LazyFrame", *, input_side: bool) -> "pl.LazyFrame":
     """``(_p, _source, _sink, _d, _t, __ml)``: the share of the arc's capacity limit a unit online runs at
     at min load.  Output-measured arcs: ``min_load``.  An indirect unit's input arc (``input_side``): the input
-    drawn at min load per unit of input limit, ``x(min_load) / input_share_max`` (:func:`_fuel_share`).  0 where
+    drawn at min load per unit of input limit, ``x(min_load) / input_share_max`` (:func:`_fuel_share`), with a ``fixed_flow_share`` D
+    ``D · x(min_load) / input_share_max``.  0 where
     the unit has no min_load."""
     d = b.d
     cols = ["_p", "_source", "_sink", "_d", "_t"]
@@ -919,9 +897,15 @@ def _min_load_share(b: "_Build", base: "pl.LazyFrame", *, input_side: bool) -> "
                         on=["_p", "_source"], how="left"))
     else:
         out = out.with_columns(__ism=pl.lit(None, pl.Float64))
+    limit = pl.col("__ism").fill_null(1.0)
+    fixed = getattr(d, "p_arc_fixed_flow_share", None)
+    if fixed is not None:
+        # An input with a fixed_flow_share draws that share of x, never all of it.
+        out = out.join(_utf8_keys(fixed.frame.lazy().filter(pl.col("value") > 0.0), ["p", "source", "sink"])
+                       .select("_p", "_source", "_sink", __fixed="value"), on=["_p", "_source", "_sink"], how="left")
+        limit = limit / pl.col("__fixed").fill_null(1.0)
     # No fuel width (no output data): no reduction is safe only with share 1 (SU = 1).
-    return out.select(*cols, __ml=pl.when(pl.col("__x").is_null()).then(1.0)
-                      .otherwise(pl.col("__x") / pl.col("__ism").fill_null(1.0)))
+    return out.select(*cols, __ml=pl.when(pl.col("__x").is_null()).then(1.0).otherwise(pl.col("__x") / limit))
 
 
 def _fuel_share(d, levels: "pl.LazyFrame", online_p: "pl.LazyFrame | None" = None) -> "pl.LazyFrame":

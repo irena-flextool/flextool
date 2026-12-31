@@ -139,7 +139,12 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
   - Detail reduction parameters (extension *complex solves*; see [Leaving out detail in a solve](#leaving-out-detail-in-a-solve)):
 
     - *reduce_unit_detail_method*: choice. Detail of units and connections this solve leaves out: integer units online, ramps, min limits or the online variables. Default `none`.
-    - *reduce_system_detail_method*: choice. System detail this solve leaves out: reserves, inertia limits, non-synchronous limits or the angles of DC power flow. Default `none`.
+    - *reduce_system_detail_method*: choice. System detail this solve leaves out: reserves, inertia limits or non-synchronous limits. Default `none`.
+    - *reduce_network_detail_method*: (extension *transfer physics*) choice. Network detail this solve leaves out: capacity in whole units, N-1 security or the DC power flow, in any combination. Default `none`.
+
+  - N-1 security (extension *transfer physics*):
+
+    - *n_1_solve_method*: choice. How a solve with [N-1 security](groups.md#n-1-security) finds the outages that matter: *all_constraints* solves once with every outage, *violated_constraints* solves several times, each time with the outages that the last solution did not survive, and *automatic* (default) takes the first for small problems and the second for large ones (more than 100 000 rows in the solve or roll). The cost is the same. A realization solve is solved as its parent is.
 
   - For commercial solvers:
 
@@ -160,14 +165,15 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
 
 ### Leaving out detail in a solve
 
-Two `solve` parameters make one solve faster by leaving out detail: `reduce_unit_detail_method` for units and
+Three `solve` parameters make one solve faster by leaving out detail: `reduce_unit_detail_method` for units and
 connections, `reduce_system_detail_method` for the system (both need the database extension *complex solves*,
-`complex_solves`; its *reserves*, *non_synchronous* and *dc_power_flow* values leave out nothing in a database without
-the extension of that part). The typical use is an investment solve that leaves out
+`complex_solves`; the *reserves* and *non_synchronous* values leave out nothing in a database without the extension
+*reserves*) and `reduce_network_detail_method` for the network (database extension *transfer physics*,
+`transfer_physics`). The typical use is an investment solve that leaves out
 unit commitment and reserves, followed by a dispatch solve with all the detail (see
 [LP investment and a detailed dispatch check](../how_to/solve_sequences.md#how-to-make-an-lp-investment-and-a-detailed-dispatch-check)).
 
-**Only reduces.** Both default to `none`, which keeps everything: the solve is then the same as without the
+**Only reduces.** All three default to `none`, which keeps everything: the solve is then the same as without the
 parameters. A level only leaves out or relaxes detail that the data gives. It never adds any, and an entity without
 the feature is untouched. A level that finds nothing to leave out says so in the run log.
 
@@ -202,8 +208,11 @@ The parts in detail:
 
     The rows stay the same, so units online, start-ups and shut-downs can be fractional. A connection with
     `transfer_method` *exclusive_mip* behaves as *regular*: both directions keep their own flow and losses, only the binary
-    that blocks simultaneous flow in both directions goes. Without other integer variables the solve is an LP: node
-    and reserve prices are LP duals, and `solver_mip_gap` no longer applies.
+    that blocks simultaneous flow in both directions goes. The [capacity of connections in whole units](connections.md#capacity-in-whole-units)
+    is not about operation, so it stays: `reduce_network_detail_method` leaves it out. Without other integer variables the solve is an LP: node
+    and reserve prices are LP duals, and `solver_mip_gap` no longer applies. A large_failure reserve requirement
+    with `large_failure_method` *full_subunit_when_online* or *exact_subunit* then works as *full_subunit_always*, at every level of this parameter
+    (see [What fails](reserves.md#what-fails-in-a-large_failure-requirement)).
 
 - **Ramps.** Ramp limits (`ramp_method` *ramp_limit* or *both* with `ramp_speed_up` / `ramp_speed_down`) and ramp costs (`ramp_method` *ramp_cost* or *both*).
 
@@ -236,7 +245,7 @@ The parts in detail:
     the poorer full-load efficiency and so uses more fuel at part load than with the online variables. A user constraint with a `constraint_online_coeff` term is left out of
     the solve whole, with a warning that names it. Ramp limits that are kept apply to the capacity, so a unit that
     starts from zero ramps up at its ramp speed (there is no start-up allowance). `online` contains every effect of
-    `integers`, so the solve is an LP.
+    `integers`, so the solve is an LP, unless it decides the capacity of connections in whole units.
 
 - **Online variables without a use (`integers*` only).** After its own removals, an `integers*` level also leaves out
   the online variables of each unit or connection that nothing in the solve still uses, as if its `startup_method`
@@ -260,16 +269,14 @@ The parts in detail:
 
 **`reduce_system_detail_method`.** Each value leaves out the parts in its name:
 
-| value | reserves | inertia | non-synchronous | DC power flow |
-|---|---|---|---|---|
-| `none` (default) | | | | |
-| `reserves` | left out | | | |
-| `inertia` | | left out | | |
-| `non_synchronous` | | | left out | |
-| `inertia_non_synchronous` | | left out | left out | |
-| `reserves_inertia_non_synchronous` | left out | left out | left out | |
-| `dc_power_flow` | | | | lossless transport |
-| `reserves_inertia_non_synchronous_dc_power_flow` | left out | left out | left out | lossless transport |
+| value | reserves | inertia | non-synchronous |
+|---|---|---|---|
+| `none` (default) | | | |
+| `reserves` | left out | | |
+| `inertia` | | left out | |
+| `non_synchronous` | | | left out |
+| `inertia_non_synchronous` | | left out | left out |
+| `reserves_inertia_non_synchronous` | left out | left out | left out |
 
 What each value removes:
 
@@ -279,8 +286,6 @@ What each value removes:
 - `non_synchronous` removes: the non-synchronous share limits and their shortfall penalty.
 - `inertia_non_synchronous` removes: what `inertia` and `non_synchronous` remove.
 - `reserves_inertia_non_synchronous` removes: what `reserves`, `inertia` and `non_synchronous` remove.
-- `dc_power_flow` removes: the voltage angles of `dc_power_flow_with_angles` groups; their lines become lossless transport limited by capacity.
-- `reserves_inertia_non_synchronous_dc_power_flow` removes: all of the above.
 
 The parts in detail:
 
@@ -291,10 +296,38 @@ The parts in detail:
 
 - **Inertia.** The inertia limits of groups with `has_inertia` and their shortfall penalty.
 - **Non-synchronous.** The non-synchronous share limits of groups with `has_non_synchronous` and their shortfall penalty.
-- **DC power flow.** The angles of `dc_power_flow_with_angles` groups: the lines become lossless transport connections limited by their capacity.
+
+**`reduce_network_detail_method`.** Each value leaves out the parts in its name. Without the DC power flow there is no
+N-1 security either:
+
+| value | capacity in whole units | N-1 security | DC power flow |
+|---|---|---|---|
+| `none` (default) | | | |
+| `whole_units` | any size | | |
+| `n_1` | | left out | |
+| `whole_units_n_1` | any size | left out | |
+| `dc_power_flow` | | left out | left out |
+| `whole_units_dc_power_flow` | any size | left out | left out |
+
+The parts in detail:
+
+- **Capacity in whole units.** A connection with `capacity_integrality_method` *integer* can get [any capacity](connections.md#capacity-in-whole-units).
+
+    A new AC line is then in the network in part, and its flow follows the voltage angles only loosely. The cost is a lower
+    bound of the cost with whole units. Without other integer variables the solve is an LP. A solve after it that keeps whole units
+    adds whole units to what this one built. Not of a new AC line: it can have one unit at most, so one built in part stays as it was built
+    (note W-0420 names it), and a minimum of the line above that is an input error in the later solve.
+
+- **N-1 security.** The [N-1 security](groups.md#n-1-security) of `dc_power_flow_n_1` groups, which then run as `dc_power_flow_n_0`.
+- **DC power flow.** The voltage angles of `dc_power_flow_n_0` and `dc_power_flow_n_1` groups. The lines become lossless transport connections limited by their capacity.
 
     Loop flows disappear, so a meshed network can carry more than its physics allows, and an investment solve
     invests less in lines. Links with `is_DC` = *yes* keep their own method.
+
+**Units and network apart.** `reduce_unit_detail_method` is about how units and connections run, and
+`reduce_network_detail_method` about the network and the size of its lines. Neither changes what the other is about. An investment
+solve with `reduce_unit_detail_method` *integers* and `reduce_network_detail_method` *none* has start-ups in part and builds whole
+lines; one with *none* and *whole_units* is the other way round.
 
 The capacity margin (`capacity_margin_method`) is never left out.
 
@@ -324,7 +357,7 @@ without online variables starts its commitment and ramps cold, with an info line
 **Run log and run status.** A solve with a level other than `none` writes one info line to the run log at its
 first roll: what each level left out, for how many units, connections and groups, and the interactions above.
 The line names the entities when there are five or fewer, otherwise it gives their count. The entry of each roll
-in `_run_status.json` records `reduced`: the two levels, and on the solve's first roll that line too.
+in `_run_status.json` records `reduced`: the three levels, and on the solve's first roll that line too.
 
 **Which cells.** The result cells of a feature that a solve left out are empty, not 0, in the time steps that solve
 realized: units online and start-ups, reserves, reserve prices and reserve shortfall, the inertia of groups,

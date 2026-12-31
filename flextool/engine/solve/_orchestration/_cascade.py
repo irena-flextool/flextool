@@ -2,7 +2,6 @@
 (load, build or warm reuse, solve, outputs, handoff) for every sub-solve."""
 from __future__ import annotations
 
-import json
 import logging
 import math
 import os
@@ -14,11 +13,9 @@ from typing import TYPE_CHECKING, Collection
 
 from flextool import run_record, run_warnings
 from flextool.engine.solve._acceptance import (
-    classify_acceptance,
     highs_objective_bound_warning,
 )
 from flextool.engine.solve._solver_outcome import note_solver_outcome
-from flextool.engine.solve import _objective_options
 from flextool.engine.solve._objective_options import (
     check_benders_options as _check_benders_objective_options,
 )
@@ -29,44 +26,20 @@ from flextool.engine.input._market_config import is_planning_stage
 from flextool.engine.solve._fix_ledger import close_market_roll, report_fix_slack
 from flextool.engine.input._solve_state import FlexToolConfigError, RunnerState
 from flextool.engine.autoscale import (
-    Layer2Plan as _AutoscaleLayer2Plan,
-    RangeReport as _AutoscaleRangeReport,
-    RollRecheck as _AutoscaleRollRecheck,
-    enforce_scaling_guard as _autoscale_enforce_guard,
-    resolve_guard_mode as _autoscale_resolve_guard_mode,
     resolve_scaling_config as _autoscale_resolve_config,
 )
 
 if TYPE_CHECKING:
     from polar_high.autoscale import ScalingConfig
 
+
 from flextool.engine.solve._orchestration._highs_options import (
-    _baseline_highs_options,
-    _basis_cache_active,
-    _basis_cache_dir,
-    _format_solver_args_line,
-    _highs_echo_translations,
     _highs_option_layers,
-    _log_cold_rebuild,
-    _print_solver_args,
     _resolve_effective_obj_scale,
     _run_options_or_env,
     _solve_highs_options,
 )
 from flextool.engine.solve._orchestration._autoscale_hooks import (
-    _AutoscaleShapeCacheEntry,
-    _autoscale_apply_layer2_from_cache,
-    _autoscale_apply_layer2_pre_solve,
-    _autoscale_apply_layer3_from_cache,
-    _autoscale_apply_layer3_pre_solve,
-    _autoscale_disable_cache,
-    _autoscale_emit_console_summary,
-    _autoscale_emit_layer1,
-    _autoscale_guard_check,
-    _autoscale_lp_shape_signature,
-    _autoscale_report_recheck_stop,
-    _autoscale_unscale_post_solve,
-    _autoscale_write_presolve_report,
     _roll_label,
 )
 from flextool.engine.solve._orchestration._memory import (
@@ -76,6 +49,8 @@ from flextool.engine.solve._orchestration._memory import (
     _phase_prof,
     _try_malloc_trim,
     get_phase_recorder,
+    holds_solved_model,
+    release_solved_step,
 )
 from flextool.engine.solve._orchestration._steps import (
     OrchestrationStep,
@@ -88,7 +63,12 @@ from flextool.engine.solve._orchestration._guards import (
     _dispatch_realization_raw_guard,
     _invest_branching_raw_guard,
     _spawn_realized_dispatch_siblings,
+    refuse_prices_of_whole_units,
 )
+from flextool.engine.solve._orchestration._lp_solver import LpSolver, SolveSettings
+from flextool.engine.solve._orchestration._n_1_rounds import n_1_rounds, refuse_with_benders
+from flextool.engine.solve._orchestration._repeated_solves import solve_until_done
+from flextool.update_flextool.db_handle import shown_url
 
 
 # ---------------------------------------------------------------------------
@@ -136,12 +116,10 @@ def _drive_cascade(
     from flextool.engine.solve._solver_base import SolverRunner
     from flextool.engine.solve._run_model import native_run_model
 
-    from polar_high import NamedBasis, Problem, WarmProblem
     from flextool.engine.preprocess.flex_data import (
         build_handoff_from_solution,
         load_flextool,
     )
-    from flextool.engine.model.core import build_flextool
     from flextool.engine.output._horizon_dump import (
         output_horizon_enabled,
         warn_benders_no_dump,
@@ -150,12 +128,8 @@ def _drive_cascade(
         OutputWriterState,
         write_outputs_for_solve,
     )
-    from flextool.engine.solve._warm import (
-        _IncompatibleUpdate,
-        _apply_warm_updates,
-        _build_warm_problem,
-        _fingerprint,
-    )
+    from flextool.engine.solve._solver_dispatch import FlexToolSolveOutcomeError
+    from flextool.engine.solve._subprocess_solve import SolveOutcomeError
 
     results: dict[str, OrchestrationStep] = {}
     # The output writers' cross-solve scratch (``OutputWriterState``).
@@ -238,7 +212,7 @@ def _drive_cascade(
         state, "_memory_recorder", _NoopMemoryRecorder()
     )
 
-    # Build a SpineDbReader once and reuse it across the cascade.
+    # Build a SpineDbReader once, on the run's input object, and reuse it across the cascade.
     # The override chain fires for every per-solve load through it.  A
     # reader that cannot be built stops the run: without it every load
     # would silently run without the DB overrides and build a wrong LP.
@@ -255,10 +229,11 @@ def _drive_cascade(
             db_url, scenario=scenario_name,
             axis_enums=_cascade_axis_enums,
             contract=_cascade_contract,
+            data=state.input_data,
         )
     except Exception as exc:  # noqa: BLE001 — any failure is re-raised with context
         raise FlexToolConfigError(
-            f"Could not open the input database {db_url} for scenario {scenario_name!r}: "
+            f"Could not open the input database {shown_url(db_url)} for scenario {scenario_name!r}: "
             f"{type(exc).__name__}: {exc}. Check that the database file exists, is not locked "
             "by another program, is migrated to the current FlexTool version, and contains "
             "this scenario."
@@ -268,8 +243,8 @@ def _drive_cascade(
             "cascade_spinedb_reader_constructed", _drive_logger,
             user_label="Inputs prepared",
         )
-    # ``read_input`` timing row: both reads of the database (the input derivation and the reader above, each with the
-    # check of the defaults), the input preparation and the run set-up between them.
+    # ``read_input`` timing row: the one read of the database (the input object, with the checks of the version and the
+    # defaults), the input preparation and the run set-up up to the reader above.
     if runner.state.read_input_start is not None and runner.state.timing_recorder is not None:
         runner.state.timing_recorder.record(
             "read_input",
@@ -338,22 +313,10 @@ def _drive_cascade(
         def __init__(self, runner_state):
             super().__init__(runner_state)
             self._all_steps: dict[str, OrchestrationStep] = results
-            # Warm-LP carry-over state.  ``_warm_problem`` holds the live
-            # :class:`polar_high.WarmProblem` of the last in-process build;
-            # ``_prior_data`` / ``_prior_fp`` / ``_prior_solver_key`` hold
-            # that sub-solve's FlexData, fingerprint and solver
-            # configuration, against which the next sub-solve is compared
-            # (reuse only when all are identical; :mod:`._warm`).  All stay
-            # None when ``warm=False``; :meth:`_release_warm_problem` drops
-            # them before every LP that is not a reuse (fresh warm build,
-            # cold / subprocess build, Benders solve).
-            self._warm_problem: "WarmProblem | None" = None
+            self._lp_solver = LpSolver(state, runner_state, run_options, self._release_solved_lps)
             # ``model.output_horizon`` with a Benders solve: the console
             # notice that it is not dumped is printed once per run.
             self._benders_dump_notice_printed = False
-            self._prior_data = None
-            self._prior_fp: "tuple | None" = None
-            self._prior_solver_key: "tuple | None" = None
             # Per-step level_key sidecar.  Populated when
             # parking each step so the warm-path "keep one
             # ``Solution.highs`` + one ``flex_data_provider`` per level"
@@ -368,64 +331,6 @@ def _drive_cascade(
             # (``solve_data/autoscale_<solve>.yaml``) is gated inside
             # :func:`_autoscale_emit_layer1`.
             self._scale_csv_written: set[str] = set()
-            # Autoscale console summary dedup: one line per base solve.
-            # Layer 1/2/3 decisions are identical across rolls of the
-            # same base solve, so the operator-facing summary fires once.
-            self._autoscale_summary_emitted: set[str] = set()
-            # Warm-path autoscale plan cache: Layer 2 writes side
-            # vectors on the Problem at first-build; the WarmProblem's
-            # canonical matrix bakes them in.  A reuse solves exactly the
-            # LP it was built for (identical sub-solve, nothing pushed), so
-            # the plan stays exact.  It is needed on every warm solve so
-            # :func:`_autoscale_unscale_post_solve` can restore the
-            # solution to physical coordinates.  Cleared whenever
-            # ``self._warm_problem`` is dropped.
-            self._autoscale_warm_layer2_plan: "_AutoscaleLayer2Plan | None" = None
-            # Cache of the pre-Layer-2 RangeReport from the warm first
-            # build, surfaced as ``Solution.streamed_lp_ranges`` after
-            # every warm solve so downstream telemetry (the LP-bound-
-            # range smoke in ``test_invest_chain_regression``, the
-            # autoscale Layer-1 YAML) sees the same four (min, max)
-            # pairs the autoscaler decided on.  Mirrors the cold path's
-            # post-``run_one_solve`` ``sol.streamed_lp_ranges = …``
-            # assignment (see the longer comment around the cold-path
-            # write below); dropped together with the warm problem.
-            self._autoscale_warm_ranges_pre: (
-                "_AutoscaleRangeReport | None"
-            ) = None
-            # Per-structural-shape autoscale DECISION cache.  Keyed by the
-            # BUILT LP's structural signature
-            # (:func:`_autoscale_lp_shape_signature` — matrix shape +
-            # per-family layout, scoped by base solve name), which stays
-            # invariant across rolls of a rolling solve where
-            # ``_fingerprint(data)`` would slide; each
-            # value is an :class:`_AutoscaleShapeCacheEntry` carrying the
-            # Layer-2 exponents, the Layer-3 plan, and the pre/post
-            # RangeReports computed on the FIRST solve of that shape.  On
-            # every subsequent same-shape solve (notably the COLD-rebuild-
-            # per-roll path where ladder Params force a cold rebuild yet
-            # the matrix shape is invariant) the cached decision is
-            # re-applied via :func:`_autoscale_apply_layer2_from_cache` /
-            # :func:`_autoscale_apply_layer3_from_cache` WITHOUT any
-            # ``detect_ranges`` / ``bucket_coefficients`` traversal — that
-            # traversal was the source of the per-roll multi-GB transient
-            # peaks (the autoscale memory pyramid).  Disable with
-            # ``FLEXTOOL_DISABLE_AUTOSCALE_CACHE=1`` (always recompute).
-            self._autoscale_shape_cache: (
-                "dict[tuple, _AutoscaleShapeCacheEntry]"
-            ) = {}
-            # In-process warm-start basis cache.  Keyed
-            # by the built LP's name-set fingerprint
-            # (``Problem.basis_name_fingerprint``); each value is a
-            # :class:`polar_high.NamedBasis` captured off a fresh build's
-            # optimal solve and re-injected into an identically-named fresh
-            # build on a later cross-run solve (UC2 sweep / UC3 resume).
-            # Populated only under ``FLEXTOOL_WARM_START=1`` on the
-            # in-process HiGHS fresh-build path and mirrored on disk as
-            # ``<cache_dir>/<fp>.nbasis`` (JSON) alongside the subprocess
-            # arm's ``<fp>.bas``.  Stays empty + untouched when the opt-in
-            # is off (byte-identical off-path).
-            self._inproc_basis_cache: "dict[str, NamedBasis]" = {}
             # v60/v62 per-solve decomposition — complete-solve names that
             # ran under ``decomposition=benders``.  Used by the consume-side
             # guard in :meth:`run` to raise loudly if a downstream solve
@@ -439,6 +344,9 @@ def _drive_cascade(
             # consume these; the consume-side guard fires only for Benders
             # predecessors NOT in this set.
             self._benders_invest_handoff_names: set[str] = set()
+            # The pairs (line, outage) at their limit in the last sub-solve that was solved in rounds for N-1 security: the
+            # first guess of the next one (``_n_1_rounds``).
+            self._n_1_pairs = None
             # The BendersResult of the Benders solve just run (``_run_benders_solve``), read by its final solve.
             self._benders_result = None
 
@@ -465,20 +373,26 @@ def _drive_cascade(
             if released:
                 _try_malloc_trim()
 
-        def _release_warm_problem(self) -> None:
-            """Drop the previous in-process WarmProblem and everything tied
-            to it (Layer-2 plan, cached ranges, the prior sub-solve's data,
-            fingerprint and solver key).  Called before every LP that is not
-            a reuse of it: a fresh warm build, a cold / subprocess build
-            (non-HiGHS solver, save-memory) and a Benders solve.  Its HiGHS
-            instance (``WarmProblem._h``) is not released by the parked
-            ``Solution.highs`` loop, so keeping it would let two LPs coexist."""
-            self._warm_problem = None
-            self._autoscale_warm_layer2_plan = None
-            self._autoscale_warm_ranges_pre = None
-            self._prior_data = None
-            self._prior_fp = None
-            self._prior_solver_key = None
+        def release_lp(self) -> None:
+            """Drop the LP kept for reuse (``_run_model`` calls it where the solve level changes)."""
+            self._lp_solver.release()
+
+        def _release_solved_lps(self, complete_solve_name: str) -> None:
+            """Let go of the solution, with its HiGHS model, and the input data of every earlier step before a new LP is built,
+            so that two of them never coexist (the rolls of a rolling solve).  The writers and the handoff read each step
+            in its own solve.  The Providers stay: the rolls of a level share theirs (``state._level_providers``).  So does
+            the Benders step of this solve when its final solve comes: it holds decisions, no model."""
+            if keep_solutions:
+                return
+            released = False
+            for step in self._all_steps.values():
+                if holds_solved_model(step):
+                    release_solved_step(step)
+                    released = True
+            if released:
+                _try_malloc_trim()
+            _audit_cold_rebuild_release(steps=self._all_steps, complete_solve_name=complete_solve_name,
+                                        warm_problem_live=self._lp_solver.holds_lp)
 
         def _write_realized_end(self, sol, complete_solve_name: str, data, *, unit_detail: str = "none",
                                 online_left_out: frozenset = frozenset(), realization_parents: bool = True):
@@ -892,9 +806,9 @@ def _drive_cascade(
 
         def _benders_final_out_of_memory(self, complete_solve_name: str, exc: BaseException, *, bres,
                                          data) -> int:
-            """Building or writing the whole model of the final solve of Benders solve *complete_solve_name* ran
-            out of memory: W-0572 (it names ``--benders-final-solve off``), the Benders result stands
-            (:meth:`_benders_final_not_accepted`)."""
+            """The final solve of Benders solve *complete_solve_name* ran out of memory in this process, while the whole
+            model was built, scaled, written or solved or its solution read: W-0572 (it names ``--benders-final-solve off``),
+            the Benders result stands (:meth:`_benders_final_not_accepted`)."""
             import gc
 
             gc.collect()
@@ -998,10 +912,10 @@ def _drive_cascade(
             # consumed its solution on its own iter, so releasing here is safe.
             # A level is "exhausted" when no upcoming iter shares its level_key
             # and it is not the level THIS solve belongs to; same-level steps
-            # are kept for warm reuse.  ``self._warm_problem`` for an exhausted
+            # are kept for warm reuse.  The LP kept by ``LpSolver`` for an exhausted
             # level was already nulled at the level boundary
-            # (``_run_model._native_run_model.native_run_model``, the per-level boundary), so nulling the step's
-            # ``solution.highs`` here drops the last reference and frees it.
+            # (``_run_model._native_run_model.native_run_model``, the per-level boundary), so dropping the step's
+            # solution here drops the last reference and frees it.
             # malloc_trim reclaims the HiGHS (glibc) heap; the polars-side
             # provider is freed by dropping the Python ref.
             if not keep_solutions:
@@ -1017,9 +931,8 @@ def _drive_cascade(
                     _lvl = self._step_level_keys.get(_k)
                     if _lvl is None or _lvl == _tlvl or _lvl in _upcoming:
                         continue  # current level or still-upcoming: keep
-                    _sol = getattr(_step, "solution", None)
-                    if _sol is not None and getattr(_sol, "highs", None) is not None:
-                        _sol.highs = None
+                    if holds_solved_model(_step):
+                        release_solved_step(_step)
                         _released = True
                     if getattr(_step, "flex_data_provider", None) is not None:
                         _step.flex_data_provider = None
@@ -1103,7 +1016,7 @@ def _drive_cascade(
                 )
 
             # Solve-level detail reduction (solve.reduce_unit_detail_method /
-            # reduce_system_detail_method): every consumer below — the
+            # reduce_system_detail_method / reduce_network_detail_method): every consumer below — the
             # realization checks, Benders, the cold / warm build, the handoff
             # and the outputs — reads the reduced data.  A roll and a
             # realization solve take their base / parent solve's levels.
@@ -1120,6 +1033,7 @@ def _drive_cascade(
                 data,
                 _unit_level,
                 self.state.solve.reduce_system_detail_for(complete_solve_name),
+                self.state.solve.reduce_network_detail_for(complete_solve_name),
             )
             # The minimum up-time carried in from an earlier solve yields to an outage that solve did not see
             # (W-0592), judged on the reduced data and after the coarse frames.  A
@@ -1151,10 +1065,10 @@ def _drive_cascade(
                         print(f"Warning: solve {_reduce_base}: {_line}", flush=True)
             # One info line per solve (at its first roll) says what was left
             # out and how the levels interact; the run status of every roll
-            # records both levels, and the first roll's entry the line too; the
+            # records the levels, and the first roll's entry the line too; the
             # outputs leave the cells of the left-out features empty for this
             # sub-solve (process_outputs.reduced_cells).
-            if _reduce_report.unit != "none" or _reduce_report.system != "none":
+            if {_reduce_report.unit, _reduce_report.system, _reduce_report.network} != {"none"}:
                 from flextool.engine.preprocess._reduce_detail import (
                     output_entities,
                     output_features,
@@ -1167,7 +1081,8 @@ def _drive_cascade(
                     _summary = summary_line(_reduce_report, _unreduced, _reduce_base)
                     self.state.logger.info(_summary)
                     print(_summary, flush=True)
-                run_record.active().solve_reduced(_reduce_report.unit, _reduce_report.system, _summary)
+                run_record.active().solve_reduced(_reduce_report.unit, _reduce_report.system, _reduce_report.network,
+                                                  _summary)
                 if data is not _unreduced:
                     # Written with this sub-solve's outputs (output._writer).
                     data.reduced_output_features = output_features(_reduce_report, _unreduced)
@@ -1261,6 +1176,7 @@ def _drive_cascade(
             )
             if _guard_msg is not None:
                 raise FlexToolConfigError(_guard_msg)
+            refuse_prices_of_whole_units(data, state.solve, base_solve_name)
             # When this solve resolves to decomposition=benders, run it
             # through the Benders region coordinator instead of building
             # and solving a monolithic LP.
@@ -1271,7 +1187,6 @@ def _drive_cascade(
                 self.state.paths.work_folder if self.state.paths is not None else None,
                 provider=_sub_solve_provider,
             )
-            _horizon_keys = None
             # The autoscaler config of this sub-solve, resolved once: ``--scaling`` /
             # ``FLEXTOOL_SCALING`` > the solve's ``solve.scaling`` > ``full``.  Every
             # consumer gets it explicitly — the Benders regions, the baseline options, the
@@ -1284,7 +1199,9 @@ def _drive_cascade(
             # The Benders incumbent of this solve when its final solve (item 287) runs below: the whole model,
             # built as a monolithic solve, with every investment decision fixed to it.  ``None`` otherwise.
             _bfinal = None
+            _n_1_method = state.solve.n_1_solve_method_for(complete_solve_name)
             if state.solve.decomposition_for(base_solve_name) == "benders":
+                refuse_with_benders(data, _n_1_method, base_solve_name)
                 from flextool.engine.solve._benders_final import final_solve_on
                 _final_on = final_solve_on(run_options)
                 # Without the final solve a Benders solve writes no outputs, so it has no raw dump either.
@@ -1293,8 +1210,9 @@ def _drive_cascade(
                                          console=not self._benders_dump_notice_printed)
                     self._benders_dump_notice_printed = True
                 # The Benders master / regions are their own WarmProblems:
-                # release the previous monolithic LP for the whole loop.
-                self._release_warm_problem()
+                # release the previous monolithic LP and solution for the whole loop.
+                self._lp_solver.release()
+                self._release_solved_lps(complete_solve_name)
                 self._benders_result = None
                 _rc = self._run_benders_solve(
                     complete_solve_name, base_solve_name, data,
@@ -1328,14 +1246,6 @@ def _drive_cascade(
             # ``user_bound_scale``: ``--user-bound-scale`` / ``FLEXTOOL_USER_BOUND_SCALE`` (an operator HiGHS
             # option, ``_operator_highs_overrides``) > ``user_bound_scale`` in the solver options > autoscale
             # Layer 3's automatic recommendation > HiGHS' default 0.
-            _scaling_mode = _scaling_cfg.mode
-
-            # Per-solve ``solver_arguments`` 1d-map (Batch C.1), listed first
-            # in the echoed "Solver args" line.  The full option set of this
-            # sub-solve comes from ``_solve_highs_options``.
-            _solver_args_map = state.solve.solver_settings.arguments.get(
-                complete_solve_name, {}
-            )
 
             # --- LP build & solve ------------------------------------------
             # Warm-LP per-iteration decision.  When ``warm`` is True AND the
@@ -1386,7 +1296,7 @@ def _drive_cascade(
             # warm reuse exists in the first place (peak RSS).  Retired
             # path: route every HiGHS cold solve through the same
             # ``cmd_solve_mps`` subprocess the save-memory branch uses,
-            # bounding peak RSS to ``write_mps``'s footprint.  Mutate
+            # bounding peak RSS to ``write_mps``'s footprint.  Change
             # only the local ``_save_memory`` — do NOT touch the env
             # var, which would leak to sibling solves.
             if (
@@ -1400,999 +1310,59 @@ def _drive_cascade(
                     run_warnings.note("W-0553")
                     self._warm_disabled_softpromote_warned = True
                 _save_memory = True
-            warm_used = False
-            warm_active = (
-                warm
-                and not _warm_disabled_by_solver
-                and not _warm_disabled_by_save_memory
-                # The final solve is built cold (its pinned bounds are no reuse of a WarmProblem).
-                and _bfinal is None
+            _settings = SolveSettings(
+                solve_name=complete_solve_name, base_name=base_solve_name,
+                roll_label=_roll_label(complete_solve_name, _roll_idx),
+                solver=_active_solver_cfg, scaling=_scaling_cfg, objective_scale=effective_obj_scale,
+                reuse=warm and not _warm_disabled_by_solver and not _warm_disabled_by_save_memory,
+                save_memory=_save_memory, keep_row_keys=_horizon_on,
+                pinned_investments=_bfinal.invest_solution_vars if _bfinal is not None else None,
+                memory_recorder=_memrec_local if _emit_phase else None,
             )
-            if warm_active:
-                fp = _fingerprint(data)
-                # Solver configuration of this sub-solve, resolved BEFORE the
-                # reuse decision: a reused LP keeps the options, autoscale
-                # mode and objective scale of its build, so a sub-solve with
-                # other settings must build a new LP.  ``highs_options`` is
-                # also what the fresh-build branch below applies.
-                highs_options = _solve_highs_options(
-                    state, complete_solve_name,
-                    baseline=_baseline_highs_options(scaling_mode=_scaling_mode),
-                )
-                solver_key = (
-                    repr(effective_obj_scale),
-                    repr(_scaling_mode),
-                    tuple(sorted((str(k), repr(v)) for k, v in highs_options.items())),
-                )
-                # Warm-start basis bookkeeping — ``did_fresh_build`` gates
-                # the post-solve basis CAPTURE to fresh builds only (a warm
-                # reuse re-solves the identical LP, whose basis was already
-                # captured at its build); ``fresh_fp`` carries the name-set
-                # cache key from the inject block to the capture block.
-                # Both are inert unless the basis-cache gate is active.
-                did_fresh_build = False
-                fresh_fp = None
-                tried_warm = (
-                    self._warm_problem is not None
-                    and self._prior_data is not None
-                    and self._prior_fp == fp
-                )
-                if tried_warm and self._prior_solver_key != solver_key:
-                    tried_warm = False
-                    state.logger.debug(
-                        "warm reuse fell back to COLD REBUILD for %s: the "
-                        "solver configuration differs from the previous "
-                        "sub-solve (solver options / scaling / "
-                        "user_bound_scale / objective scale)",
-                        complete_solve_name,
-                    )
-                if tried_warm:
-                    try:
-                        _apply_warm_updates(self._warm_problem,
-                                            self._prior_data, data)
-                        warm_used = True
-                    except _IncompatibleUpdate as _warm_exc:
-                        # The normal outcome for every roll (``dt`` shifts),
-                        # so a debug line.  The message names the first
-                        # differing FlexData field.
-                        _log_cold_rebuild(
-                            state.logger, self.__dict__.setdefault("_cold_rebuild_logged", set()),
-                            complete_solve_name, str(_warm_exc),
-                        )
-                if not warm_used:
-                    # Drop the previous WarmProblem BEFORE the new build on
-                    # every non-reuse path (fingerprint mismatch, solver
-                    # configuration change, differing field): its HiGHS
-                    # instance (``WarmProblem._h``) is not released by the
-                    # ``Solution.highs`` loop below, so keeping it would let
-                    # two LPs coexist during the build.  The cached Layer 2
-                    # plan and ranges die with it.
-                    self._release_warm_problem()
-                    # Cross-level eviction — same-level COLD-rebuild case
-                    # (e.g. every roll of a rolling solve).  We are about to
-                    # build a fresh LP and are NOT warm-reusing, so no parked
-                    # step's HiGHS is a reuse source and ``self._warm_problem``
-                    # was just nulled above.  Any prior step still holding a
-                    # live ``solution.highs`` — typically the previous
-                    # same-level roll; exhausted *other* levels were already
-                    # freed at the top of run() — is now the ONLY reference to
-                    # that HiGHS.  Release it BEFORE ``_build_warm_problem``
-                    # allocates, else two same-level footprints coexist (the
-                    # DES 7/9 dispatch-on-dispatch stack).  Per-iter writers +
-                    # handoff already consumed each prior step on its own iter,
-                    # so this is safe.  ``flex_data_provider`` is NOT dropped
-                    # here — same-level rolls reuse the per-level provider
-                    # cache (``state._level_providers``).
-                    if not keep_solutions:
-                        _cr_released = False
-                        for _ck, _cstep in (getattr(self, "_all_steps", None) or {}).items():
-                            _csol = getattr(_cstep, "solution", None)
-                            if _csol is not None and getattr(_csol, "highs", None) is not None:
-                                _csol.highs = None
-                                _cr_released = True
-                        if _cr_released:
-                            _try_malloc_trim()
-                    if not keep_solutions:
-                        _audit_cold_rebuild_release(
-                            steps=getattr(self, "_all_steps", None),
-                            complete_solve_name=complete_solve_name,
-                            warm_problem_live=self._warm_problem is not None,
-                        )
-                    # Build the warm problem first WITHOUT solver
-                    # options so we can inspect LP ranges, then push the
-                    # finalised HiGHS options through ``set_solver_options``
-                    # on the underlying Problem.
-                    _phase_prof("build_start")
-                    self._warm_problem = _build_warm_problem(
-                        data,
-                        scale_the_objective=effective_obj_scale,
-                        solver_options=None,
-                        solve_name=complete_solve_name,
-                    )
-                    _phase_prof("build_done")
-                    if _memrec_local is not None and _emit_phase:
-                        _memrec_local.checkpoint(
-                            "lp_build_end", self.state.logger,
-                            user_label="Matrix built by polar-high",
-                        )
-                    inner_pb = self._warm_problem.problem
-                    # ``highs_options`` was resolved above, before the reuse
-                    # decision (it is part of ``solver_key``).
-                    inner_pb.set_solver_options(highs_options)
-                    # Autoscale Layer 2 + Layer 3 on the warm-active
-                    # first-build branch.  Same call sequence as the
-                    # cold path below — see the longer-form comment
-                    # there for the rationale.  Skipping these on warm
-                    # solves used to leave HiGHS staring at an unscaled
-                    # LP, costing both numerical health and ~tens of GB
-                    # of internal simplex working set on
-                    # poorly-conditioned LPs.
-                    #
-                    # First-build only: Layer 2 writes side vectors on
-                    # the Problem and ``WarmProblem._initial_build``
-                    # bakes them into the canonical matrix.  A reuse
-                    # solves the identical LP, so no Layer 2 re-apply is
-                    # needed; ``self._autoscale_warm_layer2_plan`` caches
-                    # the plan for use by
-                    # :func:`_autoscale_unscale_post_solve` after every
-                    # warm solve (first build AND reuses).
-                    #
-                    # Per-shape autoscale DECISION cache: keyed on the
-                    # BUILT LP's structural signature (matrix shape +
-                    # per-family layout), which is invariant across rolls
-                    # of the same rolling solve even though
-                    # ``_fingerprint(data)`` slides (a windowed period/dt
-                    # field's height tracks the rolling horizon).  On a HIT
-                    # we replay the cached Layer-2 exponents + Layer-3 plan
-                    # WITHOUT any ``detect_ranges`` / ``bucket_coefficients``
-                    # walk (the per-roll multi-GB spike).  A cold rebuild of
-                    # an already-seen shape (every roll after the first)
-                    # therefore skips the traversals entirely.
-                    _shape_key = _autoscale_lp_shape_signature(
-                        inner_pb, base_solve_name,
-                    )
-                    _cache_entry = (
-                        None if _autoscale_disable_cache()
-                        else self._autoscale_shape_cache.get(_shape_key)
-                    )
-                    _l3_readout: dict = {}
-                    _autoscale_hook = None
-                    _phase_prof("autoscale_l2_start")
-                    if _cache_entry is not None:
-                        # HIT — replay decision, no range walk.
-                        self._autoscale_warm_layer2_plan = (
-                            _autoscale_apply_layer2_from_cache(
-                                inner_pb, _cache_entry,
-                                solve_name=complete_solve_name,
-                                logger=self.state.logger,
-                            )
-                        )
-                        _autoscale_ranges_pre = _cache_entry.ranges_pre
-                        self._autoscale_warm_ranges_pre = _autoscale_ranges_pre
-                        _phase_prof("autoscale_l3_start")
-                        _autoscale_layer3_plan = (
-                            _autoscale_apply_layer3_from_cache(
-                                inner_pb, _cache_entry,
-                                solve_name=complete_solve_name,
-                                logger=self.state.logger,
-                            )
-                        )
-                        _autoscale_ranges_post = _cache_entry.ranges_post
-                        # Replay the first roll's guard outcome; recheck this
-                        # roll's built LP in WarmProblem's first build.
-                        _autoscale_guard = _cache_entry.guard
-                        if _autoscale_layer3_plan is not None:
-                            _autoscale_hook = _AutoscaleRollRecheck(
-                                inner_pb, plan=_autoscale_layer3_plan,
-                                config=_scaling_cfg,
-                                mode=_autoscale_resolve_guard_mode(run_options),
-                                solve_name=_roll_label(complete_solve_name, _roll_idx),
-                                base_solve=base_solve_name,
-                                layer2_applied=self._autoscale_warm_layer2_plan is not None,
-                            )
-                    else:
-                        # MISS — run the full traversals, then cache.
-                        (
-                            self._autoscale_warm_layer2_plan,
-                            _autoscale_ranges_pre,
-                        ) = _autoscale_apply_layer2_pre_solve(
-                            inner_pb,
-                            solve_name=complete_solve_name,
-                            logger=self.state.logger,
-                            scaling_config=_scaling_cfg,
-                        )
-                        # Cache the pre-Layer-2 RangeReport so subsequent
-                        # warm reuses can still attach it as
-                        # ``Solution.streamed_lp_ranges`` (the cascade only
-                        # builds the LP once, so the four ranges are
-                        # invariant across rolls of the same warm problem).
-                        self._autoscale_warm_ranges_pre = _autoscale_ranges_pre
-                        _phase_prof("autoscale_l3_start")
-                        _autoscale_layer3_plan = _autoscale_apply_layer3_pre_solve(
-                            inner_pb,
-                            layer2_plan=self._autoscale_warm_layer2_plan,
-                            solve_name=complete_solve_name,
-                            logger=self.state.logger,
-                            scaling_config=_scaling_cfg,
-                            ranges_pre=_autoscale_ranges_pre,
-                            readout=_l3_readout,
-                        )
-                        # The post-Layer-2 readout Layer 3 decided on, shown by
-                        # the summary when the trigger fired (as the cold path).
-                        _autoscale_ranges_post = (
-                            _l3_readout.get("ranges")
-                            if _autoscale_ranges_pre is not None
-                            and _autoscale_ranges_pre.trigger
-                            else None
-                        )
-                        _autoscale_guard = _autoscale_guard_check(
-                            inner_pb, ranges=_l3_readout.get("ranges"),
-                            ranges_pre=_autoscale_ranges_pre,
-                            layer2_plan=self._autoscale_warm_layer2_plan,
-                            layer3_plan=_autoscale_layer3_plan,
-                            solve_name=complete_solve_name, run_options=run_options,
-                            scaling_config=_scaling_cfg, logger=self.state.logger,
-                        )
-                        if not _autoscale_disable_cache():
-                            _l2p = self._autoscale_warm_layer2_plan
-                            self._autoscale_shape_cache[_shape_key] = (
-                                _AutoscaleShapeCacheEntry(
-                                    layer2_exponents=(
-                                        dict(_l2p.type_exponents)
-                                        if _l2p is not None else None
-                                    ),
-                                    layer2_buckets_before=(
-                                        dict(_l2p.type_buckets_before)
-                                        if _l2p is not None else {}
-                                    ),
-                                    layer2_buckets_after=(
-                                        dict(_l2p.type_buckets_after)
-                                        if _l2p is not None else {}
-                                    ),
-                                    layer3_plan=_autoscale_layer3_plan,
-                                    ranges_pre=_autoscale_ranges_pre,
-                                    ranges_post=_autoscale_ranges_post,
-                                    guard=_autoscale_guard,
-                                )
-                            )
-                    _phase_prof("autoscale_summary_start")
-                    _autoscale_emit_console_summary(
-                        ranges_pre=_autoscale_ranges_pre,
-                        ranges_post=_autoscale_ranges_post,
-                        layer2_plan=self._autoscale_warm_layer2_plan,
-                        layer3_plan=_autoscale_layer3_plan,
-                        solve_name=base_solve_name,
-                        already_emitted=self._autoscale_summary_emitted,
-                        memrec=_memrec_local if _emit_phase else None,
-                        logger=self.state.logger,
-                        scaling_config=_scaling_cfg,
-                        guard=_autoscale_guard,
-                    )
-                    _autoscale_write_presolve_report(
-                        solve_name=complete_solve_name, logger=self.state.logger,
-                        work_folder=self.state.paths.work_folder,
-                        ranges=_autoscale_ranges_post or _autoscale_ranges_pre,
-                        layer2_plan=self._autoscale_warm_layer2_plan,
-                        layer3_plan=_autoscale_layer3_plan,
-                        guard=_autoscale_guard, scaling_config=_scaling_cfg,
-                    )
-                    # Outside every ``except``: an error stops the run here,
-                    # before HiGHS runs.
-                    _autoscale_enforce_guard(_autoscale_guard, base_solve=base_solve_name)
-                    _phase_prof("autoscale_done")
-                    # In-process warm-start basis
-                    # INJECT (fresh build only).  Keyed on the LP name-set
-                    # fingerprint, which is Layer-2-invariant, so it is
-                    # computed HERE — after Layer 2 — to reuse the memoized
-                    # ``canonicalise`` rather than assemble the names
-                    # twice.  On a cache hit (in-process dict first, else
-                    # the on-disk ``<fp>.nbasis``) we record the basis on
-                    # the WarmProblem; the actual ``setBasis`` fires once
-                    # in ``_initial_build`` before the first solve and
-                    # safely falls back to a cold solve on any fingerprint
-                    # mismatch.  Warm-start must NEVER break a solve, so
-                    # every step here is defensive — any failure logs and
-                    # continues cold.
-                    did_fresh_build = True
-                    if _basis_cache_active(
-                        state.solve.decomposition_for(base_solve_name),
-                        _active_solver_cfg.name,
-                        run_options,
-                    ):
-                        try:
-                            fresh_fp = inner_pb.basis_name_fingerprint()
-                            if fresh_fp:
-                                nb = self._inproc_basis_cache.get(fresh_fp)
-                                if nb is None:
-                                    _bc_dir = _basis_cache_dir(
-                                        self.state.paths.work_folder,
-                                        run_options,
-                                    )
-                                    _nb_path = (
-                                        _bc_dir / f"{fresh_fp}.nbasis"
-                                    )
-                                    if _nb_path.exists():
-                                        _raw = json.loads(
-                                            _nb_path.read_text()
-                                        )
-                                        nb = NamedBasis(
-                                            col_status=_raw["col_status"],
-                                            row_status=_raw["row_status"],
-                                            fingerprint=_raw["fingerprint"],
-                                        )
-                                if nb is not None:
-                                    self._warm_problem.set_named_basis(
-                                        nb, policy="exact",
-                                    )
-                                    self.state.logger.debug(
-                                        "in-process warm-basis cache hit "
-                                        "%s", fresh_fp,
-                                    )
-                        except Exception as _basis_exc:  # noqa: BLE001
-                            self.state.logger.debug(
-                                "in-process warm-basis inject skipped "
-                                "(%s); solving cold", _basis_exc,
-                            )
-                            # Coded: ``state.logger`` is at ERROR in a
-                            # cascade.  One line per complete solve.
-                            run_warnings.warn_grouped(
-                                "W-0550", solve=complete_solve_name,
-                                step="loaded", effect="solved from scratch",
-                                details=f"in '{complete_solve_name}': "
-                                        f"{_basis_exc}",
-                            )
-                # ``WarmProblem.solve`` always keeps the HiGHS instance
-                # alive on ``Solution.highs`` — that's the whole point
-                # of warm reuse — so the output writer adapter
-                # (``write_all_variables`` / ``write_all_handoffs``)
-                # sees the live solver as it does for cold rebuilds
-                # under ``keep_solver=True``.  No extra kwarg required.
-                # Blank line so HiGHS' "Running HiGHS …" banner (and the
-                # grey solver-output block in the GUI) separates from the
-                # scaling/LP-build rows above it.  The sub-solve's coded
-                # warnings gathered so far print before it.
-                run_warnings.flush()
-                print("", flush=True)
-                # Echo the effective solver options right before HiGHS'
-                # own banner: the full merged, post-precedence set the
-                # solver actually received (``highs.opt`` floor ∪
-                # ``solver_mip_gap`` ∪ DB ``solver_arguments`` ∪ CLI overrides), so the run is
-                # replicable from the log alone.  Resolved with
-                # ``baseline=None`` so the engine-internal determinism /
-                # scale keys are excluded — only what the operator
-                # touched is shown.  Uses ``print`` (not the logger) to
-                # sit in the same stdout stream as the blank separator
-                # above and HiGHS' native banner below — the GUI's
-                # ``execution_window`` parses these printed markers.
-                _eff_touched = _solve_highs_options(state, complete_solve_name, baseline=None)
-                _sa_line = _format_solver_args_line(
-                    _eff_touched, prefer_first=list(_solver_args_map or {}),
-                    translated=_highs_echo_translations(
-                        self._warm_problem.problem, _eff_touched,
-                    ),
-                )
-                _print_solver_args(_sa_line)
-                _t_solve_start = (
-                    time.perf_counter() if _phase_timing else 0.0
-                )
-                _phase_prof("solve_start")
-                # A fresh build replaying a cached plan is rechecked from its
-                # own ranges (polar-high runs the hook on the first build only;
-                # a reuse solves the LP already checked).
-                _warm_hook = locals().get("_autoscale_hook") if did_fresh_build else None
-                if _warm_hook is not None:
-                    try:
-                        sol = self._warm_problem.solve(pre_run_check=_warm_hook)
-                    except BaseException:
-                        # The recheck (or the build after it) stopped the
-                        # solve: the YAML gets this roll's own verdict.
-                        _autoscale_report_recheck_stop(
-                            _warm_hook, solve_name=complete_solve_name,
-                            logger=self.state.logger,
-                            work_folder=self.state.paths.work_folder,
-                            ranges=_autoscale_ranges_post or _autoscale_ranges_pre,
-                            layer2_plan=self._autoscale_warm_layer2_plan,
-                            scaling_config=_scaling_cfg,
-                        )
-                        raise
-                    if _warm_hook.called:
-                        _autoscale_layer3_plan = _warm_hook.plan
-                        if _warm_hook.outcome is not None:
-                            _autoscale_guard = _warm_hook.outcome
+            # N-1 security with many rows: solved in rounds, each with the rows that the last solution breaks.  The final solve of
+            # a Benders solve has all rows, as its master and regions have.
+            _n_1 = None if _bfinal is not None else n_1_rounds(data, _n_1_method, _settings.roll_label, self._n_1_pairs)
+            try:
+                if _n_1 is None:
+                    _outcome = self._lp_solver.solve(data, _settings)
+                    _spans = [(_outcome.started, _outcome.ended)]
                 else:
-                    sol = self._warm_problem.solve()
-                if _horizon_on:
-                    # A WarmProblem keeps its constraint families alive.
-                    _horizon_keys = self._warm_problem.problem.cstr_index()
-                _t_solve_end = (
-                    time.perf_counter() if _phase_timing else 0.0
-                )
-                _phase_prof("after_solve")
-                # Attach the cached pre-Layer-2 RangeReport as
-                # ``streamed_lp_ranges`` on the warm Solution so the
-                # Layer-1 emit hook and downstream telemetry
-                # (e.g. ``test_invest_chain_lp_bound_range_smoke``) see
-                # the four (min, max) pairs the autoscaler decided on.
-                # ``WarmProblem.solve`` returns a bare Solution with no
-                # streamed ranges of its own — the polar-high in-process
-                # streaming-solve path that populates that attribute is
-                # bypassed when HiGHS' ``Highs.run`` is invoked directly
-                # on the live instance, so the warm path has to surface
-                # the ranges itself.  Mirrors the cold-path assignment
-                # below (search for ``sol.streamed_lp_ranges = {``).
-                _warm_ranges = self._autoscale_warm_ranges_pre
-                if (
-                    _warm_ranges is not None
-                    and getattr(sol, "streamed_lp_ranges", None) is None
-                ):
-                    try:
-                        sol.streamed_lp_ranges = {
-                            "matrix": _warm_ranges.matrix,
-                            "cost": _warm_ranges.cost,
-                            "col_bound": _warm_ranges.bound,
-                            "row_bound": _warm_ranges.rhs,
-                        }
-                    except Exception:  # pragma: no cover — Solution may
-                        # forbid the assignment in a future polar-high
-                        pass
-                # Eager unscale on every warm solve (first-build AND
-                # reuses) so output writers see physical-coordinate
-                # primal / duals / reduced costs.  No-op when the
-                # cached plan is None (Layer 2 was off or didn't
-                # trigger at first-build).
-                _phase_prof("unscale_start")
-                _autoscale_unscale_post_solve(
-                    sol, self._autoscale_warm_layer2_plan,
-                    solve_name=complete_solve_name,
-                    logger=self.state.logger,
-                    problem=self._warm_problem.problem,
-                    flex_data=data,
-                )
-                _phase_prof("unscale_done")
-                # In-process warm-start basis CAPTURE
-                # (fresh build only).  ``sol.highs`` is the live retained
-                # handle (``WarmProblem.solve`` always keeps the solver),
-                # so ``get_named_basis`` succeeds.  Persist atomically to
-                # the shared cache dir so a later cross-run solve of the
-                # same structural model can inject it (UC2 sweep / UC3
-                # resume).  Never capture on the warm-reuse branch
-                # (``did_fresh_build`` stays False there) — the LP is the
-                # one captured at its build and is already optimally warm.
-                # The cache is keyed on the exact name set, so a roll is
-                # warm-started only from the same roll of an earlier run,
-                # never from the previous roll (whose labels differ).
-                # Capture failure is non-fatal (log + continue).  Only an
-                # optimal solve's basis is a seed: a solve stopped by a limit
-                # (kept or rejected by the acceptance check below) is not.
-                if (
-                    did_fresh_build
-                    and sol.optimal
-                    and fresh_fp
-                    and _basis_cache_active(
-                        state.solve.decomposition_for(base_solve_name),
-                        _active_solver_cfg.name,
-                        run_options,
-                    )
-                ):
-                    try:
-                        nb_out = sol.get_named_basis()
-                        self._inproc_basis_cache[fresh_fp] = nb_out
-                        _bc_dir = _basis_cache_dir(
-                            self.state.paths.work_folder,
-                            run_options,
-                        )
-                        _tmp = (
-                            _bc_dir
-                            / f"{fresh_fp}.nbasis.tmp.{os.getpid()}"
-                        )
-                        _tmp.write_text(json.dumps({
-                            "col_status": nb_out.col_status,
-                            "row_status": nb_out.row_status,
-                            "fingerprint": nb_out.fingerprint,
-                        }))
-                        os.replace(
-                            _tmp, _bc_dir / f"{fresh_fp}.nbasis",
-                        )
-                        self.state.logger.debug(
-                            "in-process warm-basis cache captured %s",
-                            fresh_fp,
-                        )
-                    except Exception as _basis_exc:  # noqa: BLE001
-                        self.state.logger.debug(
-                            "in-process warm-basis capture skipped (%s)",
-                            _basis_exc,
-                        )
-                        run_warnings.warn_grouped(
-                            "W-0550", solve=complete_solve_name,
-                            step="saved", effect="a later solve starts cold",
-                            details=f"in '{complete_solve_name}': "
-                                    f"{_basis_exc}",
-                        )
-                self._prior_data = data
-                self._prior_fp = fp
-                self._prior_solver_key = solver_key
-            else:
-                # Not warm-active (non-HiGHS solver, save-memory, warm=False):
-                # this LP is built cold, so the previous WarmProblem is no
-                # reuse source; release it before the build.
-                self._release_warm_problem()
-                pb = Problem()
-                _phase_prof("build_start")
-                try:
-                    build_flextool(pb, data, scale_the_objective=effective_obj_scale,
-                                   solve_name=complete_solve_name)
-                    if _bfinal is not None:
-                        # In the model's own units, before Layer 2 scales the columns.
-                        from flextool.engine.solve._benders_final import pin_invest_decisions
-                        pin_invest_decisions(pb, _bfinal.invest_solution_vars)
-                except MemoryError as _mem_exc:
-                    if _bfinal is None:
-                        raise
-                    # The whole model of the final solve does not fit in the memory left.
-                    pb = None
-                    return self._benders_final_out_of_memory(complete_solve_name, _mem_exc,
+                    _outcome, _spans, _in_full = solve_until_done(self._lp_solver, _n_1, _settings)
+                    run_record.active().solve_repeated(len(_spans), _in_full)
+                    if _n_1.at_limit is not None:
+                        self._n_1_pairs = _n_1.at_limit
+            except (MemoryError, SolveOutcomeError, FlexToolSolveOutcomeError) as _solve_exc:
+                # A configuration, licence or internal error (an option the solver refuses, a missing binary or
+                # licence, a solution file that does not line up) is not caught: the run fails, as it would
+                # without Benders.  Only a genuine solve outcome is a failed final solve.
+                if _bfinal is None:
+                    raise
+                if isinstance(_solve_exc, MemoryError):
+                    # The whole model of the final solve does not fit in the memory left (its build and
+                    # scaling, the in-process HiGHS model or, with --save-memory, the MPS file, its solution).
+                    return self._benders_final_out_of_memory(complete_solve_name, _solve_exc,
                                                              bres=_bfinal, data=data)
-                _phase_prof("build_done")
-                if _memrec_local is not None and _emit_phase:
-                    _memrec_local.checkpoint(
-                        "lp_build_end", self.state.logger,
-                        user_label="Matrix built by polar-high",
-                    )
-                highs_options = _solve_highs_options(
-                    state, complete_solve_name,
-                    baseline=_baseline_highs_options(scaling_mode=_scaling_mode),
+                # The solver ended without a solution (infeasible, unbounded, a limit, its process stopped
+                # or killed): the Benders result stands.
+                return self._benders_final_not_accepted(
+                    complete_solve_name, problem="failed (the solver gave no solution)",
+                    details=str(_solve_exc), recorded=False, bres=_bfinal, data=data,
                 )
-                pb.set_solver_options(highs_options)
-                # ── DIAGNOSTIC: per-substep RSS in the pre-write_mps gap ──
-                # OOM in this gap (post "Matrix built", pre write_mps) is
-                # invisible to both ``_MemoryRecorder`` (single checkpoint
-                # for "Matrix built") and ``POLAR_HIGH_WRITE_MPS_PROFILE``
-                # (only fires inside write_mps).  This closure samples
-                # ``psutil.Process().memory_info().rss`` at each substep
-                # below and writes to stderr in the same format as the
-                # polar-high profile.  Activate with
-                # ``FLEXTOOL_AUTOSCALE_PROFILE=1``; zero overhead when off.
-                _autoscale_profile = (
-                    os.environ.get("FLEXTOOL_AUTOSCALE_PROFILE") == "1"
-                )
-                if _autoscale_profile:
-                    try:
-                        import psutil as _psutil
-                        _ap_proc = _psutil.Process()
-                        _ap_t0 = time.monotonic()
-                        _ap_prev = _ap_proc.memory_info().rss / (1024 ** 3)
-                        import sys as _sys
-                        def _ap(phase: str, **extras) -> None:
-                            nonlocal _ap_prev
-                            rss = _ap_proc.memory_info().rss / (1024 ** 3)
-                            delta = rss - _ap_prev
-                            wall = time.monotonic() - _ap_t0
-                            sign = "+" if delta >= 0 else ""
-                            extras_str = "\t".join(
-                                f"{k}={v}" for k, v in extras.items()
-                            )
-                            print(
-                                f"[autoscale profile]\tphase={phase}\t"
-                                f"rss_gb={rss:.2f}\tdelta_gb={sign}{delta:.2f}"
-                                f"\twall_s={wall:.2f}"
-                                + (f"\t{extras_str}" if extras_str else ""),
-                                file=_sys.stderr, flush=True,
-                            )
-                            _ap_prev = rss
-                        _ap("enter")
-                    except ImportError:
-                        _autoscale_profile = False
-                        print(
-                            "FLEXTOOL_AUTOSCALE_PROFILE=1 but psutil not "
-                            "installed; profiling disabled.",
-                            file=__import__("sys").stderr, flush=True,
-                        )
-                # autoscale Layer 2 (semantic per-type) pre-solve apply.
-                # Trigger gate is the same Layer-1 four-range readout —
-                # see ``_autoscale_apply_layer2_pre_solve``.  Plan is
-                # consumed by ``_autoscale_unscale_post_solve`` once the
-                # solve returns so downstream output writers see the
-                # un-scaled solution.
-                # Per-shape autoscale DECISION cache (cold ``warm=False``
-                # / save_memory path).  Keyed on the BUILT LP's structural
-                # signature (matrix shape + per-family layout), which is
-                # invariant across rolls of the same rolling solve even
-                # though ``_fingerprint(data)`` slides as the rolling
-                # horizon moves.  Cheap to compute (no coefficient walk) so
-                # repeated same-shape cold solves replay the cached decision
-                # without the per-roll ``detect_ranges`` /
-                # ``bucket_coefficients`` traversal.  Honours
-                # ``FLEXTOOL_DISABLE_AUTOSCALE_CACHE=1``.
-                _cold_key = (
-                    None if _autoscale_disable_cache()
-                    else _autoscale_lp_shape_signature(pb, base_solve_name)
-                )
-                _cache_entry = (
-                    self._autoscale_shape_cache.get(_cold_key)
-                    if _cold_key is not None else None
-                )
-                _l3_readout: dict = {}
-                _new_cache_entry: "_AutoscaleShapeCacheEntry | None" = None
-                _phase_prof("autoscale_l2_start")
-                if _cache_entry is not None:
-                    # HIT — replay decision, NO range walk.
-                    _autoscale_layer2_plan = _autoscale_apply_layer2_from_cache(
-                        pb, _cache_entry,
-                        solve_name=complete_solve_name,
-                        logger=self.state.logger,
-                    )
-                    _autoscale_ranges_pre = _cache_entry.ranges_pre
-                    if _autoscale_profile:
-                        _ap("layer2_applied_cached",
-                            n_cstrs=len(pb._cstrs),
-                            n_vars=len(pb._vars))
-                    _phase_prof("autoscale_l3_start")
-                    _autoscale_layer3_plan = _autoscale_apply_layer3_from_cache(
-                        pb, _cache_entry,
-                        solve_name=complete_solve_name,
-                        logger=self.state.logger,
-                    )
-                    if _autoscale_profile:
-                        _ap("layer3_applied_cached")
-                    _phase_prof("autoscale_summary_start")
-                    _autoscale_ranges_post = _cache_entry.ranges_post
-                    if _autoscale_profile:
-                        _ap("ranges_post_cached",
-                            ranges_post_ran=str(_autoscale_ranges_post is not None))
-                else:
-                    # MISS — run the full traversals, then cache.
-                    (
-                        _autoscale_layer2_plan,
-                        _autoscale_ranges_pre,
-                    ) = _autoscale_apply_layer2_pre_solve(
-                        pb,
-                        solve_name=complete_solve_name,
-                        logger=self.state.logger,
-                        scaling_config=_scaling_cfg,
-                    )
-                    if _autoscale_profile:
-                        _ap("layer2_applied",
-                            n_cstrs=len(pb._cstrs),
-                            n_vars=len(pb._vars))
-                    # Layer 3 (HiGHS-native top-up): set user_objective_scale,
-                    # user_bound_scale, and simplex_scale_strategy from the
-                    # post-Layer-2 ranges so HiGHS sees a final LP that is
-                    # already inside its comfort zone.  Layer 3 is HiGHS-
-                    # internal (no inverse transform on the solution); the
-                    # writeModel MPS export remains unscaled.
-                    _phase_prof("autoscale_l3_start")
-                    _autoscale_layer3_plan = _autoscale_apply_layer3_pre_solve(
-                        pb,
-                        layer2_plan=_autoscale_layer2_plan,
-                        solve_name=complete_solve_name,
-                        logger=self.state.logger,
-                        scaling_config=_scaling_cfg,
-                        ranges_pre=_autoscale_ranges_pre,
-                        readout=_l3_readout,
-                    )
-                    if _autoscale_profile:
-                        _ap("layer3_applied")
-                    # Console summary: one user-visible line per base solve
-                    # describing the autoscaler's pre/post ranges and the
-                    # Layer 2 / Layer 3 decisions.  Read post-Layer-2 ranges
-                    # from the (mutated) Problem so the "after" view reflects
-                    # what HiGHS will see; Layer 3 acts inside HiGHS so its
-                    # values are surfaced separately in the same line.
-                    _phase_prof("autoscale_summary_start")
-                    # The post-Layer-2 readout Layer 3 decided on (no second
-                    # walk); the summary shows it when the trigger fired.
-                    _autoscale_ranges_post: "_AutoscaleRangeReport | None" = (
-                        _l3_readout.get("ranges")
-                        if _autoscale_ranges_pre is not None and _autoscale_ranges_pre.trigger
-                        else None
-                    )
-                    if _autoscale_profile:
-                        _ap("ranges_post_computed",
-                            ranges_post_ran=str(_autoscale_ranges_post is not None))
-                    if _cold_key is not None:
-                        _l2p = _autoscale_layer2_plan
-                        _new_cache_entry = self._autoscale_shape_cache[_cold_key] = (
-                            _AutoscaleShapeCacheEntry(
-                                layer2_exponents=(
-                                    dict(_l2p.type_exponents)
-                                    if _l2p is not None else None
-                                ),
-                                layer2_buckets_before=(
-                                    dict(_l2p.type_buckets_before)
-                                    if _l2p is not None else {}
-                                ),
-                                layer2_buckets_after=(
-                                    dict(_l2p.type_buckets_after)
-                                    if _l2p is not None else {}
-                                ),
-                                layer3_plan=_autoscale_layer3_plan,
-                                ranges_pre=_autoscale_ranges_pre,
-                                ranges_post=_autoscale_ranges_post,
-                            )
-                        )
-                # The commercial parameters are resolved before the scaling
-                # guard, which judges a commercial solve at the solver's own
-                # feasibility tolerance (and prints the ``Solver args`` echo
-                # computed here further down, right before the solver).
-                _commercial_opts = None
-                if _active_solver_cfg.name != "highs":
-                    from flextool.engine.solve._solver_dispatch import (
-                        _PARAM_MAP as _NATIVE_NAMES,
-                        commercial_opt_file_layer,
-                        problem_is_mip,
-                        resolve_commercial_options,
-                    )
-                    if _active_solver_cfg.name in _NATIVE_NAMES:
-                        _opt_text, _opt_label, _opt_untrusted = commercial_opt_file_layer(
-                            _active_solver_cfg.name,
-                            solver_option_files=state.paths.solver_option_files,
-                            solver_config_dir=state.paths.solver_config_dir,
-                            run_options=run_options,
-                        )
-                        _commercial_opts = resolve_commercial_options(
-                            _active_solver_cfg.name,
-                            opt_file=_opt_label,
-                            opt_text=_opt_text,
-                            opt_untrusted=_opt_untrusted,
-                            solver_config=_active_solver_cfg,
-                            run_options=run_options,
-                            solve_name=complete_solve_name,
-                            logger=state.logger,
-                            is_mip=problem_is_mip(getattr(pb, "_vars", None)),
-                        )
-                        # The values in unscaled currency become the solver's
-                        # values when the option file is written
-                        # (``solve_via_subprocess``); the echo shows both.
-                        _, _commercial_translated = _objective_options.translate_for_solver(
-                            pb, _active_solver_cfg.name, "mps", _commercial_opts,
-                        )
-                        _sa_line = _format_solver_args_line(
-                            {o.name: o.value for o in _commercial_opts},
-                            solver=_active_solver_cfg.name,
-                            translated=_objective_options.echo_values(_commercial_translated),
-                        )
-                    else:
-                        _sa_line = None
-                else:
-                    _eff_touched = _solve_highs_options(state, complete_solve_name, baseline=None)
-                    _sa_line = _format_solver_args_line(
-                        _eff_touched, prefer_first=list(_solver_args_map or {}),
-                        translated=_highs_echo_translations(pb, _eff_touched),
-                    )
-                # Scaling guard (before any solver runs; the raise is outside
-                # every ``except``).  First solve of a shape: judged from the
-                # Layer 3 readout.  A cache HIT replays that outcome (no walk,
-                # no ``locate_extremes``) and rechecks this roll's built LP in
-                # polar-high's ``pre_run_check`` (HiGHS only: in-process
-                # ``Problem.solve`` and the --save-memory ``write_mps``).
-                _autoscale_hook = None
-                if _cache_entry is not None:
-                    _autoscale_guard = _cache_entry.guard
-                    if (
-                        _autoscale_layer3_plan is not None
-                        and _active_solver_cfg.name == "highs"
-                    ):
-                        _autoscale_hook = _AutoscaleRollRecheck(
-                            pb, plan=_autoscale_layer3_plan, config=_scaling_cfg,
-                            mode=_autoscale_resolve_guard_mode(run_options),
-                            solve_name=_roll_label(complete_solve_name, _roll_idx),
-                            base_solve=base_solve_name,
-                            layer2_applied=_autoscale_layer2_plan is not None,
-                        )
-                else:
-                    _autoscale_guard = _autoscale_guard_check(
-                        pb, ranges=_l3_readout.get("ranges"),
-                        ranges_pre=_autoscale_ranges_pre,
-                        layer2_plan=_autoscale_layer2_plan,
-                        layer3_plan=_autoscale_layer3_plan,
-                        solve_name=complete_solve_name, run_options=run_options,
-                        scaling_config=_scaling_cfg, logger=self.state.logger,
-                        solver=_active_solver_cfg.name,
-                        commercial_options=_commercial_opts,
-                    )
-                    if _new_cache_entry is not None:
-                        _new_cache_entry.guard = _autoscale_guard
-                _autoscale_emit_console_summary(
-                    ranges_pre=_autoscale_ranges_pre,
-                    ranges_post=_autoscale_ranges_post,
-                    layer2_plan=_autoscale_layer2_plan,
-                    layer3_plan=_autoscale_layer3_plan,
-                    solve_name=base_solve_name,
-                    already_emitted=self._autoscale_summary_emitted,
-                    memrec=_memrec_local if _emit_phase else None,
-                    logger=self.state.logger,
-                    scaling_config=_scaling_cfg,
-                    guard=_autoscale_guard,
-                )
-                _autoscale_write_presolve_report(
-                    solve_name=complete_solve_name, logger=self.state.logger,
-                    work_folder=self.state.paths.work_folder,
-                    ranges=_autoscale_ranges_post or _autoscale_ranges_pre,
-                    layer2_plan=_autoscale_layer2_plan,
-                    layer3_plan=_autoscale_layer3_plan,
-                    guard=_autoscale_guard, scaling_config=_scaling_cfg,
-                )
-                _autoscale_enforce_guard(_autoscale_guard, base_solve=base_solve_name)
-                _phase_prof("autoscale_done")
-                if _autoscale_profile:
-                    _ap("console_summary_done")
-                # Multi-solver dispatch.  ``run_one_solve`` calls
-                # ``pb.solve(keep_solver=True)`` for the default HiGHS path;
-                # routes to
-                # ``solve_via_subprocess`` (HiGHS CLI / commercial CLI) on
-                # every cold path, which always returns a real
-                # ``polar_high.Solution`` with the HiGHS instance read back
-                # from the MPS.  The cascade-level SolverConfig lookup uses
-                # the active solve name with the standard
-                # default-when-absent fallback.
-                from flextool.engine.solve._solver_dispatch import (
-                    run_one_solve,
-                )
-                _t_solve_start = (
-                    time.perf_counter() if _phase_timing else 0.0
-                )
-                # Pre-solve range capture: a subprocess (cold) solve's
-                # Solution carries no
-                # ``streamed_lp_ranges`` (polar-high populates that
-                # during its in-process streaming solve, which the
-                # subprocess child doesn't share with us).  Re-use the
-                # post-Layer-2 RangeReport already computed above to
-                # synthesize the dict :func:`_autoscale_emit_layer1`
-                # consumes, so the per-solve ``autoscale_<solve>.yaml``
-                # still lands under ``solve_data/``.
-                _ranges_for_l1 = _autoscale_ranges_post or _autoscale_ranges_pre
-                # Blank line so HiGHS' "Running HiGHS …" banner (and the
-                # grey solver-output block in the GUI) separates from the
-                # scaling/LP-build rows above it.  The sub-solve's coded
-                # warnings gathered so far print before it.
-                run_warnings.flush()
-                print("", flush=True)
-                # Echo the effective solver options right before HiGHS'
-                # own banner: the full merged, post-precedence set the
-                # solver actually received (``highs.opt`` floor ∪
-                # ``solver_mip_gap`` ∪ DB ``solver_arguments`` ∪ CLI overrides), so the run is
-                # replicable from the log alone.  Resolved with
-                # ``baseline=None`` so the engine-internal determinism /
-                # scale keys are excluded — only what the operator
-                # touched is shown.  Uses ``print`` (not the logger) to
-                # sit in the same stdout stream as the blank separator
-                # above and HiGHS' native banner below — the GUI's
-                # ``execution_window`` parses these printed markers.
-                # A commercial solve echoes the parameters it passes, under
-                # their native names (``Solver args (gurobi): ...``), from the
-                # same resolved list ``run_one_solve`` hands to the CLI
-                # (``_sa_line`` is computed above, before the scaling guard).
-                _print_solver_args(_sa_line)
-                _phase_prof("solve_start")
-                if _horizon_on:
-                    # Before the solve: it releases ``pb._cstrs``.
-                    _horizon_keys = pb.cstr_index()
-                try:
-                    sol = run_one_solve(
-                        pb, _active_solver_cfg, logger=state.logger,
-                        save_memory=_save_memory,
-                        solve_name=complete_solve_name,
-                        work_folder=state.paths.work_folder,
-                        run_options=run_options,
-                        solver_config_dir=state.paths.solver_config_dir,
-                        commercial_options=_commercial_opts,
-                        solver_option_files=state.paths.solver_option_files,
-                        pre_run_check=_autoscale_hook,
-                    )
-                except BaseException as _solve_exc:
-                    # The roll recheck (in ``Problem.solve`` or the
-                    # --save-memory ``write_mps``) or the solve after it
-                    # stopped: the YAML gets this roll's own verdict.
-                    _autoscale_report_recheck_stop(
-                        _autoscale_hook, solve_name=complete_solve_name,
-                        logger=self.state.logger,
-                        work_folder=self.state.paths.work_folder,
-                        ranges=_ranges_for_l1, layer2_plan=_autoscale_layer2_plan,
-                        scaling_config=_scaling_cfg,
-                    )
-                    if _bfinal is None:
-                        raise
-                    from flextool.engine.solve._solver_dispatch import FlexToolSolveOutcomeError
-                    from flextool.engine.solve._subprocess_solve import SolveOutcomeError
-                    if isinstance(_solve_exc, MemoryError):
-                        # The whole model ran out of memory on its way to the solver (the in-process
-                        # HiGHS model or, with --save-memory, the MPS file).
-                        pb = None
-                        return self._benders_final_out_of_memory(complete_solve_name, _solve_exc,
-                                                                 bres=_bfinal, data=data)
-                    if not isinstance(_solve_exc, (SolveOutcomeError, FlexToolSolveOutcomeError)):
-                        # A configuration, licence or internal error (an option the solver refuses, a missing
-                        # binary or licence, a solution file that does not line up): the run fails, as it
-                        # would without Benders.  Only a genuine solve outcome is a failed final solve.
-                        raise
-                    # The solver ended without a solution (infeasible, unbounded, a limit, its process stopped
-                    # or killed): the Benders result stands.
-                    return self._benders_final_not_accepted(
-                        complete_solve_name, problem="failed (the solver gave no solution)",
-                        details=str(_solve_exc), recorded=False, bres=_bfinal, data=data,
-                    )
-                if _autoscale_hook is not None and _autoscale_hook.called:
-                    # The roll's own recheck: report what it used.
-                    _autoscale_layer3_plan = _autoscale_hook.plan
-                    if _autoscale_hook.outcome is not None:
-                        _autoscale_guard = _autoscale_hook.outcome
-                _t_solve_end = (
-                    time.perf_counter() if _phase_timing else 0.0
-                )
-                _phase_prof("after_solve")
-                # Attach the pre-solve ranges as
-                # ``streamed_lp_ranges`` on the Solution so the L1
-                # emit hook (which expects a dict per polar-high's
-                # in-process contract) sees the four (min, max) pairs
-                # the solver actually saw — matrix / cost / col_bound /
-                # row_bound, matching ``ranges_from_streamed``'s key
-                # contract.
-                if (
-                    _ranges_for_l1 is not None
-                    and getattr(sol, "streamed_lp_ranges", None) is None
-                ):
-                    try:
-                        sol.streamed_lp_ranges = {
-                            "matrix": _ranges_for_l1.matrix,
-                            "cost": _ranges_for_l1.cost,
-                            "col_bound": _ranges_for_l1.bound,
-                            "row_bound": _ranges_for_l1.rhs,
-                        }
-                    except Exception:  # pragma: no cover — Solution may
-                        # forbid the assignment in a future polar-high
-                        pass
-                # Eager unscale — restore primal / duals / reduced costs
-                # to the un-scaled coordinate so output writers and
-                # subsequent rolling iterations see physical values.
-                _phase_prof("unscale_start")
-                _autoscale_unscale_post_solve(
-                    sol, _autoscale_layer2_plan,
-                    solve_name=complete_solve_name,
-                    logger=self.state.logger,
-                    problem=pb,
-                    flex_data=data,
-                )
-                _phase_prof("unscale_done")
-            # autoscale Layer 1 (detect) — log the four LP coefficient
-            # ranges + trigger flag now that ``streamed_lp_ranges`` is
-            # populated.  Detection only; Layer 2 / Layer 3 act elsewhere.
-            _phase_prof("layer1emit_start")
-            _autoscale_emit_layer1(
-                sol,
-                solve_name=complete_solve_name,
-                logger=self.state.logger,
-                work_folder=self.state.paths.work_folder
-                if self.state.paths is not None else None,
-                # The warm path keeps its Layer 2 plan on the runner (it
-                # outlives the first build), the cold path in a local.
-                layer2_plan=(
-                    self._autoscale_warm_layer2_plan if warm_active
-                    else locals().get("_autoscale_layer2_plan")
-                ),
-                layer3_plan=locals().get("_autoscale_layer3_plan"),
-                scaling_config=_scaling_cfg,
-                guard=locals().get("_autoscale_guard"),
-            )
-            _phase_prof("layer1emit_done")
-            # Memory checkpoint after the solve completes.  Fires on
-            # level-boundary iters only; on within-group rolling iters
-            # the suppressed deltas accumulate into the next emitted
-            # group's lines.
-            if _memrec_local is not None and _emit_phase:
-                _memrec_local.checkpoint(
-                    "solve_end", self.state.logger,
-                    user_label="Solver",
-                )
+            data = _outcome.data
+            sol, _acc, warm_used = _outcome.solution, _outcome.acceptance, _outcome.reused
             # Emit per-iter lp_build / solve / warm_used rows now that
             # the solve is done and we have valid timestamps from
             # whichever branch ran.  handoff is recorded at end-of-run.
+            # Of a sub-solve in rounds one row each: all the time in the solver, and the rest until the end of the last solve (the builds
+            # and the search for the rows of the next one).
             if _phase_timing:
+                _solver_seconds = sum(end - start for start, end in _spans)
                 _tr.record(
                     "per_iter",
                     subphase="lp_build",
                     solve=complete_solve_name,
                     roll_index=_roll_idx,
-                    seconds=_t_solve_start - _t_build_start,
+                    seconds=_spans[-1][1] - _t_build_start - _solver_seconds,
                     t_start=_t_build_start,
                 )
                 _tr.record(
@@ -2400,8 +1370,8 @@ def _drive_cascade(
                     subphase="solve",
                     solve=complete_solve_name,
                     roll_index=_roll_idx,
-                    seconds=_t_solve_end - _t_solve_start,
-                    t_start=_t_solve_start,
+                    seconds=_solver_seconds,
+                    t_start=_spans[0][0],
                 )
                 _tr.record(
                     "per_iter",
@@ -2441,21 +1411,6 @@ def _drive_cascade(
                     seconds=time.perf_counter() - _t_scale_start,
                     t_start=_t_scale_start,
                 )
-            # Accept/reject the solve on its actual solver diagnostics, not
-            # a bare ``kOptimal`` check.  An interior-point solve run without
-            # crossover (the model generator's ``run_crossover`` choice) can
-            # return a feasible, in-practice-optimal primal that HiGHS refuses
-            # to *certify* (status Unknown) because postsolve left the dual
-            # objective slightly inconsistent.  ``classify_acceptance`` accepts
-            # that case (using the feasible primal) while still rejecting
-            # genuine failures — and reports only what the diagnostics
-            # actually show, never a raw-range scaling guess as the cause.
-            _acc = classify_acceptance(
-                sol,
-                ranges_post=locals().get("_autoscale_ranges_post"),
-                solve_name=complete_solve_name,
-                highs_options=highs_options if _active_solver_cfg.name == "highs" else None,
-            )
             if _bfinal is not None:
                 # The final solve of a Benders solve: recorded beside the Benders verdict, which stays the
                 # solve's acceptance (a non-converged Benders solve is not made optimal by its final solve).
@@ -2540,7 +1495,7 @@ def _drive_cascade(
                 )
                 if _bound_solve not in _bound_warned:
                     _bound_warning = highs_objective_bound_warning(
-                        sol, _bound_solve, highs_options,
+                        sol, _bound_solve, _outcome.highs_options,
                     )
                     if _bound_warning is not None:
                         _bound_warned.add(_bound_solve)
@@ -2599,7 +1554,7 @@ def _drive_cascade(
                         self.state, "current_provider", None,
                     ),
                     csv_dump=getattr(self.state, "csv_dump", False),
-                    horizon_cstr_keys=_horizon_keys,
+                    horizon_cstr_keys=_outcome.row_keys,
                 )
             if _phase_timing:
                 _tr.record(
@@ -2761,120 +1716,22 @@ def _drive_cascade(
                     "outputs_written_end", self.state.logger,
                     user_label="Outputs written",
                 )
-            # Warm-path per-level retention slim.  Per the
-            # user's design:
-            #
-            # * Keep ONE ``Solution.highs`` (the live ``polar_high.Solution``
-            #   wrapping the WarmProblem's HiGHS instance) per level —
-            #   the MOST RECENT parked one of each level.
-            # * Keep ONE ``flex_data_provider`` per level — same gating.
-            # * Drop both as soon as the pipeline has no more upcoming
-            #   solves of that level (``state._all_level_keys[i+1:]``).
-            # * Drop ``Solution._vars`` after ``Outputs written`` on
-            #   warm too (warm-start uses HiGHS' basis, not these
-            #   polars frames).
-            # * Drop ``flex_data`` after the solve consumes it.
-            #
-            # ``flex_data`` and ``solution`` (the Python object, minus
-            # the heavy ``.highs`` + ``._vars`` slots) on the LAST step
-            # overall survive the per-iter slim because cmd_run_flextool
-            # passes them to ``write_outputs``.  We never null the
-            # ``step.solution`` object itself here — only its
-            # ``_vars`` dict and its ``.highs`` reference.
-            #
-            # Memory-pressure-yielding for kept Highs instances is a
-            # future concern, explicitly out of scope per the user.
-            #
-            # ``keep_solutions=True`` opts out of per-iter slimming
-            # entirely — for callers (tests, tools) that read every
-            # step's ``flex_data`` + ``solution`` after the cascade
-            # returns and would crash on the nulled fields otherwise.
+            # What the run still holds of the earlier steps.  Where this solve built its LP, their solutions and input data
+            # went before that (:meth:`_release_solved_lps`); where it used the last LP again, they go now.  Their
+            # Provider goes unless their level goes on after this solve (the outer solve of a nested run).  This step keeps
+            # all: the outputs of the run read its solution, input data and Provider if no solve follows.
+            # ``keep_solutions`` (tests, tools) keeps everything.
             if not _save_memory and not keep_solutions:
-                _all_level_keys = getattr(
-                    self.state, "_all_level_keys", ()
-                )
-                _iter_idx = getattr(
-                    self.state, "_current_iter_index", None,
-                )
-                _upcoming_levels: "set" = set()
-                if _iter_idx is not None and _all_level_keys:
-                    _upcoming_levels = set(
-                        _all_level_keys[_iter_idx + 1:]
-                    )
+                _iter_idx = getattr(self.state, "_current_iter_index", None)
+                _upcoming_levels = (set() if _iter_idx is None
+                                    else set(getattr(self.state, "_all_level_keys", ())[_iter_idx + 1:]))
                 _this_level = self._step_level_keys.get(step_key)
-                # Walk every parked step.  For each, decide whether to
-                # keep its ``solution.highs`` + ``flex_data_provider``.
                 for _k, _step in self._all_steps.items():
-                    _step_lvl = self._step_level_keys.get(_k)
-                    _is_just_parked = (_k == step_key)
-                    # The frames of ``solution`` and ``flex_data`` are dropped on
-                    # every PRIOR step regardless of level (the per-iter
-                    # writers + handoff carrier already consumed them).
-                    if not _is_just_parked and _step.solution is not None:
-                        _step.solution.release_frames()
-                    if not _is_just_parked:
-                        _step.flex_data = None
-                    # ``solution.highs`` + ``flex_data_provider`` are
-                    # kept only on the MOST RECENT parked step of each
-                    # level whose pipeline still has upcoming iters.
-                    # Just-parked step's level always has at least one
-                    # member (itself) so the "drop entire level" rule
-                    # fires only on PRIOR steps whose level is exhausted.
-                    if _is_just_parked:
-                        # Even the just-parked step drops its highs +
-                        # flex_data_provider when its level has no
-                        # more upcoming iters.  Saves the level's last
-                        # parked Highs for the duration of subsequent
-                        # other-level work that would otherwise pin it.
-                        if (
-                            _step_lvl is not None
-                            and _step_lvl not in _upcoming_levels
-                            and _this_level != _step_lvl
-                        ):
-                            # Can't happen: just-parked step's level
-                            # IS ``_this_level``.  Defensive no-op.
-                            pass
+                    if _k == step_key:
                         continue
-                    # Prior step.  Drop its highs / provider when EITHER:
-                    #   (a) the level it belongs to is exhausted
-                    #       (``_step_lvl not in _upcoming_levels`` and
-                    #       ``_step_lvl != _this_level``), OR
-                    #   (b) the level it belongs to is the same as the
-                    #       just-parked step's level — in which case
-                    #       the just-parked step is the new "most recent
-                    #       of this level" and this older sibling is
-                    #       superseded.
-                    _level_exhausted = (
-                        _step_lvl is not None
-                        and _step_lvl != _this_level
-                        and _step_lvl not in _upcoming_levels
-                    )
-                    _same_level_older = (
-                        _step_lvl is not None
-                        and _step_lvl == _this_level
-                    )
-                    if _level_exhausted or _same_level_older:
-                        if _step.solution is not None:
-                            try:
-                                # Null the WHOLE solution, not just
-                                # ``.highs``.  A superseded prior step's
-                                # ``polar_high.Solution`` retains the
-                                # ``col_names``/``row_names`` lists and the
-                                # ``col_value``/``row_dual``/``col_dual``
-                                # numpy arrays — all O(LP size) (~1.26 GB
-                                # per roll on the real DES).  Nulling only
-                                # ``.highs`` released the HiGHS handle but
-                                # left those arrays parked for the whole
-                                # cascade; dropping the whole object is the
-                                # per-roll floor-ratchet release.  Warm
-                                # reuse is unaffected — it runs off
-                                # ``self._warm_problem``, never off parked
-                                # step solutions; and ``handoff`` (the only
-                                # per-step state later consumers need) lives
-                                # on the step, not inside ``solution``.
-                                _step.solution = None
-                            except Exception:  # noqa: BLE001
-                                pass
+                    release_solved_step(_step)
+                    _step_lvl = self._step_level_keys.get(_k)
+                    if _step_lvl is not None and (_step_lvl == _this_level or _step_lvl not in _upcoming_levels):
                         _step.flex_data_provider = None
                 # Trim the libc heap after potentially dropping multiple
                 # large Highs instances + polars frames.

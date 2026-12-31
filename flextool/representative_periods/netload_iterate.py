@@ -55,7 +55,7 @@ Solve subset mechanism
 ``cmd_run_flextool`` has NO ``--solves`` flag; the authoritative, DB-driven
 way to run a subset of a scenario's solves is the ``model.solves`` Array,
 resolved under the scenario's alternative stack
-(:meth:`flextool.engine.input._solve_config.SolveConfig.load_from_db`).  The
+(:meth:`flextool.engine.input._solve_config.SolveConfig.load`).  The
 driver therefore writes a dedicated ``model.solves`` OVERRIDE alternative at
 the TOP of the scenario's stack (mirroring
 :mod:`flextool.calibrate._db_alt`): set to the invest solve(s) for an
@@ -75,7 +75,7 @@ from pathlib import Path
 import spinedb_api as api
 from spinedb_api import Array, import_data
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
+from flextool.input_data._time_series_maps import read_time_series_as_maps
 from spinedb_api.exception import NothingToCommit
 
 from flextool.calibrate._readers import (
@@ -84,7 +84,7 @@ from flextool.calibrate._readers import (
 )
 from flextool.calibrate._solve import run_solve
 from flextool.calibrate._solve_status import assess_solve
-from flextool.engine.input._db_reader import get_single_entities
+from flextool.update_flextool.db_values import get_single_entities
 from flextool.gui.solve_reader import read_scenario_solves
 from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
@@ -281,7 +281,7 @@ def _write_solves_override_alt(
 ) -> None:
     """Set ``model.solves`` = *solves* in a top-of-stack override alternative.
 
-    Writes (idempotently, via ``import_data`` merge) the ``model.solves`` Array
+    Writes (idempotently, replacing the list of an earlier solve) the ``model.solves`` Array
     onto every ``model`` entity under a dedicated override alternative, then
     appends that alternative to *scenario*'s stack at the top rank so its value
     WINS over the baseline solve list.  Re-writing a changed subset UPDATEs the
@@ -303,6 +303,7 @@ def _write_solves_override_alt(
             alternatives=[alt_name],
             entities=entities,
             parameter_values=pvs,
+            on_conflict="replace",      # not "merge", which keeps the end of a longer earlier list
         )
         assert not errors, errors
         try:

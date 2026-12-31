@@ -19,7 +19,9 @@ import json
 import polars as pl
 import pytest
 
-from flextool.engine.input._solve_config import REDUCE_SYSTEM_DETAIL_METHODS, REDUCE_UNIT_DETAIL_METHODS
+from flextool.engine.input._solve_config import (
+    N_1_SOLVE_METHODS, REDUCE_NETWORK_DETAIL_METHODS, REDUCE_SYSTEM_DETAIL_METHODS, REDUCE_UNIT_DETAIL_METHODS,
+)
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._reduce_detail import (
     MIN_LOAD_FIELDS, MIN_TIME_FIELDS, ONLINE_FIELDS, RAMP_FIELDS, apply_reduce_detail, system_parts, unit_parts,
@@ -102,7 +104,7 @@ def _families(pb) -> tuple[set[str], set[str]]:
 
 
 def test_engine_values_are_the_schema_value_lists() -> None:
-    """The resolver accepts exactly the v79 value lists, in order."""
+    """The resolver accepts exactly the shipped value lists, in order."""
     from flextool._resources import package_data_path
 
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as fh:
@@ -112,11 +114,13 @@ def test_engine_values_are_the_schema_value_lists() -> None:
         lists.setdefault(row[0], []).append(row[1])
     assert tuple(lists["reduce_unit_detail_methods"]) == REDUCE_UNIT_DETAIL_METHODS
     assert tuple(lists["reduce_system_detail_methods"]) == REDUCE_SYSTEM_DETAIL_METHODS
+    assert tuple(lists["reduce_network_detail_methods"]) == REDUCE_NETWORK_DETAIL_METHODS
+    assert tuple(lists["n_1_solve_methods"]) == N_1_SOLVE_METHODS
 
 
 def test_level_parts() -> None:
     """online contains every integers_min_limits effect; system values split in the fixed word order."""
-    from flextool.engine.preprocess._reduce_detail import UNIT_PARTS
+    from flextool.engine.preprocess._reduce_detail import NETWORK_PARTS, UNIT_PARTS, network_parts
 
     assert tuple(UNIT_PARTS) == REDUCE_UNIT_DETAIL_METHODS
     assert unit_parts("none") == frozenset()
@@ -125,14 +129,19 @@ def test_level_parts() -> None:
     assert unit_parts("online_ramps") == {"integers", "ramps", "min_limits", "online"}
     assert system_parts("none") == frozenset()
     assert system_parts("inertia_non_synchronous") == {"inertia", "non_synchronous"}
-    assert system_parts("dc_power_flow") == {"dc_power_flow"}
-    assert system_parts("reserves_inertia_non_synchronous_dc_power_flow") == {
-        "reserves", "inertia", "non_synchronous", "dc_power_flow"}
+    assert system_parts("reserves_inertia_non_synchronous") == {"reserves", "inertia", "non_synchronous"}
+    assert tuple(NETWORK_PARTS) == REDUCE_NETWORK_DETAIL_METHODS
+    assert network_parts("none") == frozenset()
+    for value, parts in (("n_1", {"n_1"}), ("dc_power_flow", {"n_1", "dc_power_flow"})):
+        assert network_parts(value) == parts
+        assert network_parts(f"whole_units_{value}") == {"whole_units", *parts}
     for bad in ("online_integers", "relax"):
         with pytest.raises(FlexToolConfigError):
             unit_parts(bad)
     with pytest.raises(FlexToolConfigError):
-        system_parts("dc_power_flow_reserves")
+        system_parts("inertia_reserves")
+    with pytest.raises(FlexToolConfigError, match="reduce_network_detail_method = 'angles'.*none, whole_units, n_1, whole_units_n_1, dc_power_flow, whole_units_dc_power_flow"):
+        network_parts("angles")
 
 
 def test_resolver_roll_realization_and_unknown(tmp_path_factory) -> None:
@@ -143,12 +152,18 @@ def test_resolver_roll_realization_and_unknown(tmp_path_factory) -> None:
     sc = object.__new__(SolveConfig)
     sc.reduce_unit_detail_method = {"inv": "Online ", "typo": "onlin", "blank": "  "}
     sc.reduce_system_detail_method = {"inv": "reserves"}
+    sc.reduce_network_detail_method = {"inv": "dc_power_flow"}
+    sc.n_1_solve_method = {"inv": "Violated_constraints"}
     sc.realized_dispatch_parent = {"inv__realized_dispatch": "inv"}
     assert sc.reduce_unit_detail_for("inv") == "online"
     assert sc.reduce_unit_detail_for("inv_roll_3") == "online"
     assert sc.reduce_unit_detail_for("inv__realized_dispatch") == "online"
     assert sc.reduce_unit_detail_for("inv__realized_dispatch_roll_2") == "online"
     assert sc.reduce_system_detail_for("inv__realized_dispatch") == "reserves"
+    assert sc.reduce_network_detail_for("inv__realized_dispatch_roll_2") == "dc_power_flow"
+    assert sc.reduce_network_detail_for("other") == "none"
+    assert sc.n_1_solve_method_for("inv__realized_dispatch_roll_2") == "violated_constraints"
+    assert sc.n_1_solve_method_for("other") == "automatic"
     assert sc.reduce_unit_detail_for("other") == "none"
     assert sc.reduce_unit_detail_for("blank") == "none"
     assert sc.reduce_system_detail_for("other") == "none"

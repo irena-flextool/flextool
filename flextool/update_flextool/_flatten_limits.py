@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 
 from spinedb_api import Map
 
-from flextool.engine.input._storage_view import _apply, _leaves, map_depth
 from flextool.engine.preprocess.params._existing import LIMIT_METHODS
 from flextool.update_flextool.db_migration.common import _same
 from flextool.update_flextool.db_migration.v85 import _fmt
@@ -31,6 +30,25 @@ PART_LIMITS: dict[str, frozenset[str]] = LIMIT_METHODS
 #: tied storage cannot retire (``_Plan.tie_sizes``), so the retirement and cumulative limits never act on one.
 TIED_LIMITS: frozenset[str] = frozenset({"invest_max_period", "invest_min_period", "invest_max_total",
                                          "invest_min_total"})
+
+
+def _leaves(value) -> list[float]:
+    """The numbers of a constant or a (nested) map of the database."""
+    if isinstance(value, Map):
+        return [x for v in value.values for x in _leaves(v)]
+    return [float(value)] if isinstance(value, (int, float)) and not isinstance(value, bool) else []
+
+
+def map_depth(value) -> int:
+    """The number of index levels of *value* (0 for a constant), the deepest branch counted."""
+    return 1 + max((map_depth(v) for v in value.values), default=0) if isinstance(value, Map) else 0
+
+
+def _apply(value, fn):
+    """*fn* of every number of *value* (a constant or a nested map; keys and index names kept)."""
+    if isinstance(value, Map):
+        return Map(list(value.indexes), [_apply(v, fn) for v in value.values], index_name=value.index_name)
+    return fn(float(value))
 
 
 def _limit_acts(param: str, value) -> bool:

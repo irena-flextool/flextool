@@ -25,12 +25,15 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * FlexTool's own version read with ``importlib.metadata.version("flextool")``: in an editable install the metadata is
   frozen at the last ``pip install -e .``.  ``flextool.update_flextool.install_info.flextool_version`` reads the
   checkout's ``pyproject.toml`` there, and ``flextool_version_label`` adds the test-build tag for people to read.
-* Names that data version 90 replaced (``co2_max_period`` is ``co2_max_annual``, ...): every run upgrades its database
+* Names that data versions 90 and 91 replaced (``co2_max_period`` is ``co2_max_annual``, ...): every run upgrades its database
   first, so an old name in the engine, a plot setting, a document or a fixture matches nothing.  It lives in the steps
   that wrote it, in the step that renames it and its tests, and in the inputs of an older data version.
 * Tests that cannot fail (``tests/CLAUDE.md`` "A test must be able to fail"), in the forms that the source shows: an
   upgrade that starts at the current version, a comparison with the newest version number, a skip where a file of the
   repository is missing, and an absent constraint under a name that no constraint of the model has.
+* Reads of the input database in a run outside the loader: ``flextool.input_data.spine.load_input`` reads the scenario once and
+  closes the database; the rest of the run takes its input from the ``InputData`` it gives.  Another read is slow, and it is
+  one more place to change for another database format.
 * pandas or pyarrow in the program, which works on polars and requires neither (``pyproject.toml``).
 * ``from flextool.x import name`` where ``flextool.x`` has no ``name``: many modules import inside functions, so a rename
   that misses one shows only when a run gets there.
@@ -153,9 +156,12 @@ GROWTH_SLACK = 150
 #: module shrinks; drop it when it is split under the limit.
 LARGE_MODULES: dict[str, int] = {
     # One function (the cascade's per-roll loop, _run_one); a phased refactor is planned separately (item 1048).
-    "flextool/engine/solve/_orchestration/_cascade.py": 2972,
+    "flextool/engine/solve/_orchestration/_cascade.py": 1842,
     # One function (native_run_model, the ordered per-roll emits); a phased refactor is planned separately (item 1048).
     "flextool/engine/solve/_run_model/_native_run_model.py": 1589,
+    # One topic (the reserve requirements and what their providers can hold); three parts of the n-1 rows are functions of their own now
+    # because N-1 security of the DC power flow (_n_1_injection) counts the same loss, and the largest failure of each process is there because its bounds need it.
+    "flextool/engine/model/_reserve.py": 1595,
     # One topic (the self-describing workbook reader: sheet layouts, their parsing and the one-pass sheet read),
     # eleven lines over the limit.
     "flextool/process_inputs/read_self_describing_excel.py": 1511,
@@ -539,6 +545,109 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "the engine too.")
 
 
+#: The code of a run that takes its input from ``InputData``, and in it the loader: the only files that may use the database.
+_RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/spinedb_backend",
+             "flextool/cli/cmd_run_flextool.py")
+_INPUT_LOADER = frozenset({"flextool/input_data/spine.py", "flextool/input_data/_time_series_maps.py",
+                           "flextool/input_data/_database_checks.py"})
+#: Packages for databases, and FlexTool's own modules that read values from one.
+_DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "flextool.update_flextool.db_values", "flextool.gui.solve_reader")
+#: Functions that open a database or read an open one.
+_DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only", "db_data_version",
+                         "read_data_version_ro"})
+#: Methods of a ``DatabaseMapping``.  (Its ``item`` and ``entities`` are left out: a frame and the input object have them too.)
+_DB_READ = re.compile(r"find_[a-z_]+|get_[a-z_]*items?|fetch_all|query|entity|parameter_value")
+#: The one load of a run, the function itself, and the load of each function that a caller without the run's input may call.
+_LOADS_THE_INPUT = frozenset({
+    "flextool/engine/solve/_orchestration/_entry.py", "flextool/input_data/__init__.py", "flextool/input_derivation/__init__.py",
+    "flextool/engine/input/_db_loader.py", "flextool/engine/input/_solve_config.py", "flextool/engine/input/_timeline.py",
+    "flextool/engine/input/_spinedb_reader/__init__.py"})
+
+
+def _called(node: ast.Call) -> str:
+    return getattr(node.func, "attr", None) or getattr(node.func, "id", "")
+
+
+def _loads(text: str) -> int:
+    return sum(isinstance(node, ast.Call) and _called(node) == "load_input" for node in ast.walk(ast.parse(text)))
+
+
+def _database_uses(text: str) -> list[str]:
+    """What in the source *text* touches a database: imports of its packages (also by name) and of what reads one, openers,
+    and calls of its read methods."""
+    def of_a_database(name: str) -> bool:
+        return any(name == module or name.startswith(f"{module}.") for module in _DB_MODULES)
+
+    uses = []
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            found = [alias.name for alias in node.names if of_a_database(alias.name)]
+        elif isinstance(node, ast.ImportFrom):
+            found = [alias.name for alias in node.names
+                     if alias.name in _DB_OPENERS or of_a_database(f"{node.module}.{alias.name}")]
+        elif isinstance(node, ast.Call):
+            called = _called(node)
+            if called in ("import_module", "__import__"):
+                found = [text.value for text in node.args[:1] if isinstance(text, ast.Constant) and of_a_database(str(text.value))]
+            else:
+                found = [called] if isinstance(node.func, ast.Attribute) and (
+                    called in _DB_OPENERS or _DB_READ.fullmatch(called)) else []
+        else:
+            continue
+        uses += [f"{node.lineno}: {name}" for name in found]
+    return uses
+
+
+def test_a_run_reads_the_input_database_only_in_the_loader():
+    uses = {path.relative_to(ROOT).as_posix(): _database_uses(path.read_text(encoding="utf-8"))
+            for path in _tracked_python(*_RUN_CODE)}
+    outside = {file: found for file, found in uses.items() if found and file not in _INPUT_LOADER}
+    assert not outside, (
+        f"The input database, or a value type of spinedb-api, is used outside the loader: {outside}.  A run reads its input once, "
+        "in flextool/input_data/spine.py; take entities, values and definitions from the InputData of the run "
+        "(flextool/input_data/, docs/dev/architecture.md), and let the loader add what it does not have yet.")
+    idle = sorted(file for file in _INPUT_LOADER if not uses.get(file))
+    assert not idle, f"These files do not use the database: take them off _INPUT_LOADER: {idle}"
+
+
+def test_a_run_loads_its_input_in_one_place():
+    loads = {path.relative_to(ROOT).as_posix(): _loads(path.read_text(encoding="utf-8")) for path in _tracked_python(*_RUN_CODE)}
+    assert {file: count for file, count in loads.items() if count} == dict.fromkeys(_LOADS_THE_INPUT, 1), (
+        "load_input reads the whole database again: a function of a run takes the InputData that the run has.  Only the files of "
+        "_LOADS_THE_INPUT call it, once each.")
+
+
+@pytest.mark.parametrize("text", [
+    "import spinedb_api as api\n",
+    "def f():\n    from spinedb_api.parameter_value import Map\n",
+    "import sqlite3\n",
+    "from flextool.update_flextool.db_handle import open_database_mapping\n",
+    "def f(db):\n    return db.find_entities(entity_class_name='node')\n",
+    "def f(db):\n    return db.get_parameter_value_items()\n",
+    "def f(db):\n    db.fetch_all('entity')\n",
+    "def f(db_handle, url):\n    return db_handle.open_database_mapping(url)\n",
+    "from flextool.gui.solve_reader import read_scenario_solves\n",
+    "from flextool.update_flextool import db_values\n",
+    "from flextool.update_flextool.db_values import params_to_dict\n",
+    "from flextool.update_flextool.data_version import db_data_version\n",
+    "def f(db):\n    return db.get_item('entity', id=1)\n",
+    "def f(db):\n    return db.entity(entity_class_name='node', name='west')\n",
+    "def f(db):\n    return db.parameter_value(entity_class_name='node')\n",
+    "import importlib\napi = importlib.import_module('spinedb_api.filters')\n",
+])
+def test_a_read_of_the_database_is_found(text):
+    assert _database_uses(text)
+
+
+def test_code_that_reads_the_input_object_is_not_refused():
+    assert not _database_uses(
+        '"""Uses no spinedb_api."""\nfrom flextool.input_data import load_input\n\n\ndef f(data):\n'
+        "    # not db.find_entities()\n    return data.values('node', 'inflow'), data.entities('node')\n")
+    assert not _database_uses(
+        "from flextool.update_flextool.data_version import newer_version_message\nimport_module('polars')\n"
+        "def f(value, frame):\n    return value.entity[0], frame.item(), frame.get_column('entity')\n")
+
+
 #: pandas and pyarrow, and what of polars needs one of them (its conversions, and the readers and writers that use them).
 _NOT_OURS = ("pandas", "pyarrow")
 _POLARS_WITH_THEM = frozenset({"to_pandas", "from_pandas", "to_arrow", "from_arrow", "use_pyarrow", "pyarrow_options", "from_dataframe",
@@ -708,6 +817,8 @@ _NAMES_BEFORE_V90 = re.compile(
     r"co2_max_(?:period|total)|co2_fee_above_max_(?:period|total)|\bprice_(?:period_)?total\b|co2_capped_total"
     r"|(?:co2|CO2)_price_(?:period|total)_d_g|group_CO2_price_(?:period|total)|\blimit_total\b"
     r"|capacity_(?:max|min)_coeff")
+#: Choices of data version 90 and before (``db_migration/v91.py``).
+_NAMES_BEFORE_V91 = re.compile(r"dc_power_flow_with_angles|non_synchronous_dc_power_flow")
 #: Where they may stand: the migration and its tests, the release history, inputs of an older data version (upgraded
 #: after they are read) with their importers, and this guard.
 _MAY_NAME_THEM = (
@@ -734,10 +845,11 @@ def _tracked_text_files() -> dict[str, str]:
     return texts
 
 
-def test_no_name_that_version_90_replaced_is_left():
+@pytest.mark.parametrize("names, module", [(_NAMES_BEFORE_V90, "v90_names"), (_NAMES_BEFORE_V91, "v91")])
+def test_no_name_that_an_upgrade_replaced_is_left(names, module):
     left = {}
     for name, text in _tracked_text_files().items():
-        if not name.startswith(_MAY_NAME_THEM) and (found := {*_NAMES_BEFORE_V90.findall(name + "\n" + text)}):
+        if not name.startswith(_MAY_NAME_THEM) and (found := {*names.findall(name + "\n" + text)}):
             left[name] = sorted(found)
-    assert left == {}, ("these files have names from before data version 90; the new ones are in "
-                        f"flextool/update_flextool/db_migration/v90_names.py: {left}")
+    assert left == {}, ("these files have names that an upgrade step replaced; the new ones are in "
+                        f"flextool/update_flextool/db_migration/{module}.py: {left}")

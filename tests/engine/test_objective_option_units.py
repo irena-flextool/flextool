@@ -3,7 +3,8 @@
 An objective target / bound / cutoff or an absolute gap (HiGHS ``objective_bound``, ``objective_target``,
 ``mip_abs_gap``; Gurobi ``BestObjStop``, ``MIPGapAbs``; ...) is written in the currency of the model's cost data.
 The solver compares it with the objective it works on: the cost × ``scale_the_objective`` (s, default 1e-6) and,
-for HiGHS, × ``2**user_objective_scale`` (N).  The objective constant (O; profile fees have one) is part of the
+for HiGHS, × ``2**N``, N the sum of ``user_objective_scale`` and ``user_bound_scale``: limits twice as large make
+every cost twice as large.  The objective constant (O; profile fees have one) is part of the
 objective and is scaled with it (item 245).  So HiGHS must get ``2**N · (s·V − O)`` for a level V and
 ``2**N · s·G`` for a gap G.
 
@@ -18,13 +19,15 @@ import json
 from pathlib import Path
 
 import pytest
-from polar_high import Problem
+import polars as pl
+from polar_high import Problem, Sum
 
 from flex_toy_one_unit import data as toy_data
 
 from flextool.engine import build_flextool
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.solve import _benders
+from flextool.engine.solve._objective_options import before_highs_runs
 from flextool.engine.solve._orchestration._highs_options import _format_solver_args_line, _highs_echo_translations
 
 from tests.db_utils import new_db
@@ -101,8 +104,8 @@ def options_db(tmp_path_factory) -> str:
     return _db(tmp_path_factory, "objective_options_db", ARGS)
 
 
-#: ``highs.opt`` of each case: none, or the HiGHS objective factor 2**3 set by hand (Layer 3 respects it).
-HIGHS_OPT = {1.0: "", 8.0: "user_objective_scale=3\n"}
+#: ``highs.opt`` of each case: none, the HiGHS objective factor 2**3 set by hand (Layer 3 respects it), or 2**3 · 2**-5.
+HIGHS_OPT = {1.0: "", 8.0: "user_objective_scale=3\n", 0.25: "user_objective_scale=3\nuser_bound_scale=-5\n"}
 
 
 def _run(url: str, work: Path, highs_opt: str = ""):
@@ -135,10 +138,10 @@ def _args_line(out: str) -> str:
     return lines[-1]
 
 
-@pytest.mark.parametrize("factor", [1.0, 8.0])
+@pytest.mark.parametrize("factor", [1.0, 8.0, 0.25])
 def test_in_process_highs_gets_the_scaled_values(options_db, factor, tmp_path, monkeypatch, capsys) -> None:
     """Autoscale off, s = 1e-6, O = 0: objective_bound 1e15 € → 1e9 · factor, mip_abs_gap 5e5 € → 0.5 · factor,
-    factor = 2**N with N = 3 from highs.opt."""
+    factor = 2**N with N = 3 or 3 - 5 from highs.opt."""
     monkeypatch.setenv("FLEXTOOL_SCALING", "off")
     monkeypatch.delenv("FLEXTOOL_SAVE_MEMORY", raising=False)
     steps = _run(options_db, tmp_path / "w", HIGHS_OPT[factor])
@@ -156,13 +159,13 @@ def test_in_process_highs_follows_the_autoscale_objective_factor(options_db, tmp
     monkeypatch.setenv("FLEXTOOL_SCALING", "full")
     monkeypatch.delenv("FLEXTOOL_SAVE_MEMORY", raising=False)
     steps = _run(options_db, tmp_path / "w")
-    got = _handle_options(steps[SOLVE].solution.highs, ("objective_bound", "mip_abs_gap", "user_objective_scale"))
-    factor = 2.0 ** int(got["user_objective_scale"])
+    got = _handle_options(steps[SOLVE].solution.highs, ("objective_bound", "mip_abs_gap", "user_objective_scale", "user_bound_scale"))
+    factor = 2.0 ** (int(got["user_objective_scale"]) + int(got["user_bound_scale"]))
     assert got["objective_bound"] == pytest.approx(1e9 * factor, rel=1e-12)
     assert got["mip_abs_gap"] == pytest.approx(0.5 * factor, rel=1e-12)
 
 
-@pytest.mark.parametrize(("factor", "bound", "gap"), [(1.0, "1000000000.0", "0.5"), (8.0, "8000000000.0", "4.0")])
+@pytest.mark.parametrize(("factor", "bound", "gap"), [(1.0, "1000000000.0", "0.5"), (8.0, "8000000000.0", "4.0"), (0.25, "250000000.0", "0.125")])
 def test_save_memory_child_gets_the_scaled_values(options_db, factor, bound, gap, tmp_path, monkeypatch) -> None:
     """The child's option file holds the values the solver compares (as in-process); the child applies it as is."""
     monkeypatch.setenv("FLEXTOOL_SCALING", "off")
@@ -171,6 +174,31 @@ def test_save_memory_child_gets_the_scaled_values(options_db, factor, bound, gap
     assert steps[SOLVE].optimal
     opts = _opt_file(tmp_path / "w")
     assert (opts["objective_bound"], opts["mip_abs_gap"]) == (bound, gap)
+
+
+def _with_integers(options: dict) -> Problem:
+    """A problem with one integer variable whose objective is the cost × 1e-3."""
+    pb = Problem()
+    pb.set_objective_scale(1e-3)
+    pb.set_objective(Sum(pb.add_var("y", ("i",), pl.DataFrame({"i": ["a"]}), lower=0.0, upper=1.0, integer=True)))
+    pb.set_solver_options(options)
+    return pb
+
+
+def test_the_options_follow_a_bound_scale_that_is_decided_last() -> None:
+    """The recheck of a roll changes ``user_bound_scale`` right before HiGHS runs.  s = 1e-3, N = 1 + 4: a target of 1050 is 1.05 · 32 = 33.6; the absolute gap of HiGHS, 1e-6 of the objective
+    that it gets, is 3.2e-5, or what the user gave: 10 is 0.01 · 32 = 0.32."""
+    before = before_highs_runs(_with_integers({"user_objective_scale": 1, "user_bound_scale": -3, "objective_target": 1050.0}), lambda _ranges, _highs: {"user_bound_scale": 4})
+    assert before(None, None) == {"user_bound_scale": 4, "objective_target": pytest.approx(33.6), "mip_abs_gap": pytest.approx(3.2e-5)}
+    before = before_highs_runs(_with_integers({"user_bound_scale": 5, "mip_abs_gap": 10.0}))
+    assert before(None, None) == {"mip_abs_gap": pytest.approx(0.32)}
+
+
+def test_the_absolute_gap_follows_the_objective_scale_too() -> None:
+    """2**-15 · 1e-6; without scales HiGHS has its own, and polar-high does the rest."""
+    assert before_highs_runs(_with_integers({"user_objective_scale": -15}))(None, None) == {"mip_abs_gap": pytest.approx(1e-6 / 32768.0)}
+    assert before_highs_runs(_with_integers({"objective_target": 1050.0})) is None
+    assert before_highs_runs(_with_integers({}), lambda _ranges, _highs: None)(None, None) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -241,3 +269,22 @@ def test_benders_master_and_regions_scale_an_absolute_gap(ti_data, monkeypatch) 
     for scale, q, expected in seen:
         assert scale == 1e-3
         assert q == pytest.approx(expected, rel=1e-12)
+
+
+def test_the_benders_master_follows_a_bound_scale(ti_data, monkeypatch) -> None:
+    """1e5 € × 1e-3 × 2**-3 = 12.5."""
+    class Master:
+        def __init__(self, _problem) -> None:
+            pass
+
+        def solve(self, *, pre_run_check):
+            got.update(pre_run_check({}, None))
+            raise _Stop
+
+    got: dict = {}
+    monkeypatch.setattr(_benders._master, "WarmProblem", Master)
+    monkeypatch.setattr(_benders._master, "_silence_if_quiet", lambda _wp: None)
+    with pytest.raises(_Stop):
+        _benders.solve_benders(ti_data, ["region_A", "region_B", "region_C"], workers=1, scale_the_objective=1e-3,
+                               solver_options={"mip_abs_gap": 1e5, "user_bound_scale": -3})
+    assert got == {"mip_abs_gap": pytest.approx(12.5)}

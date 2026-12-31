@@ -1,7 +1,8 @@
-"""Solve-level system-detail reduction (``solve.reduce_system_detail_method``, database version 79).
+"""Solve-level system- and network-detail reduction (``solve.reduce_system_detail_method``, database version 79;
+``solve.reduce_network_detail_method``, 91).
 
-A level clears the FlexData of the system features it names (``preprocess._reduce_detail``): reserves, inertia,
-non-synchronous share limits, DC power flow.  The capacity margin is never reduced.
+A level clears the FlexData of the features it names (``preprocess._reduce_detail``): reserves, inertia and
+non-synchronous share limits (system), DC power flow (network).  The capacity margin is never reduced.
 
 Hand-built models on ``tests/fixtures/tests.json`` (alternative ``init`` only; never a checked-in ``.sqlite``),
 timeset ``2day`` cut to two 1-h steps of period p2020:
@@ -11,7 +12,7 @@ timeset ``2day`` cut to two 1-h steps of period p2020:
   upward and downward reserve ``rsv`` of ``electricity``; unit ``w1`` -> elec (50 MW, non-synchronous);
   ``electricity`` with an inertia limit and a non-synchronous limit; group ``cm`` (elec) with an absolute capacity
   margin in an investment solve.
-* ``dc_triangle``: nodes n1, n2, n3 in group ``ac`` (``dc_power_flow_with_angles``), lines c12, c23, c13 of
+* ``dc_triangle``: nodes n1, n2, n3 in group ``ac`` (``dc_power_flow_n_0``), lines c12, c23, c13 of
   100 MW and equal reactance; supply only at n1 (unit g, 300 MW), demand 180 MW at n3 (penalty 10000 CUR/MWh).
 * ``reserve_only``: ``g1`` 100 MW at elec, demand 80 MW, upward reserve 30 MW at 1000 CUR/MW/h.
 
@@ -31,7 +32,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.preprocess._reduce_detail import (
-    DC_FIELDS, INERTIA_FIELDS, NON_SYNC_FIELDS, RESERVE_FIELDS, SYSTEM_FIELDS, apply_reduce_detail,
+    DC_FIELDS, INERTIA_FIELDS, NETWORK_FIELDS, NON_SYNC_FIELDS, RESERVE_FIELDS, SYSTEM_FIELDS, apply_reduce_detail,
 )
 from tests.engine._unit_db import RunCache, b64, build, unitsize, utf8
 
@@ -112,19 +113,19 @@ def _families(pb) -> tuple[set[str], set[str]]:
     return {n.split("[", 1)[0] for n in m.row_names}, {n.split("[", 1)[0] for n in m.col_names}
 
 
-def _dc_triangle(system: str | None = None) -> tuple[list, list]:
+def _dc_triangle(network: str | None = None) -> tuple[list, list]:
     fe, fv = _fuel()
     ue, uv = _fuel_unit("g", "n1", 300.0)
     ents = fe + ue + [["node", n, None] for n in ("n1", "n2", "n3")] + [["group", "ac", None]]
     ents += [["group__node", ["ac", n], None] for n in ("n1", "n2", "n3")]
-    vals = _timeset() + fv + uv + [["group", "ac", "transfer_method", b64("dc_power_flow_with_angles")],
+    vals = _timeset() + fv + uv + [["group", "ac", "transfer_method", b64("dc_power_flow_n_0")],
                                    ["node", "n3", "inflow", b64(-180.0)], ["node", "n3", "penalty_up", b64(10000.0)]]
     vals += [["node", n, "node_type", b64("balance")] for n in ("n1", "n2", "n3")]
     for c, a, z in (("c12", "n1", "n2"), ("c23", "n2", "n3"), ("c13", "n1", "n3")):
         ents += [["connection", c, None], ["connection__node__node", [c, a, z], None]]
         vals += [["connection", c, "existing", b64(100.0)], ["connection", c, "reactance", b64(0.1)]]
-    if system is not None:
-        vals.append(["solve", SOLVE, "reduce_system_detail_method", b64(system)])
+    if network is not None:
+        vals.append(["solve", SOLVE, "reduce_network_detail_method", b64(network)])
     return ents, vals
 
 
@@ -152,10 +153,6 @@ def _removed(*parts) -> tuple[set[str], set[str]]:
     ("inertia_non_synchronous", _removed(_INERTIA, _NON_SYNC), {"inertia", "non_synchronous"}),
     ("reserves_inertia_non_synchronous", _removed(_RESERVES, _INERTIA, _NON_SYNC),
      {"reserves", "inertia", "non_synchronous"}),
-    # sys_full has no DC power flow group: dc_power_flow finds nothing to reduce there
-    ("dc_power_flow", _removed(), set()),
-    ("reserves_inertia_non_synchronous_dc_power_flow", _removed(_RESERVES, _INERTIA, _NON_SYNC),
-     {"reserves", "inertia", "non_synchronous"}),
 ])
 def test_row_families_per_system_level(tmp_path_factory, level, removed, keys) -> None:
     """Each level removes exactly its families, adds none, and keeps the capacity margin."""
@@ -174,8 +171,14 @@ def test_row_families_per_system_level(tmp_path_factory, level, removed, keys) -
         assert report.removed["reserves"] == ["rsv__down__electricity", "rsv__up__electricity"]
     for key in keys - {"reserves"}:
         assert report.removed[key] == ["electricity"]
-    if level == "dc_power_flow":
-        assert reduced is step.flex_data
+
+
+def test_network_level_without_a_dc_network_changes_nothing(tmp_path_factory) -> None:
+    """sys_full has no DC power-flow group: the data is the same object, and the report has nothing left out."""
+    step = _solve(tmp_path_factory, "rs_full", *_sys_full())
+    reduced, report = apply_reduce_detail(step.flex_data, "none", "none", "dc_power_flow")
+    assert reduced is step.flex_data
+    assert report.removed == {} and report.network == "dc_power_flow"
 
 
 def test_system_level_from_the_database(tmp_path_factory) -> None:
@@ -226,13 +229,16 @@ def test_field_lists_cover_the_system_fields(tmp_path_factory) -> None:
 
     patterns = {"reserves": r"reserve|prundt", "inertia": r"inertia", "non_synchronous": r"nonsync|non_sync",
                 "dc_power_flow": r"dc_|_dc|angle|suscept|reactance"}
+    # The N-1 security of the DC power flow goes with it, or alone.
+    patterns["n_1"] = r"^n_1_|_n_1_overload$|post_outage"
+    fields = {**SYSTEM_FIELDS, "dc_power_flow": DC_FIELDS, "n_1": NETWORK_FIELDS["n_1"]}
     names = {f.name for f in dataclasses.fields(FlexData)}
     for part, pattern in patterns.items():
         found = {n for n in names if re.search(pattern, n, re.IGNORECASE)}
-        assert found == set(SYSTEM_FIELDS[part]), (part, found ^ set(SYSTEM_FIELDS[part]))
+        assert found == set(fields[part]), (part, found ^ set(fields[part]))
     ents, vals = _sys_full()
     step = _solve(tmp_path_factory, "rs_full", ents, vals)
-    reduced, _ = apply_reduce_detail(step.flex_data, "none", "reserves_inertia_non_synchronous_dc_power_flow")
+    reduced, _ = apply_reduce_detail(step.flex_data, "none", "reserves_inertia_non_synchronous", "dc_power_flow")
     for name in RESERVE_FIELDS + INERTIA_FIELDS + NON_SYNC_FIELDS + DC_FIELDS:
         assert getattr(reduced, name) is None, name
 
@@ -262,7 +268,7 @@ def test_field_lists_cover_the_system_frames_by_their_columns(tmp_path_factory) 
     is caught too.  On sys_full: every frame with both a reserve and an upDown column (r, ud) is a reserve field;
     every frame keyed by group (g) whose groups are all inertia / non-synchronous groups is in the reserve,
     inertia or non-synchronous lists.  On dc_triangle: every frame that exists only because of the
-    dc_power_flow_with_angles group (empty for the same lines as plain connections) is a DC field, except the
+    dc_power_flow_n_0 group (empty for the same lines as plain connections) is a DC field, except the
     two-way one-variable arcs the lines keep as lossless transport."""
     frames = _frames(_solve(tmp_path_factory, "rs_full", *_sys_full()).flex_data)
     reserve = {n for n, f in frames.items() if {"r", "ud"} <= set(f.columns)}
@@ -277,7 +283,9 @@ def test_field_lists_cover_the_system_frames_by_their_columns(tmp_path_factory) 
     plain = _frames(_solve(tmp_path_factory, "rs_dc_plain", ents,
                            [v for v in vals if v[2] != "transfer_method"]).flex_data)
     only_dc = set(dc) - set(plain)
-    assert only_dc - {"process_source_sink_2way_1var"} == set(DC_FIELDS), only_dc ^ set(DC_FIELDS)
+    # dc_line_out needs a line with an availability of 0, the others one whose capacity is decided in whole units: none here.
+    expected = set(DC_FIELDS) - {"dc_line_out", "dc_line_switched", "p_dc_line_most_units", "p_dc_line_big_m"}
+    assert only_dc - {"process_source_sink_2way_1var"} == expected, only_dc ^ expected
 
 
 def test_interaction_notes(tmp_path_factory) -> None:

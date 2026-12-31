@@ -6,8 +6,9 @@ from __future__ import annotations
 import polars as pl
 
 from flextool.engine.preprocess.flex_data import FlexData
-from flextool.engine.model import _dc_power_flow
+from flextool.engine.model import _dc_power_flow, _whole_units
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.preprocess._reserve_methods import EXACT_SUBUNIT
 
 from flextool.engine.solve._region_filter._regions import _logger, process_regions
 from flextool.engine.solve._region_filter._master_side import MASTER_SIDE, _limit_groups, _user_constraint_sides
@@ -113,6 +114,18 @@ def _validate_master_units(data: FlexData, units: "frozenset[str] | set[str]", r
             "master, and the region subproblems see only their flows, so these cannot be split: "
             + "; ".join(f"{p} ({', '.join(why)})" for p, why in sorted(problems.items()))
             + ".  Or put all nodes of the unit in one region, or write one user constraint per region.")
+
+
+def _validate_whole_units(data: FlexData) -> None:
+    """Raise when the solve decides capacity in whole units (``capacity_integrality_method`` *integer*): the cuts need the duals
+    of the regions, which a mixed-integer region has not, and the master's optimum as the lower bound comes from an LP that is
+    solved again in each round."""
+    names = sorted(_whole_units.deciding(data))
+    if names and not data.relax_whole_units:
+        raise FlexToolConfigError(
+            f"Benders decomposition cannot decide capacity in whole units (capacity_integrality_method integer): "
+            f"{', '.join(names)}.  Use linear, or reduce_network_detail_method whole_units in this solve (any capacity), or solve "
+            "the model without Benders decomposition.")
 
 
 def _validate_startup_nodes(data: FlexData, region_nodes: dict[str, set[str]],
@@ -383,10 +396,17 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
     dc_hit = sorted(procs & ({str(p) for p in dc_arcs.get_column("p").to_list()} if dc_arcs is not None else set()))
     if dc_hit:
         raise FlexToolConfigError(
-            "Benders decomposition: DC power-flow line(s) between regions (or between a region and the master, or held "
+            "Benders decomposition: AC line(s), modelled with the DC power flow, between regions (or between a region and the master, or held "
             "by the master for a user constraint over regions): "
             + ", ".join(dc_hit) + ".  The split cannot carry the voltage angles across the cut.  Put both nodes "
-            "of the line in one region, or take the nodes out of the dc_power_flow_with_angles group.")
+            "of the line in one region, or take the nodes out of the DC power-flow group.")
+    outages = [getattr(data, name, None) for name in ("n_1_outage_arc", "n_1_injection")]
+    failing = sorted(procs & {str(p) for frame in outages if frame is not None for p in frame["p"].to_list()})
+    if failing:
+        raise FlexToolConfigError(
+            "Benders decomposition: is_DC connection(s) between regions in the outage list of a dc_power_flow_n_1 group: "
+            + ", ".join(failing) + ".  The flows after the outage need the flow of the whole connection, which the split "
+            "replaces with half-flows.  Put both nodes in one region, or take the connection off the outage list.")
     checks = (("a startup_method (online variables)",
                [getattr(data, "process_online_linear", None), getattr(data, "process_online_integer", None)]),
               ("the exclusive_mip transfer method", [getattr(data, "process_exact", None)]),
@@ -526,13 +546,15 @@ def _warn_integer_region(region: str, rdata: FlexData) -> None:
     integer_sets = [getattr(rdata, "process_exact", None)]
     if not getattr(rdata, "relax_integrality", False):
         integer_sets.append(getattr(rdata, "process_online_integer", None))
+        methods = getattr(rdata, "process_reserve_failure_method", None)
+        integer_sets.append(None if methods is None else methods.filter(pl.col("method") == EXACT_SUBUNIT))
     names = sorted(in_region & {str(p) for f in integer_sets
                                 if f is not None and f.height > 0 for p in f.get_column("p").to_list()})
     if names:
         msg = (f"Benders: region {region} has integer variables (startup_method integer, "
-               f"or exclusive_mip transfer method: {', '.join(names)}). Benders cuts come from the duals of the region "
+               f"large_failure_method exact_subunit or exclusive_mip transfer method: {', '.join(names)}). Benders cuts come from the duals of the region "
                "subproblem, which are not valid for a mixed-integer subproblem; the decomposition may stop at a "
                "wrong solution. Set reduce_unit_detail_method = integers (or a level that contains it) on the solve "
-               "to solve the regions as LPs, or use startup_method linear and a non-exact "
-               "transfer method in decomposed regions.")
+               "to solve the regions as LPs, or use startup_method linear, large_failure_method "
+               "full_subunit_always and a non-exact transfer method in decomposed regions.")
         _logger.warning(f"Warning: {msg}")   # the console handler prints it (once; no extra print)

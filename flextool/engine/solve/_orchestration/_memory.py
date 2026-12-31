@@ -593,7 +593,7 @@ def _phase_prof(label: str) -> None:
 # released BEFORE the next solve builds its FlexData + LP — otherwise the two
 # levels' footprints coexist (storage + dispatch ≈ 2x peak; the DES 7/9
 # near-OOM).  This records any prior step whose level is EXHAUSTED (no upcoming
-# solve of that level) yet still holds a live ``solution.highs`` at the instant
+# solve of that level) yet still holds its HiGHS model at the instant
 # a new solve is about to build.  A non-empty record == the cross-level
 # retention bug is present.  Gated by ``FLEXTOOL_LEVEL_RELEASE_AUDIT=1``;
 # consumed by tests/engine/test_cross_level_highs_release.py.
@@ -601,10 +601,27 @@ def _phase_prof(label: str) -> None:
 _LEVEL_RELEASE_AUDIT: "list[dict]" = []
 
 
+def holds_solved_model(step) -> bool:
+    """The *step*'s solution keeps the HiGHS model of its solve alive.  polar-high's ``Solution`` holds the model twice: ``highs``
+    and the function that passes the names to it later (``_highs_name_passer``)."""
+    solution = getattr(step, "solution", None)
+    return (getattr(solution, "highs", None) is not None
+            or getattr(solution, "_highs_name_passer", None) is not None)
+
+
+def release_solved_step(step) -> None:
+    """Drop the solution of a finished *step*, with the HiGHS model and the variables' frames, and its input data.  Reading
+    the solution through another reference says so from then on (``release_frames``)."""
+    if step.solution is not None:
+        step.solution.release_frames()
+        step.solution = None
+    step.flex_data = None
+
+
 def _audit_prior_level_release(*, steps, step_level_keys, all_level_keys,
                                iter_idx, this_level, complete_solve_name):
     """Append a violation record for exhausted-level prior steps still holding
-    a live ``solution.highs``.  No-op unless ``FLEXTOOL_LEVEL_RELEASE_AUDIT=1``."""
+    its HiGHS model.  No-op unless ``FLEXTOOL_LEVEL_RELEASE_AUDIT=1``."""
     if os.environ.get("FLEXTOOL_LEVEL_RELEASE_AUDIT") != "1":
         return
     upcoming = (
@@ -614,8 +631,7 @@ def _audit_prior_level_release(*, steps, step_level_keys, all_level_keys,
     violators = []
     for _k, _step in (steps or {}).items():
         _lvl = step_level_keys.get(_k)
-        sol = getattr(_step, "solution", None)
-        if sol is None or getattr(sol, "highs", None) is None:
+        if not holds_solved_model(_step):
             continue
         if _lvl is not None and _lvl != this_level and _lvl not in upcoming:
             violators.append(_k)
@@ -628,19 +644,15 @@ def _audit_prior_level_release(*, steps, step_level_keys, all_level_keys,
 
 
 def _audit_cold_rebuild_release(*, steps, complete_solve_name, warm_problem_live=False):
-    """At a COLD rebuild (warm_used False), no parked step's HiGHS is the
-    reuse source, so any prior step still holding a live ``solution.highs``
-    is a same-level stacking risk.  Record them (post-release should be
-    empty).  ``warm_problem_live`` flags a previous ``WarmProblem`` still
+    """Before a new LP, no parked step's HiGHS is the reuse source, so any
+    prior step that still holds its model would coexist with the new one.
+    Record them (post-release should be empty).  ``warm_problem_live`` flags a previous ``WarmProblem`` still
     referenced by the cascade solver (its HiGHS instance would coexist with
     the new build); it is recorded as the violator ``"<warm_problem>"``.
     No-op unless ``FLEXTOOL_LEVEL_RELEASE_AUDIT=1``."""
     if os.environ.get("FLEXTOOL_LEVEL_RELEASE_AUDIT") != "1":
         return
-    violators = [
-        _k for _k, _step in (steps or {}).items()
-        if getattr(getattr(_step, "solution", None), "highs", None) is not None
-    ]
+    violators = [_k for _k, _step in (steps or {}).items() if holds_solved_model(_step)]
     if warm_problem_live:
         violators.append("<warm_problem>")
     _LEVEL_RELEASE_AUDIT.append({

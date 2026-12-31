@@ -4,11 +4,9 @@ cumulative-invest bounds.
 Focused constraint tests on ``toy_invest_3d`` (3 periods × 1 investable
 process):
 
-* ``test_max_divest_var_bound`` — covers **B6-2** (`maxDivest_var_bound`):
-  per-unit cap on ``v_divest`` (NOT ``v_invest``).  We give the process
-  an existing fleet of 3, set ``entity_max_units = 2``, and add a
-  positive ``ed_lifetime_fixed_cost_divest`` so divesting is profitable.
-  The structural cap pins v_divest = 2 (the cap), even though existing=3.
+* ``test_retirement_up_to_what_exists`` — the most units that can be built
+  (`p_entity_max_units`) do not bound what is retired: 3 exist, 2 can be
+  built, retiring is profitable, so all 3 go.
 
 * ``test_max_invest_and_divest_entity_period`` — covers **B6-3**
   (`maxInvest_entity_period`) consolidated with **B6-4**
@@ -42,23 +40,18 @@ from .conftest import _solve
 
 
 # ---------------------------------------------------------------------------
-# B6-2 — maxDivest_var_bound (per-unit cap on v_divest).
+# What exists bounds the retirement (maxRetired_existing_p).
 
-def test_max_divest_var_bound(toy_invest_3d):
-    """Covers B6-2 — `maxDivest_var_bound` per-unit cap on v_divest.
-
-    Hand-calc: ed_lifetime_fixed_cost_divest=10 per unit makes divest
-    profitable (objective subtracts 10·v_divest_p); structural cap is
-    p_entity_max_units=2.  No per-period or total caps active.
-    Optimum: v_divest_p[d1]=2 (binds against entity_max_units).
+def test_retirement_up_to_what_exists(toy_invest_3d):
+    """ed_lifetime_fixed_cost_divest=10 per unit makes every retirement
+    profitable (the objective subtracts 10·v_divest_p); 3 units exist in each
+    period, and a retirement counts in its own period only, so v_divest_p = 3 in
+    each.  p_entity_max_units=2 caps what is built, not what is retired.
     """
     d = toy_invest_3d
     periods = ["d1", "d2", "d3"]
-    # Tighten entity_max_units to 2 (the per-unit divest bound RHS).
     p_entity_max_units = Param(("e", "d"),
         pl.DataFrame({"e": ["u"]*3, "d": periods, "value": [2.0]*3}))
-    # Existing capacity 3 — divest reduces flow capacity (v_flow ≤ existing
-    # − Σ v_divest), so we need ≥ cap+ε existing to allow v_divest=2.
     pss = d.process_source_sink
     p_flow_upper_existing = Param(("p", "source", "sink", "d"),
         pss.join(pl.DataFrame({"d": periods}), how="cross")
@@ -85,10 +78,8 @@ def test_max_divest_var_bound(toy_invest_3d):
     )
     pb, sol = _solve(data)
     assert sol.optimal
-    assert "maxDivest_var_bound" in set(pb.cstr_names())
-    # Hand-calc: cap=2 binds; v_invest stays at 0 (no demand).
     v_divest = sol.value("v_divest_p").sort("d")["value"].to_list()
-    assert v_divest == [pytest.approx(2.0, rel=1e-7)] * 3
+    assert v_divest == [pytest.approx(3.0, rel=1e-7)] * 3
 
 
 # ---------------------------------------------------------------------------
@@ -598,8 +589,8 @@ def test_cumulative_min_counts_earlier_divest(toy_invest_3d):
     active at the row's period, not just a divestment of the row's own period.
 
     Hand-calc: existing=3, ``cumulative_min_capacity[u,d3]=3`` (RHS = 3 − 3 = 0 with no divest).
-    Divest is possible only at d1 (``pd_divest_set``/``ed_divest_set`` restricted to d1), capped at
-    2 by ``p_entity_max_units``, and rewarded 10/unit (``ed_lifetime_fixed_cost_divest``) — strictly
+    Divest is possible only at d1 (``pd_divest_set``/``ed_divest_set`` restricted to d1), of the 2 MW
+    that existed before the run (``p_entity_pre_existing``; an earlier solve built the third), and rewarded 10/unit (``ed_lifetime_fixed_cost_divest``) — strictly
     profitable, so the LP divests the full 2 units at d1 regardless of the cumulative row.
     ``edd_divest_active`` makes that divestment active (still subtracted) at every later period, so
     the d3 row becomes ``v_invest[u,d3] − v_divest[u,d1] ≥ 0`` i.e. ``v_invest[u,d3] ≥ 2``.  Investing
@@ -640,8 +631,8 @@ def test_cumulative_min_counts_earlier_divest(toy_invest_3d):
         ed_divest_set=ed_divest_set,
         **cohort_fields(base=d, retired_p=edd_divest_active, divest_p=pd_divest_set),
         ed_lifetime_fixed_cost_divest=ed_lifetime_fixed_cost_divest,
-        # A retirement removes pre-existing capacity only (maxRetired_existing_p): 3 MW (unitsize 1).
-        p_entity_pre_existing=Param(("e", "d"), pl.DataFrame({"e": ["u"]*3, "d": periods, "value": [3.0]*3})),
+        # A retirement removes pre-existing capacity only (maxRetired_existing_p): 2 MW (unitsize 1).
+        p_entity_pre_existing=Param(("e", "d"), pl.DataFrame({"e": ["u"]*3, "d": periods, "value": [2.0]*3})),
         ed_entity_annual_discounted=ed_entity_annual_discounted,
         ed_invest_cumulative=ed_invest_cumulative,
         ed_cumulative_min_capacity=ed_cumulative_min_capacity,

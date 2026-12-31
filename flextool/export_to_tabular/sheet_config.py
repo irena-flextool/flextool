@@ -139,12 +139,25 @@ def is_ladder_value(entity_class: str, param_name: str, value: Any) -> bool:
     fees) is a ladder: its tier level is named ``tier`` (:func:`is_ladder_path`), as the model reads it.  Such a
     value goes to the parameter's ladder sheet, any other to the sheets of the number shapes."""
     from flextool.engine.input._param_shapes import LADDER_PARAMS, is_ladder_path
-    from flextool.engine.input._spinedb_reader import SpineDbReader
     from spinedb_api import Map
 
     if (entity_class, param_name) not in LADDER_PARAMS or not isinstance(value, Map):
         return False
-    return is_ladder_path(tuple(SpineDbReader._index_name_path(value)))
+    return is_ladder_path(_level_names(value))
+
+
+def _level_names(value: Any) -> tuple[str | None, ...]:
+    """The index name of each level of *value*, along its first branch that holds a value, as the model's reader takes
+    them (a series or an array is one level without a name)."""
+    from spinedb_api import Array, Map, TimeSeries
+
+    names: list[str | None] = []
+    while isinstance(value, Map):
+        names.append(value.index_name or None)
+        if not len(value.values):
+            return tuple(names)
+        value = next((v for v in value.values if not (hasattr(v, "indexes") and len(v.values) == 0)), value.values[0])
+    return (*names, None) if isinstance(value, (Array, TimeSeries)) else tuple(names)
 
 
 def classify_param_types(

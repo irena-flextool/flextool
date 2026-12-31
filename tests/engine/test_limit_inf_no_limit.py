@@ -226,7 +226,7 @@ def test_cumulative_limits_without_a_limit_in_one_period(tmp_path_factory) -> No
     wind_coal except inf in p2030: no p2030 rows.  wind_plant has no maximum at all (inf) and a minimum of -inf against 0
     in p2020: no floor either way.
 
-    The bounds of coal_plant's p2030 investment and retirement are what may be in service: existing 500 MW + 1e6
+    The bound of coal_plant's p2030 investment is what may be in service: existing 500 MW + 1e6
     (max_flow_for_unconstrained_variables) without the cap, the cap itself with it."""
     def values(no_limit: bool) -> list:
         cap = b64_map({d: INF if no_limit and d == "p2030" else 1.0e5 for d in YEARS})
@@ -241,12 +241,11 @@ def test_cumulative_limits_without_a_limit_in_one_period(tmp_path_factory) -> No
 
     a, b = (_steps(tmp_path_factory, f"inf_cumulative_{no_limit}", values(no_limit), MULTI_YEAR_CHAIN)
             for no_limit in (True, False))
-    bounds = (f"maxInvest_var_bound[{PLANT},p2030]", f"maxDivest_var_bound[{PLANT},p2030]")
+    bound = f"maxInvest_var_bound[{PLANT},p2030]"
     _assert_lp_minus(a, b, (f"maxCumulative_capacity_p[{PLANT},p2030]",
-                            "maxInvestGroup_entity_cumulative[wind_coal,p2030]"), apart=bounds)
-    for bound in bounds:
-        assert _bound_mw(a, bound) == pytest.approx(500.0 + 1.0e6, rel=1e-9), bound
-        assert _bound_mw(b, bound) == pytest.approx(1.0e5, rel=1e-9), bound
+                            "maxInvestGroup_entity_cumulative[wind_coal,p2030]"), apart=(bound,))
+    assert _bound_mw(a, bound) == pytest.approx(500.0 + 1.0e6, rel=1e-9)
+    assert _bound_mw(b, bound) == pytest.approx(1.0e5, rel=1e-9)
 
 
 # ---------------------------------------------------------------------------

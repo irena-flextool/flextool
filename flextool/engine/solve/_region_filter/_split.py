@@ -26,6 +26,7 @@ from flextool.engine.solve._region_filter._checks import (
     _validate_feature_groups_in_one_region,
     _validate_listed_units,
     _validate_master_units,
+    _validate_whole_units,
     _validate_processes_have_a_side,
     _validate_startup_nodes,
     _validate_user_constraints,
@@ -193,6 +194,7 @@ def split(
     _validate_user_constraints(data, region_nodes, master_hosted_nodes, master_local_procs)
     master_cns = _master_side_constraint_ids(data, region_nodes, master_hosted_nodes, master_local_procs)
     _validate_master_units(data, in_master, region_nodes)
+    _validate_whole_units(data)
     # The master's processes: the arcs between regions and at the master (their investment is the master's); the
     # cut ones are the processes it does not hold whole (half-flows on both sides).
     cut_procs = {str(p) for frame in (severed_cross, severed_rm) for p in frame.get_column("p").to_list()}

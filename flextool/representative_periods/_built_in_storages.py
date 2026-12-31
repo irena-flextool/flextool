@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 from spinedb_api import DatabaseMapping
 
-from flextool.engine.input._db_reader import DictMode, params_to_dict
+from flextool.update_flextool.db_values import DictMode, params_to_dict
 
 
 class BuiltInStorages(NamedTuple):
@@ -28,9 +28,9 @@ class BuiltInStorages(NamedTuple):
 
 def built_in_storages(db: DatabaseMapping) -> BuiltInStorages:
     """The :class:`BuiltInStorages` of the scenario-filtered *db*."""
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+    from flextool.representative_periods._storage_view_mapping import storage_view_of
 
-    view = StorageViewMapping(db).storage_view
+    view = storage_view_of(db)
     if not view.built_in:
         return BuiltInStorages({}, {}, {})
     state_nodes_of: dict[str, list[str]] = {}

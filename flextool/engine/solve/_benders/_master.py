@@ -21,6 +21,7 @@ from flextool.engine.solve._benders._options import _logger, _silence_if_quiet
 from flextool.engine.solve._benders._coupling import _ArcMaster
 from flextool.engine.solve._benders._diagnostics import _benders_failure_message
 from flextool.engine.solve._benders._regions import _INVEST_VAR_NAMES
+from flextool.engine.solve._objective_options import before_highs_runs
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +154,7 @@ class _BendersMaster:
         # iter-0 master (no cuts) is bounded: η has the finite floor and
         # ``v_invest_p ≤ p_entity_max_units`` (FlexTool-emitted) bounds the
         # capacity (and hence ``v_flow`` via ``maxFlow``).
-        self._wp.solve()
+        self._wp.solve(pre_run_check=before_highs_runs(m))
         self._built = True
 
         # Resolve f col-ids per arc by (p, source, sink, d, t) — the SAME

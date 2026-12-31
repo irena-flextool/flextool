@@ -87,6 +87,8 @@ _AXIS_SYNONYMS: dict[str, str] = {
     # Model-internal: the failing process of an n-1 reserve row
     # (model/_reserve.py reserveBalance_{up,down}_n_1_eq).
     "p_fail": "p",
+    # The line of a Δu in n_1_switched_factor (its row has the line p whose flow it changes).
+    "p_switched": "p",
     "node_1": "n",
     "node_2": "n",
     # Mixed-vocab columns (per axis contract).  source/sink columns
@@ -142,8 +144,8 @@ def _resolve_axis(name: str) -> str:
 # ---------------------------------------------------------------------------
 # Cascade-wide axis enum vocabulary.
 #
-# Populated by ``load_flextool`` after ``build_axis_enums`` runs against
-# the SpineDBBackend.  Read by the substrate (``schema_dtype`` /
+# Set by a run from its provider's vocabulary (``build_axis_enums`` on the
+# run's input) and by ``load_flextool``.  Read by the substrate (``schema_dtype`` /
 # ``cast_dim`` / ``rename_to_axis`` / ``lit_axis``) at every scratch-
 # frame / rename / literal site across the cascade.
 #

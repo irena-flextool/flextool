@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 from flextool.engine.preprocess.params._derived._scope import _enums, _try_entities, _try_param, _try_param_explicit
 from flextool.engine.preprocess.params._derived._unitsize import _entity_unitsize_lf
+from flextool.engine.preprocess.params._cohorts import KIND_EXISTING, KIND_INVEST
 from flextool.engine.preprocess.params._lifetime_inputs import _run_frame
 from flextool.engine.preprocess.params._derived._process_method import (
     _piecewise_flags,
@@ -44,7 +45,9 @@ from flextool.input_derivation._method_constants import METHOD_INDIRECT
 #       cpu[p,d] · (in_cap[p,source,sink,d,t] on an indirect input arc | 1)
 #                · (max_share_of_capacity[p, sink] if (p, sink) ∈ process_sink | 1)          otherwise
 #     cpu[p,d] = existing[p,d] / unitsize[p] + Σ_{investment decisions (p, d_i) in service in d} inc[p,d_i]
-#     (the capacity in service plus the investment limits of the solve's own decisions; _capacity_count_lf)
+#                + Σ_{cohorts of p whose life extension is in service in d} the most units it can keep
+#     (the capacity in service plus the limits of the solve's own decisions; _capacity_count_lf, _extended_count_lf);
+#     with cumulative_limits at least what can stand there when existing capacity is retired and built again (_cumulative_count_lf)
 #
 # in_cap is the input limit of :func:`_indirect_input_cap_lf` (``input_share_max`` × the full-load fuel per unit
 # of capacity).  GMPL's ``p_flow_max`` (flextool.mod L1661-1677) used the existing + the whole investment limit
@@ -85,8 +88,8 @@ def _read_arc_max_capacity_coef_lf(source: "InputSource", side: str, explicit: b
     df = (_try_param_explicit(source, ec, pname) if explicit
           else _try_param(source, ec, pname))
     if df is None or df.height == 0:
-        from flextool.engine.preprocess.params._projection import remap_capacity_coef
-        return remap_capacity_coef(source, pl.LazyFrame(
+        from flextool.engine.preprocess.params._fixed_flow_share import share_limits
+        return share_limits(source, pl.LazyFrame(
             schema={"p": schema_dtype(_enums, "p"),
                     node_alias: schema_dtype(_enums, node_alias),
                     "coef": pl.Float64}), side, node_alias, "coef")
@@ -101,9 +104,9 @@ def _read_arc_max_capacity_coef_lf(source: "InputSource", side: str, explicit: b
              .with_columns(pl.col("value").cast(pl.Float64).alias("coef"))
              .select("p", node_alias, "coef")
              .unique(subset=["p", node_alias], keep="last"))
-    # One-input piecewise_linear units: their input_share_max is an output cap (_projection.remap_capacity_coef).
-    from flextool.engine.preprocess.params._projection import remap_capacity_coef
-    return remap_capacity_coef(source, out, side, node_alias, "coef")
+    # One-input piecewise_linear units: their input_share_max is an output cap; at most the fixed_flow_share of the arc.
+    from flextool.engine.preprocess.params._fixed_flow_share import share_limits
+    return share_limits(source, out, side, node_alias, "coef")
 
 
 def _arc_conversion_coef_lf(source: "InputSource",
@@ -433,21 +436,25 @@ def p_flow_upper_of(flex_data, source: "InputSource") -> None:
 
 def capacity_count_inputs(flex_data) -> dict:
     """The capacity keyword arguments of :func:`p_flow_upper_from_source` from ``flex_data``: its unit sizes, its
-    ``p_entity_max_units`` / ``p_entity_all_existing`` and the investment decisions in service
-    (``cohort_alive``)."""
+    ``p_entity_max_units`` / ``p_entity_all_existing``, the investment decisions in service (``cohort_alive``) and the
+    life extensions (``cohort_extend``, ``cdd_extend``)."""
     from flextool.engine.preprocess.params._cohorts import invest_alive
 
     return dict(p_unitsize=getattr(flex_data, "p_unitsize", None),
                 p_entity_max_units=getattr(flex_data, "p_entity_max_units", None),
                 p_entity_all_existing=getattr(flex_data, "p_entity_all_existing", None),
-                invest_alive=invest_alive(getattr(flex_data, "cohort_alive", None)))
+                invest_alive=invest_alive(getattr(flex_data, "cohort_alive", None)),
+                extensions=(None if getattr(flex_data, "cdd_extend", None) is None
+                            else (flex_data.cohort_extend, flex_data.cdd_extend)))
 
 
 def _capacity_count_lf(source: "InputSource", p_unitsize: "Param | None", p_entity_max_units: "Param | None",
-                       p_entity_all_existing: "Param | None", invest_alive: pl.DataFrame | None) -> pl.LazyFrame:
+                       p_entity_all_existing: "Param | None", invest_alive: pl.DataFrame | None,
+                       extensions: "tuple[pl.DataFrame, pl.DataFrame] | None" = None) -> pl.LazyFrame:
     """``[p, d, cap_per_unit]``: the most units of ``p`` that can be in service in ``d``.
 
         cap_per_unit[p,d] = existing[p,d] / unitsize[p] + A_{(p, d_i, d) ∈ invest_alive} inc[p, d_i]
+                            + the units kept by a life extension (:func:`_extended_count_lf`)
         inc[p, d_i]       = max(p_entity_max_units[p, d_i] − existing[p, d_i] / unitsize[p], 0)
         A = Σ  for a process whose invest_method has only per-period limits (invest_period, invest_retire_period)
           = max for the others (a total, a cumulative or no limit)
@@ -455,7 +462,8 @@ def _capacity_count_lf(source: "InputSource", p_unitsize: "Param | None", p_enti
     ``inc`` is the investment limit of the decision in ``d_i`` (``p_entity_max_units`` holds existing + that limit).
     A solve that invests in several periods can have all its decisions in service in ``d``: with per-period limits
     their limits add up; a total, cumulative or no-limit method bounds them together, and each decision's ``inc``
-    already is that whole bound.  A process without an investment decision in service in ``d`` (a solve that
+    already is that whole bound.  ``cumulative_limits`` bounds what stands, not what is built: the capacity it lets a solve
+    retire can be built again, so there the count is at least that of :func:`_cumulative_count_lf`.  A process without an investment decision in service in ``d`` (a solve that
     cannot invest, one that only retires, a decision not yet commissioned) has its capacity in service.
     unitsize 0 (or none) gives an existing count of 0.
     """
@@ -474,8 +482,9 @@ def _capacity_count_lf(source: "InputSource", p_unitsize: "Param | None", p_enti
                                            .then(pl.col("cap") / pl.col("us"))
                                            .otherwise(0.0))
               .select("p", alias_to_axis("d", "d"), "cap_per_unit"))
-    if (p_entity_max_units is None or p_entity_max_units.frame.height == 0
-            or invest_alive is None or invest_alive.height == 0):
+    invests = (p_entity_max_units is not None and p_entity_max_units.frame.height > 0
+               and invest_alive is not None and invest_alive.height > 0)
+    if not invests and extensions is None:
         return base
     keys = ("p", "d")
     utf8 = [pl.col(k).cast(pl.Utf8) for k in keys]
@@ -485,7 +494,23 @@ def _capacity_count_lf(source: "InputSource", p_unitsize: "Param | None", p_enti
              .with_columns(utf8)
              .join(base_u, on=["p", "d"], how="left")
              .select(pl.col("p"), pl.col("d").alias("d_invest"),
-                     inc=(pl.col("value") - pl.col("cap_per_unit").fill_null(0.0)).clip(lower_bound=0.0)))
+                     inc=(pl.col("value") - pl.col("cap_per_unit").fill_null(0.0)).clip(lower_bound=0.0))) if invests else None
+    added = [] if inc is None else [_invested_count_lf(source, inc, invest_alive)]
+    if extensions is not None:
+        added.append(_extended_count_lf(*extensions, base_u, inc, us_df))
+    count = base_u
+    for units in added:
+        count = (count.join(units, on=["p", "d"], how="full", coalesce=True)
+                 .select("p", "d", cap_per_unit=pl.col("cap_per_unit").fill_null(0.0) + pl.col("inc").fill_null(0.0)))
+    standing = None if inc is None else _cumulative_count_lf(source, p_entity_max_units, base_u, invest_alive, extensions, us_df)
+    if standing is not None:
+        count = (count.join(standing, on=["p", "d"], how="left")
+                 .select("p", "d", cap_per_unit=pl.max_horizontal("cap_per_unit", "standing")))
+    return count.select(alias_to_axis("p", "p"), alias_to_axis("d", "d"), "cap_per_unit")
+
+
+def _invested_count_lf(source: "InputSource", inc: pl.LazyFrame, invest_alive: pl.DataFrame) -> pl.LazyFrame:
+    """``[p, d, inc]`` (Utf8 keys): A of :func:`_capacity_count_lf`, the most units that the investment decisions in service in ``d`` add."""
     from flextool.engine.preprocess.params._derived._invest_sets import (
         INVEST_METHODS_INVEST_NO_LIMIT,
         _INVEST_METHODS_INVEST_PERIOD,
@@ -498,16 +523,86 @@ def _capacity_count_lf(source: "InputSource", p_unitsize: "Param | None", p_enti
     per_period_only = sorted(e for e, ms in methods.items()
                              if ms & _INVEST_METHODS_INVEST_PERIOD
                              and not ms & (_INVEST_METHODS_INVEST_TOTAL | INVEST_METHODS_INVEST_NO_LIMIT))
-    added = (invest_alive.lazy()
+    return (invest_alive.lazy()
                .select(pl.col("e").cast(pl.Utf8).alias("p"), pl.col("d_invest").cast(pl.Utf8),
                        pl.col("d").cast(pl.Utf8))
                .join(inc, on=["p", "d_invest"], how="inner")
                .group_by("p", "d")
                .agg(pl.when(pl.col("p").first().is_in(per_period_only))
                       .then(pl.col("inc").sum()).otherwise(pl.col("inc").max()).alias("inc")))
-    return (base_u.join(added, on=["p", "d"], how="full", coalesce=True)
-              .select(alias_to_axis("p", "p"), alias_to_axis("d", "d"),
-                      cap_per_unit=pl.col("cap_per_unit").fill_null(0.0) + pl.col("inc").fill_null(0.0)))
+
+
+def _cumulative_count_lf(source: "InputSource", p_entity_max_units: "Param", existing: pl.LazyFrame, invest_alive: pl.DataFrame,
+                         extensions: "tuple[pl.DataFrame, pl.DataFrame] | None", unitsize: pl.DataFrame) -> "pl.LazyFrame | None":
+    """``[p, d, standing]`` (Utf8 keys): the most units that a process with ``cumulative_limits`` can have in service in ``d``, whatever the
+    solve retires and builds again; None without such a process.
+
+    ``m[p,o]`` (``p_entity_max_units``) is the maximum in units, which holds for the capacity in service in each period o in which the solve
+    decides.  With O[d] = the decisions in service in d::
+
+        standing[p,d] = m[p,d]                                                                      where the solve decides in d
+                      = max_{o ∈ O[d]} (m[p,o] + max(existing[p,d] − existing[p,o], 0)) + extended[p,d]     else, p without a lead time
+                      = existing[p,d] + Σ_{o ∈ O[d]} m[p,o] + extended[p,d]                                 else, p with one
+
+    After the last decision o still in service nothing is added but existing capacity that starts later and life extensions
+    (:func:`_extended_count_lf`, an investment counted with m).  With a ``construction_lead_time`` a decision is not in service in its own
+    period, whose maximum then says nothing about it, and what earlier solves decided can replace existing capacity that ends."""
+    from flextool.engine.preprocess.params._derived._invest_sets import _entity_method_pairs
+    from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
+
+    limited = sorted(e for e, method in _entity_method_pairs(source) if method == "cumulative_limits")
+    if not limited:
+        return None
+    later = (_per_entity_param_lf(source, "construction_lead_time").filter(pl.col("value") > 0.0).select(pl.col("e").cast(pl.Utf8))
+             .unique().collect()["e"].to_list())
+    alive = (invest_alive.lazy().select(pl.col("e").cast(pl.Utf8).alias("p"), pl.col("d_invest").cast(pl.Utf8).alias("o"), pl.col("d").cast(pl.Utf8))
+             .filter(pl.col("p").is_in(limited)))
+    most = (p_entity_max_units.frame.lazy().pipe(rename_to_axis, {"e": "p"})
+            .select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8).alias("o"), m="value"))
+    decided = alive.select("p", "o").unique().join(most, on=["p", "o"], how="left").with_columns(pl.col("m").fill_null(0.0))
+    after = (alive.join(decided, on=["p", "o"], how="inner")
+             .join(existing.rename({"cap_per_unit": "now"}), on=["p", "d"], how="left")
+             .join(existing.rename({"d": "o", "cap_per_unit": "then"}), on=["p", "o"], how="left")
+             .with_columns(pl.col("now", "then").fill_null(0.0))
+             .sort("p", "d", "o").group_by("p", "d", maintain_order=True)
+             .agg(pl.when(pl.col("p").first().is_in(later)).then(pl.col("now").first() + pl.col("m").sum())
+                  .otherwise((pl.col("m") + (pl.col("now") - pl.col("then")).clip(lower_bound=0.0)).max()).alias("standing")))
+    # A period without an investment in service has what exists, and can have what is extended.
+    after = (existing.filter(pl.col("p").is_in(limited)).join(after, on=["p", "d"], how="full", coalesce=True)
+             .select("p", "d", standing=pl.coalesce("standing", "cap_per_unit")))
+    if extensions is not None:
+        extended = _extended_count_lf(*extensions, existing, decided.select("p", d_invest="o", inc="m"), unitsize)
+        after = (after.join(extended.filter(pl.col("p").is_in(limited)), on=["p", "d"], how="full", coalesce=True)
+                 .select("p", "d", standing=pl.col("standing").fill_null(0.0) + pl.col("inc").fill_null(0.0)))
+    return (after.join(decided.select("p", d="o", own="m"), on=["p", "d"], how="full", coalesce=True)
+            .select("p", "d", standing=pl.coalesce("own", "standing")))
+
+
+def _extended_count_lf(parents: pl.DataFrame, counting: pl.DataFrame, existing: pl.LazyFrame, invested: "pl.LazyFrame | None",
+                       unitsize: pl.DataFrame) -> pl.LazyFrame:
+    """``[p, d, inc]`` (Utf8 keys): the most units that the life extensions of ``p`` can keep in service in ``d``, Σ over the cohorts
+    c with an extension in service there (*counting* ``cdd_extend``) of the largest parent size over its options, in units, as the right side of
+    ``maxExtend_cohort`` without the retirements::
+
+        remaining[e,c] (a carried cohort) + size[e,c] / existing[p, d_last] (the existing cohort) + inc[p, d_build] (an investment of this solve)
+
+    *parents*: ``cohort_extend``; *existing* ``[p, d, cap_per_unit]``; *invested* ``[p, d_invest, inc]``."""
+    keys = ["e", "cohort", "d", "d_last", "d_build"]
+    sizes = (parents.lazy().with_columns(pl.col(k).cast(pl.Utf8) for k in keys)
+             .rename({"e": "p", "d": "d_extend"})
+             .join(unitsize.lazy().select(pl.col("p").cast(pl.Utf8), "us"), on="p", how="inner").filter(pl.col("us") != 0.0)
+             .join(existing.rename({"d": "d_last"}), on=["p", "d_last"], how="left"))
+    sizes = (sizes.join(invested.rename({"d_invest": "d_build"}), on=["p", "d_build"], how="left") if invested is not None
+             else sizes.with_columns(inc=pl.lit(0.0)))
+    sizes = sizes.select("p", "cohort", "d_extend", __units=(
+        (pl.col("remaining").fill_null(0.0) + pl.col("size").fill_null(0.0)) / pl.col("us")
+        + pl.when(pl.col("kind") == KIND_EXISTING).then(pl.col("cap_per_unit").fill_null(0.0)).otherwise(0.0)
+        + pl.when(pl.col("kind") == KIND_INVEST).then(pl.col("inc").fill_null(0.0)).otherwise(0.0)))
+    return (counting.lazy().select(pl.col("e").cast(pl.Utf8).alias("p"),
+                                   *(pl.col(k).cast(pl.Utf8) for k in ("cohort", "d_extend", "d")))
+            .join(sizes, on=["p", "cohort", "d_extend"], how="inner")
+            .group_by("p", "cohort", "d").agg(pl.col("__units").max())
+            .sort("p", "d", "cohort").group_by("p", "d", maintain_order=True).agg(pl.col("__units").sum().alias("inc")))
 
 
 def p_flow_upper_from_source(source: "InputSource",
@@ -521,6 +616,7 @@ def p_flow_upper_from_source(source: "InputSource",
                                 classified: pl.DataFrame | None = None,
                                 piecewise_lines: pl.DataFrame | None = None,
                                 invest_alive: pl.DataFrame | None = None,
+                                extensions: "tuple[pl.DataFrame, pl.DataFrame] | None" = None,
                                 ) -> "Param | None":
     """§3.3.5 — per-(p, source, sink, d, t) structural max flow (the formula at the top of this section), the one
     producer of ``p_flow_upper`` (:func:`p_flow_upper_of`).
@@ -542,7 +638,8 @@ def p_flow_upper_from_source(source: "InputSource",
     ``p_entity_max_units`` — per-(e, d) ``max_capacity / unitsize`` (existing + the investment limit of the
     decision in d) of a solve that invests (:func:`p_entity_max_units_from_source`, or the per-solve emit of a
     synthetic sub-solve); ``invest_alive`` — ``[e, d_invest, d]``, the solve's investment decisions and the periods
-    their capacity is in service (``_cohorts.invest_alive``).  See :func:`_capacity_count_lf`.
+    their capacity is in service (``_cohorts.invest_alive``); ``extensions`` — ``(cohort_extend, cdd_extend)``, its life
+    extensions.  See :func:`_capacity_count_lf`.
 
     ``piecewise_lines`` — the lines ``(p, d, seg, slope, intercept)`` of the
     multi-line ``piecewise_linear`` units (see :func:`_indirect_input_cap_lf`);
@@ -566,7 +663,7 @@ def p_flow_upper_from_source(source: "InputSource",
 
     # ── 1. The (p, d) capacity count ────────────────────────────────
     cap_per_unit_lf = _capacity_count_lf(source, p_unitsize, p_entity_max_units, p_entity_all_existing,
-                                         invest_alive)
+                                         invest_alive, extensions)
 
     # ── 2. Indirect input (fuel) arc limit per unit of capacity ─────
     # (p, source, sink, d, t) for the input arcs of indirect units —

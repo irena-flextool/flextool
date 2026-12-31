@@ -107,6 +107,20 @@ def test_two_bus_case_solves_to_the_hand_value(
     assert step.solution.obj == pytest.approx(1450.0 * 8760, rel=1e-9)
 
 
+def test_the_short_term_limit_is_the_rating_after_an_outage(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """rateB 75 over rateA 60 is a ratio of 1.25.  A rateB below rateA is not imported, with a warning; equal, 0 or beside a rateA of
+    0 it says nothing."""
+    text = CASE.replace("60	60	60", "60	75	90").replace("0	0	0	2", "0	80	0	2")
+    url = create_flextool_db_from_matpower(read_matpower(_case_file(tmp_path, text)), str(tmp_path / "rate_b.sqlite"))
+    assert _values(url, "connection", "post_outage_rating_ratio") == {("line_1_2",): pytest.approx(1.25)}
+    assert "rateB" not in caplog.text
+    low = _case_file(tmp_path, CASE.replace("60	60	60", "60	50	60"))
+    with caplog.at_level(logging.WARNING):
+        url = create_flextool_db_from_matpower(read_matpower(low), str(tmp_path / "low.sqlite"))
+    assert _values(url, "connection", "post_outage_rating_ratio") == {}
+    assert "The rateB of line_1_2 is below its rateA" in caplog.text
+
+
 def test_phase_shift_is_reported(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """FlexTool has no phase shifter: a branch with a shift angle is imported without it, with a warning."""
     shifted = CASE.replace("1	2	0	0.1	0	60	60	60	0	0	1", "1	2	0	0.1	0	60	60	60	0	5	1")

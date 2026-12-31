@@ -43,8 +43,8 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
         _delete_marker("user_constraint_prebuilt_nets_retirements"),
     ),
     "dc_power_flow_lines_beside_dc_links": (
-        "W-0603", "DC power-flow lines are the group's connections",
-        ("DC power-flow lines are the connections inside dc_power_flow_with_angles groups (other than "
+        "W-0603", "lines of the DC power flow are the group's connections",
+        ("The AC lines modelled with the DC power flow are the connections inside dc_power_flow_n_0 groups (other than "
          "is_DC connections). Before, a model with any is_DC connection used the is_DC connections "
          "instead: the group's lines had no angle constraints and the reference node could move (results "
          "change)."),

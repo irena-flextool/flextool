@@ -33,6 +33,8 @@ drop out of the signal.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 
 # Series whose scale (mean absolute value) is below this are treated as
@@ -62,6 +64,16 @@ def _series_matrix(
     return np.asarray(rows, dtype=np.float64)
 
 
+def _mean_availability(series: dict[str, list[tuple[str, float]]], timestep_keys: list[str], weights: "Mapping[str, float] | None" = None) -> np.ndarray | None:
+    """The mean of the fully-covering *series* in each hour, weighted by *weights* ``{name: weight}`` (None: all alike); None when no series qualifies."""
+    covering = {name: row for name, data in series.items() if (row := _series_matrix({name: data}, timestep_keys)) is not None}
+    if not covering:
+        return None
+    avail = np.concatenate(list(covering.values()))
+    of_each = [1.0 if weights is None else weights[name] for name in covering]
+    return avail.mean(axis=0) if all(w == 1.0 for w in of_each) else np.average(avail, axis=0, weights=of_each)
+
+
 def _normalize(term: np.ndarray) -> np.ndarray:
     """Scale a signal's variation: subtract its mean, then divide by the mean
     absolute deviation.
@@ -89,14 +101,15 @@ def _normalize(term: np.ndarray) -> np.ndarray:
 def _weighted_vg_term(
     profiles: dict[str, list[tuple[str, float]]],
     timestep_keys: list[str],
-    region_profiles: dict[str, list[str]],
+    region_profiles: Mapping[str, Mapping[str, float]],
     region_demand: dict[str, float],
     n_hours: int,
 ) -> np.ndarray | None:
     """Node-group demand-weighted VG-shortfall term (design §2.0).
 
     Implements ``vg_term_h = Σ_r D_r · mean_{p ∈ region r}(1 - avail_{p,h})`` —
-    the mean shortfall *within* each region, then a ``D_r``-weighted *sum*
+    the mean shortfall *within* each region (a profile of a unit whose
+    ``fixed_flow_share`` splits its output counts by the share in the region), then a ``D_r``-weighted *sum*
     across regions (NOT a flat weighted mean over all profiles). This up-weights
     the shortfall of high-demand regions, which is what makes a coincident
     trough in the big importers dominate the argmax.
@@ -109,27 +122,28 @@ def _weighted_vg_term(
     vg_term = np.zeros(n_hours, dtype=np.float64)
     used_profiles = 0
     total_mapped = 0
-    for region, profile_names in region_profiles.items():
+    for region, weights in region_profiles.items():
         d_r = float(region_demand.get(region, 0.0))
         # Stack the fully-covering profiles of this region.
         region_series = {
-            name: profiles[name] for name in profile_names if name in profiles
+            name: profiles[name] for name in weights if name in profiles
         }
         total_mapped += len(region_series)
-        avail = _series_matrix(region_series, timestep_keys)
+        avail = _mean_availability(region_series, timestep_keys, weights)
         if avail is None:
             continue
+        covering = sum(_series_matrix({name: data}, timestep_keys) is not None for name, data in region_series.items())
         if d_r <= 0.0:
             # A named region that owns profiles but has no scalar demand: warn,
             # it contributes nothing to the weighted sum.
             print(
                 f"  Force-include: region '{region}' owns "
-                f"{avail.shape[0]} profile(s) but D_r == 0 — it does not "
+                f"{covering} profile(s) but D_r == 0 — it does not "
                 f"weight the net-load signal."
             )
             continue
-        vg_term += d_r * (1.0 - avail.mean(axis=0))
-        used_profiles += avail.shape[0]
+        vg_term += d_r * (1.0 - avail)
+        used_profiles += covering
 
     if used_profiles == 0:
         return None
@@ -150,8 +164,9 @@ def build_netload_hourly(
     timestep_keys: list[str],
     *,
     vg_weight: float,
-    region_profiles: dict[str, list[str]] | None = None,
+    region_profiles: Mapping[str, Mapping[str, float]] | None = None,
     region_demand: dict[str, float] | None = None,
+    profile_weights: Mapping[str, float] | None = None,
 ) -> np.ndarray:
     """Build the system-coincident net-load signal, one value per timestep.
 
@@ -195,9 +210,10 @@ def build_netload_hourly(
         timestep_keys: Ordered timestep keys defining the horizon.
         vg_weight: Convex blend weight in [0, 1] on the VG term; the inflow
             term gets ``1 - vg_weight``.
-        region_profiles: Optional region -> profile names mapping. When given
+        region_profiles: Optional region -> ``{profile: weight}`` mapping. When given
             together with ``region_demand``, enables demand-weighting.
         region_demand: Optional region -> demand level ``D_r`` mapping.
+        profile_weights: Weights of the *profiles* in the unweighted mode's mean (None: all alike).
 
     Returns:
         1-D array of length ``len(timestep_keys)``.
@@ -216,9 +232,9 @@ def build_netload_hourly(
                 "region group — falling back to unweighted VG term."
             )
     if vg_term is None:
-        avail = _series_matrix(profiles, timestep_keys)
+        avail = _mean_availability(profiles, timestep_keys, profile_weights)
         if avail is not None:
-            vg_term = 1.0 - avail.mean(axis=0)
+            vg_term = 1.0 - avail
         else:
             vg_term = np.zeros(n_hours, dtype=np.float64)
 
@@ -368,7 +384,7 @@ def _region_scope_forced_indices(
     force_highest_net_load: bool,
     force_window: int | None,
     vg_weight: float,
-    region_profiles: dict[str, list[str]],
+    region_profiles: Mapping[str, Mapping[str, float]],
     region_nodes: dict[str, list[str]],
     budget: int | None,
     region_top_k: int = 1,
@@ -395,7 +411,7 @@ def _region_scope_forced_indices(
             (sustained :func:`score_net` preferred when both set).
         force_window: sub-window for :func:`score_net`.
         vg_weight: convex blend weight on the VG term (per region).
-        region_profiles: region -> profile names attached to that region.
+        region_profiles: region -> ``{profile: weight}`` of the profiles attached to that region.
         region_nodes: region -> member node names (filters the inflows).
         budget: max forced periods; ``None`` covers every region (no cap).
         region_top_k: candidate periods per region (default 1 = its worst lull).
@@ -409,9 +425,9 @@ def _region_scope_forced_indices(
     region_candidates: dict[str, list[int]] = {}
     top_k = max(1, int(region_top_k))
 
-    for region, prof_names in region_profiles.items():
+    for region, weights in region_profiles.items():
         node_set = set(region_nodes.get(region, []))
-        prof_r = {n: profiles[n] for n in prof_names if n in profiles}
+        prof_r = {n: profiles[n] for n in weights if n in profiles}
         inflow_r = {n: v for n, v in inflows.items() if n in node_set}
         # A region with no profile and no time-varying inflow carries no
         # net-load information — skip it (it cannot be scored or covered).
@@ -422,6 +438,7 @@ def _region_scope_forced_indices(
             inflow_r,
             timestep_keys,
             vg_weight=vg_weight,
+            profile_weights=weights,
         )
         if use_net:
             scores_r = score_net(netload_r, period_length, n_base, force_window)
@@ -456,7 +473,7 @@ def compute_forced_indices(
     force_highest_net_load: bool,
     force_window: int | None,
     vg_weight: float,
-    region_profiles: dict[str, list[str]] | None = None,
+    region_profiles: Mapping[str, Mapping[str, float]] | None = None,
     region_demand: dict[str, float] | None = None,
     force_region_scope: bool = False,
     force_region_budget: int | None = None,
@@ -491,7 +508,7 @@ def compute_forced_indices(
         force_highest_net_load: Enable Flag B (sustained net load).
         force_window: Sub-window length for Flag B (``None`` = whole period).
         vg_weight: Convex blend weight on the VG term.
-        region_profiles: Optional region -> profile names mapping (demand-weighted
+        region_profiles: Optional region -> ``{profile: weight}`` mapping (demand-weighted
             system term, or per-region VG term under region scope).
         region_demand: Optional region -> demand level ``D_r`` mapping (system
             demand-weighting only).

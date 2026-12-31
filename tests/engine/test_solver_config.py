@@ -30,9 +30,6 @@ from pathlib import Path
 
 import pytest
 from spinedb_api import Map, import_data
-from spinedb_api.filters.scenario_filter import (
-    apply_scenario_filter_to_subqueries,
-)
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import new_db
@@ -96,11 +93,7 @@ def _inject_param_values(
 
 
 def _load_solve_config(url: str) -> SolveConfig:
-    with open_database_mapping(url) as db:
-        apply_scenario_filter_to_subqueries(db, SCENARIO)
-        return SolveConfig.load_from_db(
-            db, logging.getLogger("test.solver_config")
-        )
+    return SolveConfig.load_from_db_url(url, SCENARIO, logging.getLogger("test.solver_config"))
 
 
 # ---------------------------------------------------------------------------
@@ -150,7 +143,7 @@ def test_solve_config_solver_options_map(tmp_path: Path):
     v56 Batch C.2 folded the legacy ``solver_options`` Map into
     ``solver_arguments`` (retyped to a 1d-map by Batch C.1).  The
     engine-side resolver now sources ``SolverConfig.options`` from
-    ``solver_arguments`` (see ``_solve_config.load_from_db``).
+    ``solver_arguments`` (see ``SolveConfig.load``).
     """
     url = _make_migrated_db(tmp_path)
     _inject_param_values(
@@ -192,7 +185,7 @@ def test_solve_config_solver_convenience_knobs(tmp_path: Path):
 
 
 def test_solve_config_load_idempotent(tmp_path: Path):
-    """Two consecutive load_from_db calls produce the same SolverConfigs.
+    """Two consecutive loads produce the same SolverConfigs.
 
     v56 Batch C.1/C.2: the legacy ``solver_options`` Map was folded
     into ``solver_arguments`` (now a 1d-map).  Batch C.8 removed

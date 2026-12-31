@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from flextool._resources import package_data_path
-from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.extensions import (
     METADATA_PREFIX,
@@ -87,7 +86,14 @@ def test_reserve_items_are_tagged() -> None:
         ("reserve_methods", m) for m in ("no_reserve", "timeseries_only", "dynamic_only", "large_failure_only",
                                          "timeseries_and_dynamic", "timeseries_and_large_failure",
                                          "dynamic_and_large_failure", "all")} | {
-        ("realization_release_methods", m) for m in ("keep", "release")}
+        ("realization_release_methods", m) for m in ("keep", "release")} | {
+        ("large_failure_methods_unit", m) for m in (
+            "whole_flow", "full_subunit_always", "full_subunit_when_online", "equal_subunit_share", "exact_subunit")} | {
+        ("large_failure_methods_storage", m) for m in ("whole_flow", "full_subunit_always", "equal_subunit_share")}
+    assert all(tags.definitions[(cls, "large_failure_method")] == RES for cls in ("unit", "storage"))
+    # That of connections is core: N-1 security of transfer physics reads it too.
+    assert ("connection", "large_failure_method") not in tags.definitions
+    assert ("large_failure_methods_connection", "whole_flow") not in tags.value_list_entries
     assert tags.definitions[("reserve", "realization_release_method")] == RES
     assert tags.parameter_groups["reserve"] == RES
     # inertia is not reserves; the solve-detail reduction entries are complex solves (one tag per item)
@@ -103,12 +109,17 @@ def test_transfer_physics_items_are_tagged() -> None:
     tags = shipped_tags()
     assert {d for d, ext in tags.definitions.items() if ext == TP} == {
         ("connection", "reactance"), ("group", "base_MVA"), ("group", "reference_node"),
-        ("group", "transfer_method"), ("group", "candidate_precapacity_to_avoid_big_m")}
+        ("group", "transfer_method"),
+        ("group", "n_1_monitored_lines"), ("group", "penalty_n_1_overload"),
+        ("connection", "post_outage_rating_ratio"), ("group", "n_1_outage_method"),
+        ("solve", "reduce_network_detail_method"), ("solve", "n_1_solve_method")}
     # is_DC is core (owner decision): it feeds the non-synchronous limit (reserves) as well as the group override
     assert ("connection", "is_DC") not in tags.definitions
     assert TP not in tags.classes.values()
     assert ("connection", "transfer_method") not in tags.definitions
-    assert tags.value_list_entries[("transfer_methods_group", "dc_power_flow_with_angles")] == TP
+    assert tags.value_list_entries[("transfer_methods_group", "dc_power_flow_n_0")] == TP
+    assert tags.value_list_entries[("reduce_network_detail_methods", "dc_power_flow")] == TP
+    assert tags.value_list_entries[("n_1_solve_methods", "violated_constraints")] == TP
     assert tags.value_list_entries[("transfer_methods_group", "regular")] == TP
     assert ("transfer_methods", "regular") not in tags.value_list_entries
 
@@ -192,7 +203,7 @@ def test_stochastic_and_complex_solve_items_are_tagged() -> None:
                      ("reduce_system_detail_methods", CS), ("reduce_unit_detail_methods", CS)):
         assert {e for (name, _), e in tags.value_list_entries.items() if name == lst} == {ext}, lst
     assert tags.value_list_entries[("reduce_system_detail_methods", "reserves")] == CS
-    assert tags.value_list_entries[("reduce_system_detail_methods", "dc_power_flow")] == CS
+    assert ("reduce_system_detail_methods", "dc_power_flow") not in tags.value_list_entries
     binding = {v: e for (name, v), e in tags.value_list_entries.items() if name == "storage_binding_methods"}
     assert binding == {v: CS for v in ("bind_forward_only_blended_weights", "bind_within_period_blended_weights",
                                        "bind_within_solve_blended_weights")}
@@ -312,20 +323,3 @@ def test_installed_list_round_trip(tmp_path: Path) -> None:
         assert names == [METADATA_PREFIX + UC]
         with pytest.raises(ExtensionTagError, match="unknown"):
             write_installed(db, ["no_such_extension"])
-
-
-def test_definition_default_falls_back_to_the_shipped_schema(schema_db_url: str, tmp_path: Path) -> None:
-    """``constraint.sense`` defaults to ``equal`` and ``constraint.constant`` to 0.0 in the shipped schema
-    (``spinedb_schema.json``); a database without the ``constraint`` class gives the same defaults, and a definition
-    the schema does not know stays None."""
-    url = _copy(schema_db_url, tmp_path / "db.sqlite")
-    with open_database_mapping(url) as db:
-        assert parameter_definition_default(db, "constraint", "sense") == "equal"
-        db.remove_items("entity_class", *[c["id"] for c in db.get_items("entity_class") if c["name"] == "constraint"])
-        db.commit_session("no constraint class")
-    with open_database_mapping(url) as db:
-        assert not db.find_parameter_definitions(entity_class_name="constraint", name="sense")
-        assert parameter_definition_default(db, "constraint", "sense") == "equal"
-        assert parameter_definition_default(db, "constraint", "constant") == 0.0
-        assert parameter_definition_default(db, "constraint", "fee_above") is None
-        assert parameter_definition_default(db, "unit", "no_such_parameter") is None

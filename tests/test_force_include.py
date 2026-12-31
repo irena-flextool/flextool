@@ -215,7 +215,7 @@ class TestDemandWeighting:
         b_names = ["pB0"]
         profiles["pB0"] = list(zip(keys, _flat_with_trough(b_trough)))
 
-        region_profiles = {"A": a_names, "B": b_names}
+        region_profiles = {"A": dict.fromkeys(a_names, 1.0), "B": dict.fromkeys(b_names, 1.0)}
         region_demand = {"A": 10.0, "B": 1000.0}
 
         # Unweighted: A's trough (more profiles) wins.
@@ -264,7 +264,7 @@ class TestDemandWeighting:
             {},
             keys,
             vg_weight=1.0,
-            region_profiles={"A": ["pA0"]},
+            region_profiles={"A": {"pA0": 1.0}},
             region_demand={"A": 0.0},
         )
         nl_unweighted = build_netload_hourly(
@@ -304,7 +304,7 @@ class TestRegionScope:
             pname = f"prof_{region}"
             nname = f"node_{region}"
             profiles[pname] = list(zip(keys, [float(v) for v in arr]))
-            region_profiles[region] = [pname]
+            region_profiles[region] = {pname: 1.0}
             region_nodes[region] = [nname]
         return profiles, region_profiles, region_nodes, keys
 

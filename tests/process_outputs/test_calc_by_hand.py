@@ -318,7 +318,7 @@ def _cost_case() -> tuple:
         flow_dt=flow, flow_floor_dt=flow * 0.0, startup_draw_dt=table({("a", "gas"): [1, 0, 0]}, *END), startup_draw_floor_dt=table({("a", "gas"): [0, 0, 0]}, *END),
         costPenalty_node_state_upDown_dt=table({("n", "up"): [4, 0, 0], ("n", "down"): [3, 0, 0]}, "node", "upDown"), costPenalty_inertia_dt=table({}, "group"),
         costPenalty_non_synchronous_dt=table({"g": [0, 1, 0]}, "group"), costPenalty_reserve_upDown_dt=table({("r", "up", "g"): [None, None, 2]}, "reserve", "updown", "node_group"),
-        costPenalty_capacity_margin_d=pd.Series([11.0, 5.0], index=PERIODS))
+        costPenalty_n_1_overload_dt=table({}, "process"), costPenalty_capacity_margin_d=pd.Series([11.0, 5.0], index=PERIODS))
     return par, s, v, r
 
 

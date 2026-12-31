@@ -52,6 +52,13 @@ def test_guards(kw, text) -> None:
     assert text in str(err.value)
 
 
+def test_the_default_failure_method_written_out_is_no_error() -> None:
+    """*whole_flow* asks for nothing, as no value does; another method belongs to the built-in storages."""
+    assert dict(_view(values={"large_failure_method": {"s": "whole_flow"}}).node_of) == {"s": "x"}
+    with pytest.raises(FlexToolConfigError, match="storage s is node_is_the_storage, which takes no large_failure_method"):
+        _view(values={"large_failure_method": {"s": "equal_subunit_share"}})
+
+
 def test_a_storage_without_a_node_is_left_out_with_a_warning() -> None:
     from tests._support.coded_warnings import capture_coded
 
@@ -115,26 +122,16 @@ def test_storage_reads_as_its_node(reader_with_groups) -> None:
 
 
 def test_input_derivation_route_sees_the_same_view(reader_with_groups) -> None:
-    """The proxy of the input derivation gives the same node vocabulary as the reader."""
-    import spinedb_api as api
+    """The input with the storages as nodes, which the input derivation reads, has the reader's node vocabulary."""
+    from flextool.engine.input._input_steps import explicit_values
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
 
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
-
-    with open_database_mapping(reader_with_groups.db_url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config("5weeks_battery_intraperiod_blocks"))
-        view = StorageViewMapping(db)
-        members = {tuple(e["entity_byname"]) for e in view.find_entities(entity_class_name="group__storage_node")}
-        types = {pv["entity_byname"][0]: pv["parsed_value"]
-                 for pv in view.find_parameter_values(entity_class_name="node", parameter_definition_name="node_type")}
-        sizes = {pv["entity_byname"][0]: pv["parsed_value"] for pv in view.find_parameter_values(
-            entity_class_name="node", parameter_definition_name="virtual_unitsize")}
-    assert members == {("gs", "battery"), ("gb", "battery")}
-    assert types["battery"] == "storage"
-    assert sizes == {"battery": 50.0}
-    assert dict(view.storage_view.node_of) == dict(reader_with_groups.storage_view.node_of)
+    data, view = with_storages(load_input(reader_with_groups.db_url, "5weeks_battery_intraperiod_blocks"))
+    assert set(data.entities("group__storage_node")) == {("gs", "battery"), ("gb", "battery")}
+    assert explicit_values(data, "node", "node_type")[("battery",)] == "storage"
+    assert explicit_values(data, "node", "virtual_unitsize") == {("battery",): 50.0}
+    assert dict(view.node_of) == dict(reader_with_groups.storage_view.node_of)
 
 
 class _CountingMapping:
@@ -160,35 +157,32 @@ class _CountingMapping:
 ])
 def test_the_view_reads_the_values_once_and_not_without_storages(reader_with_groups, scenario, reads,
                                                                  storages) -> None:
-    """The input-derivation route builds the view from one read of the scenario's values (a filtered read queries
-    the database again for each parameter); a scenario without a storage needs no value to project the storage
-    definitions under their node names."""
+    """The representative-period tools get the view from one read of the scenario's values (a filtered read queries
+    the database again for each parameter); a scenario without a storage needs no value."""
     import spinedb_api as api
 
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+    from flextool.representative_periods._storage_view_mapping import storage_view_of
 
     with open_database_mapping(reader_with_groups.db_url) as db:
         api.filters.scenario_filter.scenario_filter_from_dict(
             db, api.filters.scenario_filter.scenario_filter_config(scenario))
         counting = _CountingMapping(db)
-        view = StorageViewMapping(counting)
+        view = storage_view_of(counting)
         assert counting.value_reads == reads
-        assert dict(view.storage_view.node_of) == storages
-        # The storage definitions are on the node either way (the backend reads their defaults).
-        assert view.find_parameter_definitions(entity_class_name="node", name="virtual_unitsize")
+        assert dict(view.node_of) == storages
 
 
 def test_mixed_units_warning_counts_group_storage_members(reader_with_groups, tmp_path) -> None:
     """W-0107 (a group capacity limit over members in different units): group g2 with cumulative_max_capacity over
     the storage battery (``group__storage``; its node in t) and the unit wind_plant (output west, MWh) warns, as a
     ``group__node`` membership of battery does."""
-    import logging
     import shutil
 
     import spinedb_api as api
 
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
     from flextool.input_derivation._validators import validate_units_of_measure
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
     from tests._support.coded_warnings import capture_coded
 
     src = Path(reader_with_groups.db_url.removeprefix("sqlite:///"))
@@ -205,13 +199,9 @@ def test_mixed_units_warning_counts_group_storage_members(reader_with_groups, tm
             db.add_item("parameter_value", entity_class_name=cls, entity_byname=(ent,),
                         parameter_definition_name=name, alternative_name="init", value=raw, type=typ)
         db.commit_session("g2")
-    with open_database_mapping(url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config("5weeks_battery_intraperiod_blocks"))
-        with capture_coded() as got:
-            validate_units_of_measure(StorageViewMapping(db), logging.getLogger("test"))
+    data = load_input(url, "5weeks_battery_intraperiod_blocks")
+    with capture_coded() as got:
+        validate_units_of_measure(data, with_storages(data)[0])
     assert "g2" in got.names("W-0107")
 
 

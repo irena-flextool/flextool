@@ -13,6 +13,17 @@
 - **The per-solve loop** is `_orchestration/` (a package): `_cascade._drive_cascade` runs every sub-solve
   (`_run_one`), `_entry` holds `run_chain_from_db` / `run_orchestration`; the HiGHS options, autoscale steps,
   guards, step records and memory diagnostics each have their own module (map in `_orchestration/__init__.py`).
+  `_lp_solver.LpSolver.solve(data, settings)` builds, scales, solves, unscales and judges one LP and returns an accepted
+  or rejected `SolveOutcome`; a sub-solve may call it again with other data.  It knows nothing of why it is called.
+  `_repeated_solves.solve_until_done` repeats it (messages of all solves but the last go to `_run.log` only; the outcome is
+  dropped before the next LP is built, so keep no reference to it, its solution or its acceptance), `_n_1_rounds.N1Rounds` says with
+  which data: the N-1 rows the last solution breaks.  Every round checks all outages.  The driver knows no N-1.  A problem with integers gets most rows from
+  solves without them, to a first solution or with fixed ones (`SolveOutcome.partial`): only a full solve, or a fixed one within the
+  gap that a full one proved (`CostBound`), or after one that stopped at a limit, is the last.  The driver keeps the best solution and
+  the bound, and it alone says "within the gap": a solver status is never renamed.
+  HiGHS compares an objective value (`objective_target`, `objective_bound`, `mip_abs_gap`, its default too) after `user_objective_scale`
+  **and** `user_bound_scale`: `_objective_options.before_highs_runs` goes with every HiGHS solve of a problem with integers.
+  Tests patch `classify_acceptance` and the autoscale steps on `_lp_solver`.
   Patch a name on the submodule whose code reads it, not on the package.
 - **The cascade walk** is `_run_model/` (a package): `_native_run_model.native_run_model` expands the solve tree
   and sets up each sub-solve; the storage steps it calls live in `_rolling_storage`, `_nested_storage`,

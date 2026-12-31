@@ -27,6 +27,11 @@ class SolverRunner:
         cascade subclass overrides it."""
         return None
 
+    def release_lp(self) -> None:
+        """Drop an LP kept for reuse: the next solve belongs to another solve level.  Nothing is kept here; the cascade
+        subclass overrides it."""
+        return None
+
     def run(self, current_solve: str) -> int:  # noqa: ARG002
         """Unimplemented — subclasses override this method.
 

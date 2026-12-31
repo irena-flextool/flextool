@@ -64,10 +64,10 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "One-variable connection at the edge of a non-synchronous group", _GROUPS,
        "The non-synchronous limit counts the flows of a connection with one node in the group both ways: the "
        "flow into the group as infeed, the flow out of it as supply. A one-variable connection "
-       "(`no_losses_no_variable_cost`, and the lines of a `dc_power_flow_with_angles` group, which use it "
+       "(`no_losses_no_variable_cost`, and the lines of a `dc_power_flow_n_0` group, which use it "
        "internally) can flow both ways at once at no cost, so the optimiser can loosen the limit by up to the "
        "line capacity. The case is named as (connection, group). `is_DC` connections are not reported.\n\n"
-       "**How to fix:** use `transfer_method: exclusive_mip` for the connection (a DC power-flow line: check the results "
+       "**How to fix:** use `transfer_method: exclusive_mip` for the connection (an AC line modelled with the DC power flow: check the results "
        "for simultaneous flows both ways)."),
     _w("W-0105", "group's member nodes have different units of measure",
        "Group of nodes in different units of measure", _UOM,
@@ -117,6 +117,31 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** make the link inactive in the alternative, or give it a `max_share` of 0 if it should only raise "
        "the requirement. If the flow should provide reserve, use `profile_method` *upper_limit* or *lower_limit*, or give the profile a `fee_above` or "
        "`fee_below`: the reserve then pays the fee."),
+    _w("W-0114", "large_failure_method of a unit works as full_subunit_always",
+       "Failure of a full subunit whether online or not", _GROUPS,
+       "The unit has `large_failure_method` *full_subunit_when_online* or *exact_subunit*. The first needs `integer` start-ups; both need a solve that keeps "
+       "its integers (`reduce_unit_detail_method`). Where that is missing the reserve covers one full subunit in every time step in which it is available, "
+       "as with *full_subunit_always*: never too little, but more when the unit stands still. A unit whose capacity the solve decides fails as a whole there. "
+       "The first also works so for a unit with a `delay` that fails with its input and holds no downward reserve there (`reliability` 0): it can draw power before a subunit "
+       "is online. "
+       "The debug log has the method of each unit.\n\n"
+       "**How to fix:** nothing, when that is good enough. Set `startup_method` to `integer` for *full_subunit_when_online*, or choose *full_subunit_always* "
+       "yourself.",
+       severity=NOTE),
+    _w("W-0115", "exact_subunit adds {count} yes/no variables to the solve",
+       "exact_subunit in a long solve", _GROUPS,
+       "The unit has `large_failure_method` *exact_subunit*, which has a yes/no variable for each reserve requirement and time step. It is meant for a few "
+       "time steps or very small systems. In a solve of more than three days it can take very long, and a solve with such variables has no prices.\n\n"
+       "**How to fix:** use *full_subunit_when_online* for units with `integer` start-ups and *full_subunit_always* for the others: the cost differs little. "
+       "Or solve fewer time steps at a time.",
+       severity=NOTE),
+    _w("W-0116", "full_subunit_when_online of a unit that can have very many subunits",
+       "full_subunit_when_online without a limit on the subunits", _GROUPS,
+       "The limits of this unit allow more than 100 000 subunits of `virtual_unitsize` to be online, for example because its investment has no limit. The solver "
+       "then cannot tell well between one subunit online and none, and the reserve for the failure of a full subunit can be missing while a few subunits are "
+       "online. The debug log has the number of subunits.\n\n"
+       "**How to fix:** limit the capacity of the unit (`cumulative_max_capacity`, `invest_max_total`) or give it a larger `virtual_unitsize`, the size of a "
+       "real subunit. Or use *full_subunit_always*."),
 
     # -- units and connections (W-02xx) -----------------------------------------------------------------------
     _w("W-0203", "min_load is below the first point of the piecewise_linear curve",
@@ -288,6 +313,13 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "method of a unit, they also give the reason. When the value list `minimum_time_methods` has no "
        "`min_uptime`, an old database upgrade overwrote it, and values that were `min_uptime` now read `none`.\n\n"
        "**How to fix:** set `minimum_time_method` to `both`, `min_uptime` or `min_downtime`, or remove the time."),
+    _w("W-0232", "limit of a {cls} is below one whole unit",
+       "Capacity limit below one whole unit", _VALUES,
+       "The capacity that a solve decides for the entity comes in whole units (`capacity_integrality_method` *integer*), "
+       "and one of its own maxima is below one `virtual_unitsize` in every period. So no unit can ever be built "
+       "(`invest_max_period`, `invest_max_total`), retired (`retire_max_period`, `retire_max_total`) or be in service "
+       "(`cumulative_max_capacity`). The debug log names the limit and the sizes.\n\n"
+       "**How to fix:** raise the limit to at least one unit, give a smaller `virtual_unitsize`, or use *linear*."),
 
     # -- nodes, profiles, time and period keys (W-03xx) -------------------------------------------------------
     _w("W-0300", "node has no units or connections; only slack can meet its inflow",
@@ -328,18 +360,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The profile is a period map without a value for some periods of the solves that run, so the profile is "
        "0 in those periods. The debug log names the periods.\n\n"
        "**How to fix:** add the periods to the map, or give the profile a constant value."),
-    _w("W-0311", "map keys are neither periods nor time steps; value not used",
-       "Map keys that are neither periods nor time steps", _KEYS,
-       "The map keys of the value look like time steps but are neither periods nor time steps of the model, so "
-       "the value is not used. The debug log gives the alternative and the keys.\n\n"
-       "**How to fix:** key the map by period (p2020, ...) or by the time steps of a timeline."),
-    _w("W-0312", "map keys are not periods of this scenario; values dropped",
-       "Map keys that are not periods", _KEYS,
-       "Keys of a period map are not periods. This is an error when the whole database is read; here only the "
-       "scenario's periods were known, so it is a warning and the values with those keys are dropped. The debug "
-       "log lists the values and the closest periods.\n\n"
-       "**How to fix:** rename the keys to periods of the model (or add the periods to "
-       "`model.periods_available`)."),
     _w("W-0313", "storage has no active node; it is left out",
        "Storage without a node", _NODES,
        "The storage is active in the scenario, but no `storage__node` links it to an active node (the link is "
@@ -410,18 +430,135 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** use one commodity per unit of measure."),
     _w("W-0403", "reference node of a DC power-flow network chosen automatically",
        "DC power flow reference node chosen automatically", _DC,
-       "No DC power-flow group of the network names a `reference_node`, so the connected network (the lines of "
-       "every `dc_power_flow_with_angles` group: groups that share a node are one network) gets the node with "
+       "No DC power-flow group of the network names a `reference_node`, so the connected network (the AC lines of "
+       "every `dc_power_flow_n_0` group: groups that share a node are one network) gets the node with "
        "the largest existing capacity as its reference (voltage angle 0; on a tie the first by name). The case "
        "is named as (the network's groups, node).\n\n"
        "**How to fix:** nothing; set `reference_node` to choose it yourself.",
        severity=NOTE),
-    _w("W-0405", "line of a DC power-flow group has zero existing capacity; big-M needed",
-       "DC power-flow line without existing capacity", _DC,
-       "A DC power-flow line with zero existing capacity needs big-M constraints. The debug log gives the "
-       "group's `candidate_precapacity_to_avoid_big_m`.\n\n"
-       "**How to fix:** give the line a small existing capacity (e.g. the "
-       "`candidate_precapacity_to_avoid_big_m` value)."),
+    _w("W-0405", "line has no existing capacity (AC line in the DC power flow)",
+       "AC line without existing capacity", _DC,
+       "The line has no `existing` capacity in any period. In a solve that cannot build it, it is not part of the "
+       "network and changes nothing. In a solve that can invest in it, it holds the voltage angles of its two nodes "
+       "equal until it is built, so the power flows around it as if the two nodes were one. Building it can then "
+       "look better than it is, and so can other lines around it, also those with `capacity_integrality_method` *integer*. "
+       "The same holds for a *linear* line with capacity in a solve that retires all of it, which this "
+       "warning does not name. The debug log says whether a solve can build the line.\n\n"
+       "**How to fix:** if the line exists, give its `existing`. For a new line that a solve can build, set `capacity_integrality_method` to "
+       "*integer*, with the size of the line as `virtual_unitsize`: the line is then part of the network only when it is built, "
+       "and the solve is an integer problem. The warning does not name such lines."),
+    _w("W-0413", "an earlier solve left very little capacity of an AC line (DC power flow)",
+       "AC line with very little capacity", _DC,
+       "Earlier solves built or left less than 1 % of a unit (`virtual_unitsize`) of the line. The line is part of the network with the "
+       "full susceptance of its `reactance`, as a line of any size is, and its small rating limits the difference of the voltage angles of its two "
+       "nodes: little can flow between them on other lines too. FlexTool does not leave such a line out. The debug log has the "
+       "capacity.\n\n"
+       "**How to fix:** set `capacity_integrality_method` to *integer* in the solve that decides the capacity, or take the line out of "
+       "the later solves with an `availability` of 0.",
+       severity=NOTE),
+    _w("W-0414", "an AC line in whole units can have very many units",
+       "AC line in very small units", _DC,
+       "The limits of this line, and what its `reactance` lets it carry, allow more than 100 000 units of `virtual_unitsize`. The solve then cannot tell "
+       "well between a line with one unit and a line without any: it can keep a unit and treat the line as out of the network. The debug log "
+       "has the number of units.\n\n"
+       "**How to fix:** give the line a larger `virtual_unitsize`, the size of a whole circuit, or a limit on its capacity "
+       "(`cumulative_max_capacity`, `invest_max_total`). If N-1 security has a DC link (`is_DC`) without a limit as an outage, limit the link."),
+    _w("W-0420", "a new AC line that an earlier solve built in part stays so",
+       "New AC line that was built in part", _DC,
+       "An earlier solve left out whole units (`reduce_network_detail_method` *whole_units*) and built a part of the one unit that a new AC line (modelled with the DC power flow) can "
+       "have. This solve decides whole units, and a whole unit beside that part would be more than one. So the line stays as it was built until its lifetime ends. The debug log has "
+       "the capacity.\n\n"
+       "If this solve is infeasible, look for a minimum of a group or a user constraint that needs more capacity of the line. A minimum of the line itself is an input error.\n\n"
+       "**How to fix:** decide whole units in the solve whose investments are realized, or leave them out in this solve too.",
+       severity=NOTE),
+    _w("W-0415", "new AC line in whole units is built as one unit; its limits allow more",
+       "New AC line is one unit", _DC,
+       "An AC line with `capacity_integrality_method` *integer* and without `existing` capacity can have one unit of `virtual_unitsize` in service at a time, "
+       "because its `reactance` is that of one unit. The limits of this line allow more, or it has no limit. A minimum of the total "
+       "investment above one unit can only be met by building the line again after its lifetime ends or after it is retired.\n\n"
+       "**How to fix:** nothing, when one circuit is what you mean. Give each further circuit as a connection of its own, or raise "
+       "`virtual_unitsize` and lower `reactance` to those of the whole line.",
+       severity=NOTE),
+    _w("W-0409", "many rows of N-1 security: {rows} ({lines} lines, {outages} outages, {steps} steps)",
+       "N-1 security makes a very large problem", _DC,
+       "Each protected line has two rows per outage and time step, which is more than 5 million rows here, and the solve has all of "
+       "them (`n_1_solve_method` *all_constraints*, or a Benders solve). It can take very long or run out of memory.\n\n"
+       "**How to fix:** set `n_1_solve_method` to *automatic* (without Benders), solve fewer steps at a time (`solve_mode` *rolling_window*), protect fewer lines (a group with "
+       "`n_1_monitored_lines`), or list the outages that matter (`group__connection` of the `dc_power_flow_n_1` group). A "
+       "`post_outage_rating_ratio` above 1 also leaves out rows that cannot matter.",
+       severity=NOTE),
+    _w("W-0410", "outage splits the DC power-flow network; nothing is required after it",
+       "N-1 outage that splits the network", _DC,
+       "No other line that exists joins the two ends of this line (or `is_DC` connection), so its outage cuts the network of a "
+       "`dc_power_flow_n_1` group in two. That can be in some time steps only, when `availability` takes the line beside it away or, "
+       "with `large_failure_method` *equal_circuit_share*, leaves one of its own circuits in service. A line of several circuits fails whole with *whole_flow* "
+       "(default). N-1 security requires nothing after this outage, because the line has no "
+       "`large_failure_ratio`. The results have the power that it loses (`n_1_lost_dt_e`, `n_1_lost_d_e`).\n\n"
+       "**How to fix:** nothing, when the loss is accepted. If a part of the network must replace the power with its own reserve, give the line a "
+       "`large_failure_ratio` at its node there (`reserve__upDown__connection__node`), in a reserve group with a large_failure `reserve_method`. "
+       "If only one of its circuits should fail, set `large_failure_method` of the connection to *equal_circuit_share*. Otherwise add the second line.",
+       severity=NOTE),
+    _w("W-0412", "line splits the network but is not in the N-1 outage list",
+       "Splitting line missing from the N-1 outage list", _DC,
+       "The `dc_power_flow_n_1` group has an outage list (members in `group__connection`, `group__unit` or `group__storage`). This line has a "
+       "`large_failure_ratio` and is the only connection between two parts of the network, but it is not on the list. N-1 security then does "
+       "not check its outage: the ratio only asks for reserve anywhere in the reserve group, also on the side of the line where it does not help.\n\n"
+       "**How to fix:** add the line to the group (`group__connection`), and the part that loses the power must replace it with reserve of "
+       "its own. Nothing, when reserve on either side is good enough.",
+       severity=NOTE),
+    _w("W-0416", "n_1_outage_method has no effect: the group has an N-1 outage list",
+       "Two ways to choose the N-1 outages", _DC,
+       "The `dc_power_flow_n_1` group has members in `group__connection`, `group__unit` or `group__storage`. They are its outage list: exactly those outages "
+       "are checked, whatever its `n_1_outage_method` says.\n\n"
+       "**How to fix:** remove the `n_1_outage_method` of the group, or its members if the method should choose the outages.",
+       severity=NOTE),
+    _w("W-0418", "no real limit on the power that the failure of this process takes: {size}",
+       "Outage without a limit beside AC lines in whole units", _DC,
+       "This plant or link can fail in a `dc_power_flow_n_1` network with AC lines in whole units that the solve can build or retire. The message says which size has no limit: "
+       "its `existing` is 100 000 MW or more, a number that stands for \"enough\", or its investment has no limit.\n\n"
+       "With *so what can leave its node counts* in the message, the solve counts what the lines and links at the node carry away and what is used there, or what a profile makes the "
+       "process give. That is right unless something else, such as a minimum load, keeps the process running above it.\n\n"
+       "Without it, what its node can use or pass on has no limit either, for example because "
+       "another process there has none, or a profile makes the existing capacity run. The solve then cannot tell well between a line that is there and "
+       "one that is not after the outage, and its result can be wrong. The debug log has the most power.\n\n"
+       "**How to fix:** give the plant or link the capacity that it really has (`existing`), or a limit on its investment (`cumulative_max_capacity`, `invest_max_total`). Or limit the other "
+       "processes without one at its node."),
+    _w("W-0417", "link inside the N-1 network is no outage: no large_failure_ratio there",
+       "`is_DC` connection that is no N-1 outage", _DC,
+       "This `is_DC` connection joins two nodes of the network of a `dc_power_flow_n_1` group. Every line of such a network is an outage, but an `is_DC` connection only "
+       "when it has a `large_failure_ratio` at one of its nodes, in a reserve group with that node and a large_failure `reserve_method`, whatever `n_1_outage_method` "
+       "says. So N-1 security does not check what happens when this connection fails: its power would move to the lines.\n\n"
+       "**How to fix:** nothing, when its failure need not be checked. Otherwise give it such a `large_failure_ratio` (`reserve__upDown__connection__node`), and reserve must "
+       "cover it too. To check it without reserve, make the group an outage list (`group__connection`) with this connection and the other outages to check.",
+       severity=NOTE),
+    _w("W-0411", "solve '{solve}' {found}",
+       "Network is not N-1 secure", _DC,
+       "The network of a `dc_power_flow_n_1` group does not survive every outage in some realized time steps, for one or both of two reasons, or it is not known whether it does.\n\n"
+       "*Overload:* a protected line would carry more than its rating after an outage. The model paid `penalty_n_1_overload` for it, because nothing else "
+       "was possible or because it was cheaper. In a solve that builds AC lines in whole units it can also be an outage that the solve did not check, because "
+       "it splits the network without the new lines: a dispatch solve after it checks it. The warning names the largest overload, with its line and its outage. The "
+       "results have each line's loading, overload and worst outages (`n_1_loading_dt_e`, `n_1_worst_outage_dt_e`, and per period `n_1_loading_d_e`, `n_1_worst_outage_d_e`).\n\n"
+       "*Reserve does not cover:* reserve cannot replace all the power of a unit, a storage or an `is_DC` connection that fails, or of a line with a "
+       "`large_failure_ratio` whose outage splits the network, because there is not enough of it (after a split: on the side that lost the power) "
+       "or because the lines cannot bring it. The model paid `penalty_reserve`. The warning names the largest part that is missing. It leaves out an outage that the free capacity of the units "
+       "could cover, when another one of the same requirement lacks as much or more: the model pays for the largest shortfall only. The "
+       "results have the requirement and the shortfall of each reserve group (`reserve__upDown__group__dt`).\n\n"
+       "*Not checked:* the solve leaves out whole units (`reduce_network_detail_method` *whole_units*) and built an AC line in part. Such a line has no power flow after an outage, so nothing is known about the "
+       "lines of its network in that period: the tables have no loading of them. The other networks are checked. A dispatch solve after it, or the solve with its whole units, checks them.\n\n"
+       "The outage of a unit, a storage or a line that splits the network has the reserve in its name: there the lines are too full with the reserve that replaces its power.\n\n"
+       "**How to fix:** give the model more to choose from (units that can run elsewhere, reserve at other nodes, investments in the lines), correct a "
+       "`post_outage_rating_ratio` that is too low, or raise `penalty_n_1_overload` or `penalty_reserve` if the overload or the shortfall was only cheaper."),
+    _w("W-0419", "solve '{solve}' has unserved energy; N-1 limits may be the cause: {found}",
+       "Unserved energy in a network with N-1 security", _DC,
+       "Demand is not served at these nodes of a `dc_power_flow_n_1` group in some realized time steps, and N-1 security holds the solution back there: a protected line is "
+       "full after an outage, or the nodes must replace the power of a line whose outage splits the network. To leave demand unserved can then be cheaper than an overload: every "
+       "protected line pays `penalty_n_1_overload` for its own worst outage, so four lines at 5000 CUR/MWh cost more than one MWh at a `penalty_up` of 10 000. "
+       "The rating of a line before any outage can be the reason as well. There is no warning where no line is full after an outage or where power is as scarce in all of the connected network, "
+       "because the energy is then missing for another reason: no node there has a lower price, or, in a solve with integers, which has no prices, no unit, storage or link could give more.\n\n"
+       "**How to find out:** solve the scenario once with `reduce_network_detail_method` *n_1* in the solve. What is served then was left unserved because of N-1 security. Or lower "
+       "`penalty_n_1_overload` below `penalty_up` divided by the number of lines: the demand is served, and the results show the overload instead (W-0411).\n\n"
+       "**How to fix:** give the network what it lacks: units or reserve behind the full lines, more line capacity, a `post_outage_rating_ratio` above 1. Nothing, when unserved "
+       "demand is meant to be cheaper than an overload."),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
        "Plot of a result table removed in 4.8.0", _PLOTS,
        "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "

@@ -78,6 +78,26 @@ limit.
 **The way out: let each solve start at the first hour that it realizes.** A storage that is bound over the periods then
 starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm.
 
+### AC lines that the investment solve decides
+
+This is about AC lines modelled with the DC power flow, in an investment solve before a dispatch solve. The dispatch solve can have more
+detail: integer start-ups, or N-1 security (`transfer_method` *dc_power_flow_n_1*) that the investment solve leaves out with
+`reduce_network_detail_method` *n_1*.
+
+- **A line that got capacity has the same flows in both solves**, for the same data. Of a line of 100 MW with *linear* investments, 30 MW are an
+  ordinary line of 30 MW in the dispatch, with the full susceptance of its `reactance`.
+- **A *linear* line that got none differs.** In the investment solve it holds the voltage angles of its two nodes equal. In the
+  dispatch it is not part of the network, which is right. The same holds for a line that the investment solve retires
+  completely or does not extend. With `capacity_integrality_method` *integer* both solves leave the line out, so they agree here too
+  ([capacity in whole units](../reference/connections.md#capacity-in-whole-units)).
+- **A very small capacity is still a line.** With 0.01 MW a line has its full susceptance and holds the angles almost equal in the dispatch too.
+  Note W-0413 names the lines that earlier solves left with less than 1 % of a unit.
+- **A new line can make the network less secure.** A cheap plant at A serves 45 MW at B over a new line of 30 MW and a second path of 100 MW, 30 and
+  15 MW. When the second path fails, the new line must carry all of it, so with N-1 security the plant can produce 30 MW. Without the new line
+  it could produce 45 MW where N-1 security accepts the loss of the only path. Check such a plan in a dispatch solve with N-1 security, or
+  let the investment solve have N-1 security too, with lines in whole units ([New lines](../reference/groups.md#n-1-security)). The how-to
+  [How to plan new lines](n_1_security.md#how-to-plan-new-lines) has an example of both.
+
 ### Solves that share a period
 
 Several solves of a sequence can realize parts of the same period. The later solve keeps the time that both realize (warning
@@ -120,9 +140,18 @@ realizes the operations (`realized_periods`). Then set on the investment solve:
     *regular*. Use *integers* instead to keep the units online but make them continuous (linear unit
     commitment), which keeps start-up costs and min loads.
 
+    If this solve keeps the reserves, a large_failure requirement that depends on the units online (`large_failure_method`
+    *full_subunit_when_online* or *exact_subunit*) covers a full subunit whether the plant runs or not, and a plant that the solve itself builds as a whole (see [What fails](../reference/reserves.md#what-fails-in-a-large_failure-requirement)).
+
+    This parameter does not touch connections that are built in [whole units](../reference/connections.md#capacity-in-whole-units)
+    (`capacity_integrality_method` *integer*): the solve still builds whole lines, and is then an integer problem. That is the
+    set-up for a transmission plan: whole lines without start-ups first, then the dispatch with those lines, start-ups and N-1 security.
+    An example is *chain_whole* in [N-1 security and new lines](n_1_security.md#invest-first-then-check-with-a-detailed-dispatch). To make
+    the solve an LP, set `reduce_network_detail_method` *whole_units* too: it then builds lines of any size.
+
 - `reduce_system_detail_method`: *reserves* (or *reserves_inertia_non_synchronous* to also leave out the inertia and non-synchronous limits).
 
-Leave both at *none* on the dispatch solve. The dispatch solve then commits the invested units with integer units
+Leave them at *none* on the dispatch solve. The dispatch solve then commits the invested units with integer units
 online, ramps and holds the reserves.
 
 **An example to start from.** In *examples.sqlite*, the scenario `5weeks_invest_fullYear_dispatch_coal_wind` has
@@ -360,7 +389,7 @@ The long term storage solve can be implemented using a lower resolution solve. T
 - *fix_usage* does the same but not taking into account the inflow or slacks. Forces the summed usage of the storage during the dispatch solve to be the same as during the same time span in the storage solve. This avoids infeasibilities when modelling inflow stochastics in comparison to the *fix_quantity*. In a rolling dispatch the usage is counted from the start of the period: each roll may use what the storage solve planned up to the end of its horizon less what the earlier rolls already used, so the realised rolls together use no more than the storage solve planned (a storage-solve step that the horizon cuts counts pro rata). A roll whose horizon reaches into the next period is capped in each period it holds: up to the end of the earlier period, and up to its horizon end in the last one. A dispatch solve that is not rolling and holds several periods is capped in each of them by the storage solve's usage in that period.
 
 Where a dispatch horizon ends inside a step of the storage solve, *fix_quantity* takes the storage solve's level interpolated at that moment (its level changes linearly within its step) and *fix_price* the price of that step.
-- *fix_price* takes the storage's state price (`price_t` of its node, the value of one more MWh of stored energy) from the storage solve at the end timestep of the dispatch solve and uses it in the objective function to give a value to the stored energy at the end of the horizon. It carries no level, so the dispatch starts from the level realised before it, not from the storage solve's level. 
+- *fix_price* takes the storage's state price (`price_t` of its node, the value of one more MWh of stored energy) from the storage solve at the end timestep of the dispatch solve and uses it in the objective function to give a value to the stored energy at the end of the horizon. It carries no level, so the dispatch starts from the level realised before it, not from the storage solve's level. The storage solve must have prices: leave integer start-ups and whole units of connections out of it with `reduce_unit_detail_method` *integers* (else warning W-0669, or an error for the whole units).
 
 The `rolling_solve_jump` and `rolling_solve_horizon` in the storage solve have to be longer than in the dispatch solve. You can set which storages are included as "long term storages" whose value will be transferred to the dispatch solve.
 

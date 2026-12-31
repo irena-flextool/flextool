@@ -249,8 +249,9 @@ def record_run(output_db_url: str, *, folder: str, scenario_name: str, output_lo
 
     from flextool._file_lock import exclusive_file_lock
     from flextool.sqlite_url import sqlite_file_path
-    from flextool.update_flextool.db_handle import open_database_mapping
+    from flextool.update_flextool.db_handle import database_url, open_database_mapping
 
+    output_db_url = database_url(output_db_url)      # (Spine Toolbox gives the address of a Spine DB server)
     path = sqlite_file_path(output_db_url)
 
     def _write() -> None:

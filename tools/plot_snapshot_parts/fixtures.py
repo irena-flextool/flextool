@@ -113,6 +113,7 @@ _OWN = {f.name: f for f in (
     Fixture("howto_demand", _HOWTO + "demand.json", "scale_to_peak_and_annual"),
     Fixture("howto_demand_response", _HOWTO + "demand_response.json", "dr_shift"),
     Fixture("howto_hydro_reservoir", _HOWTO + "hydro_reservoir.json", "river_system"),
+    Fixture("howto_n_1_security", _HOWTO + "n_1_security.json", "chain_whole"),
     Fixture("howto_stochastics", _HOWTO + "stochastics.json", "1_week_rolling_wind"),
     Fixture("relabelled", _TESTS, "test_a_lot", RELABEL_PATCH),
     Fixture("relabelled_two_days", _TESTS, "network_coal_wind", RELABEL_PATCH),
@@ -134,7 +135,7 @@ SCENARIOS: tuple[str, ...] = (
     "lh2_three_region", "dc_opf_test",
     # every how-to database
     "howto_aggregate_output", "howto_connections", "howto_demand", "howto_demand_response", "howto_hydro_reservoir",
-    "howto_hydro_with_pump", "howto_non_sync_curtailment", "howto_ramp_and_start_up", "howto_stochastics",
+    "howto_hydro_with_pump", "howto_n_1_security", "howto_non_sync_curtailment", "howto_ramp_and_start_up", "howto_stochastics",
     # text order is not the order
     "relabelled", "relabelled_two_days", "relabelled_multi_year",
 )

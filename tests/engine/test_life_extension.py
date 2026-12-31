@@ -24,6 +24,11 @@ horizon: the cash flows (E at the start, the parent's salvage S received at the 
 * extend at p2030 (L_x 10, E 100, S 200) and retire at p2035: the retirement's coefficient brings the total to the
   5-year extension, 87 970.56; extend and retire at once: E·D(10) = 61 391.33.
 
+The largest flow (``p_flow_upper``, units of 500 MW) holds the capacity that an extension can keep: ``retiring`` 1, 1, then 1 + 100/500 and
+1 + 200/500 with its investment limits.  It sizes the shortfall of a reserve: ``failing``, whose loss nothing covers, runs at its 500 MW
+in every period and is 500 MW short at 1 CUR/MW.  ``units``, the same plant as 5 units of 100 MW: one of them fails until its end of life; what the
+extension keeps from p2030 on is a decision of the solve and fails whole, 500 MW.
+
 Each case is a plant that alone serves a town of 1000 MW (the slack costs 900 CUR/MWh, a MWh of coal power 50), so its
 decisions are its own and every cheap extension is taken in full.  The cases stand in four models (:data:`RUNS`): only ``salvage`` has a net salvage value, in ``kept``
 no entity can be invested in or retired, so that the extensions are the only decisions on capacity, and in ``never`` no plant has an extension that operates.
@@ -86,6 +91,9 @@ RUNS = {
     "salvage": {"tie": dict(salvage=200.0), "moved_5": dict(cost=100.0, years=5.0, salvage=200.0),
                 "moved_10": dict(cost=100.0, salvage=200.0), "retired": dict(cost=100.0, salvage=200.0, method="invest_retire_no_limit")},
     "never": {"brief": dict(cost=100.0, years=1.0)},
+    "reserve": {"failing": dict(cost=100.0, method="not_allowed"),
+                "units": dict(cost=100.0, method="not_allowed", extra={"existing": 5.0, "virtual_unitsize": 100.0,
+                                                                               "large_failure_method": "equal_subunit_share"})},
 }
 #: A capacity margin of 100 MW on the town of ``firm``.
 MARGIN = ([["group", "cm", None], ["group__node", ["cm", "firm_town"], None]],
@@ -93,11 +101,22 @@ MARGIN = ([["group", "cm", None], ["group__node", ["cm", "firm_town"], None]],
            ["group", "cm", "penalty_capacity_margin", b64(1000.0)]])
 
 
+def _failure(plant: str) -> tuple[list, list]:
+    """The loss of *plant* as the only reserve requirement of its town."""
+    link, group = ["reserve__upDown__unit__node", ["rs", "up", plant, f"{plant}_town"]], ["reserve__upDown__group", ["rs", "up", f"rg_{plant}"]]
+    return ([["group", f"rg_{plant}", None], ["group__node", [f"rg_{plant}", f"{plant}_town"], None], [*group, None], [*link, None]],
+            [[*group, "reserve_method", b64("large_failure_only")], [*group, "penalty_reserve", b64(1.0)],
+             [*link, "large_failure_ratio", b64(1.0)], [*link, "max_share", b64(0.0)]])
+
+
+FAILURE = ([["reserve", "rs", None], *_failure("failing")[0], *_failure("units")[0]], [*_failure("failing")[1], *_failure("units")[1]])
+
+
 @pytest.fixture(scope="module")
 def solved(tmp_path_factory):
     """``solved(run)``: ``(steps, work folder, scenario)`` of a run of :data:`RUNS`, solved once."""
     def get(name: str) -> tuple:
-        ents, vals = MARGIN if name == "kept" else ([], [])
+        ents, vals = {"kept": MARGIN, "reserve": FAILURE}.get(name, ([], []))
         # The fixture's coal_plant may invest (reinvest_automatic): in ``kept`` it is left out.
         vals = MODEL + vals + ([inactive("unit", PLANT)] if name == "kept" else [])
         for plant, values in RUNS[name].items():
@@ -274,3 +293,26 @@ def test_capacity_margin_report_counts_the_extended_capacity(solved) -> None:
         assert row["counted"] + row["shortfall"] >= row["requirement"] - 1e-6, row["period"]
         assert row["shortfall"] == pytest.approx(max(0.0, row["requirement"] - row["counted"]), abs=1e-6), \
             row["period"]
+
+
+@pytest.mark.solver
+def test_the_largest_flow_holds_the_capacity_an_extension_keeps(solved) -> None:
+    upper = utf8(_last(solved("plain")).flex_data.p_flow_upper.frame.lazy().collect()).filter(
+        (pl.col("p") == "retiring") & (pl.col("sink") == "retiring_town"))
+    assert dict(upper.group_by("d").agg(pl.col("value").max()).iter_rows()) == {
+        "p2020": pytest.approx(1.0), "p2025": pytest.approx(1.0), "p2030": pytest.approx(1.2), "p2035": pytest.approx(1.4)}
+
+
+@pytest.mark.solver
+def test_an_extended_plant_runs_beside_a_reserve_that_nothing_covers(solved) -> None:
+    from flextool.engine.output._reserve_report import reserve_requirement_report
+
+    step = _last(solved("reserve"))
+    flow = utf8(step.solution.value("v_flow")).filter((pl.col("p") == "failing") & (pl.col("sink") == "failing_town"))
+    by_period = dict(flow.group_by("d").agg(pl.col("value").min() * MW).iter_rows())
+    assert by_period == {d: pytest.approx(500.0) for d in ("p2020", "p2025", "p2030", "p2035")}
+    summary, _provider, violations = reserve_requirement_report(step.flex_data, step.solution)
+    whole, units = (summary.filter(pl.col("node_group") == f"rg_{plant}") for plant in ("failing", "units"))
+    assert violations.height == 0 and whole["shortfall"].to_list() == [pytest.approx(500.0)] * whole.height
+    assert dict(units.select("period", "shortfall").unique().iter_rows()) == {
+        "p2020": pytest.approx(100.0), "p2025": pytest.approx(100.0), "p2030": pytest.approx(500.0), "p2035": pytest.approx(500.0)}

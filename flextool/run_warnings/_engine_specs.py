@@ -913,7 +913,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "final solve) and writes the solve's results from it. The line says what went wrong:\n\n"
             "* **failed**: the final solve did not end with an accepted solution (infeasible, unbounded, a time "
             "limit, the separate solver process of `--save-memory` stopped or was killed, or the whole model did "
-            "not fit in memory while FlexTool built it: then the line says *out of memory*). The run still ends "
+            "not fit in memory while FlexTool built or scaled it or read its solution: then the line says *out of "
+            "memory*). The run still ends "
             "normally, since the Benders result itself is valid. A solver that runs in FlexTool's own process "
             "(without `--save-memory`) and is stopped by the operating system for lack of memory stops the run: "
             "use `--save-memory` when the whole model is close to the memory available. A configuration, licence or internal error in the final solve (an option the solver "
@@ -1338,6 +1339,21 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "horizon below the upper solve's planned level.\n\n"
             "**How to fix:** give a `storage_nested_shortfall_penalty` below the node's `penalty_up`, or leave it "
             "empty for half of it."
+        ),
+    ),
+    WarningSpec(
+        code="W-0669",
+        message="solve '{solve}' has no prices to hand on for a fix_price storage",
+        title="Nested solve: no price of stored energy from an integer problem",
+        topic=_STORAGE,
+        body=(
+            "These storages have `storage_nested_method` *fix_price*: the solves below take the price of the stored energy "
+            "from this solve. It has integer variables (start-ups, *exclusive_mip*, `large_failure_method` *exact_subunit*), and an "
+            "integer problem has no prices. A commercial solver that returns no prices gives the same warning. The solves "
+            "below get no price from it. They value the energy at the end of a horizon as `storage_solve_horizon_method` says, or not at all, "
+            "and may empty the storage there; where a solve further up hands prices too, they use those.\n\n"
+            "**How to fix:** leave the integers out of this solve (`reduce_unit_detail_method` *integers*), or use "
+            "`storage_nested_method` *fix_quantity* or *fix_usage*."
         ),
     ),
     WarningSpec(

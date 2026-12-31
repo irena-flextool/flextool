@@ -3,6 +3,8 @@
 from flextool.engine.model import _commodity_ladder
 from flextool.engine.model import _cumulative_invest
 from flextool.engine.model import _dc_power_flow
+from flextool.engine.model import _free_capacity
+from flextool.engine.model import _n_1_security
 from flextool.engine.model import _exact
 from flextool.engine.model import _group_slack
 from flextool.engine.model import _non_anticipativity
@@ -14,6 +16,7 @@ from flextool.engine.model import _extend
 from flextool.engine.model import _retire_built
 from flextool.engine.model import _storage_ties
 from flextool.engine.model import _unit_floors
+from flextool.engine.model import _whole_units
 from flextool.engine.preprocess._step_relations import check_step_relations
 from flextool.engine.solve import _objective_options
 from flextool.engine.model.core._context import _Build
@@ -29,7 +32,7 @@ from flextool.engine.model.core._node_balance import (
     _eq_node_balance_period,
     _eq_storage_usage_fix,
 )
-from flextool.engine.model.core._flows import _eq_flow_fix, _eq_max_flow, _eq_max_output_sum
+from flextool.engine.model.core._flows import _eq_fixed_flow_share, _eq_flow_fix, _eq_max_flow, _eq_max_output_sum
 from flextool.engine.model.core._ramp import _eq_ramp, _eq_ramp_cost
 from flextool.engine.model.core._invest import (
     _eq_invest_max_units,
@@ -124,8 +127,10 @@ def build_flextool(m, d, *, scale_the_objective: float = 1.0, solve_name: str | 
         _eq_block_coupling,
         _eq_max_flow,
         _eq_max_output_sum,
+        _eq_fixed_flow_share,
         _eq_flow_fix,                    # market-stage flow fixes
         _dc_power_flow.add_constraints,
+        _n_1_security.add_constraints,
         _online.add_constraints,         # incl. online_fix_eq
         _exact.add_constraints,
         _unit_floors.add_constraints,
@@ -137,6 +142,7 @@ def build_flextool(m, d, *, scale_the_objective: float = 1.0, solve_name: str | 
         _eq_retired_existing,
         _retire_built.add_constraints,
         _extend.add_constraints,
+        _whole_units.add_constraints,
         _storage_ties.add_constraints,
         _eq_conversion,
         _eq_conversion_piecewise,
@@ -176,6 +182,8 @@ def build_flextool(m, d, *, scale_the_objective: float = 1.0, solve_name: str | 
         # ── further constraint families and their objective terms ──
         _group_slack.add_constraints,
         _group_slack.objective_terms,
+        _n_1_security.objective_terms,
+        _free_capacity.add_constraints,  # new lines beside one that splits the network
         _reserve.add_constraints,
         _reserve.objective_terms,
         _reserve_market.add_constraints,  # market-stage reserve awards

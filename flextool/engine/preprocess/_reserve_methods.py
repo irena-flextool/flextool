@@ -22,6 +22,20 @@ RESERVE_N_1_METHODS: frozenset[str] = frozenset((
     "dynamic_and_large_failure", "all",
 ))
 
+#: ``large_failure_method``: how much of a process with a ``large_failure_ratio`` fails at once (``model/_failure``).
+WHOLE_FLOW = "whole_flow"
+FULL_SUBUNIT_ALWAYS = "full_subunit_always"
+FULL_SUBUNIT_WHEN_ONLINE = "full_subunit_when_online"
+EXACT_SUBUNIT = "exact_subunit"
+#: The flow and the own reserve divided by the subunits (circuits) in service.
+EQUAL_SHARE_METHODS: frozenset[str] = frozenset(("equal_subunit_share", "equal_circuit_share"))
+#: ``{class: its methods, the schema default first}``.
+LARGE_FAILURE_METHODS: dict[str, tuple[str, ...]] = {
+    "unit": (WHOLE_FLOW, FULL_SUBUNIT_ALWAYS, FULL_SUBUNIT_WHEN_ONLINE, "equal_subunit_share", EXACT_SUBUNIT),
+    "storage": (WHOLE_FLOW, FULL_SUBUNIT_ALWAYS, "equal_subunit_share"),
+    "connection": (WHOLE_FLOW, "equal_circuit_share"),
+}
+
 # Partition name (the FlexData field suffix ``reserve_upDown_group_method_<name>``) → its method values.
 RESERVE_METHODS_BY_PARTITION: dict[str, frozenset[str]] = {
     "timeseries": RESERVE_TIMESERIES_METHODS,

@@ -250,6 +250,12 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     # ``online_fix_eq_{linear,integer}`` (resolver strips the UC suffix to
     # the registered ``online_fix_eq`` base).
     "online_fix_eq_linear", "online_fix_eq_integer",
+    # lines in whole units — _dc_power_flow.py _eq_dc_flow
+    "dc_flow_switched_max", "dc_flow_switched_max_coarse", "dc_flow_switched_min", "dc_flow_switched_min_coarse",
+    # the same lines after an outage — _n_1_switched.py add_constraints
+    "n_1_switched_in_service_forward", "n_1_switched_in_service_back", "n_1_switched_angle_max", "n_1_switched_angle_min",
+    # capacity in whole units — _whole_units.py FAMILIES
+    "wholeInvest_p", "wholeDivest_p", "wholeDivest_built_p", "wholeExtend_p",
     # Slice D per-path total caps — model/core/_invest.py ``_eq_invest_total_caps``
     # and _cumulative_invest.py ``_eq_group_divest_total`` pass the
     # constraint name as a variable (legacy vs ``…_path``), so the
@@ -280,8 +286,14 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "non_anticipativity_online_integer", "non_anticipativity_online_linear",
     "non_anticipativity_invest_p", "non_anticipativity_invest_n",
     "non_anticipativity_divest_p", "non_anticipativity_divest_n",
+    # _n_1_security.py passes the names of its two directions as f"{family}_{forward,back}".
+    "n_1_rating_forward", "n_1_rating_forward_coarse", "n_1_rating_back", "n_1_rating_back_coarse",
+    "n_1_injection_rating_forward", "n_1_injection_rating_back",
     # _reserve.py passes the n-1 row names from the _N_1_DIRECTIONS table.
     "reserveBalance_up_n_1_eq", "reserveBalance_down_n_1_eq",
+    # what one failing subunit takes away — _reserve.py f"reserve_failure_{share,full}_{ud}"
+    "reserve_failure_share_up", "reserve_failure_share_down", "reserve_failure_any_online",
+    "reserve_failure_full_up", "reserve_failure_full_down",
     # _cumulative_invest.py — every family passes its names from a loop table.
     # {max,min}InvestGroup_entity_cumulative now has a registry entry (CstrFamily(None)).
     "maxInvestGroup_entity_cumulative", "minInvestGroup_entity_cumulative",
@@ -335,7 +347,7 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "conversion_piecewise", "minInputShare", "profile_flow_upper_limit", "profile_flow_lower_limit", "profile_flow_fixed",
     "maxFlow_coarse", "maxFlow_negCap_coarse", "maxFlow_back_coarse", "maxOutputSum_coarse",
     "maxOutputSum_negCap_coarse", "conversion_indirect_coarse", "conversion_piecewise_coarse",
-    "minInputShare_coarse",
+    "minInputShare_coarse", "fixed_flow_share", "fixed_flow_share_coarse", "fixed_reserve_share", "fixed_reserve_share_coarse",
     "profile_flow_upper_limit_coarse", "profile_flow_lower_limit_coarse", "profile_flow_fixed_coarse",
     # A round_trip storage's net reserve within a profile — core/_profiles.py (and the coarse rows).
     "profile_flow_upper_limit_reserve", "profile_flow_lower_limit_reserve", "profile_flow_upper_limit_reserve_coarse",

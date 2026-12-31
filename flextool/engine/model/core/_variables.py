@@ -6,7 +6,9 @@ from flextool.engine.model import _capacity
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model import _commodity_ladder
 from flextool.engine.model import _dc_power_flow
+from flextool.engine.model import _n_1_security
 from flextool.engine.model import _exact
+from flextool.engine.model import _free_capacity
 from flextool.engine.model import _group_slack
 from flextool.engine.model import _online
 from flextool.engine.model import _reserve
@@ -120,7 +122,7 @@ def _declare_variables(b: _Build) -> None:
     # Capacity built / retired in period d, as a count of unitsize (process)
     # or state unitsize (storage node).  Only pre-existing capacity can be retired:
     # pd/nd_divest_set hold the periods where the entity has some (before its end of life).  Upper bounds are the
-    # maxInvest_var_bound / maxDivest_var_bound rows.
+    # maxInvest_var_bound / maxRetired_existing rows.
     if b.has_invest_p:
         b.v_invest_p = m.add_var("v_invest_p", ("p", "d"), d.pd_invest_set)
     if b.has_divest_p:
@@ -134,7 +136,7 @@ def _declare_variables(b: _Build) -> None:
     # Life extension (v_extend, v_extended): declared by _extend.
     _extend.add_variables(b)
 
-    # Reserve variables (v_reserve, vq_reserve, v_reserve_total): declared by _reserve.
+    # Reserve variables (v_reserve, vq_reserve, v_reserve_total, v_reserve_failure, v_full_unit_fails, v_any_subunit_online): declared by _reserve.
     _reserve.add_variables(b)
 
     # ─── VAR. ─── v_flow_back ────────────────────────────────────────────────
@@ -151,10 +153,12 @@ def _declare_variables(b: _Build) -> None:
                              lower=0.0),
                 back_idx)
 
-    # Direction switch of exact connections (v_exact_forward), DC power-flow angles (v_angle) and
-    # commodity-ladder trades (v_trade): declared by their feature modules.
+    # Direction switch of exact connections (v_exact_forward), DC power-flow angles (v_angle), N-1 overloads, the free
+    # capacity beside a failing line (v_free_capacity) and commodity-ladder trades (v_trade): declared by their feature modules.
     _exact.add_variables(b)
     _dc_power_flow.add_variables(b)
+    _n_1_security.add_variables(b)
+    _free_capacity.add_variables(b)
     _commodity_ladder.add_variables(b)
 
     # Group soft-floor slacks (vq_capacity_margin, vq_inertia, vq_non_synchronous): declared by _group_slack.

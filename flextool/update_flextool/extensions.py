@@ -3,8 +3,7 @@
 An extension is a set of entity classes, parameter definitions and value-list entries.  Every schema item belongs
 to core or to exactly one extension (its *tag*); an extension may depend on others, and installing it installs
 them.  A database without an extension runs as a full database in which that extension's parameters are unset: the
-engine readers fall back to the shipped schema for a class or definition the database lacks
-(``engine/input/_spinedb_reader/``, ``engine/input/_db_reader.parameter_definition_default``).
+run's input (``flextool/input_data/``) has the shipped schema's classes and definitions that the database lacks.
 
 * :data:`EXTENSIONS` holds the rules.  ``sync_master_json_template`` expands them into the ``extensions`` section of
   ``schemas/spinedb_schema.json`` (:func:`tag_section`): the registry and one row per tagged item (class,
@@ -26,7 +25,7 @@ from __future__ import annotations
 import fnmatch
 import functools
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterable, Mapping
 
 #: The top-level key of the extension section in ``schemas/spinedb_schema.json``.
@@ -72,15 +71,21 @@ EXTENSIONS: tuple[Extension, ...] = (
         classes=("reserve", "upDown"),
         definition_patterns=("has_non_synchronous", "non_synchronous_limit", "penalty_non_synchronous",
                              "is_non_synchronous"),
+        # That of connections is core: N-1 security (transfer_physics) reads it too.
+        definitions=(("unit", "large_failure_method"), ("storage", "large_failure_method")),
         # The reserve release of a market design's realization (data version 88): the definition is on reserve.
-        value_lists=("reserve_methods", "realization_release_methods"),
+        value_lists=("reserve_methods", "realization_release_methods", "large_failure_methods_unit",
+                     "large_failure_methods_storage"),
     ),
     Extension(
         name="transfer_physics",
         title="Transfer physics",
         definitions=(("connection", "reactance"), ("group", "base_MVA"), ("group", "reference_node"),
-                     ("group", "transfer_method"), ("group", "candidate_precapacity_to_avoid_big_m")),
-        value_lists=("transfer_methods_group",),
+                     ("group", "transfer_method"),
+                     ("group", "n_1_monitored_lines"), ("group", "penalty_n_1_overload"),
+                     ("group", "n_1_outage_method"), ("connection", "post_outage_rating_ratio"),
+                     ("solve", "reduce_network_detail_method"), ("solve", "n_1_solve_method")),
+        value_lists=("transfer_methods_group", "reduce_network_detail_methods", "n_1_solve_methods", "n_1_outage_methods"),
     ),
     Extension(
         name="complex_investments",
@@ -564,19 +569,9 @@ def _shipped_definitions() -> dict[tuple[str, str], Any]:
     return {(row[0], row[1]): row[2] for row in _shipped()["parameter_definitions"]}
 
 
-@functools.cache
-def _shipped_classes() -> dict[str, tuple[str, ...]]:
-    return {row[0]: tuple(row[1] or ()) for row in _shipped()["entity_classes"]}
-
-
 def shipped_definitions() -> tuple[tuple[str, str], ...]:
     """``(class, name)`` of every parameter definition of the shipped schema."""
     return tuple(_shipped_definitions())
-
-
-def shipped_classes() -> dict[str, tuple[str, ...]]:
-    """``{class: dimension classes}`` of the shipped schema (``()`` for a 0-dimensional class)."""
-    return dict(_shipped_classes())
 
 
 def shipped_definition_default(entity_class: str, parameter: str) -> Any:
@@ -772,7 +767,7 @@ def remove_schema_items(db, items: SchemaItems) -> None:
 def remove_from_new(db, names: Iterable[str]) -> frozenset[str]:
     """Take the extensions *names* out of an open ``DatabaseMapping`` that FlexTool has just built and that holds no
     data of them (an import's target, before the import writes): their classes (with the entities the shipped schema
-    gives them), definitions, value-list entries (and the lists they empty), parameter groups and installed-list
+    gives them), definitions, value-list entries (a list of theirs alone with every entry it has), parameter groups and installed-list
     rows, and the descriptions with variants rewritten for the extensions left (where FlexTool's text); not
     committed.  Removing an extension from a database in use is not supported: a parameter value of these
     items, or an entity of their classes the schema does not ship, raises :class:`ExtensionInstallError`.  An
@@ -783,6 +778,11 @@ def remove_from_new(db, names: Iterable[str]) -> frozenset[str]:
     if not names:
         return frozenset()
     items = _missing(uninstalled_items(have - names), uninstalled_items(have))
+    # A list that goes as a whole goes with the choices that a later data version renamed or removed (the target of an older workbook).
+    kept_lists = {lst for lst, value in _shipped()["parameter_value_lists"] if (lst, value) not in items.value_list_entries}
+    whole = {lst for lst, _value in items.value_list_entries} - kept_lists
+    items = replace(items, value_list_entries=items.value_list_entries | {
+        (v["parameter_value_list_name"], v["parsed_value"]) for v in db.get_items("list_value") if v["parameter_value_list_name"] in whole})
     shipped_entities = {(row[0], row[1]) for row in _shipped().get("entities", [])}
     held = sorted({f"{v['entity_class_name']}.{v['parameter_definition_name']}" for v in db.get_items("parameter_value")
                    if v["entity_class_name"] in items.classes

@@ -150,7 +150,8 @@ def _prepare(b: _Build) -> None:
     # ── required data of the active features ──
     if b.has_proc:
         _check(d, PROCESSES, "processes")
-    if b.has_indirect:
+    b.process_indirect_dt = compute_process_indirect_dt(d) if b.has_indirect else None
+    if b.process_indirect_dt is not None:
         _check(d, INDIRECT, "conversion_indirect")
     # The CO2 price and content are authored apart from the priced-group
     # membership; without them the cost term is skipped with a warning.
@@ -217,8 +218,6 @@ def _prepare(b: _Build) -> None:
         b.nodeBalance_dt = _no_balance_dt(d)
     b.nodeState_dt = compute_nodeState_dt(d) if b.has_storage else None
     b.self_discharge = _self_discharge.loss_coefficients(d, b.nodeState_dt) if b.has_storage else None
-    b.process_indirect_dt = (compute_process_indirect_dt(d)
-                             if b.has_indirect else None)
     _validate_storage_binding_disjoint(d)
     if b.has_storage:
         _validate_storage_start_end_values(d)
@@ -281,8 +280,8 @@ def _no_balance_dt(d) -> pl.DataFrame:
 
 
 DC_ONLINE_MESSAGE = (
-    "Connection(s) {names} have a startup_method but are in a dc_power_flow_with_angles group. A DC power-flow "
-    "line's flow is set by the voltage angles; switching it off would need line-switching constraints that "
+    "Connection(s) {names} have a startup_method but are in a DC power-flow group. The flow of an AC line "
+    "(modelled with the DC power flow) is set by the voltage angles; switching it off would need line-switching constraints that "
     "FlexTool does not have. Remove startup_method from these connections, or take them out of the DC "
     "power-flow group.")
 

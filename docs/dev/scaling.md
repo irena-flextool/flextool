@@ -220,7 +220,11 @@ judged on the coefficient's own, unscaled value):
 - **Matrix and right-hand side** — `model.small_number_threshold`
   (default `1e-4`; polar-high `Problem.coef_zero_threshold`). A
   constraint coefficient or RHS term with `|value| < threshold`
-  becomes 0. It does not apply to the objective.
+  becomes 0. It does not apply to the objective. The value lost is the coefficient times the largest value of its variable, so a variable that can be
+  far above 1 is counted in a unit of its size: `v_flow` in units of the plant or line, and in N-1 security `v_n_1_switched_flow` and
+  `v_n_1_deployed` in a power of two from the most that they can be, so that no term of more than the threshold in MW is lost. A row
+  n_1_rating_* whose factor of the failing line's flow would be lost although the flow is large is multiplied by a power of two
+  (`_n_1_security.multiple_of_rows`).
 - **Tiny cost coefficients (objective)** — polar-high
   `Problem.obj_coef_zero_rel_threshold`, which FlexTool sets to
   `OBJ_COEF_ZERO_REL_THRESHOLD = 1e-14` (`flextool/engine/model/core/_context.py`,
@@ -267,6 +271,7 @@ solver itself accepts as feasible.
 |---|---|
 | vertex (simplex, interior point with crossover, MIP) | `\|x\| ≤ floor → 0` (k = 1) |
 | interior (IPX / HiPO / PDLP without crossover; a commercial barrier with crossover off) | at its bound by its reduced cost → the bound; else `\|x\| ≤ 100 · floor → 0` |
+| capacity decided in whole units (`model/_whole_units.py`) | the value of its integer column |
 | integer column | the nearest integer within the integrality tolerance (`mip_feasibility_tolerance`, …) |
 
 The method: in-process HiGHS from the solve facts (no valid basis = interior); `--save-memory` HiGHS from the basis
@@ -293,6 +298,10 @@ thresholds of the process's investment and retirement decisions over the solve's
 the results' `capacity_floor`).  It changes `Solution.col_value`, so the results, the values handed to the next
 solve or roll (units online, start-ups and shut-downs, the ramp's last flow, the realization pins) and the engine
 reports agree.
+
+**Fixed shares** (`_solution_noise.restore_fixed_shares`, last): the flow and the reserve of a unit at a node with a
+`fixed_flow_share` are that share of what it gives at the node with the largest one.  With a share of 0.000001 they are
+within the noise and were 0; a sum over many such nodes (the reserve requirement) would miss them.
 
 **Derived results** (`process_outputs/_solver_noise.py`): `r = Σ c_i · x_i` (a difference of real values) is 0
 where `|r| ≤ Σ |c_i| · floor_i`; a parameter operand has floor 0.  Each solve writes its per-family thresholds

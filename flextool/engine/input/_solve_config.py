@@ -1,14 +1,16 @@
-"""Solve-level configuration loaded from a SpineDB scenario.
+"""Solve-level configuration of a scenario, from the run's input (:class:`~flextool.input_data.InputData`).
 
 Architecture notes
 ------------------
 
 * Every downstream module reads ``state.solve.<dict>`` keys produced
   here; the keys must match the canonical names (including the
-  ``np.str_`` leak through Spine ``Map.indexes``, the stringified-
-  float ``rolling_times`` entries).
-* The factory uses :class:`spinedb_api.DatabaseMapping` directly.
-* Reads ``solve``, ``model``, ``unit`` parameter classes only.
+  stringified-float ``rolling_times`` entries).
+* The factory takes the input as the loader made it, before FlexTool adds
+  solves of its own (this configuration decides which ones).
+* Reads the parameters :data:`SOLVE_CONFIG_PARAMETERS`.  One rule for a
+  value that says nothing (a null, an empty map or array, a null inside a
+  map): no value (``_input_steps.plain_values``).
   Every per-solve parameter is read under the database solve names; a
   2-D period map is split into solves of their own afterwards
   (:meth:`SolveConfig._split_2d_period_maps`).  A solve made from another
@@ -25,7 +27,7 @@ Architecture notes
 Modules
 -------
 
-* here: the DB-reader helpers, :class:`SolveConfig` (its fields, the factories, the checks run while loading,
+* here: :class:`SolveConfig` (its fields, the factories, the checks run while loading,
   the period readers and the realization solve) and :func:`apply_deterministic_realization`;
 * ``_solver_settings``: ``SolverSettings``, ``SolverConfig``;
 * ``_derived_solves``: the per-solve field registry and the ``_DerivedSolves`` mixin (``derive_solve``);
@@ -40,9 +42,7 @@ from __future__ import annotations
 import copy
 import logging
 from collections import defaultdict
-from typing import TYPE_CHECKING, Any
-
-import spinedb_api as api
+from typing import Any
 
 from flextool.engine.input._derived_solves import (
     NO_ENTRY as NO_ENTRY,
@@ -53,29 +53,33 @@ from flextool.engine.input._derived_solves import (
     SPLIT_PERIOD_PARAMS,
     _DerivedSolves,
 )
+from flextool.engine.input._input_steps import given_values, plain_values
 from flextool.engine.input._market_config import (
     MARKET_DESIGN,
     check_market_designs,
+    containers,
     read_market_parameters,
     resolve_stage_modes,
     stages_of_designs,
 )
 from flextool.engine.input._solve_accessors import (
     INVEST_SOLVE_BRANCHING_METHODS as INVEST_SOLVE_BRANCHING_METHODS,
+    N_1_SOLVE_METHODS as N_1_SOLVE_METHODS,
+    REDUCE_NETWORK_DETAIL_METHODS as REDUCE_NETWORK_DETAIL_METHODS,
     REDUCE_SYSTEM_DETAIL_METHODS as REDUCE_SYSTEM_DETAIL_METHODS,
     REDUCE_UNIT_DETAIL_METHODS as REDUCE_UNIT_DETAIL_METHODS,
     _SolveAccessors,
     is_investment_solve,
     solve_decides_investments as solve_decides_investments,
 )
-from flextool.engine.input._solve_copies import _SolveCopies, register_solve_copies
+from flextool.engine.input._solve_copies import _SolveCopies, period_map, register_solve_copies
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._solver_settings import SolverConfig, SolverSettings
-from flextool.sqlite_url import sqlite_url_string
-from flextool.engine.input._db_reader import DictMode, get_single_entities, params_to_dict
+from flextool.input_data import ArrayValue, InputData, MapValue, load_input
 
-if TYPE_CHECKING:
-    from spinedb_api import DatabaseMapping
+#: The values that :meth:`SolveConfig.load` reads: classes and ``(class, parameter)``.
+SOLVE_CONFIG_PARAMETERS: tuple = (
+    "model", "solve", ("unit", "delay"), ("timeset", "representative_period_weights"))
 
 
 # ---------------------------------------------------------------------------
@@ -115,9 +119,11 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         dispatch_realization_method: dict | None = None,
         reduce_unit_detail_method: dict | None = None,
         reduce_system_detail_method: dict | None = None,
+        reduce_network_detail_method: dict | None = None,
+        n_1_solve_method: dict | None = None,
         rp_storage_window: dict | None = None,
     ) -> None:
-        # Base fields (read directly from DB in load_from_db).
+        # Base fields (as :meth:`load` reads them).
         self.model = model
         self.model_solve = model_solve
         self.solve_modes = solve_modes
@@ -184,14 +190,20 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         # such a solve reads its ``realized: yes`` branch only.
         self.deterministic_branches: dict[str, list] = {}
 
-        # v79 per-solve detail reductions (solve-name -> value-list string); only authored solves appear.
-        # Resolved at access time via :meth:`reduce_unit_detail_for` / :meth:`reduce_system_detail_for`.
+        # Per-solve detail reductions (solve-name -> value-list string); only authored solves appear.  Resolved at
+        # access time via :meth:`reduce_unit_detail_for` / :meth:`reduce_system_detail_for` /
+        # :meth:`reduce_network_detail_for`.
         self.reduce_unit_detail_method: dict = (
             reduce_unit_detail_method if reduce_unit_detail_method is not None else {}
         )
         self.reduce_system_detail_method: dict = (
             reduce_system_detail_method if reduce_system_detail_method is not None else {}
         )
+        self.reduce_network_detail_method: dict = (
+            reduce_network_detail_method if reduce_network_detail_method is not None else {}
+        )
+        # How a solve with N-1 security finds the outages that matter, likewise (:meth:`n_1_solve_method_for`).
+        self.n_1_solve_method: dict = n_1_solve_method if n_1_solve_method is not None else {}
         # solve-name → representative_period_storage_window (hours; the window of the representative-period
         # storage bounds), only the solves that author it; resolved by :meth:`rp_storage_window_for`.
         self.rp_storage_window: dict = rp_storage_window if rp_storage_window is not None else {}
@@ -205,7 +217,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         self.fixing_duration: dict[str, float] = {}
         self.fixes: dict[str, dict[str, str]] = {}
 
-        # Computed fields — populated by load_from_db after construction.
+        # Computed fields — populated by :meth:`load` after construction.
         self.roll_counter: dict[str, int] = {}
         self.timesets_used_by_solves: defaultdict = defaultdict(list)
         self.invest_periods: defaultdict = defaultdict(list)
@@ -226,7 +238,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         # ``{database solve: {parameter: {outer key: [period, ...]}}}`` of the 2-D period maps read by
         # :meth:`periods_to_tuples`, split by :meth:`_split_2d_period_maps` once every parameter is read.
         self._split_records: dict[str, dict[str, dict[str, list]]] = {}
-        # The ``solve`` entities of the database (load_from_db): a split solve's name must not be one of them.
+        # The ``solve`` entities of the database (:meth:`load`): a split solve's name must not be one of them.
         self.database_solves: list[str] = []
 
         # Realization registry: maps a realization solve to the stochastic
@@ -268,10 +280,9 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
     # ------------------------------------------------------------------
 
     @classmethod
-    def load_from_db(
-        cls, db: "DatabaseMapping", logger: logging.Logger,
-    ) -> "SolveConfig":
-        """Read all solve-level parameters from *db* into a SolveConfig.
+    def load(cls, data: InputData, logger: logging.Logger) -> "SolveConfig":
+        """The solve configuration of the input *data*, as the loader made it (before the steps that add storages'
+        nodes, hide start-up arcs and add solves).
 
         1. Basic params (model, solvers, rolling_times, …)
         2. ``make_roll_counter`` (needs ``solve_modes``).
@@ -282,100 +293,42 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         5. ``_split_2d_period_maps``: the solves of every 2-D period map,
            each with every per-solve parameter of its database solve.
         """
-        model = get_single_entities(db=db, entity_class_name="model")
-        model_solve: defaultdict = params_to_dict(
-            db=db, cl="model", par="solves", mode=DictMode.DEFAULTDICT
-        )
+        model = [name for (name,) in data.entities("model")]
+        model_solve: defaultdict = defaultdict(list, plain_values(data, "model", "solves"))
         # Auto-wire when no model:solves defined and only one solve exists.
-        solves_temp = get_single_entities(db=db, entity_class_name="solve")
+        solves_temp = [name for (name,) in data.entities("solve")]
         if len(model_solve) == 0 and len(solves_temp) == 1:
             model_solve["flextool"] = [solves_temp[0]]
 
-        solve_modes: dict = params_to_dict(
-            db=db, cl="solve", par="solve_mode", mode=DictMode.DICT
-        )
-        solve_period_years_represented: defaultdict = params_to_dict(
-            db=db,
-            cl="solve",
-            par="years_represented",
-            mode=DictMode.DEFAULTDICT,
-        )
-        solvers: dict = params_to_dict(
-            db=db, cl="solve", par="solver", mode=DictMode.DICT
-        )
-        solver_precommand: dict = params_to_dict(
-            db=db, cl="solve", par="solver_precommand", mode=DictMode.DICT
-        )
-        # Batch C.1 — ``solver_arguments`` retyped from array to 1d-map
-        # at v56 schema; read directly via the Spine API the same way
-        # ``solver_options`` is read below so we get a dict-of-dicts
-        # (solve name → option-key → value) ready for the
-        # effective-options resolver in ``_solver_dispatch``.
+        solve_modes: dict = plain_values(data, "solve", "solve_mode")
+        solve_period_years_represented: defaultdict = defaultdict(
+            list, plain_values(data, "solve", "years_represented"))
+        solvers: dict = plain_values(data, "solve", "solver")
+        solver_precommand: dict = plain_values(data, "solve", "solver_precommand")
+        # ``solver_arguments``: a 1-D map option name -> value (solve name → option-key → value), for the
+        # effective-options resolver in ``_solver_dispatch``.  It also holds a time limit or thread count under the
+        # solver's own name.
         solver_arguments: dict[str, dict[str, str]] = {}
-        for param in db.find_parameter_values(
-            entity_class_name="solve", parameter_definition_name="solver_arguments"
-        ):
-            pv = api.from_database(param["value"], param["type"])
-            if isinstance(pv, api.Map):
-                solver_arguments[param["entity_name"]] = {
-                    str(k): str(v)
-                    for k, v in zip(list(pv.indexes), list(pv.values))
-                }
-            elif pv is None:
-                continue
+        for solve, value in given_values(data, "solve", "solver_arguments").items():
+            if isinstance(value, MapValue):
+                given = {str(k): str(v) for k, v in zip(value.indexes, value.values, strict=True) if v is not None}
+                if given:
+                    solver_arguments[solve] = given
             else:
                 logger.warning(
                     "solve.%s.solver_arguments is not a 1d-map (%r) — "
                     "ignoring; expected a Map of HiGHS option name -> value",
-                    param["entity_name"],
-                    type(pv).__name__,
+                    solve,
+                    "Array" if isinstance(value, ArrayValue) else type(value).__name__,
                 )
-        # v52 multi-solver dispatch params.  Each per-solve value is
-        # rolled up into one :class:`SolverConfig` keyed by solve name.
-        # The params are read individually here and aggregated
-        # into ``solver_configs`` below.  ``solver_options`` is a Map of
-        # str→Any forwarded raw to the chosen solver; everything else is
-        # a scalar default-None convenience knob (None means "no override").
-        #
-        # NOTE: ``solver`` is also read via the older ``solvers``
-        # variable above for the legacy :class:`SolverSettings` dataclass
-        # (which downstream callers still consume); we reuse that dict
-        # here rather than re-querying.
-        # Batch C.7 (v56) dropped the ``solver_log_level`` DB parameter:
-        # the --solver-log-level CLI flag sets it (silent / normal /
-        # verbose).
-        # solver_mip_gap comes back as the stringified float that
-        # ``params_to_dict`` produces for scalar floats (see line
-        # ~141).  Batches C.6 and C.8 (v56) dropped the ``solver_threads``
-        # and ``solver_time_limit`` DB parameters: a time limit or thread
-        # count goes in ``solver_arguments`` (the solver's own name) or the
-        # --solver-time-limit / --threads flags.
-        solver_mip_gap_raw: dict = params_to_dict(
-            db=db, cl="solve", par="solver_mip_gap", mode=DictMode.DICT
-        )
-        # Batch C.2 — ``solver_options`` was folded into
-        # ``solver_arguments`` (now the canonical 1d-map) and the
-        # parameter_definition was removed.  ``SolverConfig.options``
-        # is sourced from ``solver_arguments`` below.
-        stochastic_branches: defaultdict = params_to_dict(
-            db=db,
-            cl="solve",
-            par="stochastic_branches",
-            mode=DictMode.DEFAULTDICT,
-        )
-        contains_solves: defaultdict = params_to_dict(
-            db=db,
-            cl="solve",
-            par="contains_solves",
-            mode=DictMode.DEFAULTDICT,
-            str_to_list=True,
-        )
-        delay_durations: dict = params_to_dict(
-            db=db, cl="unit", par="delay", mode=DictMode.DICT
-        )
-        periods_available: dict = params_to_dict(
-            db=db, cl="model", par="periods_available", mode=DictMode.DICT
-        )
+        # The per-solve solver parameters are rolled up into one :class:`SolverConfig` per solve below (``solver``
+        # also stays in :class:`SolverSettings`).  A scalar number comes as its text.
+        solver_mip_gap_raw: dict = plain_values(data, "solve", "solver_mip_gap")
+        stochastic_branches: defaultdict = defaultdict(list, plain_values(data, "solve", "stochastic_branches"))
+        contains_solves: defaultdict = defaultdict(
+            list, plain_values(data, "solve", "contains_solves", text_as_list=True))
+        delay_durations: dict = plain_values(data, "unit", "delay")
+        periods_available: dict = plain_values(data, "model", "periods_available")
         # ``scale_the_objective`` is not a schema parameter (the objective scale is fixed); the per-solve dict
         # stays empty.
         scale_the_objective: dict = {}
@@ -385,65 +338,40 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         # dict; absent solves fall back to the schema defaults
         # (decomposition "none"; max_iter 50 / tol 1e-3) at access time
         # via ``decomposition_for`` / ``benders_config_for``.
-        decomposition: dict = params_to_dict(
-            db=db, cl="solve", par="decomposition", mode=DictMode.DICT
-        )
-        benders_max_iter: dict = params_to_dict(
-            db=db, cl="solve", par="benders_max_iter", mode=DictMode.DICT
-        )
-        benders_tolerance: dict = params_to_dict(
-            db=db, cl="solve", par="benders_tolerance", mode=DictMode.DICT
-        )
-        benders_in_out_weight: dict = params_to_dict(
-            db=db, cl="solve", par="benders_in_out_weight", mode=DictMode.DICT
-        )
+        decomposition: dict = plain_values(data, "solve", "decomposition")
+        benders_max_iter: dict = plain_values(data, "solve", "benders_max_iter")
+        benders_tolerance: dict = plain_values(data, "solve", "benders_tolerance")
+        benders_in_out_weight: dict = plain_values(data, "solve", "benders_in_out_weight")
 
         # v64 per-solve autoscaler mode.  Only solves that explicitly
         # author solve.scaling appear; absent solves resolve to None via
         # ``scaling_for`` (caller falls back to CLI/env/default "full").
-        scaling: dict = params_to_dict(
-            db=db, cl="solve", par="scaling", mode=DictMode.DICT
-        )
+        scaling: dict = plain_values(data, "solve", "scaling")
 
         # v84 per-solve branching of an investment solve.  Only solves that author
         # solve.invest_solve_branching_method appear; absent solves resolve to "operations_only" via
         # ``invest_branching_method_for``.
-        invest_solve_branching_method: dict = params_to_dict(
-            db=db, cl="solve", par="invest_solve_branching_method", mode=DictMode.DICT,
-        )
+        invest_solve_branching_method: dict = plain_values(data, "solve", "invest_solve_branching_method")
 
         # v75 per-solve dispatch-realization method.  Only solves that
         # explicitly author solve.dispatch_realization_method appear; absent
         # solves resolve to "within_solve" via
         # ``dispatch_realization_method_for``.
-        dispatch_realization_method: dict = params_to_dict(
-            db=db, cl="solve", par="dispatch_realization_method",
-            mode=DictMode.DICT,
-        )
+        dispatch_realization_method: dict = plain_values(data, "solve", "dispatch_realization_method")
 
-        # v79 per-solve detail reductions.  Only solves that author them appear; absent solves resolve to
-        # "none" via ``reduce_unit_detail_for`` / ``reduce_system_detail_for``.
-        reduce_unit_detail_method: dict = params_to_dict(
-            db=db, cl="solve", par="reduce_unit_detail_method", mode=DictMode.DICT,
-        )
-        reduce_system_detail_method: dict = params_to_dict(
-            db=db, cl="solve", par="reduce_system_detail_method", mode=DictMode.DICT,
-        )
-        rp_storage_window: dict = params_to_dict(
-            db=db, cl="solve", par="representative_period_storage_window", mode=DictMode.DICT,
-        )
+        # Per-solve detail reductions.  Only solves that author them appear; absent solves resolve to
+        # "none" via ``reduce_unit_detail_for`` / ``reduce_system_detail_for`` / ``reduce_network_detail_for``.
+        reduce_unit_detail_method: dict = plain_values(data, "solve", "reduce_unit_detail_method")
+        reduce_system_detail_method: dict = plain_values(data, "solve", "reduce_system_detail_method")
+        reduce_network_detail_method: dict = plain_values(data, "solve", "reduce_network_detail_method")
+        n_1_solve_method: dict = plain_values(data, "solve", "n_1_solve_method")
+        rp_storage_window: dict = plain_values(data, "solve", "representative_period_storage_window")
 
         # rolling_times: assemble per-solve [jump, horizon, duration]; a missing jump / horizon is None, which
         # _check_rolling_times refuses for a rolling_window solve.
-        rolling_duration: dict = params_to_dict(
-            db=db, cl="solve", par="rolling_duration", mode=DictMode.DICT
-        )
-        rolling_solve_horizon: dict = params_to_dict(
-            db=db, cl="solve", par="rolling_solve_horizon", mode=DictMode.DICT
-        )
-        rolling_solve_jump: dict = params_to_dict(
-            db=db, cl="solve", par="rolling_solve_jump", mode=DictMode.DICT
-        )
+        rolling_duration: dict = plain_values(data, "solve", "rolling_duration")
+        rolling_solve_horizon: dict = plain_values(data, "solve", "rolling_solve_horizon")
+        rolling_solve_jump: dict = plain_values(data, "solve", "rolling_solve_jump")
         all_keys = (
             set(rolling_duration)
             | set(rolling_solve_horizon)
@@ -518,6 +446,8 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             dispatch_realization_method=dispatch_realization_method,
             reduce_unit_detail_method=reduce_unit_detail_method,
             reduce_system_detail_method=reduce_system_detail_method,
+            reduce_network_detail_method=reduce_network_detail_method,
+            n_1_solve_method=n_1_solve_method,
             rp_storage_window=rp_storage_window,
         )
 
@@ -526,19 +456,19 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         # them, so each solve it stands for gets every parameter of its database solve, whatever the order of
         # the reads.
         obj.database_solves = list(solves_temp)
-        for name, values in read_market_parameters(db).items():
+        for name, values in read_market_parameters(data).items():
             setattr(obj, name, values)
         # A market stage rolls: one without solve_mode is a rolling_window solve, a single_solve one decides once
         # (check_market_designs refuses any other mode).
         resolve_stage_modes(obj)
         obj.roll_counter = obj.make_roll_counter()
-        obj.timesets_used_by_solves = obj.get_period_timesets(db=db)
+        obj.timesets_used_by_solves = obj.get_period_timesets(data)
         for par, field_name in SPLIT_PERIOD_PARAMS.items():
-            setattr(obj, field_name, obj.periods_to_tuples(db=db, cl="solve", par=par, split=True))
+            setattr(obj, field_name, obj.periods_to_tuples(data, par))
         # Before the 2-D map split, so the message names the solve of the database.
         obj._check_branches_named_like_their_fan_period()
         obj._check_rolling_times()
-        check_market_designs(obj, db)
+        check_market_designs(obj, data)
         obj._split_2d_period_maps()
         # After every period dict, so the 2D-map duplicate solves exist.
         obj._check_realized_invest_periods()
@@ -556,37 +486,11 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         scenario: str,
         logger: logging.Logger | None = None,
     ) -> "SolveConfig":
-        """Convenience factory: open *db_url*, apply *scenario*, load.
-
-        Builds a short-lived :class:`spinedb_api.DatabaseMapping` with the
-        scenario filter applied, calls :meth:`load_from_db`, and closes
-        the DB.  Useful for tests / CLI entry points that don't already
-        own a session.
-        """
-        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
-        from flextool.update_flextool.db_handle import open_database_mapping
-        from spinedb_api.filters.scenario_filter import (
-            apply_scenario_filter_to_subqueries,
-        )
-
+        """The solve configuration of *scenario* in the database *db_url*, for a caller without the run's input: it
+        reads the values that :meth:`load` needs."""
         if logger is None:
             logger = logging.getLogger(f"flextool.engine.solve_config[{scenario}]")
-        url = str(db_url)
-        if "://" not in url:
-            url = sqlite_url_string(url)
-        with open_database_mapping(url) as db:
-            read_time_series_as_maps(db)
-            apply_scenario_filter_to_subqueries(db, scenario)
-            # Pre-warm the entity + parameter_value caches so the
-            # ``find_entities`` / ``find_parameter_values`` calls inside
-            # ``load_from_db`` (get_period_timesets, get_single_param, …)
-            # hit memory rather than running a SQL round-trip each.
-            # Pre-fetch at construction and share the DB context across
-            # the whole pipeline.  Measured 5.5-6.4× speedup on large
-            # customer DBs (H2_trade ≈ 13 MB, 2.5 s → 0.35 s).
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            return cls.load_from_db(db, logger)
+        return cls.load(load_input(db_url, scenario, parameters=SOLVE_CONFIG_PARAMETERS, logger=logger), logger)
 
     # ------------------------------------------------------------------
     # Methods
@@ -723,6 +627,22 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         if problems:
             raise FlexToolConfigError("; ".join(problems))
 
+    def check_contained_solves_have_timesets(self) -> None:
+        """Raise when a solve that the model runs inside another solve has no ``period_timeset``: FlexTool assumes the
+        timeset of a solve of ``model.solves`` only (``TimelineConfig.create_assumptive_parts``, after which the run
+        calls this).  The nested solves are not renamed yet and a split parent is
+        named by the solve it is made from, so the message has the names the user gave."""
+        if not self.model_solve:
+            return
+        top_level = {s for solves in self.model_solve.values() for s in solves}
+        for s in self.solves_in_run(stages=False):
+            if s not in top_level and s not in self.timesets_used_by_solves:
+                parent = containers(self, s)[0]
+                raise FlexToolConfigError(
+                    f"solve '{s}' has no period_timeset. A solve inside another solve (contains_solves of "
+                    f"'{self.map2d_duplicate_of.get(parent, (parent,))[0]}') needs its own: the periods it runs and the timeset of each. Check "
+                    "that the solve and its period_timeset are in the scenario.")
+
     def _reads_duration(self) -> set[str]:
         """The solves whose own ``rolling_duration`` the run reads: those of ``model.solves`` and those inside a solve
         of the run that does not roll.  A solve inside a rolling solve covers one jump of it
@@ -746,17 +666,12 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
                 roll_counter_map[key] = 0
         return roll_counter_map
 
-    def get_period_timesets(self, db: "DatabaseMapping") -> defaultdict:
+    def get_period_timesets(self, data: InputData) -> defaultdict:
         """Read ``period_timeset`` (period -> timeset) for every solve of the model.
 
         A 2-D ``period_timeset`` is refused: a solve is split into solves of their own by a 2-D map of the
         period parameters (:data:`SPLIT_PERIOD_PARAMS`), and each of those keeps the timesets of its periods.
         """
-        entities = db.find_entities(entity_class_name="solve")
-        params = db.find_parameter_values(
-            entity_class_name="solve",
-            parameter_definition_name="period_timeset",
-        )
         timesets_used_by_solves: defaultdict = defaultdict(list)
         solves_in_model = [
             item
@@ -766,27 +681,22 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             )
             for item in sublist
         ] + stages_of_designs(self, list(self.market_stages))
-        for entity in entities:
-            if entity["name"] not in solves_in_model:
+        for solve, value in given_values(data, "solve", "period_timeset").items():
+            if solve not in solves_in_model:
                 continue
-            for param in params:
-                if param["entity_name"] != entity["name"]:
-                    continue
-                param_value = api.from_database(param["value"], param["type"])
-                for i, _row in enumerate(param_value.indexes):
-                    if isinstance(param_value.values[i], api.Map):
-                        raise FlexToolConfigError(
-                            f"solve '{param['entity_name']}': period_timeset is a 2-D map. It takes one timeset "
-                            "per period (a 1-D map period -> timeset). To split the solve into one solve per "
-                            "period group, give period_timeset all of its periods and make invest_periods, "
-                            "realized_invest_periods, realized_periods or plans_to_lower_solve_periods a 2-D map."
-                        )
-                    timesets_used_by_solves[param["entity_name"]].append(
-                        (
-                            param_value.indexes[i],
-                            param_value.values[i],
-                        )
+            if not isinstance(value, MapValue):
+                raise FlexToolConfigError(f"solve '{solve}': period_timeset is no map. It takes one timeset per period "
+                                          "(a 1-D map period -> timeset).")
+            for period, timeset in zip(value.indexes, value.values, strict=True):
+                if isinstance(timeset, MapValue):
+                    raise FlexToolConfigError(
+                        f"solve '{solve}': period_timeset is a 2-D map. It takes one timeset "
+                        "per period (a 1-D map period -> timeset). To split the solve into one solve per "
+                        "period group, give period_timeset all of its periods and make invest_periods, "
+                        "realized_invest_periods, realized_periods or plans_to_lower_solve_periods a 2-D map."
                     )
+                if timeset is not None:
+                    timesets_used_by_solves[solve].append((period, timeset))
         return timesets_used_by_solves
 
     def solves_in_run(self, *, stages: bool = True) -> list[str]:
@@ -911,10 +821,8 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         index name ``period`` (as :meth:`copy_reader_values`)."""
         timesets, years = SolveConfig.realization_window(self, parent)
         return {
-            "period_timeset": (api.Map([str(p) for p, _ in timesets], [str(ts) for _, ts in timesets],
-                                       index_name="period") if timesets else None),
-            "years_represented": (api.Map([str(p) for p, _ in years], [float(y) for _, y in years],
-                                          index_name="period") if years else None),
+            "period_timeset": period_map([(p, str(ts)) for p, ts in timesets]),
+            "years_represented": period_map([(p, float(y)) for p, y in years]),
         }
 
     def solver_config_for(self, solve_name: str) -> SolverConfig:
@@ -942,50 +850,34 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         """
         self.realized_dispatch_parent[realization_solve] = parent
 
-    def periods_to_tuples(
-        self,
-        db: "DatabaseMapping",
-        cl: str,
-        par: str,
-        *,
-        split: bool = False,
-    ) -> defaultdict:
-        """Read a period-list solve parameter as ``{solve: [(p, p), ...]}`` (an Array of periods, in order).
+    def periods_to_tuples(self, data: InputData, par: str) -> defaultdict:
+        """Read a period-list parameter of ``solve`` as ``{solve: [(p, p), ...]}`` (an Array of periods, in order).
 
-        With *split* (the :data:`SPLIT_PERIOD_PARAMS`), a 2-D map ``{outer: {period: ...}}`` is recorded in
-        ``_split_records`` (``{outer: [period, ...]}``; the inner values do not matter) for
-        :meth:`_split_2d_period_maps`, which runs after every parameter is read; the database solve gets no
-        entry of its own.  Without it a map is refused.
+        A 2-D map ``{outer: {period: ...}}`` is recorded in ``_split_records`` (``{outer: [period, ...]}``; the inner
+        values do not matter) for :meth:`_split_2d_period_maps`, which runs after every parameter is read; the
+        database solve gets no entry of its own.  An outer key without a period (null or an empty map) has no value.
         """
-        entities = db.find_entities(entity_class_name=cl)
-        params = db.find_parameter_values(
-            entity_class_name=cl,
-            parameter_definition_name=par,
-        )
         result_dict: defaultdict = defaultdict(list)
-        for entity in entities:
-            for param in params:
-                if param["entity_name"] != entity["name"]:
+        for solve, value in given_values(data, "solve", par).items():
+            if isinstance(value, ArrayValue):
+                result_dict[solve] = [(period, period) for period in value.values]
+                continue
+            if not isinstance(value, MapValue):
+                raise FlexToolConfigError(f"solve '{solve}': {par} is a single value; it takes an array of periods.")
+            entries: dict = {}
+            for outer, inner in zip(value.indexes, value.values, strict=True):
+                if inner is None:
                     continue
-                param_value = api.from_database(param["value"], param["type"])
-                if not isinstance(param_value, api.Map):
-                    for row in param_value.values:
-                        result_dict[param["entity_name"]].append((row, row))
-                    continue
-                if not split:
+                if not isinstance(inner, MapValue):
                     raise FlexToolConfigError(
-                        f"solve '{param['entity_name']}': {par} is a map; it takes an array of periods."
+                        f"solve '{solve}': {par} mixes a 2-D map with plain values (entry "
+                        f"'{outer}'). It takes an array of periods, or a 2-D map whose first column names "
+                        "the solve and whose second column lists its periods."
                     )
-                entries: dict = {}
-                for outer, inner in zip(param_value.indexes, param_value.values):
-                    if not isinstance(inner, api.Map):
-                        raise FlexToolConfigError(
-                            f"solve '{param['entity_name']}': {par} mixes a 2-D map with plain values (entry "
-                            f"'{outer}'). It takes an array of periods, or a 2-D map whose first column names "
-                            "the solve and whose second column lists its periods."
-                        )
-                    entries[outer] = list(inner.indexes)
-                self._split_records.setdefault(param["entity_name"], {})[par] = entries
+                if inner.indexes:
+                    entries[outer] = inner.indexes
+            if entries:
+                self._split_records.setdefault(solve, {})[par] = entries
         return result_dict
 
 

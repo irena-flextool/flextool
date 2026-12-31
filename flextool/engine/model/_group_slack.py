@@ -30,6 +30,7 @@ from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no
 from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.model import _balance_terms, _capacity, _coarse_flows, _dc_power_flow
 from flextool.engine.model._common import _availability_factor, _has_rows, _indirect_sum_arcs
+from flextool.engine.preprocess.params._fixed_flow_share import inertia_of_units_online
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -939,7 +940,7 @@ def _eq_inertia(b: _Build) -> None:
 
     # ─── EQ. ─── inertia_constraint ──────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # Σ_{side ∈ {source, sink}} Σ_{(p,s,k) ∈ arcs_side(g)} x[p,·,d,t] · inertia_constant[p,side] · unitsize[p]
+    # Σ_{side ∈ {source, sink}} Σ_{(p,s,k) ∈ arcs_side(g)} x_side[p,s,k,d,t] · inertia_constant[p,side] · unitsize[p]
     #   + vq_inertia[g,d,t] · inertia_limit[g,d,t]
     #   ≥ inertia_limit[g,d,t]
     #   ∀ g ∈ groupInertia, (d,t) ∈ dt
@@ -948,15 +949,19 @@ def _eq_inertia(b: _Build) -> None:
     #   _direct.check_group_limit_time_coverage), 0 for a group without any value or an authored 0 or −inf (no
     #   requirement: the row reads Σ … ≥ 0 and its slack is in no row; the reader drops a −inf like a 0)
     #   arcs_side(g) = arcs whose side node is in g and that carry an inertia constant on that side
-    #   x = v_online[p,d,t] for p ∈ process_online (linear or integer), else v_flow[p,s,k,d,t]
+    #   x_side = v_online[p,d,t] for p ∈ process_online (linear or integer), else the flow of the arc at its side:
+    #   x_sink = v_flow[p,s,k,d,t];  x_source = v_flow[p,s,k,d,t] · slope[p,d,t] on an arc of
+    #   process_source_sink_eff (one flow, the output: the input is output · slope, as in nodeBalance_eq), else
+    #   v_flow[p,s,k,d,t]
     # Synchronous machines connected to the group's nodes supply inertia (MWs)
-    # in proportion to the units online, or to their flow when they have no
-    # online variable; the shortfall is penalised.  The slack is a fraction of
-    # the limit.
+    # in proportion to the units online, or, when they have no online variable,
+    # to the flow of the arc that has the constant (its input or its output);
+    # with a fixed_flow_share the constant is at every node of the split, and of the units online each node has its share
+    # (params._fixed_flow_share): all of them together once the constant of the unit.  The shortfall is penalised.  The slack is a fraction of the limit.
     # Row rule (coarse steps): a group whose inertia providers are all coarse processes gets one row per coarse
     # step, inertia_constraint_coarse = the row's mean over the step (_coarse_flows.add_cstr), on one slack per
-    # step; the limit enters as its Δt-weighted step mean, and a limit that varies within a coarse step is named
-    # in the coarse-flow behaviour notice.  Otherwise per solve step.
+    # step; the limit and the slope enter as their Δt-weighted step means, and a limit or an efficiency that varies
+    # within a coarse step is named in the coarse-flow behaviour notice.  Otherwise per solve step.
     lhs: dict = {"slack": b.vq_inertia * d.pdtGroup_inertia_limit}
     for side in ("source", "sink"):
         side_idx = getattr(d, f"process_{side}_inertia", None)
@@ -967,16 +972,21 @@ def _eq_inertia(b: _Build) -> None:
         if with_g.height == 0:
             continue
         coef = const_param * d.p_unitsize
+        online_coef = inertia_of_units_online(d, side) * d.p_unitsize
         for online_set, v_online, key in ((d.process_online_linear, b.v_online_linear, f"online_lin_{side}"),
                                           (d.process_online_integer, b.v_online_integer, f"online_int_{side}")):
             if online_set is not None and online_set.height > 0 and v_online is not None:
                 with_g_on = with_g.join(online_set, on="p", how="inner")
                 if with_g_on.height > 0:
-                    lhs[key] = Sum(Where(v_online, with_g_on) * coef, over=("p", "source", "sink"))
+                    lhs[key] = Sum(Where(v_online, with_g_on) * online_coef, over=("p", "source", "sink"))
         if b.v_flow is not None:
             with_g_off = with_g
             if d.process_online is not None and d.process_online.height > 0:
                 with_g_off = with_g.join(d.process_online, on="p", how="anti")
+            if side == "source":
+                sloped, with_g_off = _dc_power_flow.split_by_slope_at_source(with_g_off, d)
+                if sloped is not None:
+                    lhs["flow_source_eff"] = Sum(Where(b.v_flow, sloped) * d.p_slope * coef, over=("p", "source", "sink"))
             if with_g_off.height > 0:
                 lhs[f"flow_{side}"] = Sum(Where(b.v_flow, with_g_off) * coef, over=("p", "source", "sink"))
 
@@ -1058,7 +1068,7 @@ def _eq_non_sync(b: _Build) -> None:
     if back is not None and sink_ns is not None and sink_ns.height > 0:
         back_in = _not_inside(_arcs_at_group(back.join(sink_ns.rename({"sink": "source"}), on=["p", "source"],
                                                        how="inner"), "source", gn_in_gns))
-        sloped, plain = _dc_power_flow.back_in_split(back_in, d)
+        sloped, plain = _dc_power_flow.split_by_slope_at_source(back_in, d)
         terms = ([Sum(Where(b.v_flow_back, sloped) * d.p_slope * p_us * d.p_step_duration,
                       over=("p", "source", "sink"))] if sloped is not None else [])
         if plain.height > 0:

@@ -13,6 +13,8 @@ values.  The rule (``docs/dev/scaling.md``, "Solver noise"):
   points at when ``|x_LP − b_LP| < |z_LP|`` (in the LP the solver reports: Layer 2 applied, Layer 3 removed) and
   then takes that bound, else ``|x| ≤ 100 · floor → 0`` (k = :data:`INTERIOR_K`).
 * **Integer columns**: the nearest integer when within the integrality tolerance.
+* **Capacity decided in whole units** (``model/_whole_units.py``; a continuous column equal to an integer one): the value
+  of its integer column, when within :data:`WHOLE_TOLERANCE`; so the next solve is handed whole units.
 * **Unknown tolerance** (a commercial solve whose option set does not name it): :data:`UNKNOWN_TOLERANCE`.
 
 ``k · floor`` per variable family (one column factor per family) is the family's *threshold*; the outputs carry it
@@ -35,6 +37,12 @@ INTERIOR_K = 100.0
 #: Primal feasibility tolerance when the solve's is not known: the default of Gurobi (FeasibilityTol), CPLEX
 #: (simplex tolerances feasibility), Xpress (FEASTOL) and COPT (FeasTol), the largest common default.
 UNKNOWN_TOLERANCE = 1e-6
+
+#: Distance (units) up to which a capacity decision in whole units, or a sum of them, is that whole number: the integrality
+#: tolerance and the feasibility tolerance of its row, with a margin for the scaling of the row.
+WHOLE_TOLERANCE = 1e-4
+#: ``{sum of decisions: a decision it sums}``: the capacity retired and extended so far.
+_WHOLE_SUMS = {"v_divested_built_p": "v_divest_built_p", "v_extended_p": "v_extend_p"}
 
 #: Integrality tolerance per solver: the option and its default.
 INTEGRALITY_TOLERANCE: dict[str, tuple[str, float]] = {
@@ -175,6 +183,29 @@ def _column_arrays(sol: Any, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray
     return lower, upper, integer
 
 
+def _whole_decisions(sol: Any, x: np.ndarray) -> None:
+    """In place on *x*: the whole number of each capacity decision in whole units, and of the sums of them."""
+    from flextool.engine.model._whole_units import FAMILIES
+
+    variables = getattr(sol, "_vars", None) or {}
+    for decision, (integer_family, _row) in FAMILIES.items():
+        whole = variables.get(integer_family)
+        if whole is None or not whole.integer or decision not in variables:
+            continue
+        keys = list(whole.dims)
+        pairs = variables[decision].frame.select(*keys, "col_id").join(
+            whole.frame.select(*keys, whole_id="col_id"), on=keys, how="inner")
+        ids, target = pairs["col_id"].to_numpy(), x[pairs["whole_id"].to_numpy()]
+        close = np.abs(x[ids] - target) <= WHOLE_TOLERANCE
+        x[ids[close]] = target[close]
+        for total in (name for name, of in _WHOLE_SUMS.items() if of == decision and name in variables):
+            frame = variables[total].frame.join(whole.frame.select("p").unique(), on="p", how="semi")
+            ids = frame["col_id"].to_numpy()
+            nearest = np.round(x[ids])
+            close = np.abs(x[ids] - nearest) <= WHOLE_TOLERANCE
+            x[ids[close]] = nearest[close]
+
+
 def snapped_values(sol: Any, problem: Any) -> tuple[np.ndarray, NoiseFloors] | None:
     """``(the primal values of *sol* snapped (module docstring), the NoiseFloors)``; *sol* is not changed.  ``None``
     without a primal solution."""
@@ -208,6 +239,7 @@ def snapped_values(sol: Any, problem: Any) -> tuple[np.ndarray, NoiseFloors] | N
         nearest = np.round(x)
         whole = integer & (np.abs(x - nearest) <= integrality)
         x[whole] = nearest[whole]
+    _whole_decisions(sol, x)
     x += 0.0  # -0.0 → 0.0
     family: dict[str, float] = {}
     for name, var in getattr(sol, "_vars", {}).items():
@@ -340,6 +372,28 @@ def zero_capacity_operation(sol: Any, flex_data: Any, *, solve_name: str = "",
         (logger or _logger).debug("%s: %d values of processes without capacity in their period set to exactly 0",
                                   solve_name or "solve", changed)
     return changed
+
+
+def restore_fixed_shares(sol: Any, flex_data: Any) -> None:
+    """In place on ``sol.col_value`` (snapped by :func:`snap_solution`): the flows and reserves of a unit at the nodes of a ``fixed_flow_share`` are their share of what it gives at
+    the node with the largest one, as the rows ``fixed_flow_share`` and ``fixed_reserve_share`` say.  At a node with a small share they can be within the noise and 0; many such
+    nodes together would then miss in a sum over the nodes, such as the reserve requirement."""
+    import polars as pl
+
+    from flextool.engine.model._fixed_shares import link_shares, node_shares
+
+    if sol is None or flex_data is None or getattr(sol, "col_value", None) is None or (arcs := node_shares(flex_data)) is None:
+        return
+    x = np.array(sol.col_value, dtype=np.float64)
+    for name, keys, shares, group in (("v_flow", ["p", "source", "sink"], arcs.drop("n"), ["p", "out"]), ("v_reserve", ["p", "n"], link_shares(flex_data), ["p", "out", "r", "ud"])):
+        var = getattr(sol, "_vars", {}).get(name)
+        if var is None or var.frame.height == 0:
+            continue
+        labels = [c for c in var.frame.columns if c != "col_id"]
+        rows = var.frame.select(*(pl.col(c).cast(pl.Utf8) for c in labels), "col_id").join(shares, on=keys, how="inner").sort("share", "col_id", descending=[True, False])
+        rows = rows.with_columns(pl.col("share", "col_id").first().over(*group, "d", "t").name.suffix("_most")).filter(pl.col("share_most") > 0.0)
+        x[rows["col_id"].to_numpy()] = x[rows["col_id_most"].to_numpy()] * (rows["share"] / rows["share_most"]).to_numpy()
+    sol.col_value = x
 
 
 def snap_frames(frames: "dict[str, Any]", floors: NoiseFloors, *, values: "np.ndarray | None" = None,

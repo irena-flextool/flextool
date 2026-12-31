@@ -21,7 +21,7 @@ Every such reader goes through this module:
 * :func:`net_flow_values` — the flows, those of a one-variable connection as its net flow;
 * :func:`expand_coarse` — the same for an LP-shaped long frame;
 * :func:`expand_steps` — the same with the coarse steps given: the reader of the output parquets
-  (:func:`flextool.process_outputs.read_highs_solution.extract_variable`).
+  (:func:`flextool.process_outputs.read_highs_solution.variable_cells`).
 
 A value is only ever written to a fine step that the LP does not have a column for, so an LP whose processes are
 all fine (no coarse process, or a solve that kept the process fine) is returned unchanged.  The raw horizon dump
@@ -37,6 +37,7 @@ import polars as pl
 COARSE_VARS: dict[str, str] = {
     "v_flow": "copy", "v_flow_back": "copy",
     "v_online_linear": "copy", "v_online_integer": "copy", "v_reserve": "copy", "v_exact_forward": "copy",
+    "v_full_unit_fails": "copy", "v_any_subunit_online": "copy",
     "v_startup_linear": "first", "v_startup_integer": "first",
     "v_shutdown_linear": "first", "v_shutdown_integer": "first",
     "v_ramp_up": "first", "v_ramp_down": "first",
@@ -47,19 +48,27 @@ COARSE_VARS: dict[str, str] = {
     "vq_flow_fix": "copy",
     # the slack of a coarse process's market reserve award: a level per coarse step, as its reserve
     "vq_reserve_fix": "copy",
+    # the overload of a coarse line after an outage: a level per coarse step where all its rows are averaged over it
+    "vq_n_1_overload_forward": "copy", "vq_n_1_overload_back": "copy",
 }
 
 #: The variables of :data:`COARSE_VARS` that are not keyed by a process -> whose coarse steps they take: the
 #: coarse-angle nodes (``flex_data.coarse_angle_steps``) or the row partition of a row-rule family
-#: (``flex_data.coarse_row_partition``: the slack has the steps of its row).  The others take the coarse
-#: processes' steps.
+#: (``flex_data.coarse_row_partition``: the slack has the steps of its row).  The others take the coarse processes' steps.
+#: The N-1 overloads (:data:`HELD_VARS`) have no list of steps.
 COARSE_VAR_STEPS: dict[str, str] = {"v_angle": "angle", "vq_inertia": "inertia", "vq_non_synchronous": "non_sync"}
+
+#: The overloads of N-1 security: of a line whose every row is averaged they have a column at the first step of a coarse step,
+#: which holds until the next column.  The lines and steps with a row (``model._n_1_security.overload_cells``) say how far.
+HELD_VARS = ("vq_n_1_overload_forward", "vq_n_1_overload_back")
 
 
 def coarse_steps(flex_data, name: "str | None" = None) -> "pl.DataFrame | None":
     """``(key, d, b_first, t)`` (Utf8) of the coarse entities of variable ``name`` in ``flex_data``
     (:data:`COARSE_VAR_STEPS`; default and any other name: the coarse processes, key ``p``); ``None`` without
     any."""
+    if name in HELD_VARS:
+        raise ValueError(f"coarse_steps: {name} has no list of coarse steps (HELD_VARS); read it with expand_coarse")
     if flex_data is None:
         return None
     kind = COARSE_VAR_STEPS.get(name or "")
@@ -90,10 +99,27 @@ def expand_coarse(frame: "pl.DataFrame | None", flex_data, *, mode: str = "copy"
     row right after its source row, then in solve order) and dtypes; the other columns are copied unchanged."""
     if mode not in ("copy", "first"):
         raise ValueError(f"expand_coarse: unknown mode {mode!r}")
+    if name in HELD_VARS:
+        return _held(frame, flex_data)
     steps = coarse_steps(flex_data, name)
     if frame is None or steps is None or frame.height == 0:
         return frame
     return expand_steps(frame, steps, mode=mode, p=p, d=d, t=t, value=value)
+
+
+def _held(frame: "pl.DataFrame | None", flex_data) -> "pl.DataFrame | None":
+    """*frame* ``(p, d, t, value)`` of one of :data:`HELD_VARS` on every step in which its line has a row."""
+    from flextool.engine.model._n_1_security import overload_cells
+
+    steps = getattr(flex_data, "process_coarse_step", None)
+    if frame is None or frame.height == 0 or steps is None or steps.height == 0:
+        return frame
+    keys = ["p", "d", "t"]
+    held = (overload_cells(flex_data).join(frame.select(pl.col(keys).cast(pl.Utf8), "value"), on=keys, how="left", maintain_order="left")
+            .with_columns(pl.col("value").forward_fill().over("p")))
+    if held["value"].null_count():
+        raise ValueError("an N-1 overload without a column at the first step of its line")
+    return held.select(pl.col(c).cast(frame.schema[c]) for c in frame.columns)
 
 
 def expand_steps(frame: pl.DataFrame, steps: pl.DataFrame, *, mode: str, p: str, d: str, t: str,

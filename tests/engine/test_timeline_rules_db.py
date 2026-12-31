@@ -221,12 +221,12 @@ def _reader(url: str, scenario: str):
 @pytest.mark.parametrize("patch, scenario", PIN_CASES, ids=[c[1] for c in PIN_CASES])
 def test_db_side_mapping_equals_create_assumptive_parts(tmp_path_factory, patch, scenario) -> None:
     """For every solve of the model and every contained solve, the DB-side mapping (through the InputSource
-    and through the SpineDB backend) equals ``timesets_used_by_solves`` after ``create_assumptive_parts``, in
+    and the input object) equals ``timesets_used_by_solves`` after ``create_assumptive_parts``, in
     order (repeats dropped); a solve the CSV path gives no mapping gets ``None``."""
     from flextool.engine.input._solve_config import SolveConfig
-    from flextool.engine.input._timeline_rules import solve_period_timesets, time_structure_from_backend
+    from flextool.engine.input._timeline_rules import solve_period_timesets, time_structure
     from flextool.engine.preprocess.params._per_solve_sets import solve_period_timeset_frame
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.input_data import load_input
 
     url = _build(tmp_path_factory, patch, scenario)
     sc = SolveConfig.load_from_db_url(url, scenario)
@@ -236,11 +236,7 @@ def test_db_side_mapping_equals_create_assumptive_parts(tmp_path_factory, patch,
         [s for v in sc.model_solve.values() for s in v] + [s for v in sc.contains_solves.values() for s in v]))
     assert ACTIVE_SOLVE in solves
     src = _reader(url, scenario)
-    backend = SpineDBBackend(url, scenario)
-    try:
-        structure = time_structure_from_backend(backend)
-    finally:
-        backend.close()
+    structure = time_structure(load_input(url, scenario))
     for solve in solves:
         csv = list(dict.fromkeys(tuple(x) for x in sc.timesets_used_by_solves.get(solve, []))) or None
         frame = solve_period_timeset_frame(src, solve)
@@ -409,17 +405,13 @@ def _stoch_case(data: dict) -> dict:
 def test_stochastic_period_vocabulary_without_period_timeset(tmp_path_factory) -> None:
     """The continuation tokens ``<later period>_<branch>`` of a multi-period stochastic solve come from its
     periods; without ``period_timeset`` they come from the Rule 5b mapping, the same as the twin's."""
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.input_data import load_input
     from flextool.spinedb_backend._axis_enums import _collect_stochastic_branch_period_tokens
 
     url = _build(tmp_path_factory, _stoch_case, "stoch_vocab", json_path=STOCH_TWO_PERIOD_JSON)
     tokens = {}
     for scenario in ("stoch_rule5b", "stoch_rule5b_twin"):
-        backend = SpineDBBackend(url, scenario)
-        try:
-            tokens[scenario] = _collect_stochastic_branch_period_tokens(backend)
-        finally:
-            backend.close()
+        tokens[scenario] = _collect_stochastic_branch_period_tokens(load_input(url, scenario))
     assert any(t.startswith("p2040_") for t in tokens["stoch_rule5b_twin"])
     assert tokens["stoch_rule5b"] == tokens["stoch_rule5b_twin"]
 
@@ -434,18 +426,17 @@ def test_stochastic_two_period_solve_without_period_timeset_builds_the_twin_lp(t
 def test_commodity_ladder_periods_without_period_timeset(tmp_path_factory) -> None:
     """Without ``model.periods_available`` and ``period_timeset``, the periods a 2-D price ladder expands over
     are the Rule 5b periods of the solve, the same as the twin's authored mapping gives."""
-    from flextool.input_derivation._commodity_ladder import _collect_periods
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+    from flextool.input_data import load_input
+    from flextool.input_derivation._commodity_ladder import _model_periods
+    from flextool.input_derivation._validators import TimeFacts
 
     url = _build(tmp_path_factory, _rule5b_with_twin, "ladder_periods")
     periods = {}
     for scenario in ("rule5b", "rule5b_twin"):
-        backend = SpineDBBackend(url, scenario)
-        try:
-            periods[scenario], from_solves = _collect_periods(backend, None, backend.api)
-            assert from_solves is (scenario == "rule5b")
-        finally:
-            backend.close()
+        data = load_input(url, scenario)
+        periods[scenario], from_solves = _model_periods(data, TimeFacts(data), FlexDataProvider())
+        assert from_solves is (scenario == "rule5b")
     assert periods["rule5b_twin"] == ["p2020"]
     assert periods["rule5b"] == periods["rule5b_twin"]
 
@@ -469,7 +460,7 @@ def test_price_ladder_without_periods_applies_without_period_timeset(tmp_path_fa
 
     coded_log()
     with pytest.MonkeyPatch.context() as mp:                 # the markers that the run reads from an upgraded database
-        mp.setattr(_behaviour_changes, "read_markers_from_url", lambda _url: {"price_ladder_periods_from_solve_periods": "77"})
+        mp.setattr(_behaviour_changes, "markers_of", lambda _metadata: {"price_ladder_periods_from_solve_periods": "77"})
         case = _build_and_run(tmp_path_factory, _ladder_case, "ladder_ann_depth2")
     out = coded_log()
     assert "price_ladder_annual given without periods" in out and "Affected commodities: coal." in out, out

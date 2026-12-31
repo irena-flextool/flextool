@@ -17,7 +17,6 @@ from __future__ import annotations
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.update_flextool.db_handle import open_database_mapping
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
 
@@ -30,16 +29,13 @@ def _db(tmp_path_factory, alt: str, values: list, entities: list) -> tuple[str, 
 
 
 def _validate(url: str, scenario: str) -> None:
-    """The check as ``input_derivation.run`` calls it: on the storage view of the scenario, the profile
-    alternatives from the whole database."""
-    from flextool.input_derivation._validators import validate_profile_links, value_alternatives
-    from flextool.spinedb_backend import SpineDBBackend
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+    """The check as ``input_derivation.run`` calls it."""
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
+    from flextool.input_derivation._validators import validate_profile_links
 
-    with open_database_mapping(url) as whole:
-        alternatives = value_alternatives(whole, "profile", "profile")
-    with SpineDBBackend(url, scenario) as backend:
-        validate_profile_links(StorageViewMapping(backend._db), alternatives)
+    data = load_input(url, scenario)
+    validate_profile_links(data, *with_storages(data))
 
 
 GHOST = [["profile", "ghost", None], ["unit__node__profile", ["coal_plant", "west", "ghost"], None]]

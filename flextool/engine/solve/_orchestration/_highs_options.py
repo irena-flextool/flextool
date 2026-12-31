@@ -111,8 +111,8 @@ def _highs_echo_translations(
     problem: "Problem", echoed: "Mapping[str, Any] | None",
 ) -> dict[str, str]:
     """The ``Solver args`` text of the objective-valued HiGHS options in *echoed* (the user's layers): the value
-    HiGHS compares (``scale_the_objective`` × ``2**user_objective_scale`` of the options applied to *problem*,
-    autoscale Layer 3 included) and the value written.  polar-high itself translates them for the solve."""
+    HiGHS compares (``scale_the_objective`` × ``2**(user_objective_scale + user_bound_scale)`` of the options applied to
+    *problem*, autoscale Layer 3 included) and the value written."""
     _, records = _objective_options.translate_for_solver(
         problem, "highs", "direct", echoed, factor_from_problem=True,
     )

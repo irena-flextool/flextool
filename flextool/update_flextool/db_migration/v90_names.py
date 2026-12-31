@@ -11,15 +11,11 @@ The two shares of a unit's output say what they are shares of: ``unit__outputNod
 name."""
 from __future__ import annotations
 
-from spinedb_api import to_database
-
 from flextool.update_flextool.db_migration.common import (
     _DEFINITION_RENAMES,
-    _append_list_members,
     _commit_step,
     _pdef_or_none,
-    _rename_list_members,
-    _rename_values,
+    _rename_choices,
     _replace_text_pairs,
 )
 from flextool.update_flextool.db_migration.v87 import V87_CO2_FEE_DEFINITIONS
@@ -121,29 +117,8 @@ def _rename_definitions(db) -> None:
         db.update_parameter_definition(id=_pdef_or_none(db, cls, old)["id"], name=new)
 
 
-def _rename_co2_choices(db) -> None:
-    """The choices :data:`V90_CO2_CHOICES` in the list ``co2_methods`` and in the list of ``group.co2_method`` when that
-    is the user's own, and in the values and the default of ``co2_method``.  A list of the user's own that another
-    parameter uses too gets the new names beside the old ones, which that parameter may hold.  Idempotent."""
-    _rename_list_members(db, 90, _CO2_LIST, V90_CO2_CHOICES)
-    pdef = _pdef_or_none(db, *_CO2_METHOD)
-    if pdef is None or pdef["parameter_value_list_name"] == _CO2_LIST:
-        return
-    own = pdef["parameter_value_list_name"]
-    if own is not None:
-        if [d["id"] for d in db.get_items("parameter_definition") if d["parameter_value_list_name"] == own] == [pdef["id"]]:
-            _rename_list_members(db, 90, own, V90_CO2_CHOICES)
-            return
-        members = {lv["parsed_value"] for lv in db.find_list_values(parameter_value_list_name=own)}
-        _append_list_members(db, own, [new for old, new in V90_CO2_CHOICES.items() if old in members])
-    _rename_values(db, *_CO2_METHOD, V90_CO2_CHOICES)
-    if pdef["parsed_value"] in V90_CO2_CHOICES:
-        value, kind = to_database(V90_CO2_CHOICES[pdef["parsed_value"]])
-        db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=kind)
-
-
 def rename_v90(db) -> None:
     """The renames of version 90 and the descriptions with the new names (:data:`V90_NAME_TEXTS`).  Idempotent."""
     _rename_definitions(db)
-    _rename_co2_choices(db)
+    _rename_choices(db, 90, *_CO2_METHOD, _CO2_LIST, V90_CO2_CHOICES)
     _replace_text_pairs(db, V90_NAME_TEXTS)

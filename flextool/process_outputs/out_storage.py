@@ -18,6 +18,7 @@ import polars as pl
 
 from flextool.process_outputs._annualize import annualized
 from flextool.result_table import ResultTable
+from flextool.safe_names import names_among_processes
 
 #: The index / column levels whose values are entities (nodes, units, connections): an internal entity of a
 #: built-in storage in one of them is hidden from the table.
@@ -52,28 +53,18 @@ def storage_of_entity(s) -> dict[str, str]:
     return {**storage_of_node(s), **dict(storage_flows(s).select("process", "storage").iter_rows())}
 
 
-def names_among_processes(s) -> dict[str, str]:
-    """``{storage: name}``, how the tables and sets that list the built-in storages among the units and connections name each: by its own name, or, where
-    a unit or connection of the run has that name (allowed: ``_validators/_names.py``), with " (storage)" after it, as often as it takes until no unit,
-    connection or other storage has the name.  The only way back is this mapping: a storage may be called "x (storage)" itself."""
+def storage_names(s) -> dict[str, str]:
+    """``{storage: name}`` of the built-in storages in the tables and sets that list them among the units and connections
+    (:func:`flextool.safe_names.names_among_processes`)."""
     flows = storage_flows(s)
     if not flows.height:
         return {}
-    others = {*s.process_unit["process"], *s.process_connection["process"]} - {*flows["process"]}
-    storages = sorted(set(flows["storage"]))
-    taken, names = others.union(storages), {}
-    for storage in storages:
-        name = storage
-        while storage in others and name in taken:
-            name += " (storage)"
-        taken.add(name)
-        names[storage] = name
-    return names
+    return names_among_processes(flows["storage"], {*s.process_unit["process"], *s.process_connection["process"]} - {*flows["process"]})
 
 
 def _names_of_flows(s) -> dict[str, str]:
-    """``{internal connection: name}`` of :func:`names_among_processes`."""
-    names = names_among_processes(s)
+    """``{internal connection: name}`` of :func:`storage_names`."""
+    names = storage_names(s)
     return {process: names[storage] for storage, process in storage_flows(s).select("storage", "process").iter_rows()}
 
 
@@ -109,7 +100,7 @@ def by_storage(table: ResultTable, s, level: str = "node") -> ResultTable:
 
 
 def processes_by_storage(table: ResultTable, s) -> ResultTable:
-    """*table* with the internal connections of its column level ``process`` named by their storage (:func:`names_among_processes`), those of
+    """*table* with the internal connections of its column level ``process`` named by their storage (:func:`storage_names`), those of
     one storage summed; the level keeps its name, so the storage is one provider among the units and connections (the process reserve tables)."""
     names = _names_of_flows(s)
     if "process" not in table.columns.columns or not table.columns["process"].is_in(list(names)).any():
@@ -275,7 +266,7 @@ def hide_internal_entities(results: dict[str, ResultTable], s) -> None:
     """Drop, in place, the rows and columns of the result tables, and the members of the sets, whose
     entity levels (:data:`ENTITY_LEVELS`, by level name) hold an internal entity of a built-in storage
     (``s.storage_internal``).  The ``storage_*`` tables and :data:`ENGINE_NAMED_TABLES` are not filtered; the sets of
-    :data:`STORAGE_NAMED_SETS` name the internal connection by its storage first (:func:`names_among_processes`)."""
+    :data:`STORAGE_NAMED_SETS` name the internal connection by its storage first (:func:`storage_names`)."""
     internal = getattr(s, "storage_internal", None)
     if internal is None or not internal.height:
         return

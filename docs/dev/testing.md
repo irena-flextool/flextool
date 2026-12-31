@@ -266,7 +266,7 @@ The `smoke` marker is attached automatically to scenarios in
 `release_only` marks tests that are expensive and guard behaviour that shows only under rare circumstances: the
 rerun-convergence kill and restamp grids, kills inside one migration step, FlexTool 3.x shipped files other than
 v3.22.0, hash-seed determinism probes beyond the `main` cascade, 72-roll twins of rules that a short rolling twin
-checks per commit.  No CI job runs them.  The default `addopts` deselects them, and `tests/conftest.py` skips them
+checks per commit, random models against a model of the test's own (`tests/_random_seeds.py`).  No CI job runs them.  The default `addopts` deselects them, and `tests/conftest.py` skips them
 unless the `-m` expression names `release_only` (a command-line `-m` replaces the addopts one).  At each minor
 release (x.Y.0) the release procedure runs them locally:
 `pytest -m release_only -n 8`.  Mark a test `release_only`
@@ -502,13 +502,15 @@ A copy written in another way passes it.
 | The written results | `tests.engine._unit_db.write_run_outputs` |
 | Rows, bounds and costs of the LP by name; two LPs are the same | `tests.engine._lp_rows`: `row_terms`, `row_bounds`, `lp_by_name`, `assert_same_lp` |
 | Several cases in one model, their names apart; two entities, or two systems of them, have the same rows and columns | `tests.db_utils.named_apart`; `tests.engine._lp_rows.assert_same_part` |
+| Whole models of N-1 security or split units side by side in one solve; a case with each `n_1_solve_method`, of which a pull request has only some | `tests.model._split_units.side_by_side`; `tests.model._n_1_db`: `with_methods`, `ONE_METHOD` |
 | The cost of one of several systems in a solved model | `tests.engine._lp_rows.cost_of_part` |
 | More units like coal_plant in one model; the full-year solves with fewer periods, in rolls of a day | `tests.engine._unit_db.beside_coal_plant`; `fullyear_first_periods` and `FULLYEAR_DAY_ROLLS` |
 | Through a workbook and back; stored values; values to compare | `tests.db_utils`: `round_trip`, `db_of_workbook`, `stored_values`, `plain` |
 | An empty database at an old data version | `tests.update_flextool._rerun.at_version` |
 
 The schema and the fixtures are built once per process and copied, which saves
-about 0.4 s per database.  None of the three modules loads the engine when it is
+about 0.4 s per database. `new_db` writes the new rows straight into the tables of the
+copy, another 0.4 s; what is more than new rows is left to `spinedb_api.import_data`.  None of the three modules loads the engine when it is
 imported, so tests of workbooks, upgrades and the window can use them.  The strict
 autoscale mode is on for every test (`tests/conftest.py`); a test never sets it.
 

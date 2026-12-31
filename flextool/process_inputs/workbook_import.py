@@ -24,7 +24,9 @@ An import builds a database of its own, so its migrations keep no pre-migration 
 from __future__ import annotations
 
 import os
+import sqlite3
 import subprocess
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -184,6 +186,26 @@ def prepare_import_database(plan: WorkbookImportPlan, db_path: Path | str) -> No
         migrate_database(str(db_path), up_to=plan.pre_migrate_to, keep_copy=False)
 
 
+#: Seconds to wait for a program that is writing to the database (:func:`_put_in_place`).
+_BUSY_TIMEOUT_S = 5.0
+
+
+def _put_in_place(work: Path, target: Path) -> None:
+    """Make the database *work* the content of *target*: moved over it or, where Windows refuses that because a program has
+    *target* open, written into it in one transaction.  The program can be the Spine DB server that Spine Toolbox holds on
+    the target of this very step, so closing it is no way out."""
+    try:
+        os.replace(work, target)
+        return
+    except PermissionError:
+        if not target.is_file():
+            raise
+    with closing(sqlite3.connect(work)) as new, closing(sqlite3.connect(target, timeout=_BUSY_TIMEOUT_S)) as held:
+        held.execute("BEGIN IMMEDIATE")     # (the copy below would wait without end for a program that is writing)
+        held.rollback()
+        new.backup(held)
+
+
 def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False) -> None:
     """Replace the database *target* (created when missing) by the workbook *source* (or with *csv* a folder of
     FlexTool 3.x CSV files) at the current data version, as the window's conversion makes it: the plan's template,
@@ -223,9 +245,9 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
         if plan.migrate_after:
             migrate_database(str(work), keep_copy=False)
         try:
-            os.replace(work, target)
-        except OSError as exc:      # Windows: another program (a database editor, say) has the file open
-            raise RuntimeError(f"{target.name} could not be replaced ({exc.strerror or exc}): close the programs "
+            _put_in_place(work, target)
+        except (OSError, sqlite3.Error) as exc:
+            raise RuntimeError(f"{target.name} could not be replaced ({getattr(exc, 'strerror', None) or exc}): close the programs "
                                "that use it and run the step again; it was not changed.") from exc
     finally:
         work.unlink(missing_ok=True)

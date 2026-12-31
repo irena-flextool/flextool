@@ -27,6 +27,7 @@ from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
 from tests.db_utils import scenario_chain
 from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import RunCache, b64, last_stochastic, utf8
+from tests.model._n_1_db import triangle
 
 pytestmark = pytest.mark.solver
 
@@ -125,6 +126,18 @@ ENTITIES_B = [["connection__profile", ["west_east", "wind_profile"], None],
               ["storage__profile", ["battery", "wind_profile"], None]]
 
 
+# Vehicle C: the DC power-flow triangle of _n_1_db (lines ab, ac and cb of 100 MW, 180 MW of load at B, power at A 20 and at B
+# 50 CUR/MWh) with N-1 security.  With ab out, ac and cb carry all that A sends, P <= 100 * post_outage_rating_ratio.
+CHAIN_C = ["init"]
+SERIES_C = [("connection", line, "post_outage_rating_ratio", tm(1.1, 1.5), 1.3) for line in ("ab", "ac", "cb")]
+_TRIANGLE = triangle()
+ENTITIES_C = _TRIANGLE[0]
+FLAGS_C = [v for v in _TRIANGLE[1] if v[2] != "timeset_duration"]      # the 48 hours of the fixture
+
+VEHICLES = {"A": (SERIES_A, FLAGS_A, CHAIN_A, ENTITIES_A), "B": (SERIES_B, FLAGS_B, CHAIN_B, ENTITIES_B),
+            "C": (SERIES_C, FLAGS_C, CHAIN_C, ENTITIES_C)}
+
+
 def _values(series: list, *, constant: bool) -> list:
     return [[c, e, p, b64(k) if constant else m] for c, e, p, m, k in series]
 
@@ -138,10 +151,10 @@ def _run(tmp_path_factory, alt: str, values: list, chain: list[str], fixture: Pa
 
 
 def _vehicle(tmp_path_factory, which: str, *, constant: bool = False, extra: list = ()) -> dict:
-    series, flags, chain = (SERIES_A, FLAGS_A, CHAIN_A) if which == "A" else (SERIES_B, FLAGS_B, CHAIN_B)
+    series, flags, chain, entities = VEHICLES[which]
     tag = f"c13_{which}_{'const' if constant else 'map'}_{len(extra)}"
     return _run(tmp_path_factory, tag, STEP2 + list(extra) + flags + _values(series, constant=constant), chain,
-                entities=ENTITIES_B if which == "B" else ENTITIES_A)
+                entities=entities)
 
 
 def _cells(fd, field: str, keys: dict[str, str]) -> dict[str, float]:
@@ -231,6 +244,8 @@ FIELDS: dict[tuple[str, str], tuple[str, str, dict, float]] = {
                                      {"n": "battery", "f": "wind_profile", "tier": "1"}, 2.0),
     ("node__profile", "fee_below"): ("B", "p_node_profile_fee_below",
                                      {"n": "battery", "f": "wind_profile", "tier": "1"}, 5.0),
+    # (1.1 + 1.5)/2
+    ("connection", "post_outage_rating_ratio"): ("C", "p_post_outage_rating_ratio", {"p": "ab"}, 1.3),
 }
 # The keys checked by their own tests below: node.inflow (SUM), the time-map profile (CSV path), unit.min_load,
 # timeset.timeset_weights and node.energy_margin_adder.
@@ -250,6 +265,14 @@ def test_each_kind_reaches_flexdata(tmp_path_factory, key) -> None:
     cells = _cells(fd, field, keys)
     assert sorted(cells) == STEPS, field
     assert all(v == pytest.approx(expected, rel=1e-12) for v in cells.values()), (field, cells)
+
+
+def test_the_step_mean_of_a_rating_after_an_outage_limits_the_flow(tmp_path_factory) -> None:
+    """Vehicle C: A sends 100 * 1.3 = 130 of the 180 MW in every 2 h step."""
+    (step,) = _vehicle(tmp_path_factory, "C").values()
+    sent = utf8(step.solution.value("v_flow")).filter(pl.col("p") == "gA")
+    size = utf8(step.flex_data.p_unitsize.frame.lazy().collect()).filter(pl.col("p") == "gA")["value"].item()
+    assert sent.height == 24 and [v * size for v in sent["value"]] == [pytest.approx(130.0)] * 24
 
 
 def test_inflow_and_time_profile_csv_path(tmp_path_factory) -> None:
@@ -355,12 +378,12 @@ def _assert_same_lp(steps: dict, ref: dict) -> None:
         assert float(steps[name].solution.obj) == pytest.approx(float(ref[name].solution.obj), rel=1e-9)
 
 
-@pytest.mark.parametrize("which", ["A", "B"])
+@pytest.mark.parametrize("which", sorted(VEHICLES))
 def test_single_solve_maps_equal_constants(tmp_path_factory, which) -> None:
     _assert_same_lp(_vehicle(tmp_path_factory, which), _vehicle(tmp_path_factory, which, constant=True))
 
 
-@pytest.mark.parametrize("which", ["A", "B"])
+@pytest.mark.parametrize("which", sorted(VEHICLES))
 def test_rolling_solve_maps_equal_constants(tmp_path_factory, which) -> None:
     """The 2 h solve rolled with a 24 h horizon and a 12 h jump: every roll's LP equals the constants' LP."""
     steps = _vehicle(tmp_path_factory, which, extra=ROLLING)

@@ -2,12 +2,14 @@
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import polars as pl
 from polar_high import Param
 from polar_high.engine import Var
 from flextool.engine.input._solve_state import FlexToolConfigError
 
+if TYPE_CHECKING:
+    from flextool.engine.model._n_1_injection import InjectionPlan
 
 _LOG = logging.getLogger(__name__)
 
@@ -107,14 +109,12 @@ CAPACITY_MARGIN: tuple[str, ...] = ("period_invest",)
 INVEST: tuple[str, ...] = ("p_entity_max_units", "cohort_alive")
 
 
-DIVEST: tuple[str, ...] = ("p_entity_max_units", "cohort_alive", "dd_forward", "p_entity_pre_existing",
-                            "pd_divest_set")
+DIVEST: tuple[str, ...] = ("cohort_alive", "dd_forward", "p_entity_pre_existing", "pd_divest_set")
 
 
 # The node analogue of DIVEST: a node retirement removes its capacity in the same periods and costs per state unit
 # (p_state_unitsize); without them a node divest would cost or earn but never lose capacity.
-DIVEST_N: tuple[str, ...] = ("p_entity_max_units", "cohort_alive", "dd_forward", "nd_divest_set",
-                              "p_entity_pre_existing", "p_state_unitsize")
+DIVEST_N: tuple[str, ...] = ("cohort_alive", "dd_forward", "nd_divest_set", "p_entity_pre_existing", "p_state_unitsize")
 
 
 # A retirement of model-built capacity counts in the periods of cdd_divest_built (into the capacity rows through
@@ -359,12 +359,30 @@ class _Build:
     v_reserve: Var | None = None
     vq_reserve: Var | None = None
     v_reserve_total: Var | None = None
+    v_reserve_failure: Var | None = None
+    v_full_unit_fails: Var | None = None
+    v_any_subunit_online: Var | None = None
     vq_capacity_margin: Var | None = None
     v_capacity_margin_slack_energy: Var | None = None
     vq_inertia: Var | None = None
     vq_non_synchronous: Var | None = None
     v_angle: Var | None = None
+    v_line_in_service: Var | None = None         # (p, d) of dc_line_switched, 0 or 1 (_dc_power_flow)
     angle_steps: pl.DataFrame | None = None      # (n, d, b_first, t) of the coarse-angle nodes (_dc_power_flow)
+    # N-1 security (_n_1_security): the rows (p, o, d, t) to write, their coarse steps, the overloads (forward, back).
+    n_1_rows: pl.DataFrame | None = None
+    n_1_partition: pl.DataFrame | None = None
+    vq_n_1_overload: "tuple[Var, Var] | None" = None
+    # The outages that take power from the network, what their providers deploy and the reserve that counts (_n_1_injection).
+    n_1_injection: "InjectionPlan | None" = None
+    n_1_injection_rows: pl.DataFrame | None = None     # (p, o, d, t)
+    v_n_1_deployed: Var | None = None
+    v_n_1_replaced: Var | None = None
+    v_free_capacity: Var | None = None           # (r, ud, g, p_fail, d, t): what new lines beside a failing one can take over (_free_capacity)
+    # Lines in whole units after an outage (_n_1_switched): the cells (p, o, d, t) of its rows, Δu and the shift of the angles of an area.
+    n_1_switched_cells: pl.DataFrame | None = None
+    v_n_1_switched_flow: Var | None = None
+    v_n_1_area_angle: Var | None = None
     group_row_steps: dict = field(default_factory=dict)  # row-rule family -> its coarse steps (_group_slack)
     # (side, level) -> the deviation variable of the user constraints' compliance fees (_user_constraints)
     user_cstr_fee_slacks: dict = field(default_factory=dict)

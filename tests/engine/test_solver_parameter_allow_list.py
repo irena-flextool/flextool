@@ -368,7 +368,6 @@ def test_ft3_highs_settings_of_a_migrated_database_are_left_out_of_a_gurobi_solv
     options leave the three out.  No fixture is older than v56 (they are re-exported at the current version), so
     the FlexTool 3 rows are planted in a current database and the v56 steps are run on it."""
     from spinedb_api import import_data
-    from spinedb_api.filters.scenario_filter import apply_scenario_filter_to_subqueries
 
     from flextool.engine.input._solve_config import SolveConfig
     from flextool.update_flextool.db_migration import v56_renames
@@ -388,9 +387,7 @@ def test_ft3_highs_settings_of_a_migrated_database_are_left_out_of_a_gurobi_solv
         v56_renames._migrate_v56_fold_solver_settings_into_solver_arguments(db)
         for step in ("method", "parallel", "presolve"):
             getattr(v56_renames, f"_migrate_v56_remove_highs_{step}")(db)
-    with open_database_mapping(url) as db:
-        apply_scenario_filter_to_subqueries(db, scenario)
-        sc = SolveConfig.load_from_db(db, logging.getLogger("test.ft3"))
+    sc = SolveConfig.load_from_db_url(url, scenario, logging.getLogger("test.ft3"))
     assert sc.solver_settings.arguments[solve] == {"solver": "simplex", "parallel": "on", "presolve": "on"}
     with caplog.at_level(logging.WARNING):
         check_run_solver_options(sc.solver_settings, solves=sc.solves_in_run())

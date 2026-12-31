@@ -108,6 +108,9 @@ def demand_match_default_caps(
       ``target`` is 0 or has no usable investable unit, gets its ``existing_cap``
       (no useful invest possible) — never a divide-by-near-zero blow-up.
 
+    A unit whose ``fixed_flow_share`` splits its output over nodes of several units ``g`` counts in each with its share, and gets the
+    largest capacity that one of them asks for.
+
     Curtailment is ignored (pure energy balance).
     """
     dur = _duration_array(inputs.step_durations, timestep_keys)
@@ -139,7 +142,7 @@ def demand_match_default_caps(
 
         # VRE units of the group, with their duration-weighted profile energy.
         vre_units = sorted(
-            u for u, vu in inputs.vre.items() if vu.node in node_set
+            u for u, vu in inputs.vre.items() if vu.share_at(node_set) > 0.0
         )
         weight: dict[str, float] = {}
         e_existing = 0.0
@@ -156,7 +159,7 @@ def demand_match_default_caps(
             avail = np.array(
                 [lookup[k] for k in timestep_keys], dtype=np.float64
             )
-            w_u = float(np.dot(avail, dur))
+            w_u = float(np.dot(avail, dur)) * vu.share_at(node_set)
             weight[u] = w_u
             e_existing += vu.existing_cap * w_u
 
@@ -177,10 +180,12 @@ def demand_match_default_caps(
             w_u = weight[u]
             if k == 0 or target <= 0.0 or w_u < _EPS:
                 # No useful invest possible: total cap is just the existing cap.
-                caps[u] = vu.existing_cap
+                cap = vu.existing_cap
             else:
                 invested = (target / k) / w_u
-                caps[u] = vu.existing_cap + invested
+                cap = vu.existing_cap + invested
+            # A unit split over several groups gets what the one that needs the most of it asks for.
+            caps[u] = max(cap, caps.get(u, 0.0)) if vu.shares else cap
 
     return {u: caps[u] for u in sorted(caps)}
 
@@ -325,7 +330,7 @@ def build_netload_matrix(
         # VRE term: Σ VRE units cap · avail_h.
         vre_supply = np.zeros(n_used, dtype=np.float64)
         has_vre = False
-        for u in sorted(u for u, vu in inputs.vre.items() if vu.node in node_set):
+        for u in sorted(u for u, vu in inputs.vre.items() if vu.share_at(node_set) > 0.0):
             has_vre = True
             avail = _avail(inputs.vre[u].profile)
             if avail is None:
@@ -334,7 +339,7 @@ def build_netload_matrix(
                     f"'{inputs.vre[u].profile}' does not cover all used timesteps."
                 )
                 continue
-            cap = float(caps.get(u, 0.0))
+            cap = float(caps.get(u, 0.0)) * inputs.vre[u].share_at(node_set)
             if cap:
                 vre_supply += cap * avail
 

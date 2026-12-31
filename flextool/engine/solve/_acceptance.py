@@ -156,14 +156,14 @@ def _env_override(name: str) -> float | None:
     return val if val > 0.0 else None
 
 
-def primal_rel_ceiling(primal_feasibility_tolerance: float) -> float:
+def primal_rel_ceiling(primal_feasibility_tolerance: float, *, rules_of_user: bool = True) -> float:
     """Largest max relative primal infeasibility of an accepted near-optimal
     solve: ``FLEXTOOL_ACCEPT_PRIMAL_REL`` when set, else
     ``max(1e-6, 10 x primal_feasibility_tolerance)``.
 
     A tolerance of 0 (no live solver handle) gives the 1e-6 floor.
     """
-    override = _env_override("FLEXTOOL_ACCEPT_PRIMAL_REL")
+    override = _env_override("FLEXTOOL_ACCEPT_PRIMAL_REL") if rules_of_user else None
     if override is not None:
         return override
     return max(
@@ -172,7 +172,7 @@ def primal_rel_ceiling(primal_feasibility_tolerance: float) -> float:
     )
 
 
-def _near_optimal_enabled() -> bool:
+def near_optimal_enabled() -> bool:
     """Whether the conditional near-optimal accept is active.
 
     Set ``FLEXTOOL_ACCEPT_NEAR_OPTIMAL=0`` to restore the legacy
@@ -447,6 +447,7 @@ def _limit_verdict(
     primal_feasible: bool,
     ranges_post: "RangeReport | None",
     highs_options: "Mapping[str, Any] | None",
+    rules_of_user: bool,
 ) -> Acceptance:
     """The rule for a solve stopped by a search limit or at an objective target or bound (owner decision,
     extended to every limit; every solver).
@@ -496,7 +497,7 @@ def _limit_verdict(
         f"Solve {solve_name} stopped at its {noun} with a feasible integer solution that is not proven "
         f"optimal{gap_text}"
     )
-    if not _near_optimal_enabled():
+    if rules_of_user and not near_optimal_enabled():
         return Acceptance(
             accepted=False,
             near_optimal=False,
@@ -684,12 +685,29 @@ def _classify_variable_free_model(sol: "Solution", solve_name: str) -> Acceptanc
     )
 
 
+def diagnostics_of(sol: "Solution") -> Any:
+    """The diagnostics that the solver ended with, or None (a result object without them: a commercial solver's or a test's stand-in).
+
+    The autoscale Layer-2 unscale pushes the unscaled solution back into HiGHS with ``setSolution``, which resets the live model
+    status to ``kNotset`` and clears the info counters; it keeps the solve's own diagnostics as
+    ``pre_unscale_diagnostics``, so read those first.  A ``--save-memory`` HiGHS child that ended Unknown sends its own
+    (``shim_diagnostics``)."""
+    diag = getattr(sol, "pre_unscale_diagnostics", None)
+    if diag is None:
+        diag = getattr(sol, "shim_diagnostics", None)
+    if diag is None:
+        diag_fn = getattr(sol, "solve_diagnostics", None)
+        diag = diag_fn() if callable(diag_fn) else None
+    return diag
+
+
 def classify_acceptance(
     sol: "Solution",
     *,
     ranges_post: "RangeReport | None",
     solve_name: str,
     highs_options: "Mapping[str, Any] | None" = None,
+    rules_of_user: bool = True,
 ) -> Acceptance:
     """Decide whether *sol* is safe for the cascade to consume.
 
@@ -698,7 +716,8 @@ def classify_acceptance(
     LP never tripped the scaling detector); it gates the reject-path scaling
     hint only.  ``highs_options`` are the options of a HiGHS solve (``None``
     for another solver); they decide whether that hint suggests a
-    single-thread re-run.
+    single-thread re-run.  ``rules_of_user`` False: the ``FLEXTOOL_ACCEPT_*`` variables do not count, for a solve
+    whose solution is no result.
     """
     # Fast path: HiGHS certified optimality — nothing to decide.
     if sol.optimal:
@@ -707,20 +726,7 @@ def classify_acceptance(
             model_status="kOptimal",
         )
 
-    # A result object without ``solve_diagnostics`` (a solver shim's or a
-    # test's stand-in) takes the "cannot diagnose → reject" path below.
-    #
-    # The autoscale Layer-2 unscale pushes the unscaled solution back into
-    # HiGHS with ``setSolution``, which resets the live model status to
-    # ``kNotset`` and clears the info counters; it keeps the solve's own
-    # diagnostics as ``pre_unscale_diagnostics``, so read those first.
-    # A ``--save-memory`` HiGHS child that ended Unknown sends its own diagnostics (``shim_diagnostics``).
-    diag = getattr(sol, "pre_unscale_diagnostics", None)
-    if diag is None:
-        diag = getattr(sol, "shim_diagnostics", None)
-    if diag is None:
-        diag_fn = getattr(sol, "solve_diagnostics", None)
-        diag = diag_fn() if callable(diag_fn) else None
+    diag = diagnostics_of(sol)
 
     # No queryable solver handle (synthesised Solution, or the read-only
     # subprocess/commercial shim): we cannot verify the solution, so we must
@@ -742,6 +748,7 @@ def classify_acceptance(
                 primal_feasible=getattr(sol, "shim_primal_feasible", True),
                 ranges_post=ranges_post,
                 highs_options=highs_options,
+                rules_of_user=rules_of_user,
             )
         model_status = _SHIM_MODEL_STATUS.get(shim_status)
         if shim_status in _SHIM_STATUS_REASONS:
@@ -796,6 +803,7 @@ def classify_acceptance(
             primal_feasible=_primal_counters(diag).feasible,
             ranges_post=ranges_post,
             highs_options=highs_options,
+            rules_of_user=rules_of_user,
         )
 
     # A named failure status is never acceptable — report the precise cause.
@@ -825,7 +833,7 @@ def classify_acceptance(
 
     # --- kUnknown: the crossover-off / post-solve-uncertified case ----------
     # The kill-switch restores the legacy hard-fail.
-    if not _near_optimal_enabled():
+    if rules_of_user and not near_optimal_enabled():
         return Acceptance(
             accepted=False,
             near_optimal=False,
@@ -839,11 +847,12 @@ def classify_acceptance(
         )
 
     primal_tol = _primal_feasibility_tolerance(sol)
-    primal_rel_tol = primal_rel_ceiling(primal_tol)
-    primal_abs_margin = _env_float(
-        "FLEXTOOL_ACCEPT_PRIMAL_ABS_MARGIN", _ACCEPT_PRIMAL_ABS_MARGIN_DEFAULT
+    primal_rel_tol = primal_rel_ceiling(primal_tol, rules_of_user=rules_of_user)
+    primal_abs_margin, pd_gap_tol = (
+        (_env_float("FLEXTOOL_ACCEPT_PRIMAL_ABS_MARGIN", _ACCEPT_PRIMAL_ABS_MARGIN_DEFAULT),
+         _env_float("FLEXTOOL_ACCEPT_PD_GAP", _ACCEPT_PD_GAP_DEFAULT))
+        if rules_of_user else (_ACCEPT_PRIMAL_ABS_MARGIN_DEFAULT, _ACCEPT_PD_GAP_DEFAULT)
     )
-    pd_gap_tol = _env_float("FLEXTOOL_ACCEPT_PD_GAP", _ACCEPT_PD_GAP_DEFAULT)
 
     # Non-negotiable: the primal solution — the thing the cascade consumes —
     # must actually be feasible.  Use HiGHS' own verdict plus a scale-
@@ -941,6 +950,6 @@ def classify_acceptance(
 
 
 __all__ = [
-    "Acceptance", "LIMIT_SHIM_STATUSES", "classify_acceptance", "highs_objective_bound_warning",
-    "primal_rel_ceiling",
+    "Acceptance", "LIMIT_SHIM_STATUSES", "classify_acceptance", "diagnostics_of", "highs_objective_bound_warning",
+    "near_optimal_enabled", "primal_rel_ceiling",
 ]

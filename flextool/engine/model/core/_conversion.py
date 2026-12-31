@@ -6,6 +6,7 @@ from polar_high import Sum, Where, Param
 from polar_high.engine import Expr
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model import _delay
+from flextool.engine.model import _fixed_shares
 from flextool.engine.model._common import _coef_factor, _has_rows, _utf8_keys, _var_view, net_flow
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build
@@ -13,7 +14,7 @@ from flextool.engine.model.core._context import _Build
 
 def _eq_conversion(b: _Build) -> None:
     """Conversion of indirect (multi-flow) units."""
-    if not b.has_indirect:
+    if b.process_indirect_dt is None:
         return
     d = b.d
     v_flow = b.v_flow
@@ -37,6 +38,8 @@ def _eq_conversion(b: _Build) -> None:
     #     piecewise_linear unit joins this row with slope' = 1/η(1) (W = 1), else max_g(pw_slope·W + pw_intercept) / W
     #     (_reduce_detail module docstring, "Full-load efficiency")
     # Energy balance of an indirect (multi-flow) unit: weighted input equals weighted output times the slope.
+    # process_indirect_dt has the units with an input: one without (wind that feeds several nodes) converts nothing,
+    # and maxOutputSum alone limits its outputs.
     # conv_in / conv_out = source / sink conversion_flow_coeff (default 1); unequal sink coefficients express
     # e.g. the heat/electricity trade-off of an extraction CHP.  The first input sum covers undelayed units;
     # delayed units take their inputs at the earlier source-side steps (d_s, t_s) (dtt__delay_duration,
@@ -273,13 +276,9 @@ def _eq_min_input_share(b: _Build) -> None:
     if over.height == 0:
         return
     share_p = Param(("p", "source"), rows.select("p", "source", "value"))
-    _coarse_flows.add_cstr(
-        b, "minInputShare",
-        over      = over,
-        sense     = ">=",
-        lhs_terms = {"own":   Where(expr, rows.select(keys))},
-        rhs_terms = {"total": Sum(Where(expr, arcs_all), over=("source",)) * share_p},
-    )
+    over, own, total = _fixed_shares.limits_at_one_node(b, over, {"own": Where(expr, rows.select(keys))},
+                                                        {"total": Sum(Where(expr, arcs_all), over=("source",)) * share_p})
+    _coarse_flows.add_cstr(b, "minInputShare", over=over, sense=">=", lhs_terms=own, rhs_terms=total)
 
 
 def _validate_min_input_shares(rows: pl.DataFrame) -> None:

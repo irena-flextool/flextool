@@ -11,6 +11,7 @@ import polars as pl
 from polar_high import Param
 
 from flextool.engine.input._param_shapes import broadcast_to_period_time, resolve_param_shape
+from flextool.engine.preprocess._reserve_methods import WHOLE_FLOW
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -189,12 +190,36 @@ def p_process_reserve_upDown_node_reliability_from_source(source: "InputSource")
 
 
 def p_process_reserve_upDown_node_max_share_from_source(source: "InputSource") -> Param | None:
-    return _process_reserve_node_param(source, "max_share")
+    from flextool.engine.preprocess.params._fixed_flow_share import reserve_share
+    return reserve_share(source, _process_reserve_node_param(source, "max_share"))
 
 
 def p_process_reserve_upDown_node_large_failure_ratio_value_from_source(
     source: "InputSource") -> Param | None:
     return _process_reserve_node_param(source, "large_failure_ratio")
+
+
+def process_reserve_failure_method_from_source(source: "InputSource") -> pl.DataFrame | None:
+    """``(p, method)``: the units and connections (a built-in storage's too) with a ``large_failure_ratio``, a ``virtual_unitsize`` above 0 and a
+    ``large_failure_method`` other than *whole_flow* (``model/_failure``).  The others fail whole.  None when there are none."""
+    ratio = _process_reserve_node_param(source, "large_failure_ratio")
+    if ratio is None:
+        return None
+    parts: list[pl.LazyFrame] = []
+    for cls in ("unit", "connection"):
+        try:
+            sizes, methods = source.parameter_explicit(cls, "virtual_unitsize"), source.parameter(cls, "large_failure_method")
+        except KeyError:
+            continue
+        if sizes is None or methods is None or sizes.height == 0 or methods.height == 0:
+            continue
+        sized = sizes.lazy().filter(pl.col("value").cast(pl.Float64) > 0.0).select(p=pl.col("name").cast(pl.Utf8))
+        parts.append(methods.lazy().select(p=pl.col("name").cast(pl.Utf8), method=pl.col("value").cast(pl.Utf8))
+                     .filter(pl.col("method") != WHOLE_FLOW).join(sized, on="p", how="semi"))
+    if not parts:
+        return None
+    out = pl.concat(parts).join(ratio.frame.lazy().select(pl.col("p").cast(pl.Utf8)), on="p", how="semi").sort("p").collect()
+    return out if out.height > 0 else None
 
 
 def p_process_reserve_upDown_node_increase_reserve_ratio_value_from_source(

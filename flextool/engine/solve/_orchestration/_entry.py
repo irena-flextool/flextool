@@ -13,17 +13,20 @@ from typing import TYPE_CHECKING, Sequence
 from flextool import run_record
 from flextool.process_outputs.roll_store import RollStore
 from flextool.run_options import RunOptions
+from flextool.input_data import load_input
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
     PathConfig,
     RunnerState,
 )
 from flextool.sqlite_url import sqlite_url_string
+from flextool.update_flextool.db_handle import database_url, shown_url
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     import polars as pl
     from flextool._solver_config_source import SolverConfigSource
+    from flextool.input_data import InputData
 
 from flextool.engine.solve._orchestration._cascade import _drive_cascade
 from flextool.engine.solve._orchestration._highs_options import _reset_solver_args_echo, _run_options_or_env
@@ -264,19 +267,19 @@ AXIS_ENUMS_WARNING = (
 
 
 def _activate_axis_enums_from_env(
-    provider: "object", db_url: str, scenario_name: str, logger: logging.Logger,
+    provider: "object", input_data: "InputData", logger: logging.Logger,
 ) -> None:
     """Turn on axis-Enum mode for the whole run when ``FLEXTOOL_AXIS_ENUMS=1``.
 
-    Sets the scenario's axis Enum vocabulary and contract on the cascade-input *provider*; the cascade reader
-    and every sub-solve provider take them from there.  Any other value, or the variable unset, leaves the
-    provider without a vocabulary (all axes Utf8, the production mode).  Logs :data:`AXIS_ENUMS_WARNING` once.
+    Sets the axis Enum vocabulary of the run's *input_data* and the contract on the cascade-input *provider*; the
+    cascade reader and every sub-solve provider take them from there.  Any other value, or the variable unset, leaves
+    the provider without a vocabulary (all axes Utf8, the production mode).  Logs :data:`AXIS_ENUMS_WARNING` once.
     """
     if os.environ.get(AXIS_ENUMS_ENV) != "1":
         return
     from flextool.spinedb_backend._axis_enums import build_scenario_axis_enums
 
-    provider.axis_enums, provider.contract = build_scenario_axis_enums(db_url, scenario_name)
+    provider.axis_enums, provider.contract = build_scenario_axis_enums(input_data)
     logger.warning(AXIS_ENUMS_WARNING)
 
 
@@ -306,7 +309,7 @@ def run_chain_from_db(
 
     1. :func:`flextool.engine.preprocess._input_writer.write_workdir_inputs`
        populates the cascade-input Provider with every derived frame
-       from the Spine DB (pure in-memory; no workdir CSVs are
+       of the scenario's input, which is read once (pure in-memory; no workdir CSVs are
        written).
     2. ``_orchestration.run_orchestration`` to drive the per-solve loop
        with a polar_high-as-inner-solver wrapper.
@@ -414,7 +417,7 @@ def _run_chain_from_db(
     if not scenario_name:
         raise FlexToolConfigError(
             f"run_chain_from_db needs scenario_name (got {scenario_name!r}) for the input database "
-            f"{input_db_url}: every sub-solve loads its parameters through a SpineDbReader filtered "
+            f"{shown_url(str(input_db_url))}: every sub-solve loads its parameters through a SpineDbReader filtered "
             "to that scenario. Pass the scenario to run (CLI: --scenario-name)."
         )
     from flextool.engine.input._db_loader import FlexToolRunner
@@ -455,11 +458,12 @@ def _run_chain_from_db(
     db_url = str(input_db_url)
     if "://" not in db_url:
         db_url = sqlite_url_string(db_url)
+    given_url, db_url = db_url, database_url(db_url)  # (Spine Toolbox gives the address of a Spine DB server)
 
-    # Behaviour-change notices fire only for an upgraded database's markers; each entity once per run.
     from flextool.engine import _behaviour_changes
-    _behaviour_changes.start_run(_behaviour_changes.read_markers_from_url(db_url))
-    # W-0490: a migration history that an old spinedb_api bug may have hit (TODO(v5.0.0): remove).
+    _behaviour_changes.start_run()
+    # W-0490: a migration history that an old spinedb_api bug may have hit.  It reads the commit table itself: it comes
+    # before the first log line of the run, and also when load_input refuses the database (TODO(v5.0.0): remove).
     try:
         from flextool.update_flextool.value_list_history import warn_at_run_start
         warn_at_run_start(db_url)
@@ -495,7 +499,7 @@ def _run_chain_from_db(
     resolved_here = solver_config_source is None or solver_config_dir is not None
     if resolved_here:
         solver_config_source = resolve_solver_config_source(
-            explicit=solver_config_dir, run_options=run_options, input_db_url=db_url,
+            explicit=solver_config_dir, run_options=run_options, input_db_url=given_url,
         )
     from flextool.engine.solve._solver_dispatch import reset_run_warnings
     reset_run_warnings()
@@ -508,7 +512,7 @@ def _run_chain_from_db(
         solver_option_files.snapshot_dir or solver_config_source.dir
     )
 
-    # Cascade-input Provider population from the Spine DB.  Pure
+    # Cascade-input Provider population from the run's input.  Pure
     # in-memory: ``write_workdir_inputs`` runs the input_derivation
     # pipeline whose emitters populate the Provider directly, so no
     # CSVs hit disk.
@@ -538,22 +542,28 @@ def _run_chain_from_db(
                        user_label="Run start")
 
     # Construct the cascade-input Provider and let
-    # ``write_workdir_inputs`` populate it from the Spine DB.  The
+    # ``write_workdir_inputs`` populate it from the run's input.  The
     # Provider is then attached to the cascade ``RunnerState`` below
     # so the per-sub-solve hook in
     # :mod:`flextool.engine.solve._run_model` picks it up at
     # provider seed time.
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     cascade_input_provider = FlexDataProvider()
-    _activate_axis_enums_from_env(cascade_input_provider, db_url, scenario_name, logger)
+    # Start of the ``read_input`` timing row (recorded once the run's database reader exists).
+    _t_read_input_start = time.perf_counter()
+    # The scenario's input, read once: a database of another version, a value that cannot be read or a key that
+    # stands twice in one map stops the run here, before the input checks.
+    input_data = load_input(db_url, scenario_name, logger=logger)
+    # Behaviour-change notices fire only for an upgraded database's markers; each entity once per run.
+    _behaviour_changes.use_markers(_behaviour_changes.markers_of(input_data.whole.metadata))
+    _memrec.checkpoint("input_data_loaded", logger, user_label="Input data read")
+    _activate_axis_enums_from_env(cascade_input_provider, input_data, logger)
     # The run's axis vocabulary (None: Utf8, production) is the live one from here to the end of the run, also
     # for the steps before the first load_flextool; restored on exit, so an earlier axis-Enum run in this
     # process (load_flextool leaves its vocabulary live for the model build) does not type this run's frames.
     from flextool.engine.input._axis_enums import reset_global_axis_enums, set_global_axis_enums
     _axis_enums_token = set_global_axis_enums(cascade_input_provider.axis_enums)
     try:
-        # Start of the ``read_input`` timing row (recorded once the run's database reader exists).
-        _t_read_input_start = time.perf_counter()
         write_workdir_inputs(
             db_url,
             scenario_name,
@@ -561,6 +571,7 @@ def _run_chain_from_db(
             logger=logger,
             provider=cascade_input_provider,
             memory_recorder=_memrec,
+            input_data=input_data,
         )
         # input_derivation allocates and frees a lot of polars scratch
         # state; glibc's heap retains the freed pages.  Release them
@@ -570,7 +581,7 @@ def _run_chain_from_db(
         _memrec.checkpoint("write_workdir_inputs_end", logger,
                            user_label="Input data prepared (after malloc_trim)")
 
-        # The FlexToolRunner reads the run's SolveConfig and TimelineConfig (one DB open) and carries the
+        # The FlexToolRunner makes the run's SolveConfig and TimelineConfig from the input and carries the
         # ``RunnerState`` that ``native_run_model`` drives (timeline, solve config, handoff dict).  The cascade's
         # outer state below holds the same two objects: one configuration for the run, so a solve FlexTool adds
         # during the run (a realization solve, a renamed nested solve) is known to every reader of it.
@@ -583,13 +594,14 @@ def _run_chain_from_db(
             run_options=run_options,
             timeset_warned=_timeset_warned,
             logger=logger,
+            input_data=input_data,
         )
         # The runner makes the recorder that starts timings.csv afresh; ``_drive_cascade`` records the row there.
         runner.state.read_input_start = _t_read_input_start
         sc = runner.state.solve
         tc = runner.state.timeline
         _memrec.checkpoint("solve_config_loaded", logger,
-                           user_label="SolveConfig and TimelineConfig loaded (from DB)")
+                           user_label="SolveConfig and TimelineConfig loaded")
 
         state = RunnerState(
             # The solver option files MUST be carried here: this is the state the
@@ -605,6 +617,7 @@ def _run_chain_from_db(
             timeline=tc,
             handoffs={},
         )
+        state.input_data = input_data
         # Stash the memory recorder so ``run_orchestration`` →
         # ``_PolarHighCascadeSolver`` can fire the remaining first-iter
         # checkpoints (load / build / solve) without having to plumb it

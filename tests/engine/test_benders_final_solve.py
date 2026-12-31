@@ -442,7 +442,7 @@ def test_final_solve_not_accepted_keeps_the_benders_result(runs, restore_env, mo
     from flextool.cli import cmd_run_flextool
     from flextool.engine.solve import _orchestration
 
-    real = _orchestration._cascade.classify_acceptance
+    real = _orchestration._lp_solver.classify_acceptance
     seen = []
 
     def reject(sol, **kwargs):
@@ -451,7 +451,7 @@ def test_final_solve_not_accepted_keeps_the_benders_result(runs, restore_env, mo
         return dataclasses.replace(acc, accepted=False, near_optimal=False, model_status="kInfeasible",
                                    message="patched: not accepted")
 
-    monkeypatch.setattr(_orchestration._cascade, "classify_acceptance", reject)
+    monkeypatch.setattr(_orchestration._lp_solver, "classify_acceptance", reject)
     from flextool.engine.solve import _benders
     results = []
     real_solve_benders = _benders.solve_benders
@@ -505,8 +505,8 @@ def test_final_solve_not_accepted_keeps_the_benders_step_and_handoff(monkeypatch
     from flextool.engine import run_chain_from_db
     from flextool.engine.solve import _orchestration
 
-    real = _orchestration._cascade.classify_acceptance
-    monkeypatch.setattr(_orchestration._cascade, "classify_acceptance", lambda sol, **kw: dataclasses.replace(
+    real = _orchestration._lp_solver.classify_acceptance
+    monkeypatch.setattr(_orchestration._lp_solver, "classify_acceptance", lambda sol, **kw: dataclasses.replace(
         real(sol, **kw), accepted=False, near_optimal=False, model_status="kInfeasible", message="patched"))
     monkeypatch.delenv("FLEXTOOL_BENDERS_FINAL_SOLVE", raising=False)
     url, scenario = make_db(tmp_path_factory, alt="p287p2_reject_steps", values=[], base_chain=TRADE_CHAIN,
@@ -592,7 +592,7 @@ def test_chained_final_solve_not_accepted_writes_the_investment_only_results(run
     from flextool.cli import cmd_run_flextool
     from flextool.engine.solve import _orchestration
 
-    real = _orchestration._cascade.classify_acceptance
+    real = _orchestration._lp_solver.classify_acceptance
 
     def reject(sol, **kwargs):
         acc = real(sol, **kwargs)
@@ -601,7 +601,7 @@ def test_chained_final_solve_not_accepted_writes_the_investment_only_results(run
         return dataclasses.replace(acc, accepted=False, near_optimal=False, model_status="kInfeasible",
                                    message="patched: not accepted")
 
-    monkeypatch.setattr(_orchestration._cascade, "classify_acceptance", reject)
+    monkeypatch.setattr(_orchestration._lp_solver, "classify_acceptance", reject)
     url, scenario = make_db(tmp_path_factory, alt="p287p3_reject", values=[], base_chain=INVEST_CHAIN,
                             fixture_json=LH2_JSON)
     root = tmp_path_factory.mktemp("p287p3_reject_run")

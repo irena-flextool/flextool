@@ -6,6 +6,10 @@
   milestones only (a hook enforces this).  `release_only` tests (fringe, expensive) run only at a minor release,
   `pytest -m release_only -n 8`.  Anything that opens Tk windows (`tests/gui`) runs under `xvfb-run -a`, never on the owner's
   display.
+- **Random models** compared with a model of the test's own (`tests/_random_seeds.py`, `@random_models`) are `release_only`: about weekly
+  while the code that they check changes, and before a minor release, with new networks: `RANDOM_SERIES=$(date +%Y%m%d) pytest
+  -m release_only -n 8 tests/model/test_*random*.py tests/engine/test_reserve_full_subunit.py`.  A fault that one finds gets a hand case in
+  the ordinary suite.
 - **Databases come from JSON** in `tmp_path`: `make_db` (a fixture plus a few rows) or `new_db` (a model of the test's
   own).  Pack values, find chains, compare LPs and read back with the shared helpers (`docs/dev/testing.md` "Small
   databases"), never with a copy (guarded).  Data and hand values stay in the test.  A shared run (`RunCache`,
@@ -14,6 +18,8 @@
   shard.  If one must be read, open it read-only or from a `tmp_path` copy (`tests/test_invariant_guards.py`).
   Open a mapping with `open_database_mapping`, never `with DatabaseMapping(...)`: that block leaves the engine's
   SQLite connection open, and its finalisation fails whichever later test the garbage collector runs in (guarded).
+- **An input without a database**: a test of a check, a derivation or a step fills an `InputBuilder` (`tests/input_data/`).  A bare
+  database needs a data version (`tests.db_utils.add_class(db, "model")`, or the shipped schema), or the loader refuses it.
 - **Expected values are derived independently** — from the fixture JSON, the docs and the EQ headers, written down in
   a comment — never copied from the new code's output.  Prefer relational assertions (twin == case, warm == cold,
   constant == map, conservation).  A regression test fails before the fix and passes after.
@@ -40,4 +46,4 @@
   avoid a basename that already exists elsewhere under `tests/` (collection clash).
 - **Flakes:** check across separate processes (a loop of single pytest runs), since hash order differs per process.
 - **`tests/ci_durations.json`** (the seconds that balance the CI shards) is written by `tools/ci_durations.py` from CI
-  runs, never by hand: a new module needs no entry, a deleted module loses its line (`test_ci_shard.py`).
+  runs (`--local`: estimates of new modules), never by hand: a new module needs no entry, a deleted module loses its line (`test_ci_shard.py`).

@@ -664,14 +664,16 @@ def _autoscale_unscale_post_solve(
     tolerance and ``user_bound_scale`` *problem* was solved with and the
     column factors the unscale leaves on ``sol``; then, with the solve's
     *flex_data*, sets the operation of the processes without capacity in a
-    period to 0 (:func:`~flextool.engine.output._solution_noise.zero_capacity_operation`).
+    period to 0 (:func:`~flextool.engine.output._solution_noise.zero_capacity_operation`), and gives the flows
+    of a ``fixed_flow_share`` their exact shares (``restore_fixed_shares``).
     """
     if sol is None:
         return
     if plan is not None:
         # A failure stops the run: the solution would stay in scaled units for every reader.
         _autoscale_unscale_solution(sol, plan)
-    from flextool.engine.output._solution_noise import snap_solution, zero_capacity_operation
+    from flextool.engine.output._solution_noise import restore_fixed_shares, snap_solution, zero_capacity_operation
 
     snap_solution(sol, problem, solve_name=solve_name, logger=logger)
     zero_capacity_operation(sol, flex_data, solve_name=solve_name, logger=logger)
+    restore_fixed_shares(sol, flex_data)
