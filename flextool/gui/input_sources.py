@@ -1081,7 +1081,8 @@ class InputSourceManager:
           it settled and its scenarios are read again.
 
         For .sqlite files:
-        - Check for ``<filepath>-journal`` or ``<filepath>-wal`` files.
+        - Check for a ``<filepath>-wal`` file, or a ``<filepath>-journal`` file of a running program (one that was
+          stopped may have left it).
 
         Returns ``True`` if the file appears to be in an editing state.
         """
@@ -1116,10 +1117,8 @@ class InputSourceManager:
             return False
 
         if ext == ".sqlite":
-            journal = filepath.parent / (filepath.name + "-journal")
-            wal = filepath.parent / (filepath.name + "-wal")
-            if journal.exists() or wal.exists():
-                return True
-            return False
+            from flextool.update_flextool.left_journal import being_written
+
+            return filepath.with_name(filepath.name + "-wal").exists() or being_written(filepath)
 
         return False

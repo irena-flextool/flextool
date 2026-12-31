@@ -43,6 +43,9 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **An input source that another program is writing**: the window stood still until the other program was done.  It now waits a quarter of a second for each such source when the list is refreshed or a run is added, and
   goes on.  The source shows ▶ and its scenarios are not listed; when the file is free, the window reads it by itself, without *Refresh*.  The ticks and the order of its scenarios are kept, as are those of a source that
   cannot be read for another reason.  An older database that was locked at the refresh is upgraded at the next one.
+- **A database after a program was stopped in the middle of saving it**, or when the disk was full: the file `<name>.sqlite-journal` stayed beside it, every run ended with "attempt to write a readonly database", and the
+  window showed the source as being edited (▶) for ever.  FlexTool now takes the unfinished change back when it opens the database: it is then as before that change.  When the file or its folder is read-only, the
+  message says so.  Do not delete the `-journal` file yourself: the database is damaged without it.
 - **Conversion to a workbook that is open in Excel**: the message now names the workbook and says to close the programs that use it; it spoke of a database editor.
 - **A database of another Spine tool**: FlexTool advised to upgrade a database that has a class `model` but is not FlexTool's, for example one of SpineOpt, and the upgrade then failed.  It now says that this is no FlexTool
   database.

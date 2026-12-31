@@ -29,6 +29,7 @@ from typing import Callable
 from urllib.parse import quote
 from flextool._child_python import quoted_for
 from flextool.sqlite_url import sqlite_url_string
+from flextool.update_flextool.left_journal import is_left_behind, journal_of, take_back
 
 logger = logging.getLogger(__name__)
 
@@ -217,10 +218,23 @@ def ro_uri(path: str | Path | PurePath) -> str:
 
 def _connect_ro(path: Path, timeout: float | None = None) -> sqlite3.Connection:
     """A read-only connection: never creates the file, never writes, never upgrades (*timeout*: seconds to wait
-    for a writer's lock; ``None``: that of :func:`lock_wait`, else :data:`_BUSY_TIMEOUT_S`, both read at call time)."""
+    for a writer's lock; ``None``: that of :func:`lock_wait`, else :data:`_BUSY_TIMEOUT_S`, both read at call time).
+    An unfinished commit of a program that was stopped is taken back first (:mod:`flextool.update_flextool.left_journal`)."""
     if timeout is None:
         timeout = _wait.get()
-    return sqlite3.connect(ro_uri(path), uri=True, timeout=_BUSY_TIMEOUT_S if timeout is None else timeout)
+    timeout = _BUSY_TIMEOUT_S if timeout is None else timeout
+    con = sqlite3.connect(ro_uri(path), uri=True, timeout=timeout)
+    if journal_of(Path(path)).exists():
+        try:
+            con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        except sqlite3.Error as exc:
+            if not is_left_behind(exc):
+                con.execute("PRAGMA busy_timeout = 0")      # (the caller's own statement tells it, and has waited already)
+                return con
+            con.close()
+            take_back(Path(path), timeout)
+            return sqlite3.connect(ro_uri(path), uri=True, timeout=timeout)
+    return con
 
 
 def _is_missing_table(exc: sqlite3.Error) -> bool:

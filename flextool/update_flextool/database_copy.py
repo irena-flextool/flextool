@@ -25,7 +25,7 @@ def remove_database(path: Path) -> None:
 def snapshot(source: str | Path, directory: str | Path, name: str | None = None) -> Path:
     """Copy *source* to ``<directory>/<name or source name>.partial-<pid>`` with the ``sqlite3`` backup API (a
     consistent copy even while Spine Toolbox has the file open) and return the copy's path."""
-    from flextool.update_flextool.frozen import ro_uri
+    from flextool.update_flextool.frozen import _connect_ro
 
     source = Path(source)
     if not source.is_file():
@@ -34,7 +34,7 @@ def snapshot(source: str | Path, directory: str | Path, name: str | None = None)
     if target.exists():
         raise DatabaseCopyError(f"{target} exists already; remove it and try again.")
     try:
-        with contextlib.closing(sqlite3.connect(ro_uri(source), uri=True, timeout=_BUSY_TIMEOUT_S)) as src, \
+        with contextlib.closing(_connect_ro(source, _BUSY_TIMEOUT_S)) as src, \
                 contextlib.closing(sqlite3.connect(target)) as dst:
             # Hold a read lock for the whole copy: the busy timeout applies here, while the backup itself would
             # retry a locked source forever.

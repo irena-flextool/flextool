@@ -106,9 +106,11 @@ def _iso(stamp: float) -> str:
 def conversion_state(ctx: AssistantContext, source: Source) -> dict | None:
     """``{state, converted_at}`` of a spreadsheet's conversion (``None`` for a database source).
 
-    ``missing`` — not converted; ``converting`` — the conversion is younger than 10 s or has a ``-journal`` next to
-    it; ``stale`` — the spreadsheet changed after it; ``fresh`` otherwise.
+    ``missing`` — not converted; ``converting`` — the conversion is younger than 10 s or being written;
+    ``stale`` — the spreadsheet changed after it; ``fresh`` otherwise.
     """
+    from flextool.update_flextool.left_journal import being_written
+
     if not source.spreadsheet:
         return None
     db_path = source.database_path(ctx.project_path)
@@ -116,8 +118,7 @@ def conversion_state(ctx: AssistantContext, source: Source) -> dict | None:
         converted = db_path.stat().st_mtime
     except OSError:
         return {"state": "missing", "converted_at": None}
-    journal = db_path.with_name(db_path.name + "-journal")
-    if journal.exists() or time.time() - converted < CONVERTING_SECONDS:
+    if being_written(db_path) or time.time() - converted < CONVERTING_SECONDS:
         state = "converting"
     else:
         try:

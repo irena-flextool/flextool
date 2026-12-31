@@ -144,12 +144,12 @@ def _copy_db(path: Path, folder: Path, index: int) -> Path:
     SQLite's backup (read-only on the source) takes what is in a ``-wal`` file too; if the file cannot be opened
     that way, it is copied as a file (with its ``-wal``).
     """
-    from flextool.update_flextool.frozen import ro_uri
+    from flextool.update_flextool.frozen import _connect_ro
 
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"db{index}_{path.name}"
     try:
-        src = sqlite3.connect(ro_uri(path), uri=True, timeout=5)
+        src = _connect_ro(path, 5)
         try:
             dst = sqlite3.connect(target)
             try:

@@ -162,9 +162,10 @@ def _sqlite_has_writer_files(path: Path) -> bool:
 
 def _sqlite_snapshot(path: Path, dest: Path) -> None:
     """A consistent copy of the database *path* in *dest*, read through a read-only connection."""
-    uri = path.resolve().as_uri() + "?mode=ro"
+    from flextool.update_flextool.frozen import _connect_ro
+
     try:
-        with closing(sqlite3.connect(uri, uri=True, timeout=30)) as src, closing(sqlite3.connect(dest)) as dst:
+        with closing(_connect_ro(path, 30)) as src, closing(sqlite3.connect(dest)) as dst:
             src.backup(dst)
     except sqlite3.Error as exc:
         raise PackageError(f"Unable to take a consistent copy of {path} ({exc}). It may be in the middle of a "

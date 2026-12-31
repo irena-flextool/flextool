@@ -268,10 +268,10 @@ class DbEditorManager:
         1. **Process tracking** -- if we launched an editor for the
            database and it is still running, we conservatively assume
            there *may* be uncommitted changes.
-        2. **SQLite artefact files** -- the presence of a non-empty
-           ``-journal`` or ``-wal`` file alongside the database can
-           indicate an open write transaction (though these can also
-           linger after a crash).
+        2. **SQLite artefact files** -- a ``-journal`` file of a running
+           program, or a non-empty ``-wal`` file alongside the database
+           (which can also linger after a crash), indicates an open write
+           transaction.
 
         Both checks are combined: if either signals a potential issue,
         ``True`` is returned.
@@ -281,16 +281,13 @@ class DbEditorManager:
             return True
 
         # Check 2: SQLite journal / WAL artefacts
-        journal = db_path.parent / (db_path.name + "-journal")
-        wal = db_path.parent / (db_path.name + "-wal")
-        for artefact in (journal, wal):
-            try:
-                if artefact.exists() and artefact.stat().st_size > 0:
-                    return True
-            except OSError:
-                pass
+        from flextool.update_flextool.left_journal import being_written
 
-        return False
+        wal = db_path.parent / (db_path.name + "-wal")
+        try:
+            return being_written(db_path) or (wal.exists() and wal.stat().st_size > 0)
+        except OSError:
+            return False
 
     # ── Internals ─────────────────────────────────────────────────
 

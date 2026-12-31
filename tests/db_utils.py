@@ -22,6 +22,7 @@ import base64
 import datetime
 import functools
 import json
+import shutil
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -798,3 +799,24 @@ def add_storage(db, node: str, alternative: str, *, unit_size_energy: float, num
         raw, typ = to_database(value)
         db.add_item("parameter_value", entity_class_name=cls, entity_byname=(name,), parameter_definition_name=parameter,
                     alternative_name=alternative, value=raw, type=typ)
+
+
+def leave_unfinished_commit(path: Path) -> None:
+    """Bring the database file *path* into the state that a program killed in the middle of a large commit leaves: changed pages in
+    the file, and beside it the journal with the old ones.  (Both are copied from under a running transaction.)"""
+    work, journal = path.with_name(f"work-{path.name}"), path.with_name(f"{path.name}-journal")
+    shutil.copy(path, work)
+    connection = sqlite3.connect(work, isolation_level=None)
+    try:
+        connection.execute("PRAGMA cache_size = 5")          # (pages; so SQLite writes to the file before the commit)
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("UPDATE entity SET name = name || '_unfinished'")
+        connection.execute("CREATE TABLE unfinished AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) "
+                           "SELECT i, hex(zeroblob(500)) AS filler FROM n")
+        shutil.copy(work, path)
+        shutil.copy(work.with_name(f"{work.name}-journal"), journal)
+        connection.execute("ROLLBACK")
+    finally:
+        connection.close()
+    work.unlink()
+    assert journal.read_bytes()[:4] == b"\xd9\xd5\x05\xf9"      # (SQLite's mark of a journal that counts)

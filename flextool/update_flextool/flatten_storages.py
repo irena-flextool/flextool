@@ -1390,11 +1390,9 @@ class DatabaseChangedError(RuntimeError):
 
 def _last_commit_ro(path: Path) -> int | None:
     """The id of the newest commit of the database at *path*, read read-only."""
-    import sqlite3
+    from flextool.update_flextool.frozen import _connect_ro
 
-    from flextool.update_flextool.frozen import ro_uri
-
-    con = sqlite3.connect(ro_uri(path), uri=True)
+    con = _connect_ro(path)
     try:
         row = con.execute('SELECT max(id) FROM "commit"').fetchone()
     finally:

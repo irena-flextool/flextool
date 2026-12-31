@@ -26,6 +26,7 @@ import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlencode
 
 from spinedb_api import DatabaseMapping, SpineDBAPIError, SpineDBVersionError
@@ -45,6 +46,7 @@ from flextool.sqlite_url import (
     sqlite_url,
     to_sqlalchemy_url,
 )
+from flextool.update_flextool.left_journal import JournalLeftError, is_left_behind, take_back
 
 #: The filters that choose among the values of a database; the others (value transformer, renamers) change its data.
 _SELECTION_FILTERS = frozenset({SCENARIO_FILTER_TYPE, ALTERNATIVE_FILTER_TYPE})
@@ -142,7 +144,8 @@ def open_read_only(
     SQL statement), and the values of all alternatives count here.
 
     A file that is missing, empty, damaged or no Spine database raises :class:`SpineDBAPIError`, and one of another Spine
-    schema ``SpineDBVersionError``, each with the path that the user knows."""
+    schema ``SpineDBVersionError``, each with the path that the user knows.  An unfinished commit of a program that was
+    stopped is taken back first (:mod:`flextool.update_flextool.left_journal`)."""
     if isinstance(url, str):
         url = database_url(url)
     target, configs = _split_filter_query(url)
@@ -151,7 +154,7 @@ def open_read_only(
         _refuse_missing_or_empty_sqlite_file(sqlite_url(path), create=False)
         target = read_only_sqlite_url_string(path)
     options = {} if lock_timeout is None else {"sqlite_timeout": lock_timeout}
-    with named_as_the_user_does(path or shown_url(str(target))), open_database_mapping(target, **options) as db:
+    with named_as_the_user_does(path or shown_url(str(target))), _closed_after(_read_only_mapping(target, path, options)) as db:
         instructions: dict[int, list[dict]] = {}
         for config in load_filters(configs):
             if config["type"] == VALUE_TRANSFORMER_TYPE:
@@ -161,6 +164,19 @@ def open_read_only(
             elif config["type"] not in _SELECTION_FILTERS:
                 apply_filter_stack(db, [config])
         yield db, instructions
+
+
+def _read_only_mapping(target: str | URL, path: Path | None, options: dict) -> DatabaseMapping:
+    try:
+        return database_mapping(target, **options)
+    except DatabaseError as exc:
+        if path is None or not is_left_behind(exc):
+            raise
+    try:
+        take_back(path, options.get("sqlite_timeout", 30.0))
+    except JournalLeftError as exc:
+        raise SpineDBAPIError(f"Could not open '{path}': {exc}.") from exc
+    return database_mapping(target, **options)
 
 
 @contextmanager
@@ -218,7 +234,12 @@ def _close_engines_of_failed_open(exc: BaseException) -> None:
 @contextmanager
 def open_database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> Iterator[DatabaseMapping]:
     """:func:`database_mapping` as a context; the session and the engine are closed on exit."""
-    db = database_mapping(url, **kwargs)
+    with _closed_after(database_mapping(url, **kwargs)) as db:
+        yield db
+
+
+@contextmanager
+def _closed_after(db: DatabaseMapping) -> Iterator[DatabaseMapping]:
     try:
         with db:
             yield db
