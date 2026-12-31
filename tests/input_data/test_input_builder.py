@@ -10,7 +10,18 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.input_data import TIME_SERIES, ArrayValue, InputBuilder, MapValue, MapView, UnreadValue
+from flextool.engine.input._input_steps import given_values
+from flextool.input_data import (
+    TIME_SERIES,
+    ArrayValue,
+    InputBuilder,
+    InputChange,
+    MapValue,
+    MapView,
+    SourceDetails,
+    UnreadValue,
+)
+from flextool.input_derivation._validators import validate_value_types
 
 
 def periods(*pairs, label="period"):
@@ -270,6 +281,44 @@ def test_a_repeated_key_of_a_whole_database_value_stops_only_the_scenario_that_u
         b.add_value("timeline", "timestep_duration", ("y",), "high", twice, "map")
     (stored,) = b.build().whole.values["timeline", "timestep_duration"]
     assert stored.value.indexes == ["t1", "t1"]
+
+
+def test_a_value_that_could_not_be_read_refuses_its_use_only():
+    b = builder(scenario=None)
+    b.add_value("node", "inflow", ("east",), "low", 1.0, "float")
+    b.add_value("node", "inflow", ("west",), "low", UnreadValue(b"?", "West is broken."), "map")
+    b.add_value("node", "penalty_up", ("west",), "low", UnreadValue(b"{}"), "time_pattern")
+    data = b.build()
+    inflow, penalty = data.values("node", "inflow"), data.values("node", "penalty_up")
+    assert [v.value for v in inflow] == [UnreadValue(b"?", "West is broken."), 1.0] == [inflow.held(0), inflow.held(1)]
+    copied = InputChange(data)
+    copied.add_value("node", "penalty_up", ("east",), inflow.held(0))
+    copied.share_value("node", "penalty_up", ("north",), inflow, 0)
+    for table in (inflow, copied.build().values("node", "penalty_up")):
+        with pytest.raises(FlexToolConfigError, match=r"^West is broken\.$"):
+            table.frame()
+    with pytest.raises(FlexToolConfigError, match=r"^West is broken\.$"):
+        given_values(data, "node", "inflow")
+    with pytest.raises(FlexToolConfigError, match=r"West is broken\."):
+        validate_value_types(data)
+    ((stored,), _) = penalty, penalty.value(0).refuse()  # (a type that no parameter takes: the reader words it)
+    assert stored.value.problem is None and penalty.frame().height == 0
+
+
+def test_the_details_are_what_the_loader_tells():
+    b = builder(scenario=None)
+    b.add_details(
+        SourceDetails(
+            version=7,
+            alternative_descriptions={"low": "dry", "high": ""},
+            entity_descriptions={"node": {("west",): None, ("east",): "windy"}},
+        )
+    )
+    details = b.build().whole.details
+    assert (details.version, details.alternative_descriptions) == (7, {"low": "dry"})
+    assert details.entity_descriptions == {"node": {("east",): "windy"}}
+    assert details.metadata == () and details.activity == {} and details.parameter_groups == {}
+    assert builder().build().whole.details is None
 
 
 def test_entities_and_the_shipped_schema():

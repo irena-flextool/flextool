@@ -175,6 +175,9 @@ def validate_value_types(data: InputData) -> None:
         for row, kind in enumerate(table.types):
             if kind is None:
                 continue
+            if row in table.problems:
+                errors.append(table.problems[row])
+                continue
             depths: set[int] | frozenset[int] | None = None
             if kind == "map":
                 if row in table.unread:

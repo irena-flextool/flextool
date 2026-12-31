@@ -80,10 +80,24 @@ class ArrayValue:
 
 @dataclass(frozen=True)
 class UnreadValue:
-    """A value of a type that no FlexTool parameter takes (a time pattern, a series that repeats, an array inside a
-    map): only its stored form, a time series in it that is read as a map already as that map."""
+    """A value that is there in its stored form only.
+
+    Without a *problem* it has a type that no FlexTool parameter takes (a time pattern, a series that repeats, an array
+    inside a map; a time series in it that is read as a map is that map already). *problem* is the message for a value
+    that cannot be used at all: it does not decode, or a key stands twice in it. Only a load of the whole source keeps
+    such a value; it stops the load of a scenario."""
 
     stored: bytes
+    problem: str | None = None
+
+    def refuse(self) -> None:
+        """Raise the *problem* as ``FlexToolConfigError``, if there is one: for whoever would use the value."""
+        if self.problem is not None:
+            from flextool.engine.input._solve_state import (
+                FlexToolConfigError,
+            )  # (imports the engine: not needed to hold an input)
+
+            raise FlexToolConfigError(self.problem)
 
 
 class StoredValue(NamedTuple):
@@ -236,6 +250,8 @@ class ValueTable(_Values):
     texts: Mapping[int, str] = field(default_factory=dict)
     #: The stored form of the values that are not read, by row.
     unread: Mapping[int, bytes] = field(default_factory=dict)
+    #: The :attr:`UnreadValue.problem` of those that have one, by row.
+    problems: Mapping[int, str] = field(default_factory=dict)
     #: The rows that are stored as a time series.
     from_series: frozenset[int] = frozenset()
 
@@ -299,7 +315,8 @@ class ValueTable(_Values):
         The columns are the entity's (the class's dimensions, ``name`` for a class without; ``node_1``, ``node_2`` for
         a repeated one), a key column per level (``k0`` ...; null where a value has fewer levels) and ``value``. A
         table that holds a text has the column ``text`` too: ``value`` is null there. A null inside a map is a row
-        with neither. Null, unread and empty values and branches have no row."""
+        with neither. Null, unread and empty values and branches have no row; an unread value with a problem raises
+        it (:meth:`UnreadValue.refuse`)."""
         return _frame_of(self, [(self, row) for row in range(self.height)])
 
     def nbytes(self) -> int:
@@ -318,7 +335,7 @@ class ValueTable(_Values):
         """The value of a row, a map with its lists."""
         keys = self.keys_of(row)
         if keys is None:
-            return UnreadValue(self.unread[row]) if row in self.unread else None
+            return UnreadValue(self.unread[row], self.problems.get(row)) if row in self.unread else None
         if keys.form == "map":
             return MapView(self, row, keys, keys.root).copied()
         start = int(self.start[row])
@@ -415,6 +432,9 @@ class SharedRows(_Values):
 
 def _frame_of(values: ValueTable | SharedRows, places: Sequence[tuple[ValueTable, int]]) -> pl.DataFrame:
     """:meth:`ValueTable.frame` of *values*, whose rows are at *places*."""
+    for table, at in places:
+        if at in table.problems:
+            table.value(at).refuse()
     shown = [row for row, (table, at) in enumerate(places) if table.key_list[at] >= 0]
     lists = [places[row][0].keys_of(places[row][1]) for row in shown]
     heights = np.array([keys.height for keys in lists], dtype=np.int64)
@@ -647,6 +667,38 @@ class Definition:
     installed: bool = True
 
 
+class ParameterGroup(NamedTuple):
+    """A group under which an editor or a workbook shows its parameters: the lowest *priority* first, *color* as the
+    source has it."""
+
+    priority: int | None
+    color: str | None
+
+
+@dataclass(frozen=True)
+class SourceDetails:
+    """What a whole source has that no run asks for: the workbook export and the AI assistant do. A format without
+    one of these leaves it out."""
+
+    #: The FlexTool data version.
+    version: int
+    #: The metadata in the source's order; one name can stand in several rows.
+    metadata: Sequence[tuple[str, str]] = ()
+    #: The descriptions, of those that have one.
+    alternative_descriptions: Mapping[str, str] = field(default_factory=dict)
+    scenario_descriptions: Mapping[str, str] = field(default_factory=dict)
+    entity_descriptions: Mapping[str, Mapping[ByName, str]] = field(default_factory=dict)
+    #: The name of its own that an entity with elements has in the source, by class.
+    entity_names: Mapping[str, Mapping[ByName, str]] = field(default_factory=dict)
+    #: ``{class: {entity: {alternative: active}}}``, where an alternative says whether the entity is active.
+    activity: Mapping[str, Mapping[ByName, Mapping[str, bool]]] = field(default_factory=dict)
+    #: The value types that the source lists for a parameter: ``float``, ``str``, ``array``, ``1d_map``, ``2d_map`` ...
+    parameter_types: Mapping[ParameterKey, Sequence[str]] = field(default_factory=dict)
+    parameter_groups: Mapping[str, ParameterGroup] = field(default_factory=dict)
+    #: The name of the group of each parameter that is in one.
+    group_of: Mapping[ParameterKey, str] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class WholeDatabase:
     """The facts of the source that do not depend on the scenario: the names of all entities and what the input checks
@@ -664,6 +716,8 @@ class WholeDatabase:
     profile_alternatives: Mapping[ByName, Sequence[str]]
     #: The alternatives in which a storage has a value, or a null, of any parameter.
     storage_alternatives: Mapping[ByName, Sequence[str]]
+    #: ``None`` after the load of a scenario, which does not read them.
+    details: SourceDetails | None = None
 
 
 @dataclass(frozen=True, eq=False)

@@ -16,6 +16,7 @@ import hashlib
 import json
 from array import array
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -38,6 +39,7 @@ from flextool.input_data._data import (
     KeyList,
     MapValue,
     ParameterKey,
+    SourceDetails,
     UnreadValue,
     ValueTable,
     WholeDatabase,
@@ -188,6 +190,7 @@ class _Collector:
         self._kinds: bytearray | None = None
         self._texts: dict[int, str] = {}
         self._unread: dict[int, bytes] = {}
+        self._problems: dict[int, str] = {}
         self._from_series: set[int] = set()
 
     def add(self, entity: int, alternative: int, value: Any, type_: str | None, origin: str | None) -> None:
@@ -197,6 +200,8 @@ class _Collector:
             type_ = None
         elif isinstance(value, UnreadValue):
             self._unread[len(self._types)] = value.stored
+            if value.problem is not None:
+                self._problems[len(self._types)] = value.problem
         elif isinstance(value, MapValue):
             position, leaves = self._key_lists.of_map(value, may_repeat=self._may_repeat)
             self._add_leaves(leaves)
@@ -266,6 +271,7 @@ class _Collector:
             kinds,
             self._texts,
             {moved[row]: stored for row, stored in self._unread.items()},
+            {moved[row]: problem for row, problem in self._problems.items()},
             frozenset(moved[row] for row in self._from_series),
         )
 
@@ -303,6 +309,7 @@ class InputBuilder:
         self._whole_values: dict[ParameterKey, _Collector] = {}
         self._profile_alternatives: dict[ByName, list[str]] = {}
         self._storage_alternatives: dict[ByName, list[str]] = {}
+        self._details: SourceDetails | None = None
 
     def add_class(
         self,
@@ -350,7 +357,8 @@ class InputBuilder:
         origin: str | None = None,
     ) -> None:
         """Add the *value* of an active entity; *type_* is its stored type, *origin* ``TIME_SERIES`` for a map made of
-        one. Raises ``FlexToolConfigError`` for a key that stands twice in one map."""
+        one. Raises ``FlexToolConfigError`` for a key that stands twice in one map; a loader of the whole source then
+        adds an ``UnreadValue`` with that message instead."""
         try:
             self._add(self._values, (entity_class, parameter), byname, alternative, value, type_, origin)
         except RepeatedKeyError as twice:
@@ -383,6 +391,18 @@ class InputBuilder:
         if alternative not in found:
             found.append(alternative)
 
+    def add_details(self, details: SourceDetails) -> None:
+        """Tell what a load of the whole source has besides (for a scenario: nothing). Empty descriptions are left
+        out."""
+        self._details = replace(
+            details,
+            alternative_descriptions=_given(details.alternative_descriptions),
+            scenario_descriptions=_given(details.scenario_descriptions),
+            entity_descriptions={
+                cls: given for cls, texts in details.entity_descriptions.items() if (given := _given(texts))
+            },
+        )
+
     def _add(
         self,
         to: dict[ParameterKey, _Collector],
@@ -409,6 +429,7 @@ class InputBuilder:
             self._tables(self._whole_values, entities),
             self._profile_alternatives,
             self._storage_alternatives,
+            self._details,
         )
         return InputData(
             self._scenario,
@@ -452,6 +473,10 @@ class InputBuilder:
                 self._definitions[key] = Definition(
                     *key, default, scalar_type(default), definition.value_list, definition.description, installed=False
                 )
+
+
+def _given(descriptions: Mapping[Any, str | None]) -> dict[Any, str]:
+    return {name: text for name, text in descriptions.items() if text}
 
 
 def scalar_type(value: Any) -> str | None:

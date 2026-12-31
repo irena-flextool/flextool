@@ -53,6 +53,7 @@ def given_values(data: InputData, cls: str, name: str, *, keep_empty: bool = Fal
     for row, position in enumerate(table.entity.tolist()):
         value, entity = table.held(row), table.entity_names[position][0]
         if isinstance(value, UnreadValue):
+            value.refuse()
             raise FlexToolConfigError(f"{cls} '{entity}': {name} has a value of a type that FlexTool does not take.")
         empty = table.holds_nothing(row) or isinstance(value, ArrayValue) and not value.values
         if value is not None and (keep_empty or not empty):

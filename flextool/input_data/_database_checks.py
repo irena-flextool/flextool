@@ -9,8 +9,8 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.sqlite_url import SQLITE_PREFIX, sqlite_file_path
 
 
-def check_version(db, logger: logging.Logger) -> None:
-    """Verify that the input database is at this FlexTool's data version (:class:`FlexToolConfigError` if not).
+def check_version(db, logger: logging.Logger) -> int:
+    """The data version of the input database, which must be this FlexTool's (:class:`FlexToolConfigError` if not).
 
     The version is read by :func:`~flextool.update_flextool.data_version.db_data_version` (a missing or unreadable
     stamp is refused with its message)."""
@@ -23,7 +23,7 @@ def check_version(db, logger: logging.Logger) -> None:
         raise FlexToolConfigError(str(exc)) from None
     run_record.active().note_input(db_version=found)
     if found == FLEXTOOL_DB_VERSION:
-        return
+        return found
     if found < FLEXTOOL_DB_VERSION:
         location = _database_location(db)
         raise FlexToolConfigError(

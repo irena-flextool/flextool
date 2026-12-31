@@ -83,6 +83,7 @@ def _read(value: Any, entity_class: str, entity: "tuple[str, ...]", parameter_na
     """*value*, unless it is one that the input object did not read: the input checks refuse those before a run gets
     here."""
     if isinstance(value, UnreadValue):
+        value.refuse()
         raise FlexToolConfigError(
             f"{entity_class} {', '.join(entity)!r}, parameter {parameter_name!r}: FlexTool does not read a value of this type "
             "(a time pattern, a date-time or duration, a time series that repeats or ignores the year, or an array "

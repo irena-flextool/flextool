@@ -318,16 +318,28 @@ open a database themselves are outside this rule; their value functions are in
   holds a `MapView` per map (`held`), never a `MapValue`.
 - A null has a row, which hides the value of a lower alternative and which
   iterating leaves out (`stored()` gives it). A value of a type that no parameter
-  takes is an `UnreadValue`; the value-type check words its error.
+  takes is an `UnreadValue`; the value-type check words its error. One with a `problem` could not be
+  read at all, and only a load of every alternative keeps it (below).
 - `whole` has the facts of the whole database, for the checks that ask about more
   than the scenario: metadata, scenarios, all entity names, the alternatives in which
   a profile or a storage has a value, and the `WHOLE_PARAMETERS` (those that hold
   periods and time steps) in every alternative.
+- `whole.details` (`SourceDetails`) has what no run asks for, only the workbook export and
+  the AI assistant: the data version, the metadata as rows (a name can stand twice), the
+  descriptions of alternatives, scenarios and entities, the stored names of entities
+  with several dimensions, the activity that each alternative gives an entity, the type
+  lists, and the parameter groups. It is `None` after the load of a scenario.
 
 **Options of `load_input`.** `parameters=[...]` reads the values of these classes
 and `(class, parameter)` pairs only, `parameters="names"` none;
-`alternatives="all"` reads every entity and every alternative, without a scenario
-and without the check of the defaults.
+`alternatives="all"` reads every entity, every alternative and the `details`, without a
+scenario and without the check of the defaults.
+
+A value that would stop a run (it does not decode, or a key stands twice in it) does not
+stop a load of every alternative. It is an `UnreadValue` whose `problem` is the message of the run, and so is
+such a default or member of a value list. Whoever would use the value calls `refuse()`, which raises
+the message; `frame()` does so itself. Whole numbers in the defaults are floats in this
+load, as in the values.
 
 **The steps.** The engine models a storage as a node, hides some arcs and adds
 solves of its own. Each of these is a function that takes an `InputData` and gives
@@ -373,6 +385,11 @@ too adds it to `WHOLE_PARAMETERS` (`_builder.py`).
    `ArrayValue` or an `UnreadValue`, with its stored type;
 3. for the whole database, `note_stored` for each stored value and `add_whole_value`
    for the `WHOLE_PARAMETERS`.
+
+For a load of every alternative it adds all values in step 2, an `UnreadValue` with the
+message for one that cannot be read (also where `add_value` raises for a repeated key),
+and calls `add_details` once with the `SourceDetails`; what the format does not have is
+left out there.
 
 `build()` applies the rules that hold for every format: order, shared key lists, the
 error of a repeated key, the shipped definitions that the source lacks. The module
