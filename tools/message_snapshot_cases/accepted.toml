@@ -8,3 +8,16 @@
 #
 # "*" stands for any text; everything else is compared as it stands.  An entry whose lines no longer differ fails the
 # comparison: delete it when the change is in both snapshots.
+
+[[accepted]]
+reason = "a key that is the period above it is no time step: the value was dropped without a message, now the run stops"
+cases = ["err.same_axis_twice/*"]
+removed = ["[print] Inputs prepared *", "[print] Solve start: y2020_2day_dispatch, 1/1", "[print] FlexData built *",
+           "[note W-0515] *", "    names: *", "    detail: *", "[end] the first LP build, of solve y2020_2day_dispatch"]
+added = ["[error *] Time series with no key on a timeline: unit 'coal_plant' parameter 'availability' (alternative 'same_axis_twice'): none of its 1 time keys (p2020) *"]
+
+[[accepted]]
+reason = "a value on the internal connection of a built-in storage names the alternative of the storage's value"
+cases = ["err.unmatched_input_stops_the_run.1/*"]
+removed = ["[error *] * connection 'battery_built_in|flow' parameter 'availability' (alternative None): *"]
+added = ["[error *] * connection 'battery_built_in|flow' parameter 'availability' (alternative 'storage_key_t9999'): *"]

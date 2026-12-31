@@ -3,7 +3,7 @@
 Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 
 ### Behaviour changes
-- **A stray key in a time series stops the run**: a key such as `time`, `period`, the index name or the period above it, among keys that are valid time steps, is now an
+- **A stray key in a time series stops the run**: a key such as `time`, `period`, the index name or the period above it, among keys that are valid time steps or as the only key, is now an
   input error, like any other key that is no time step.  Until now its value was left out without a message, so a model that ran can stop.  The message names
   the entity, the parameter, the alternative and the key: remove the key, or rename it to the time step that it stands for.
 
