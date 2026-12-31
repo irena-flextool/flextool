@@ -442,19 +442,27 @@ class ConversionMixin:
 
         from flextool.process_inputs.read_self_describing_excel import EXPORT_FLAGS
 
+        # Into a working file, which takes the real name when it is complete: a refused export leaves the workbook
+        # that is there.
+        work_dir = project_path / "intermediate"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        work_xlsx = work_dir / f"{stem}.convert.xlsx"
+        work_xlsx.unlink(missing_ok=True)  # clear any leftover from a crash
+
         db_url = sqlite_url_string(sqlite_path)
         cmd = [
             sys.executable, SAFE_PATH_FLAG, "-m",
             "flextool.cli.cmd_export_to_tabular",
             db_url,
-            str(target_xlsx),
+            str(work_xlsx),
             "--units-row",  # the GUI's workbooks show units; descriptions are in the notes
             *export_flag_args(EXPORT_FLAGS if only_needed else ()),
         ]
 
         self._run_conversion_subprocess(
-            cmd, source_name, sqlite_path, target_xlsx,
+            cmd, source_name, sqlite_path, work_xlsx,
             f"Convert: {source_name} \u2192 xlsx",
+            publish_path=target_xlsx,
         )
 
     # ── Conversion subprocess runner ─────────────────────────────
@@ -546,7 +554,7 @@ class ConversionMixin:
                         failed_stage = "publish"
                         mgr.append_stdout(
                             job.job_id,
-                            f"Could not publish the converted database: {exc}",
+                            f"Could not publish the converted file: {exc}",
                         )
 
                 if success:
@@ -838,8 +846,9 @@ class ConversionMixin:
     def _resolve_file_conflict(self, target_path: Path) -> bool:
         """Check if target exists and resolve the conflict.
 
-        Returns True if resolved (file removed/renamed or didn't exist),
-        False if user cancelled.
+        Returns True if resolved (file renamed, to be replaced, or didn't exist),
+        False if user cancelled.  A file to be replaced stays until the conversion
+        takes its place (``publish_path``), so a failed one does not lose it.
         """
         if not target_path.exists():
             return True
@@ -848,8 +857,6 @@ class ConversionMixin:
             return False
         if action == "rename":
             self._backup_with_hash(target_path)
-        elif action == "overwrite":
-            target_path.unlink()
         return True
 
     def _move_to_converted(self, source_path: Path, converted_dir: Path) -> bool:

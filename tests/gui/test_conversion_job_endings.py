@@ -206,11 +206,44 @@ def test_convert_to_excel_leaves_out_what_is_not_needed_when_asked(
                         lambda *_a, option, **_k: options.append(option) or ("convert", ticked))
     commands: list[list[str]] = []
     host = SimpleNamespace(current_project="P", _resolve_file_conflict=lambda _p: True,
-                           _run_conversion_subprocess=lambda cmd, *_a: commands.append(cmd))
+                           _run_conversion_subprocess=lambda cmd, *_a, **_k: commands.append(cmd))
     ConversionMixin._convert_sqlite_to_xlsx(host, "model.sqlite")
     assert options == ["Only needed sheets and parameters"]
     [cmd] = commands
-    assert cmd[-2 - len(flags):] == [str(project / "input_sources" / "model.xlsx"), "--units-row", *flags]
+    assert cmd[-2 - len(flags):] == [str(project / "intermediate" / "model.convert.xlsx"), "--units-row", *flags]
+
+
+@pytest.mark.parametrize("returncode", [0, 1], ids=["exported", "refused"])
+def test_the_workbook_to_replace_stays_until_the_export_is_complete(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncode: int) -> None:
+    """The user answers "Replace it"; an export that is refused (changed defaults, say) leaves the old workbook."""
+    project = tmp_path / "projects" / "P"
+    (project / "input_sources").mkdir(parents=True)
+    database, workbook = (project / "input_sources" / name for name in ("model.sqlite", "model.xlsx"))
+    database.write_bytes(b"")
+    workbook.write_bytes(b"old")
+    monkeypatch.setattr(_conversion, "get_projects_dir", lambda: tmp_path / "projects")
+    monkeypatch.setattr(_conversion.message_box, "ask_with_option", lambda *_a, **_k: ("convert", False))
+
+    class Exporting(_Manager):
+        def stream_child(self, job, cmd, **kwargs):
+            assert workbook.read_bytes() == b"old"
+            if returncode == 0:
+                Path(cmd[cmd.index("--units-row") - 1]).write_bytes(b"new")
+            return super().stream_child(job, cmd, **kwargs)
+
+    manager = Exporting([returncode])
+    host = SimpleNamespace(current_project="P", execution_mgr=manager, execution_window=None,
+                           _ask_file_conflict=lambda _p: "overwrite", _ensure_execution_mgr=lambda: None,
+                           _show_job=lambda *_a: None, _refresh_input_sources=lambda: None,
+                           post_to_main=lambda fn, *args: fn(*args))
+    for name in ("_resolve_file_conflict", "_run_conversion_subprocess", "_conversion_finished", "_move_to_converted"):
+        setattr(host, name, getattr(ConversionMixin, name).__get__(host))
+    ConversionMixin._convert_sqlite_to_xlsx(host, "model.sqlite")
+
+    assert workbook.read_bytes() == (b"old" if returncode else b"new")
+    assert database.exists() == bool(returncode)
+    assert not list((project / "intermediate").iterdir())
 
 
 def test_a_dropped_preconversion_ends_on_its_own_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
