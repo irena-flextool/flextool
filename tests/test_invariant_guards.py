@@ -33,7 +33,7 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
   repository is missing, and an absent constraint under a name that no constraint of the model has.
 * Reads of the input database in a run outside the loader: ``flextool.input_data.spine.load_input`` reads the scenario once and
   closes the database; the rest of the run takes its input from the ``InputData`` it gives.  Another read is slow, and it is
-  one more place to change for another database format.
+  one more place to change for another database format.  The AI assistant reads its input databases the same way.
 * pandas or pyarrow in the program, which works on polars and requires neither (``pyproject.toml``).
 * ``from flextool.x import name`` where ``flextool.x`` has no ``name``: many modules import inside functions, so a rename
   that misses one shows only when a run gets there.
@@ -553,6 +553,9 @@ _RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_dat
              "flextool/export_to_tabular/sheet_config.py", "flextool/export_to_tabular/index_names.py",
              "flextool/export_to_tabular/formatting.py", "flextool/export_to_tabular/export_to_excel.py",
              "flextool/export_to_tabular/excel_writer")
+#: The AI assistant: its one load of an input database is ``_db.load_uncached``.  Its own ``InputDB`` has methods named like
+#: those of a ``DatabaseMapping``, so only the imports and the openers count; without them there is no mapping to read.
+_ASSISTANT = "flextool/assistant"
 _INPUT_LOADER = frozenset({"flextool/input_data/spine.py", "flextool/input_data/_time_series_maps.py",
                            "flextool/input_data/_database_checks.py"})
 #: Packages for databases, and FlexTool's own modules that read values from one.
@@ -566,7 +569,8 @@ _DB_READ = re.compile(r"find_[a-z_]+|get_[a-z_]*items?|fetch_all|query|entity|pa
 _LOADS_THE_INPUT = frozenset({
     "flextool/engine/solve/_orchestration/_entry.py", "flextool/input_data/__init__.py", "flextool/input_derivation/__init__.py",
     "flextool/engine/input/_db_loader.py", "flextool/engine/input/_solve_config.py", "flextool/engine/input/_timeline.py",
-    "flextool/engine/input/_spinedb_reader/__init__.py", "flextool/export_to_tabular/db_reader.py"})
+    "flextool/engine/input/_spinedb_reader/__init__.py", "flextool/export_to_tabular/db_reader.py",
+    "flextool/assistant/inputs/_db.py"})
 
 
 def _called(node: ast.Call) -> str:
@@ -577,9 +581,9 @@ def _loads(text: str) -> int:
     return sum(isinstance(node, ast.Call) and _called(node) == "load_input" for node in ast.walk(ast.parse(text)))
 
 
-def _database_uses(text: str) -> list[str]:
+def _database_uses(text: str, *, methods: bool = True) -> list[str]:
     """What in the source *text* touches a database: imports of its packages (also by name) and of what reads one, openers,
-    and calls of its read methods."""
+    and with *methods* calls of its read methods."""
     def of_a_database(name: str) -> bool:
         return any(name == module or name.startswith(f"{module}.") for module in _DB_MODULES)
 
@@ -596,7 +600,7 @@ def _database_uses(text: str) -> list[str]:
                 found = [text.value for text in node.args[:1] if isinstance(text, ast.Constant) and of_a_database(str(text.value))]
             else:
                 found = [called] if isinstance(node.func, ast.Attribute) and (
-                    called in _DB_OPENERS or _DB_READ.fullmatch(called)) else []
+                    called in _DB_OPENERS or methods and _DB_READ.fullmatch(called)) else []
         else:
             continue
         uses += [f"{node.lineno}: {name}" for name in found]
@@ -615,8 +619,19 @@ def test_a_run_reads_the_input_database_only_in_the_loader():
     assert not idle, f"These files do not use the database: take them off _INPUT_LOADER: {idle}"
 
 
-def test_a_run_loads_its_input_in_one_place():
-    loads = {path.relative_to(ROOT).as_posix(): _loads(path.read_text(encoding="utf-8")) for path in _tracked_python(*_RUN_CODE)}
+def test_the_assistant_reads_an_input_database_only_through_the_loader():
+    uses = {path.relative_to(ROOT).as_posix(): _database_uses(path.read_text(encoding="utf-8"), methods=False)
+            for path in _tracked_python(_ASSISTANT)}
+    outside = {file: found for file, found in uses.items() if found}
+    assert not outside, (
+        f"The AI assistant opens an input database, or uses spinedb-api: {outside}.  It takes entities, values and definitions from "
+        "its InputDB (flextool/assistant/inputs/_db.py), which holds the InputData of the loader; let the loader add what it "
+        "does not have yet.")
+
+
+def test_the_input_is_loaded_in_one_place():
+    loads = {path.relative_to(ROOT).as_posix(): _loads(path.read_text(encoding="utf-8"))
+             for path in _tracked_python(*_RUN_CODE, _ASSISTANT)}
     assert {file: count for file, count in loads.items() if count} == dict.fromkeys(_LOADS_THE_INPUT, 1), (
         "load_input reads the whole database again: a function of a run takes the InputData that the run has.  Only the files of "
         "_LOADS_THE_INPUT call it, once each.")
@@ -641,6 +656,11 @@ def test_a_run_loads_its_input_in_one_place():
 ])
 def test_a_read_of_the_database_is_found(text):
     assert _database_uses(text)
+
+
+def test_without_its_methods_only_the_imports_and_openers_of_a_database_count():
+    text = "def f(db, handle):\n    db.entity('node', ('west',))\n    from spinedb_api import Map\n    handle.open_read_only('a.sqlite')\n"
+    assert _database_uses(text, methods=False) == ["3: Map", "4: open_read_only"]
 
 
 def test_code_that_reads_the_input_object_is_not_refused():
