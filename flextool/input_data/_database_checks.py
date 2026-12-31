@@ -38,16 +38,19 @@ def check_version(db, logger: logging.Logger) -> int:
     raise FlexToolConfigError(newer_version_message(found))
 
 
-def check_defaults(db) -> None:
+def check_defaults(db, *, for_export: bool = False) -> None:
     """Refuse (:class:`FlexToolConfigError`) a database whose parameter defaults or ``active_by_default`` flags are not
     FlexTool's; the message names them.
 
     Called by the load of a scenario (:func:`flextool.input_data.load_input`, every run's first read) on the open
     mapping.  Silent for a database that is not at this
-    FlexTool's data version: :func:`check_version` reports it."""
+    FlexTool's data version: :func:`check_version` reports it.
+
+    *for_export*: silent too for a database whose own value lists lack FlexTool's default.  No command can set that
+    default back, and the message of a run sends the user to a workbook export."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.data_version import DataVersionError, db_data_version
-    from flextool.update_flextool.shipped_defaults import default_differences, differences_message
+    from flextool.update_flextool.shipped_defaults import default_differences, differences_message, not_flextools_lists
     from flextool.update_flextool.frozen import sqlite_path_from
     from flextool.update_flextool.value_list_history import overwritten_defaults
 
@@ -59,8 +62,11 @@ def check_defaults(db) -> None:
     found = default_differences(db)
     if found:
         path = sqlite_path_from(str(getattr(db, "sa_url", "")))
+        overwritten = overwritten_defaults(path, found)
+        if for_export and not overwritten and not_flextools_lists(found):
+            return
         raise FlexToolConfigError(differences_message(
-            found, overwritten_defaults(path, found), path if path is not None and path.is_file() else None))
+            found, overwritten, path if path is not None and path.is_file() else None))
 
 
 def schema_version_message(db_url: str, exc: Exception) -> str:

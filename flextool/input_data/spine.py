@@ -75,6 +75,7 @@ def load_input(
     parameters: Iterable[str | ParameterKey] | Literal["names"] | None = None,
     classes: Iterable[str] | None = None,
     lock_timeout: float | None = None,
+    refuse_changed_defaults: bool = False,
     logger: logging.Logger | None = None,
 ) -> InputData:
     """The input in the database *source* (a path, a URL or the address of a Spine DB server).
@@ -86,6 +87,9 @@ def load_input(
     (an empty one for none); the values are of these classes only. Classes and definitions are read in any case, and
     with every alternative the :class:`~flextool.input_data._data.SourceDetails` too. *lock_timeout* is how many seconds
     a SQLite file that another program has locked is waited for (``None``: as long as Spine does, half an hour).
+    *refuse_changed_defaults* is for the workbook export: every alternative is read, and a database whose parameter
+    defaults are not FlexTool's is refused as for a scenario, but for one that only an export can put right
+    (:func:`~flextool.input_data._database_checks.check_defaults`).
 
     Raises ``FlexToolConfigError`` for a database that is not at this FlexTool's version and, when a scenario is read,
     for one whose parameter defaults are not FlexTool's (both before any value is read), for an unknown scenario, one without alternatives, a value that cannot be read and a key that stands twice in one map. A load of every
@@ -105,6 +109,8 @@ def load_input(
             version = _database_checks.check_version(db, logger or _logger)
             if alternatives == "scenario":  # (the input of a run)
                 _database_checks.check_defaults(db)
+            elif refuse_changed_defaults:
+                _database_checks.check_defaults(db, for_export=True)
             data = _Reader(db, scenario, wanted, instructions, version).read()
     except SpineDBVersionError as exc:
         raise FlexToolConfigError(_database_checks.schema_version_message(os.fspath(source), exc)) from None

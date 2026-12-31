@@ -758,9 +758,9 @@ class AddDialog(tk.Toplevel):
                 initialize_database,
             )
             from flextool.export_to_tabular.export_to_excel import export_to_excel
-            from flextool.export_to_tabular.db_reader import read_database
             from flextool.export_to_tabular.sheet_config import load_settings
             from flextool.gui.dialogs.group_picker import GroupPickerDialog
+            from flextool.input_data import load_input
 
             # Create a temporary sqlite from the JSON template
             with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
@@ -769,11 +769,11 @@ class AddDialog(tk.Toplevel):
 
             # Read parameter groups + required list, then ask the user
             db_url = sqlite_url_string(tmp_sqlite)
-            dc = read_database(db_url)
+            source = load_input(db_url, alternatives="all", parameters="names", classes=[]).whole.details
             settings = load_settings()
             groups = [
-                {"name": name, **meta}
-                for name, meta in dc.parameter_groups.items()
+                {"name": name, **group._asdict()}
+                for name, group in source.parameter_groups.items()
             ]
             required = settings.get("required_groups", []) or []
 

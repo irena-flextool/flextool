@@ -120,6 +120,12 @@ def scenario_names(filters: list[dict]) -> list[str]:
     return [scenario_name_from_dict(config) for config in filters if config["type"] == SCENARIO_FILTER_TYPE]
 
 
+def chooses_values(filters: list[dict]) -> bool:
+    """Whether one of the *filters* (:func:`url_filters`) is a scenario or alternative filter, which
+    :func:`open_read_only` leaves out."""
+    return any(config["type"] in _SELECTION_FILTERS for config in filters)
+
+
 @contextmanager
 def open_read_only(
     url: str | os.PathLike[str], lock_timeout: float | None = None

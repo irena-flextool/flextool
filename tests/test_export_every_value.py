@@ -9,17 +9,14 @@ the type lists of such a database; an expected value is the one stored before th
 from __future__ import annotations
 
 import shutil
-import sys
 from pathlib import Path
 
 import openpyxl
 import pytest
 from spinedb_api import Array, Map, to_database
 
-from flextool.cli import cmd_export_to_tabular
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.export_to_tabular.sheet_config import UnexportableValueError
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import plain, round_trip, stored_values
@@ -234,46 +231,11 @@ def test_a_text_with_a_control_character_stops_the_export(schema_db_url, tmp_pat
     assert "node n1 unit_of_measure in alternative base (a text)" in message
 
 
-def _at_version(url: str, version: int) -> str:
-    with open_database_mapping(url) as db:
-        raw, kind = to_database(float(version))
-        db.update_parameter_definition(id=db.get_item("parameter_definition", entity_class_name="model",
-                                                      name="version")["id"], default_value=raw, default_type=kind)
-        db.commit_session("an older version")
-    return url
-
-
-def test_a_parameter_with_another_name_since_asks_for_the_upgrade(schema_db_url, tmp_path, monkeypatch) -> None:
-    """The discount rate of data version 81 was ``model.inflation_rate``, a name no sheet lists: the export command
-    ends with the message, without a workbook.  Nothing is to be corrected in the database."""
-    url = _at_version(_database(tmp_path, schema_db_url, [("model", ("m",), "inflation_rate", 0.02)],
-                                definitions=(("model", "inflation_rate"),)), 81)
-    monkeypatch.setattr(sys, "argv", ["cmd_export_to_tabular", url, str(tmp_path / "book.xlsx")])
-    with pytest.raises(SystemExit) as ended:
-        cmd_export_to_tabular.main()
-    assert str(ended.value) == (
-        "The workbook cannot hold 1 value of the database, so it is not written: model m inflation_rate in alternative "
-        "base (a number).  model inflation_rate is social_discount_rate since data version 82.  The database is at data "
-        f"version 81, this FlexTool at {FLEXTOOL_DB_VERSION}: upgrade the database first (flextool-migrate-database), "
-        "then export it.")
-    assert not (tmp_path / "book.xlsx").exists()
-
-
-def test_the_upgrade_is_not_the_advice_where_it_does_not_help(schema_db_url, tmp_path) -> None:
-    """Also at an older version: a value of a type its parameter does not take.  A parameter of the user's own, which
-    the solve sheets do not list, gets the upgrade only as the case of an old FlexTool parameter."""
-    wrong = ("node", ("n1",), "penalty_up", Array([1.0, 2.0]))
-    message = _refused(_at_version(_database(tmp_path, schema_db_url, [wrong]), 89), tmp_path)
-    assert "node penalty_up takes a constant" in message and "upgrade" not in message
+def test_a_parameter_of_the_users_own_has_no_place(schema_db_url, tmp_path) -> None:
     own, definitions = ("solve", ("s1",), "my_note", "x"), (("solve", "my_note"),)
-    current, older = tmp_path / "current", tmp_path / "older"
-    current.mkdir()
-    older.mkdir()
-    message = _refused(_database(current, schema_db_url, [own], definitions=definitions), current)
-    assert "solve my_note is no parameter of FlexTool.  Correct or remove the value" in message
-    message = _refused(_at_version(_database(older, schema_db_url, [own], definitions=definitions), 89), older)
-    assert "If it was one at the data version of the database" in message
-    assert message.endswith("Correct or remove the value in the database and export again.")
+    message = _refused(_database(tmp_path, schema_db_url, [own], definitions=definitions), tmp_path)
+    assert message.endswith("solve my_note is no parameter of FlexTool.  Correct or remove the value in the database and "
+                            "export again.")
 
 
 def _samples(cls: str, name: str, types, choice: str | None) -> dict[str, object]:

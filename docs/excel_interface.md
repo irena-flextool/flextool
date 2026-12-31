@@ -108,10 +108,13 @@ python -m flextool.cli.cmd_export_to_tabular \
 ```
 
 The workbook holds every value of the database (with `--groups`, of the listed groups). When a value has no place in
-it, no workbook is written and the message names the value and the reason: the parameter has another name since the
-data version of the database ([upgrade it](terminal_workflow.md#migrate-database-schema) first), the parameter does
-not take a value of that type, or a cell cannot keep the value (a text with a space at its start or end). Only a
+it, no workbook is written and the message names the value and the reason: the parameter does not take a value of that
+type, a cell cannot keep the value (a text with a space at its start or end), or the value cannot be read. Only a
 Spine time series that repeats or ignores the year, which FlexTool cannot read, is left out with a warning.
+
+The database must be one that this FlexTool can run. [Upgrade](terminal_workflow.md#migrate-database-schema) an older
+one first, and set changed parameter defaults back (the message names them and the command that does it). The whole
+database is exported: an address with a scenario or alternative filter is refused.
 
 Useful flags:
 

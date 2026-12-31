@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from flextool._yaml_file import load_yaml_file
-from flextool.export_to_tabular.db_reader import DatabaseContents, map_depth
+from flextool.export_to_tabular.db_reader import DatabaseContents, UnexportableValueError, map_depth
 
 
 @dataclass
@@ -58,10 +58,6 @@ def load_settings() -> dict:
     """Load export_settings.yaml from the same directory as this module."""
     settings_path = Path(__file__).parent / "export_settings.yaml"
     return load_yaml_file(settings_path)
-
-
-class UnexportableValueError(ValueError):
-    """The database holds a value that the workbook has no place for; the message names it."""
 
 
 def sheet_types(db_contents: DatabaseContents, entity_classes: list[str], param_name: str) -> tuple[str, ...]:

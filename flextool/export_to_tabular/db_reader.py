@@ -1,4 +1,5 @@
-"""Read all data from a FlexTool Spine DB SQLite database into a DatabaseContents dataclass."""
+"""The contents of a FlexTool Spine DB as the sheet writers take them: :class:`DatabaseContents`, filled from the
+input loader."""
 
 from __future__ import annotations
 
@@ -10,11 +11,15 @@ from functools import cached_property
 from typing import Any
 
 import numpy as np
-from spinedb_api import Array, DatabaseMapping, Map, from_database
+from spinedb_api import Array, DateTime, Duration, Map, SpineDBAPIError, from_database
 
-from flextool.update_flextool.data_version import db_data_version
-from flextool.update_flextool.db_handle import database_mapping
-from flextool.input_data._time_series_maps import read_time_series_as_maps
+from flextool._errors import FlexToolConfigError
+from flextool.input_data import ArrayValue, InputData, MapValue, SourceDetails, StoredValue, UnreadValue, load_input
+from flextool.update_flextool.db_handle import chooses_values, url_filters
+
+
+class UnexportableValueError(ValueError):
+    """The database holds a value that the workbook has no place for, or that cannot be read; the message names it."""
 
 
 @dataclass
@@ -40,7 +45,7 @@ class DatabaseContents:
     """Alternative name -> description (only the alternatives that have one)."""
 
     scenarios: list[dict] = field(default_factory=list)
-    """Each: {'name': str, 'description': str | None, 'alternatives': [(alt_name, rank), ...]}."""
+    """Each: {'name': str, 'description': str | None, 'alternatives': [(alt_name, rank), ...]}, the ranks from 1 up."""
 
     entity_alternatives: dict[tuple, bool] = field(default_factory=dict)
     """(class_name, entity_byname, alt_name) -> active (bool)."""
@@ -52,8 +57,7 @@ class DatabaseContents:
     """(class_name, param_name) -> group_name."""
 
     version: int | None = None
-    """FlexTool data version (:func:`~flextool.update_flextool.data_version.db_data_version`; ``None`` only for
-    contents not read from a database)."""
+    """FlexTool data version (``None`` only for contents not read from a database)."""
 
     list_values: dict[str, list] = field(default_factory=dict)
     """value_list_name -> [allowed_values]."""
@@ -133,200 +137,167 @@ def value_type(value: Any) -> str | None:
     return "float" if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
-def _convert_numpy(value: Any) -> Any:
-    """Convert numpy scalar types to native Python types for openpyxl compatibility."""
-    if isinstance(value, np.floating):
-        return float(value)
-    if isinstance(value, np.integer):
-        return int(value)
-    if isinstance(value, np.str_):
-        return str(value)
-    if isinstance(value, np.bool_):
-        return bool(value)
-    if isinstance(value, np.ndarray):
-        return value.tolist()
-    return value
-
-
 def read_database(db_url: str) -> DatabaseContents:
-    """Read a FlexTool Spine DB and return all contents as a DatabaseContents dataclass.
+    """The contents of a FlexTool Spine DB: one load of every alternative (:func:`flextool.input_data.load_input`).
 
     Args:
         db_url: SQLAlchemy-style database URL, e.g. ``sqlite:///path/to/db.sqlite``.
 
-    Returns:
-        A fully populated :class:`DatabaseContents` instance.
+    A Spine time series is the time map that FlexTool reads; one that repeats or ignores the year has no sheet form (no
+    FlexTool parameter takes it): it is left out, and one warning line names such values.
 
-    Raises :class:`~flextool.update_flextool.data_version.DataVersionError` for a database without a readable
-    FlexTool data version: a workbook needs one to be read back.
+    Raises ``FlexToolConfigError`` for a database that is not at this FlexTool's data version, for one whose parameter
+    defaults were changed, and for an address with a scenario or alternative filter (a workbook holds the whole
+    database); :class:`UnexportableValueError` for a value that cannot be read.
     """
-    dc = DatabaseContents()
-    db = database_mapping(db_url, create=False)
-    try:
-        read_time_series_as_maps(db)   # a Spine time series is written as the time map FlexTool reads
-        db.fetch_all()
-        _read_entity_classes(db, dc)
-        _read_entities(db, dc)
-        _read_parameter_definitions(db, dc)
-        _read_parameter_values(db, dc)
-        _read_alternatives(db, dc)
-        _read_scenarios(db, dc)
-        _read_entity_alternatives(db, dc)
-        _read_parameter_groups(db, dc)
-        _read_param_to_group(dc)
-        dc.version = db_data_version(db, db_url)
-        _read_list_values(db, dc)
-        _read_metadata_rows(db, dc)
-    finally:
-        db.close()
+    if chooses_values(url_filters(db_url)):
+        raise FlexToolConfigError(
+            "The address of the database has a scenario or alternative filter, and a workbook holds the whole database. "
+            "Export without the filter.")
+    data = load_input(db_url, alternatives="all", refuse_changed_defaults=True)
+    details = data.whole.details
+    classes = [cls for cls in data.classes.values() if cls.installed]
+    problems: list[str] = []
+    entity_names = {cls.name: details.entity_names.get(cls.name, {}) for cls in classes}
+    descriptions = {cls.name: details.entity_descriptions.get(cls.name, {}) for cls in classes}
+    dc = DatabaseContents(
+        entity_classes=[{"name": cls.name, "dimension_name_list": cls.dimensions} for cls in classes],
+        entities={
+            cls.name: [
+                {"name": entity_names[cls.name].get(byname, byname[0]), "entity_byname": byname,
+                 "description": descriptions[cls.name].get(byname)}
+                for byname in data.entities(cls.name)
+            ]
+            for cls in classes if data.entities(cls.name)
+        },
+        parameter_definitions=_parameter_definitions(data, problems),
+        parameter_values=_parameter_values(data, problems),
+        alternatives=list(data.alternatives),
+        alternative_descriptions=dict(details.alternative_descriptions),
+        scenarios=[
+            {"name": name, "description": details.scenario_descriptions.get(name),
+             "alternatives": [(alternative, rank) for rank, alternative in enumerate(ranked, start=1)]}
+            for name, ranked in data.whole.scenarios.items()
+        ],
+        entity_alternatives={
+            (cls, byname, alternative): active
+            for cls, of_class in details.activity.items()
+            for byname, stated in of_class.items()
+            for alternative, active in stated.items()
+        },
+        parameter_groups={name: group._asdict() for name, group in details.parameter_groups.items()},
+        param_to_group=dict(details.group_of),
+        version=details.version,
+        list_values={
+            name: [_spine_value(member, None, problems) for member in members]
+            for name, members in data.value_lists.items() if members
+        },
+        metadata_rows=_metadata_rows(details),
+    )
+    if problems:
+        more = f"\n\nand {len(problems) - _PROBLEMS_SHOWN} more" if len(problems) > _PROBLEMS_SHOWN else ""
+        raise UnexportableValueError(
+            "The workbook is not written: the database has "
+            f"{'a value' if len(problems) == 1 else f'{len(problems)} values'} that FlexTool cannot use.  Correct or "
+            "remove what is named here and export again.\n\n" + "\n\n".join(problems[:_PROBLEMS_SHOWN]) + more)
     return dc
 
 
-def _read_entity_classes(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read entity classes: name and dimension_name_list."""
-    for item in db.get_entity_class_items():
-        dc.entity_classes.append(
-            {
-                "name": item["name"],
-                "dimension_name_list": item["dimension_name_list"],
-            }
-        )
+#: How many values that cannot be read a message names.
+_PROBLEMS_SHOWN = 5
 
 
-def _read_entities(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read entities grouped by entity_class_name."""
+def _parameter_definitions(data: InputData, problems: list[str]) -> dict[str, list[dict]]:
+    """The definitions that the database has, by class."""
+    details = data.whole.details
     groups: dict[str, list[dict]] = defaultdict(list)
-    for item in db.get_entity_items():
-        entity_byname = item["entity_byname"]  # always a tuple
-        groups[item["entity_class_name"]].append(
-            {
-                "name": item["name"],
-                "entity_byname": entity_byname,
-                "description": item["description"] or None,
-            }
-        )
-    dc.entities = dict(groups)
+    for key, definition in data.definitions.items():
+        if definition.installed:
+            groups[definition.entity_class].append(
+                {
+                    "name": definition.name,
+                    "description": definition.description,
+                    "parameter_type_list": tuple(details.parameter_types.get(key, ())),
+                    "parameter_value_list_name": definition.value_list,
+                    "default_value": _spine_value(definition.default, definition.default_type, problems),
+                    "default_type": definition.default_type,
+                    "parameter_group_name": details.group_of.get(key),
+                }
+            )
+    return dict(groups)
 
 
-def _read_parameter_definitions(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read parameter definitions grouped by entity_class_name."""
-    groups: dict[str, list] = defaultdict(list)
-    for item in db.get_parameter_definition_items():
-        ext = item.extended()
-        default_value = None
-        if item["default_value"] is not None:
-            default_value = from_database(item["default_value"], item["default_type"])
-            default_value = _convert_numpy(default_value)
-        groups[ext["entity_class_name"]].append(
-            {
-                "name": item["name"],
-                "description": item["description"],
-                "parameter_type_list": ext.get("parameter_type_list"),
-                "parameter_value_list_name": ext.get("parameter_value_list_name"),
-                "default_value": default_value,
-                "default_type": item["default_type"],
-                "parameter_group_name": ext.get("parameter_group_name"),
-            }
-        )
-    dc.parameter_definitions = dict(groups)
+def _parameter_values(data: InputData, problems: list[str]) -> dict[tuple, Any]:
+    """The values keyed by (class, entity_byname, param, alt), without the time series that no parameter takes."""
+    values: dict[tuple, Any] = {}
+    left_out: list[str] = []
+    for (cls, name), table in data.tables.items():
+        for value in table.stored():
+            where = f"{cls} {'/'.join(value.entity)} {name} (alternative {value.alternative!r})"
+            if isinstance(value.value, UnreadValue) and value.value.problem is None and _is_series(value):
+                left_out.append(where)
+                continue
+            values[cls, value.entity, name, value.alternative] = _spine_value(value.value, value.type, problems, where)
+    if left_out:
+        print(f"Warning: {len(left_out)} value(s) stored as a Spine time series that repeats or ignores the year are "
+              f"not exported (FlexTool cannot read them): {', '.join(left_out[:5])}"
+              f"{' and more' if len(left_out) > 5 else ''}.")
+    return values
 
 
 #: A time series inside a map's database JSON.
 _NESTED_SERIES = re.compile(rb'"type"\s*:\s*"time_series"')
 
 
-def _read_parameter_values(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read parameter values keyed by (class, entity_byname, param, alt).  A time series left as one (it repeats or
-    ignores the year: no FlexTool parameter takes it, :mod:`flextool.input_data._time_series_maps`) has no sheet
-    form: it is left out, and one warning line names such values."""
-    left_out: list[str] = []
-    for pv in db.get_parameter_value_items():
-        if pv["type"] == "time_series" or pv["type"] == "map" and _NESTED_SERIES.search(pv["value"]):
-            left_out.append(f"{pv['entity_class_name']} {'/'.join(pv['entity_byname'])} {pv['parameter_name']} "
-                            f"(alternative {pv['alternative_name']!r})")
-            continue
-        value = from_database(pv["value"], pv["type"])
-        value = _convert_numpy(value)
-        key = (
-            pv["entity_class_name"],
-            pv["entity_byname"],
-            pv["parameter_name"],
-            pv["alternative_name"],
-        )
-        dc.parameter_values[key] = value
-    if left_out:
-        print(f"Warning: {len(left_out)} value(s) stored as a Spine time series that repeats or ignores the year are "
-              f"not exported (FlexTool cannot read them): {', '.join(left_out[:5])}"
-              f"{' and more' if len(left_out) > 5 else ''}.")
+def _is_series(value: StoredValue) -> bool:
+    """Whether an unread value is a time series, or a map that holds one."""
+    return value.type == "time_series" or value.type == "map" and bool(_NESTED_SERIES.search(value.value.stored))
 
 
-def _read_alternatives(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read alternative names and descriptions."""
-    items = db.get_alternative_items()
-    dc.alternatives = [item["name"] for item in items]
-    dc.alternative_descriptions = {item["name"]: item["description"] for item in items if item["description"]}
-
-
-def _read_scenarios(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read scenarios with their ranked alternatives."""
-    scenario_alts: dict[str, list[tuple[str, int]]] = defaultdict(list)
-    for sa in db.get_scenario_alternative_items():
-        scenario_alts[sa["scenario_name"]].append(
-            (sa["alternative_name"], sa["rank"])
-        )
-
-    for sc in db.get_scenario_items():
-        name = sc["name"]
-        alts = sorted(scenario_alts.get(name, []), key=lambda x: x[1])
-        dc.scenarios.append({"name": name, "description": sc["description"] or None, "alternatives": alts})
-
-
-def _read_entity_alternatives(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read entity alternatives: (class, entity_byname, alt) -> active."""
-    for ea in db.get_entity_alternative_items():
-        key = (
-            ea["entity_class_name"],
-            ea["entity_byname"],
-            ea["alternative_name"],
-        )
-        dc.entity_alternatives[key] = bool(ea["active"])
-
-
-def _read_parameter_groups(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read parameter groups: group_name -> {priority, color}."""
-    for pg in db.get_parameter_group_items():
-        d = pg._asdict()
-        dc.parameter_groups[d["name"]] = {
-            "priority": d.get("priority"),
-            "color": d.get("color"),
-        }
-
-
-def _read_param_to_group(dc: DatabaseContents) -> None:
-    """Build param_to_group from parameter definitions that have parameter_group_name."""
-    for class_name, pdefs in dc.parameter_definitions.items():
-        for pdef in pdefs:
-            group_name = pdef.get("parameter_group_name")
-            if group_name:
-                dc.param_to_group[(class_name, pdef["name"])] = group_name
-
-
-def _read_metadata_rows(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read the behaviour-change markers and the installed extensions from the database metadata."""
+def _metadata_rows(details: SourceDetails) -> list[tuple[str, str]]:
+    """The behaviour-change markers and the installed extensions."""
     from flextool.update_flextool.db_migration import BEHAVIOUR_CHANGE_MARKER_PREFIX
     from flextool.update_flextool.extensions import METADATA_PREFIX
 
-    dc.metadata_rows = sorted(
-        (str(md["name"]), str(md["value"])) for md in db.get_items("metadata")
-        if str(md["name"]).startswith((BEHAVIOUR_CHANGE_MARKER_PREFIX, METADATA_PREFIX))
+    return sorted(
+        (str(name), str(value)) for name, value in details.metadata
+        if str(name).startswith((BEHAVIOUR_CHANGE_MARKER_PREFIX, METADATA_PREFIX))
     )
 
 
-def _read_list_values(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read parameter value list contents: list_name -> [values]."""
-    groups: dict[str, list] = defaultdict(list)
-    for lv in db.get_list_value_items():
-        val = from_database(lv["value"], lv["type"])
-        val = _convert_numpy(val)
-        groups[lv["parameter_value_list_name"]].append(val)
-    dc.list_values = dict(groups)
+# -- the form of the values that the sheet writers take: spinedb-api's ---------------------------------------
+
+
+def _spine_value(value: Any, type_: str | None, problems: list[str], where: str = "") -> Any:
+    """A value of the input as spinedb-api's ``Map`` or ``Array``; a number, a text and ``None`` as they are.  What
+    cannot be read is added to the *problems*, *where* it is included."""
+    if isinstance(value, MapValue):
+        return _spine_map(value)
+    if isinstance(value, ArrayValue):
+        if value.value_type == "float" and None in value.values:
+            problems.append(f"An array of numbers has an entry without a value: {where}")
+            return None
+        return Array(value.values, float if value.value_type == "float" else str, value.index_name)
+    if isinstance(value, UnreadValue):
+        try:
+            decoded = from_database(value.stored, type_)
+        except SpineDBAPIError as exc:
+            problems.append(value.problem or f"{exc}: {where}")
+            return None
+        # A type that no parameter takes: the check of the workbook names it.  A map in which a key stands twice has a
+        # row for each, so that the user sees both.
+        if value.problem is None or isinstance(decoded, Map):
+            return decoded
+        problems.append(value.problem)
+        return None
+    return value
+
+
+_INDEX_TYPES = {"str": str, "float": float, "date_time": DateTime, "duration": Duration}
+
+
+def _spine_map(value: MapValue) -> Map:
+    index_type = _INDEX_TYPES[value.key_type]
+    indexes = value.indexes if value.key_type in ("str", "float") else [index_type(key) for key in value.indexes]
+    leaves = [_spine_map(leaf) if isinstance(leaf, MapValue) else leaf for leaf in value.values]
+    return Map(indexes, leaves, index_type, value.index_name)

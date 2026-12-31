@@ -15,12 +15,11 @@ import numpy as np
 from openpyxl.worksheet.worksheet import Worksheet
 from spinedb_api import Array, Map
 
-from flextool.export_to_tabular.db_reader import DatabaseContents, map_leaves, reads_as_number, value_type
+from flextool.export_to_tabular.db_reader import DatabaseContents, UnexportableValueError, map_leaves, reads_as_number
 from flextool.export_to_tabular.excel_writer._common import _index_texts
-from flextool.export_to_tabular.sheet_config import UnexportableValueError, _ladder_kind, is_ladder_value, numeric_type_list
+from flextool.export_to_tabular.sheet_config import _ladder_kind, is_ladder_value, numeric_type_list
 from flextool.process_inputs.read_self_describing_excel import EMPTY_MARKER, NULL_MARKER, SheetGrid, read_sheet
 from flextool.process_inputs.write_self_describing_to_db import _natural_key, sheet_values
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
 
 
@@ -186,20 +185,11 @@ class WorkbookCheck:
         lost = sorted(lost, key=self._is_taken)
         named = [f"{cls} {', '.join(map(str, byname))} {name} in alternative {alt} "
                  f"({_described(dc.parameter_values[(cls, byname, name, alt)])})" for cls, byname, name, alt in lost[:5]]
-        upgrade: dict[str, None] = {}
-        reasons: dict[str, None] = {}
-        for key in lost[:5]:
-            if change := self._changed_since(key):
-                upgrade[change] = None
-            else:
-                reasons[self._reason(key[0], key[2])] = None
+        reasons = dict.fromkeys(self._reason(cls, name) for cls, _byname, name, _alt in lost[:5])
         reasons |= {f"The import could not read {text}.": None for text in self._unreadable}
-        if reasons:
-            reasons["Correct or remove the value in the database and export again."] = None
-        advice = [f"{'; '.join(upgrade)}.  {self._versions()}: upgrade the database first (flextool-migrate-database), "
-                  "then export it."] if upgrade else []
+        reasons["Correct or remove the value in the database and export again."] = None
         return (f"The workbook cannot hold {len(lost)} value{'s' if len(lost) > 1 else ''} of the database, so it is not "
-                f"written: {'; '.join(named)}{' and more' if len(lost) > 5 else ''}.  {'  '.join([*advice, *reasons])}")
+                f"written: {'; '.join(named)}{' and more' if len(lost) > 5 else ''}.  {'  '.join(reasons)}")
 
     def _reason(self, cls: str, name: str) -> str:
         """What the parameter takes, or that FlexTool has no such parameter."""
@@ -207,11 +197,7 @@ class WorkbookCheck:
         if types:
             ladder = {None: "", "mixed": ", or a tier ladder (its level named tier)"}.get(_ladder_kind(cls, name))
             return f"{cls} {name} takes {'a tier ladder' if ladder is None else ranks_in_words(types) + ladder}."
-        versions = self._versions()
-        if versions is None:
-            return f"{cls} {name} is no parameter of FlexTool."
-        return (f"{cls} {name} is no parameter of this FlexTool.  If it was one at the data version of the database "
-                f"({versions[0].lower()}{versions[1:]}), upgrade the database first (flextool-migrate-database).")
+        return f"{cls} {name} is no parameter of FlexTool."
 
     def _is_taken(self, key: tuple) -> bool:
         """Whether the parameter of the value at *key* takes a value of its type."""
@@ -220,29 +206,3 @@ class WorkbookCheck:
             return ("map", _map_levels(value)) in types
         kind = "array" if isinstance(value, Array) else "str" if isinstance(value, str) else "float"
         return kind in {name for name, _rank in types}
-
-    def _versions(self) -> str | None:
-        """The data versions of an older database and of this FlexTool, for a message; None for a current one."""
-        version = self._db_contents.version
-        if version is None or version >= FLEXTOOL_DB_VERSION:
-            return None
-        return f"The database is at data version {version:g}, this FlexTool at {FLEXTOOL_DB_VERSION}"
-
-    def _changed_since(self, key: tuple) -> str | None:
-        """What gives the value a place after an upgrade of the older database: its parameter has another name since, or
-        takes the array or map now and has a sheet for it.  None where the upgrade does not help."""
-        from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES
-
-        cls, _byname, name, _alt = key
-        value = self._db_contents.parameter_values[key]
-        if self._versions() is None:
-            return None
-        own_types = {t for pdef in self._db_contents.parameter_definitions.get(cls, []) if pdef["name"] == name
-                     for t in pdef.get("parameter_type_list") or (value_type(value),)}
-        for since, old_cls, old, new_cls, new in _DEFINITION_RENAMES:
-            if (old_cls, old) == (cls, name) and since > self._db_contents.version and value_type(value) in own_types:
-                return f"{cls} {name} is {'' if new_cls == cls else new_cls + ' '}{new} since data version {since}"
-        if isinstance(value, (Map, Array)) and self._is_taken(key) and (
-                isinstance(value, Array) or _number_like(value) is None):
-            return f"{cls} {name} has a sheet for this value in a later data version"
-        return None

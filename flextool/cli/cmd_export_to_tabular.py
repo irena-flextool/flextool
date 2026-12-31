@@ -63,8 +63,10 @@ def main() -> None:
         if args.groups
         else None
     )
-    from flextool.export_to_tabular.sheet_config import UnexportableValueError
-    from flextool.update_flextool.data_version import DataVersionError
+    from spinedb_api import SpineDBAPIError
+
+    from flextool._errors import FlexToolConfigError
+    from flextool.export_to_tabular.db_reader import UnexportableValueError
 
     try:
         export_to_excel(
@@ -76,8 +78,8 @@ def main() -> None:
             omit_empty_columns=args.omit_empty_columns,
             omit_empty_sheets=args.omit_empty_sheets,
         )
-    # No readable data version (the workbook could not be read back), or a value that no sheet can carry.
-    except (DataVersionError, UnexportableValueError) as exc:
+    # A database that must be upgraded or has changed defaults, a value that no sheet can carry, or no database there.
+    except (FlexToolConfigError, UnexportableValueError, SpineDBAPIError) as exc:
         sys.exit(str(exc))
 
 
