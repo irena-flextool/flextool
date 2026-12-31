@@ -99,6 +99,19 @@ def db_data_version(db, source: str | None = None) -> int:
     raise _missing(source)
 
 
+def stored_data_version(db, source: str) -> int:
+    """:func:`db_data_version` of what is stored, by two queries through the filters of *db*: without the 0.1 s that its
+    mapped items take."""
+    definition = db.entity_parameter_definition_sq.c
+    pdef = db.query(definition.default_value, definition.default_type).filter(
+        definition.entity_class_name == "model", definition.parameter_name == "version").first()
+    if pdef is not None:
+        return decode_stamp(pdef.default_value, pdef.default_type, source)
+    if db.query(db.entity_class_sq).filter(db.entity_class_sq.c.name == "model").first() is not None:
+        return PRE_STAMP_VERSION
+    raise _missing(source)
+
+
 #: ``model.version`` and whether the ``model`` class exists, for the entity schema and the one before it.
 _QUERIES = (
     ("SELECT pd.default_value, pd.default_type FROM parameter_definition pd JOIN entity_class ec "

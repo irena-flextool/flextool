@@ -24,6 +24,8 @@ from typing import Any, NamedTuple
 import numpy as np
 import polars as pl
 
+from flextool._errors import FlexToolConfigError
+
 #: The names of an entity's elements (the entity's own name for a class without dimensions).
 ByName = tuple[str, ...]
 #: ``(class, parameter)``.
@@ -93,10 +95,6 @@ class UnreadValue:
     def refuse(self) -> None:
         """Raise the *problem* as ``FlexToolConfigError``, if there is one: for whoever would use the value."""
         if self.problem is not None:
-            from flextool.engine.input._solve_state import (
-                FlexToolConfigError,
-            )  # (imports the engine: not needed to hold an input)
-
             raise FlexToolConfigError(self.problem)
 
 
@@ -707,7 +705,7 @@ class WholeDatabase:
     metadata: Mapping[str, str]
     #: The alternatives of each scenario, the lowest rank first.
     scenarios: Mapping[str, Sequence[str]]
-    #: Every entity, active or not.
+    #: Every entity, active or not, of the classes that were read.
     entities: Mapping[str, Sequence[ByName]]
     #: The values of :data:`~flextool.input_data._builder.WHOLE_PARAMETERS` in every alternative; empty after a load
     #: of names only.
@@ -741,10 +739,14 @@ class InputData:
     _entity_names: Mapping[str, Sequence[ByName]]
     _alternative_names: Sequence[str]
     _key_lists: Sequence[KeyList]
+    #: The classes whose entities were read; ``None``: all.
+    read_classes: frozenset[str] | None = None
 
     def entities(self, entity_class: str) -> Sequence[ByName]:
         """The active entities of the class, in the source's order."""
         self._class(entity_class)
+        if self.read_classes is not None and entity_class not in self.read_classes:
+            raise KeyError(f"the entities of '{entity_class}' were not read")
         return self._active.get(entity_class, ())
 
     def definition(self, entity_class: str, parameter: str) -> Definition:

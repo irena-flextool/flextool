@@ -4,21 +4,21 @@ from __future__ import annotations
 import logging
 
 from flextool import run_record
+from flextool._errors import FlexToolConfigError
 from flextool._child_python import quoted_for
-from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.sqlite_url import SQLITE_PREFIX, sqlite_file_path
 
 
 def check_version(db, logger: logging.Logger) -> int:
     """The data version of the input database, which must be this FlexTool's (:class:`FlexToolConfigError` if not).
 
-    The version is read by :func:`~flextool.update_flextool.data_version.db_data_version` (a missing or unreadable
+    The version is read by :func:`~flextool.update_flextool.data_version.stored_data_version` (a missing or unreadable
     stamp is refused with its message)."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.data_version import DataVersionError, db_data_version, newer_version_message
+    from flextool.update_flextool.data_version import DataVersionError, newer_version_message, stored_data_version
 
     try:
-        found = db_data_version(db, "The input database")
+        found = stored_data_version(db, "The input database")
     except DataVersionError as exc:
         raise FlexToolConfigError(str(exc)) from None
     run_record.active().note_input(db_version=found)

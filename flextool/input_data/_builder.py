@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
+from flextool._errors import FlexToolConfigError
 from flextool.input_data._data import (
     BOOLEAN,
     EMPTY,
@@ -282,7 +283,7 @@ class InputBuilder:
     *alternatives* are all of the source in its order, *scenarios* the alternatives of each scenario from the lowest
     rank up. With a *scenario* the loader adds each value once, the one the scenario uses, and marks the entities that
     the scenario leaves out; without one it adds every value. *read* are the parameters whose values the loader reads
-    (``None``: all)."""
+    and *read_classes* the classes whose entities it reads (``None``: all)."""
 
     def __init__(
         self,
@@ -292,6 +293,7 @@ class InputBuilder:
         *,
         metadata: Mapping[str, str] | None = None,
         read: Iterable[ParameterKey] | None = None,
+        read_classes: Iterable[str] | None = None,
     ) -> None:
         self._alternatives = tuple(alternatives)
         self._alternative_position = {name: at for at, name in enumerate(self._alternatives)}
@@ -299,6 +301,7 @@ class InputBuilder:
         self._scenario = scenario
         self._metadata = dict(metadata or {})
         self._read = None if read is None else frozenset(read)
+        self._read_classes = None if read_classes is None else frozenset(read_classes)
         self._classes: dict[str, ClassInfo] = {}
         self._definitions: dict[ParameterKey, Definition] = {}
         self._value_lists: dict[str, tuple] = {}
@@ -421,7 +424,8 @@ class InputBuilder:
     def build(self) -> InputData:
         """The input.  The builder is used up."""
         self._add_shipped()
-        entities = {cls: tuple(names) for cls, names in self._entities.items()}
+        read = self._entities if self._read_classes is None else self._read_classes
+        entities = {cls: tuple(names) for cls, names in self._entities.items() if cls in read}
         whole = WholeDatabase(
             self._metadata,
             self._scenarios,
@@ -444,6 +448,7 @@ class InputBuilder:
             entities,
             self._alternatives,
             self._key_lists.lists,
+            self._read_classes,
         )
 
     def _tables(
@@ -487,10 +492,6 @@ def scalar_type(value: Any) -> str | None:
 
 
 def _repeated_key_error(entity_class: str, byname: ByName, alternative: str, parameter: str, key: str) -> Exception:
-    from flextool.engine.input._solve_state import (
-        FlexToolConfigError,
-    )  # (imports the engine: not needed to fill an input)
-
     return FlexToolConfigError(
         f"The key '{key}' stands twice in a map of the input data, so FlexTool cannot tell which value to use. Remove one of the two."
         f"\nEntity class: {entity_class}"

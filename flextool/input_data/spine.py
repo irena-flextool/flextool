@@ -23,8 +23,9 @@ from typing import Any, Literal, NamedTuple
 
 from spinedb_api import DateTime, Duration, SpineDBAPIError, SpineDBVersionError, from_database, to_database
 from spinedb_api.filters.value_transformer import _transform  # (its rules, without its limit: open_read_only)
+from sqlalchemy import select
 
-from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool._errors import FlexToolConfigError
 from flextool.input_data import _database_checks
 from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder, scalar_type
 from flextool.input_data._data import (
@@ -72,6 +73,8 @@ def load_input(
     *,
     alternatives: Literal["scenario", "all"] = "scenario",
     parameters: Iterable[str | ParameterKey] | Literal["names"] | None = None,
+    classes: Iterable[str] | None = None,
+    lock_timeout: float | None = None,
     logger: logging.Logger | None = None,
 ) -> InputData:
     """The input in the database *source* (a path, a URL or the address of a Spine DB server).
@@ -79,8 +82,10 @@ def load_input(
     *alternatives*: ``"scenario"`` reads the active entities and the values of one scenario, named by *scenario* or by
     the scenario filter of the URL (Spine Toolbox); ``"all"`` every entity and the values of every alternative.
     *parameters* are the values to read: all, a list of classes and ``(class, parameter)`` pairs, or ``"names"`` for
-    none. Classes, entities and definitions are read in any case, and with every alternative the
-    :class:`~flextool.input_data._data.SourceDetails` too.
+    none. *classes* are the classes whose entities are read, with the classes that these are made of: all, or a list
+    (an empty one for none); the values are of these classes only. Classes and definitions are read in any case, and
+    with every alternative the :class:`~flextool.input_data._data.SourceDetails` too. *lock_timeout* is how many seconds
+    a SQLite file that another program has locked is waited for (``None``: as long as Spine does, half an hour).
 
     Raises ``FlexToolConfigError`` for a database that is not at this FlexTool's version and, when a scenario is read,
     for one whose parameter defaults are not FlexTool's (both before any value is read), for an unknown scenario, one without alternatives, a value that cannot be read and a key that stands twice in one map. A load of every
@@ -94,9 +99,9 @@ def load_input(
         source = database_url(source)
     if alternatives == "scenario" and scenario is None:
         scenario = _scenario_of(url_filters(source))
-    wanted = _wanted(parameters)
+    wanted = _wanted(parameters, classes)
     try:
-        with open_read_only(source) as (db, instructions):
+        with open_read_only(source, lock_timeout) as (db, instructions):
             version = _database_checks.check_version(db, logger or _logger)
             if alternatives == "scenario":  # (the input of a run)
                 _database_checks.check_defaults(db)
@@ -115,26 +120,34 @@ def _scenario_of(filters: list[dict]) -> str:
     return names[0]
 
 
-def _wanted(parameters: Iterable[str | ParameterKey] | Literal["names"] | None) -> _Wanted:
+def _wanted(
+    parameters: Iterable[str | ParameterKey] | Literal["names"] | None, classes: Iterable[str] | None = None
+) -> _Wanted:
+    if isinstance(classes, str):
+        raise ValueError(f"classes must be None or a list, not {classes!r}")
+    entities_of = None if classes is None else frozenset(classes)
     if parameters is None:
-        return _Wanted()
+        return _Wanted(entities_of=entities_of)
     if parameters == "names":
-        return _Wanted(frozenset(), frozenset())
+        return _Wanted(frozenset(), frozenset(), entities_of)
     if isinstance(parameters, str):
         raise ValueError(f"parameters must be None, 'names' or a list, not {parameters!r}")
     listed = list(parameters)
     return _Wanted(
         frozenset(p for p in listed if isinstance(p, str)),
         frozenset(tuple(p) for p in listed if not isinstance(p, str)),
+        entities_of,
     )
 
 
 @dataclass(frozen=True)
 class _Wanted:
-    """The classes and parameters whose values are read (both ``None``: all)."""
+    """The classes and parameters whose values are read (both ``None``: all), and the classes whose entities are
+    (``None``: all)."""
 
     classes: frozenset[str] | None = None
     parameters: frozenset[ParameterKey] | None = None
+    entities_of: frozenset[str] | None = None
 
     @property
     def all(self) -> bool:
@@ -144,11 +157,15 @@ class _Wanted:
     def names_only(self) -> bool:
         return not self.all and not self.classes and not self.parameters
 
-    def among(self, known: set[ParameterKey]) -> frozenset[ParameterKey] | None:
-        """The wanted ones of the *known* parameters; ``None`` for all. A name that is not known is an error of the
-        caller."""
+    def among(self, known: set[ParameterKey], read_classes: frozenset[str] | None) -> frozenset[ParameterKey] | None:
+        """The wanted ones of the *known* parameters; ``None`` for all. A name that is not known, or whose class is not
+        one of the *read_classes*, is an error of the caller."""
         if self.all:
-            return None
+            return None if read_classes is None else frozenset(key for key in known if key[0] in read_classes)
+        if read_classes is not None:
+            unread = sorted((self.classes | {cls for cls, _ in self.parameters}) - read_classes)
+            if unread:
+                raise ValueError(f"values of classes whose entities are not read: {', '.join(unread)}")
         missing = [*sorted(self.classes - {cls for cls, _ in known}), *map(".".join, sorted(self.parameters - known))]
         if missing:
             raise ValueError(f"no such class or parameter: {', '.join(missing)}")
@@ -218,19 +235,24 @@ class _Reader:
         self._alternatives = {a.id: a.name for a in db.query(db.alternative_sq).order_by(db.alternative_sq.c.id)}
         rank = self._read_scenarios()
         self._read_definitions()
-        self._read_keys = self._wanted.among(set(self._definitions.values()) | set(shipped_schema().parameters))
+        self._read_dimensions()
+        read_classes = self._classes_to_read()
+        self._read_keys = self._wanted.among(
+            set(self._definitions.values()) | set(shipped_schema().parameters), read_classes
+        )
         self._builder = InputBuilder(
             list(self._alternatives.values()),
             self._scenarios,
             self._scenario,
             metadata={m.name: m.value for m in db.query(db.metadata_sq)},
             read=self._read_keys,
+            read_classes=read_classes,
         )
         active = self._read_entities(rank)
         self._add_definitions()
         if rank is None:
             self._builder.add_details(self._read_details())
-        if not self._wanted.names_only:
+        if not self._wanted.names_only and self._entity_classes != []:
             self._read_values(rank, active)
         return self._builder.build()
 
@@ -268,6 +290,43 @@ class _Reader:
                     "database (a Data Transformer in Spine Toolbox) gives one of them the name of the other: change it there."
                 )
 
+    def _read_dimensions(self) -> None:
+        db = self._db
+        self._dimensions: dict[int, list[int]] = defaultdict(list)
+        for row in db.query(db.entity_class_dimension_sq).order_by(db.entity_class_dimension_sq.c.position):
+            self._dimensions[row.entity_class_id].append(row.dimension_id)
+
+    def _classes_to_read(self) -> frozenset[str] | None:
+        """The classes whose entities are read, with the classes that they are made of; ``None`` for all. Their ids in
+        the database are kept for its queries."""
+        self._entity_classes: list[int] | None = None
+        wanted = self._wanted.entities_of
+        if wanted is None:
+            return None
+        shipped = shipped_schema().classes
+        ids = {cls.name: id_ for id_, cls in self._classes.items()}
+        if missing := sorted(wanted - set(ids) - set(shipped)):
+            raise ValueError(f"no such class: {', '.join(missing)}")
+        found: set[int] = set()
+        to_add = [ids[name] for name in wanted if name in ids]
+        while to_add:
+            id_ = to_add.pop()
+            if id_ not in found:
+                found.add(id_)
+                to_add += self._dimensions[id_]
+        self._entity_classes = sorted(found)
+        return wanted | {self._classes[id_].name for id_ in found}
+
+    def _of_read_classes(self, column) -> list:
+        """The conditions of a query for the rows whose class (id in *column*) is read."""
+        return [] if self._entity_classes is None else [column.in_(self._entity_classes)]
+
+    def _of_read_entities(self, column) -> list:
+        """The conditions of a query for the rows whose entity (id in *column*) is of a class that is read."""
+        entity = self._db.entity_sq.c
+        classes = self._of_read_classes(entity.class_id)
+        return [column.in_(select(entity.id).where(*classes))] if classes else []
+
     def _add_definitions(self) -> None:
         db = self._db
         lists = {row.id: row.name for row in db.query(db.parameter_value_list_sq)}
@@ -301,23 +360,30 @@ class _Reader:
     def _read_entities(self, rank: dict[int, int] | None) -> set[int]:
         """Add the classes and entities; the ids of the active ones."""
         db = self._db
-        dimensions: dict[int, list[str]] = defaultdict(list)
-        for row in db.query(db.entity_class_dimension_sq).order_by(db.entity_class_dimension_sq.c.position):
-            dimensions[row.entity_class_id].append(self._classes[row.dimension_id].name)
-        self._dimensions = dimensions
         for cls in self._classes.values():
             self._builder.add_class(
-                cls.name, dimensions[cls.id], active_by_default=bool(cls.active_by_default), description=cls.description
+                cls.name,
+                [self._classes[dimension].name for dimension in self._dimensions[cls.id]],
+                active_by_default=bool(cls.active_by_default),
+                description=cls.description,
             )
+        self._bynames: dict[int, ByName] = {}
+        if self._entity_classes == []:
+            return set()
+        entity = db.entity_sq.c
         entities = {
             e.id: (e.class_id, e.name)
-            for e in db.query(db.entity_sq.c.id, db.entity_sq.c.class_id, db.entity_sq.c.name).order_by(
-                db.entity_sq.c.id
-            )
+            for e in db.query(entity.id, entity.class_id, entity.name)
+            .filter(*self._of_read_classes(entity.class_id))
+            .order_by(entity.id)
         }
         elements: dict[int, list[int]] = defaultdict(list)
         element = db.entity_element_sq
-        for row in db.query(element).order_by(element.c.entity_id, element.c.position):
+        for row in (
+            db.query(element)
+            .filter(*self._of_read_classes(element.c.entity_class_id))
+            .order_by(element.c.entity_id, element.c.position)
+        ):
             elements[row.entity_id].append(row.element_id)
         if rank is None:
             active = set(entities)
@@ -326,7 +392,7 @@ class _Reader:
                 db.entity_alternative_sq.c.entity_id,
                 db.entity_alternative_sq.c.alternative_id,
                 db.entity_alternative_sq.c.active,
-            )
+            ).filter(*self._of_read_entities(db.entity_alternative_sq.c.entity_id))
             active = _active_entities(
                 {c.id: bool(c.active_by_default) for c in self._classes.values()},
                 {e: cls for e, (cls, _) in entities.items()},
@@ -334,36 +400,16 @@ class _Reader:
                 said,
                 rank,
             )
-        self._bynames: dict[int, ByName] = {}
-        for entity, (cls, name) in entities.items():
-            parts = elements.get(entity)
-            self._bynames[entity] = byname = tuple(entities[part][1] for part in parts) if parts else (name,)
-            self._builder.add_entity(self._classes[cls].name, byname, active=entity in active)
+        for id_, (cls, name) in entities.items():
+            parts = elements.get(id_)
+            self._bynames[id_] = byname = tuple(entities[part][1] for part in parts) if parts else (name,)
+            self._builder.add_entity(self._classes[cls].name, byname, active=id_ in active)
         return active
 
     def _read_details(self) -> SourceDetails:
         """What only a load of every alternative takes from the database; a few plain tables."""
         db = self._db
-        names: dict[str, dict[ByName, str]] = {}
-        descriptions: dict[str, dict[ByName, str]] = {}
-        class_of: dict[int, str] = {}
-        entity = db.entity_sq.c
-        for id_, class_id, name, text in db.query(entity.id, entity.class_id, entity.name, entity.description).order_by(
-            entity.id
-        ):
-            cls, byname = self._classes[class_id].name, self._bynames[id_]
-            class_of[id_] = cls
-            if self._dimensions[class_id]:
-                names.setdefault(cls, {})[byname] = name
-            if text:
-                descriptions.setdefault(cls, {})[byname] = text
-        activity: dict[str, dict[ByName, dict[str, bool]]] = {}
-        said = db.entity_alternative_sq.c
-        rows = db.query(said.entity_id, said.alternative_id, said.active).order_by(said.entity_id, said.id)
-        same: dict[tuple, dict[str, bool]] = {}  # (most entities say the same: one object for all of them)
-        for id_, of_entity in groupby(rows, key=itemgetter(0)):
-            stated = tuple((self._alternatives[alternative], bool(active)) for _, alternative, active in of_entity)
-            activity.setdefault(class_of[id_], {})[self._bynames[id_]] = same.setdefault(stated, dict(stated))
+        of_entities = self._entity_details() if self._entity_classes != [] else ({}, {}, {})
         types: dict[ParameterKey, list[str]] = {}
         listed = db.parameter_type_sq.c
         for row in db.query(db.parameter_type_sq).order_by(listed.parameter_definition_id, listed.type, listed.rank):
@@ -378,13 +424,44 @@ class _Reader:
             tuple((m.name, m.value) for m in db.query(db.metadata_sq).order_by(db.metadata_sq.c.id)),
             {a.name: a.description for a in db.query(db.alternative_sq).order_by(db.alternative_sq.c.id)},
             {s.name: s.description for s in db.query(db.scenario_sq).order_by(db.scenario_sq.c.id)},
-            descriptions,
-            names,
-            activity,
+            *of_entities,
             {key: tuple(found) for key, found in types.items()},
             {g.name: ParameterGroup(g.priority, g.color) for g in groups.values()},
             {self._definitions[id_]: groups[group].name for id_, group in in_groups if group in groups},
         )
+
+    def _entity_details(
+        self,
+    ) -> tuple[dict[str, dict[ByName, str]], dict[str, dict[ByName, str]], dict[str, dict[ByName, dict[str, bool]]]]:
+        """The descriptions, the stored names and the activity of the entities, as in the ``SourceDetails``."""
+        db = self._db
+        descriptions: dict[str, dict[ByName, str]] = {}
+        names: dict[str, dict[ByName, str]] = {}
+        class_of: dict[int, str] = {}
+        entity = db.entity_sq.c
+        for id_, class_id, name, text in (
+            db.query(entity.id, entity.class_id, entity.name, entity.description)
+            .filter(*self._of_read_classes(entity.class_id))
+            .order_by(entity.id)
+        ):
+            cls, byname = self._classes[class_id].name, self._bynames[id_]
+            class_of[id_] = cls
+            if self._dimensions[class_id]:
+                names.setdefault(cls, {})[byname] = name
+            if text:
+                descriptions.setdefault(cls, {})[byname] = text
+        activity: dict[str, dict[ByName, dict[str, bool]]] = {}
+        said = db.entity_alternative_sq.c
+        rows = (
+            db.query(said.entity_id, said.alternative_id, said.active)
+            .filter(*self._of_read_entities(said.entity_id))
+            .order_by(said.entity_id, said.id)
+        )
+        same: dict[tuple, dict[str, bool]] = {}  # (most entities say the same: one object for all of them)
+        for id_, of_entity in groupby(rows, key=itemgetter(0)):
+            stated = tuple((self._alternatives[alternative], bool(active)) for _, alternative, active in of_entity)
+            activity.setdefault(class_of[id_], {})[self._bynames[id_]] = same.setdefault(stated, dict(stated))
+        return descriptions, names, activity
 
     def _read_values(self, rank: dict[int, int] | None, active: set[int]) -> None:
         """Choose the values without reading them, then read those: the scenario's, and the facts of the whole
@@ -392,9 +469,8 @@ class _Reader:
         sq = self._db.parameter_value_sq
         heads: dict[int, list[_Head]] = defaultdict(list)
         # (by id, so that the values of equal entities and alternatives come in the same order on every system)
-        for row in self._db.query(
-            sq.c.id, sq.c.parameter_definition_id, sq.c.entity_id, sq.c.alternative_id, sq.c.type
-        ).order_by(sq.c.id):
+        rows = self._db.query(sq.c.id, sq.c.parameter_definition_id, sq.c.entity_id, sq.c.alternative_id, sq.c.type)
+        for row in rows.filter(*self._of_read_classes(sq.c.entity_class_id)).order_by(sq.c.id):
             heads[row.parameter_definition_id].append(_Head(row.id, row.entity_id, row.alternative_id))
             self._builder.note_stored(
                 *self._definitions[row.parameter_definition_id],

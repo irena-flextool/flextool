@@ -121,10 +121,13 @@ def scenario_names(filters: list[dict]) -> list[str]:
 
 
 @contextmanager
-def open_read_only(url: str | os.PathLike[str]) -> Iterator[tuple[DatabaseMapping, dict[int, list[dict]]]]:
+def open_read_only(
+    url: str | os.PathLike[str], lock_timeout: float | None = None
+) -> Iterator[tuple[DatabaseMapping, dict[int, list[dict]]]]:
     """:func:`open_database_mapping` for reading the whole database: a SQLite file (its path or URL) is
     opened read-only, and the scenario and alternative filters of the URL are left out (:func:`url_filters` gives
-    them).  Its renamers apply to the mapping, in the order of the URL.
+    them).  Its renamers apply to the mapping, in the order of the URL.  *lock_timeout* is how many seconds a SQLite
+    file that another program has locked is waited for (``None``: as long as spinedb-api does, half an hour).
 
     The value transformers are for the reader to apply: the second item has their instructions by the id of the
     parameter definition.  As a filter of the mapping they fail above 500 values (each is a SELECT of its own in one
@@ -136,7 +139,8 @@ def open_read_only(url: str | os.PathLike[str]) -> Iterator[tuple[DatabaseMappin
     if path is not None:
         _refuse_missing_or_empty_sqlite_file(sqlite_url(path), create=False)
         target = read_only_sqlite_url_string(path)
-    with open_database_mapping(target) as db:
+    options = {} if lock_timeout is None else {"sqlite_timeout": lock_timeout}
+    with open_database_mapping(target, **options) as db:
         instructions: dict[int, list[dict]] = {}
         for config in load_filters(configs):
             if config["type"] == VALUE_TRANSFORMER_TYPE:

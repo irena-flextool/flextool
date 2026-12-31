@@ -333,7 +333,9 @@ open a database themselves are outside this rule; their value functions are in
 **Options of `load_input`.** `parameters=[...]` reads the values of these classes
 and `(class, parameter)` pairs only, `parameters="names"` none;
 `alternatives="all"` reads every entity, every alternative and the `details`, without a
-scenario and without the check of the defaults.
+scenario and without the check of the defaults. `classes=[...]` reads the entities of these
+classes and of the classes they are made of only (`[]`: none), and the values of these; asking for others raises
+`KeyError`. `lock_timeout` is how many seconds a locked file is waited for (Spine's own: half an hour).
 
 A value that would stop a run (it does not decode, or a key stands twice in it) does not
 stop a load of every alternative. It is an `UnreadValue` whose `problem` is the message of the run, and so is
@@ -811,7 +813,7 @@ Exports a Spine input DB to `.xlsx` in the self-describing (v2) format.
 ### `flextool/gui/` — Tkinter desktop application
 
 Runs scenarios, outputs and comparisons as CLI subprocesses; it imports only the engine's database readers
-(`solve_reader.py` → `update_flextool.db_values`) and its behaviour-change notices (`engine._behaviour_changes`).
+(`gui/input_facts.py` → `solve_reader.py`) and its behaviour-change notices (`engine._behaviour_changes`).
 
 ```
 __main__.py                      Entry point → MainWindow.
@@ -848,6 +850,7 @@ plot_canvas.py                   Matplotlib canvas with downsampling.
 plot_cache.py                    Plot cache.
 plot_config_reader.py            Plot-config YAML parser (flextool/_yaml_file.load_yaml_file: libyaml, once
                                  per file version, for every plot-config reader outside plot_outputs/).
+input_facts.py                   What the window knows of an input database, read by the loader once per file state.
 network_graph.py                 Network-topology figure builder (NetworkGraphUnavailable says why not).
 check_tree.py                    CheckTreeController.
 hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / config_parser.py
