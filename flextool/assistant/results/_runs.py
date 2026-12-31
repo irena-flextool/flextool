@@ -32,6 +32,7 @@ from flextool.assistant.context import NO_RECORD_STATE, AssistantContext
 from flextool.assistant.caps import Rendered
 from flextool.assistant.errors import ToolError, close_names, message, name_list, quoted, render
 from flextool.assistant.project import _iso
+from flextool.source_kinds import XLSX
 
 COMPARISON_METADATA = "_metadata.json"
 #: The ``format`` of ``_metadata.json`` whose members can be fresh (``db_reader.COMPARISON_METADATA_FORMAT``).
@@ -109,7 +110,7 @@ def _summary(ctx: AssistantContext, source: project.Source) -> dict:
             out["database_version"] = exc.fields["db"]
         else:
             out["problem"] = exc.render(ctx.redact)
-        if source.kind == "xlsx" and exc.key in ("not_converted", "converting") and source.path.is_file():
+        if source.kind is XLSX and exc.key in ("not_converted", "converting") and source.path.is_file():
             from flextool.gui.input_sources import InputSourceManager
 
             out["scenarios"] = InputSourceManager(ctx.project_path, project.settings(ctx)).read_scenarios_xlsx(
@@ -154,7 +155,7 @@ def list_sources(ctx: AssistantContext, scenario: str | None = None) -> list[dic
         row: dict[str, Any] = {
             "name": source.name,
             "number": source.number,
-            "kind": source.kind,
+            "kind": source.kind.name,
             "path": project.relative(ctx, source.path),
             "modified": modified,
         }
