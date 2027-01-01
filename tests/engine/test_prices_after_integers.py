@@ -109,7 +109,7 @@ def test_a_search_that_a_limit_stops_has_prices(tmp_path_factory, monkeypatch, s
 @pytest.mark.parametrize("how", ["iteration_limit", "raises"])
 def test_a_second_solve_that_fails_leaves_the_integer_result(tmp_path_factory, monkeypatch, coded_log, caplog, solves, how) -> None:
     if how == "raises":
-        monkeypatch.setattr(_fixed_integers, "_freed_rows", lambda *_: 1 / 0)
+        monkeypatch.setattr(_fixed_integers, "solve_with_integers_fixed", lambda *_: 1 / 0)
     else:
         real = _fixed_integers._solve
 

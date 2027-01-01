@@ -118,7 +118,7 @@ def test_save_memory_highs_reads_the_basis_of_the_solution_file(tmp_path) -> Non
     path.write_text(text, encoding="utf-8")
     facts: dict = {}
     _parse_highs_sol(path, 1, 1, require_primal=True, facts=facts)
-    assert facts == {"basis_valid": False}
+    assert facts == {"basis_valid": False, "dual_valid": True}
     sol = _sol([0.0], vars={"v_flow": _Var([0])}, shim_solver="highs", shim_basis_valid=False)
     assert solve_method(sol, _PROBLEM)[1]
     sol.shim_basis_valid = True

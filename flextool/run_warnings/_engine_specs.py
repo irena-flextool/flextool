@@ -1350,10 +1350,10 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "These storages have `storage_nested_method` *fix_price*: the solves below take the price of the stored energy "
             "from this solve, and it has none. A solve with integer variables (start-ups, lines in whole units, *exclusive_mip*, "
             "`large_failure_method` *exact_subunit*) has prices only from HiGHS, which solves it once more with the integers fixed: there are none "
-            "when that second solve fails (W-0670), with a commercial solver, or with `--save-memory`. The solves "
+            "when that second solve fails (W-0670), or with a commercial solver. The solves "
             "below get no price from it. They value the energy at the end of a horizon as `storage_solve_horizon_method` says, or not at all, "
             "and may empty the storage there; where a solve further up hands prices too, they use those.\n\n"
-            "**How to fix:** solve it with HiGHS and without `--save-memory`, leave the integers out of this solve (`reduce_unit_detail_method` "
+            "**How to fix:** solve it with HiGHS, leave the integers out of this solve (`reduce_unit_detail_method` "
             "*integers*, `reduce_network_detail_method` *whole_units*), or use `storage_nested_method` *fix_quantity* or *fix_usage*."
         ),
     ),
@@ -1366,7 +1366,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         body=(
             "The prices of a solve with integer variables come from a second solve, in which every integer is fixed at its value. HiGHS "
             "found no solution of it that can be used, for example because of a time or iteration limit, or because it is infeasible within the "
-            "solver's tolerances. The results are those of the integer solve: they are valid, but prices and other marginal values are "
+            "solver's tolerances, or its process (`--save-memory`) was stopped, for example out of memory. The results are those of the integer solve: they are valid, but prices and other marginal values are "
             "empty, and no storage price goes to the solves below. The rolls of a rolling solve share one line; the debug log has the "
             "status of each.\n\n"
             "**How to fix:** if a limit stopped it, raise the limit: the second solve gets `time_limit` once more. Otherwise check the scaling of "

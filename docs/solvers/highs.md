@@ -66,7 +66,7 @@ FlexTool or run `pip install highspy` to repair.
 
 Without `--save-memory`, FlexTool calls HiGHS in-process (the fastest path).
 With `--save-memory`, the model is written to an MPS file and solved by HiGHS
-in a separate process. Commercial solvers are always given an MPS file.
+in a separate process, also the second solve of a model with integers, for its prices. Commercial solvers are always given an MPS file.
 
 ## HiGHS-specific options worth knowing
 

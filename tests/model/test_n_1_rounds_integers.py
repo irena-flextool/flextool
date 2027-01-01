@@ -223,7 +223,7 @@ def test_an_integer_solution_within_the_gap_is_the_end(tmp_path_factory, solves,
     assert _duals_valid(step.solution) and "v_online_integer" in _lp_solver.integer_values(step.solution)
 
 
-@pytest.mark.parametrize("then", ["another_round", pytest.param("no_solution", marks=pytest.mark.release_only)])
+@pytest.mark.parametrize("then", ["another_round", "no_solution"])
 def test_the_solution_with_the_prices_is_secure_too(tmp_path_factory, monkeypatch, solves, capsys, coded_log, then) -> None:
     """The LP with the integers fixed can break a row that the integer solution does not need.  Here it is made to: where the integer solution breaks nothing, the first check of the LP's solution is
     that of the insecure dispatch A = 80.  Another solve with the integers fixed follows and the end, 2500, is secure and has prices.  Where that has no solution, the integer solution is the

@@ -12,8 +12,9 @@ import re
 import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Mapping, NamedTuple
 
 import numpy as np
 
@@ -266,6 +267,8 @@ def _parse_highs_sol(
         # Basis
         HiGHS_basis_file v2
         Valid | None          (into *facts* ``basis_valid`` when *facts* is given; the rest is ignored)
+
+    *facts* also gets ``dual_valid``: whether the file has dual values.
     """
     col_value = np.zeros(n_cols, dtype=np.float64)
     col_dual = np.zeros(n_cols, dtype=np.float64)
@@ -372,6 +375,8 @@ def _parse_highs_sol(
                 f"the {sec} section has only its "
                 f"{'column' if has_col else 'row'} values"
             )
+    if facts is not None:
+        facts["dual_valid"] = ("dual", "col") in counts
     if require_primal and ("primal", "col") not in counts:
         raise _mismatch("the solve reported optimal but the file has no primal values")
     return col_value, col_dual, row_dual
@@ -418,6 +423,12 @@ def _highs_sol_status(sol_path: Path) -> tuple[str, bool]:
         (head[i + 1] for i, line in enumerate(head[:-1]) if line == "# Primal solution values"), "",
     )
     return _HIGHS_SOL_STATUSES.get(model_status, "OTHER"), primal_status == "Feasible"
+
+
+def _highs_sol_is_optimal(sol_path: Path) -> bool:
+    """Whether the solve of a style=0 solution file ended optimal, from its second line."""
+    with open(sol_path, encoding="utf-8") as fh:
+        return [fh.readline().strip() for _ in range(2)] == ["Model status", "Optimal"]
 
 
 def _read_highs_mip_gap(gap_path: Path) -> float | None:
@@ -498,6 +509,79 @@ def resolve_basis_cache_dir(work_folder: Path | str | None, run_options: "RunOpt
 
 
 # ---------------------------------------------------------------------------
+# The second solve of a problem with integers, for the prices
+# ---------------------------------------------------------------------------
+
+
+class SecondSolve(NamedTuple):
+    """What the child made of the problem with its integers fixed, which it solves after the problem itself (``Solution.second_solve`` of the integer solution)."""
+
+    #: As it ended, accepted or not; its variables still have the integer flag.  None without one.
+    solution: "Solution | None"
+    #: What went wrong, and the same in a few words.
+    problem: str = ""
+    status: str = ""
+    #: With the reading of its solution.
+    seconds: float = 0.0
+
+
+class _SecondSolveFiles(NamedTuple):
+    """The files between the parent and the child for it (``cmd_solve_mps --second-solve``, in this order)."""
+
+    request: Path
+    first_end: Path
+    solution: Path
+    diagnostics: Path
+    end: Path
+
+    @classmethod
+    def beside(cls, stem: Path) -> "_SecondSolveFiles":
+        return cls(*(Path(f"{stem}.{name}") for name in (
+            "second.request.json", "second.first_end.json", "second.sol", "second.diagnostics.json", "second.end.json")))
+
+    def first_solve(self) -> dict | None:
+        """What the child wrote when everything of the integer solve was on disk, else None: it did not get there."""
+        return self._read(self.first_end)
+
+    def read(self, first: dict | None, returncode: int, read_solution: "Callable[..., Solution]") -> "SecondSolve | None":
+        """The second solve of a child that ended with *returncode*; None where none followed the first.  *read_solution* reads a
+        solution file with its diagnostics.  Whatever is wrong with it is told, never raised: the integer solution stands."""
+        nothing = "the HiGHS process wrote nothing of it"
+        if first is None:
+            return SecondSolve(None, nothing, nothing)
+        if not first["second_solve"]:
+            return None
+        seconds, begun = max(time.time() - first["time"], 0.0), time.perf_counter()
+        solution, end = None, self._read(self.end)
+        if end is None:
+            # An exit code that is not that of the integer solve: it was stopped or crashed.
+            status = problem = nothing if returncode == first["exit_code"] else f"the HiGHS process {_describe_child_exit(returncode)}"
+        elif end["problem"]:
+            status, problem = "an error of the solver", end["problem"]
+        else:
+            status = problem = ""
+            try:
+                solution = read_solution(self.solution, self.diagnostics)
+            except Exception as exc:  # noqa: BLE001 - the integer solution stands
+                status, problem = "its solution cannot be read", f"{type(exc).__name__}: {exc}"
+        return SecondSolve(solution, problem, status, seconds + time.perf_counter() - begun)
+
+    def remove(self) -> None:
+        for path in self:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    @staticmethod
+    def _read(path: Path) -> dict | None:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+
+# ---------------------------------------------------------------------------
 # HiGHS subprocess path (the original ``solve_via_subprocess`` body)
 # ---------------------------------------------------------------------------
 
@@ -511,8 +595,15 @@ def _solve_highs_subprocess(
     work_folder: Path | None,
     run_options: "RunOptions | None" = None,
     pre_run_check: Any = None,
+    second_solve: "Callable[..., dict] | None" = None,
 ) -> "Solution":
     """HiGHS-specific subprocess path (unchanged contract).
+
+    *second_solve* ``(variables, constraints) -> dict``: the child solves the problem
+    with integers once more with them fixed (``_orchestration._fixed_integers``), in the
+    model that it has; the result is ``Solution.second_solve`` (:class:`SecondSolve`) of the
+    integer solution that is returned.  From the end of the integer solve on, a child that
+    fails or is stopped costs the prices only.
 
     Writes MPS via :meth:`Problem.write_mps` with GENERIC names
     (``emit_names=False``: column ``col_id=j`` is ``C{j+1:07d}``, constraint
@@ -584,6 +675,7 @@ def _solve_highs_subprocess(
     gap_path = out_dir / f"{safe_name}.mipgap"
     feasible_path = out_dir / f"{safe_name}.primalfeasible"
     diagnostics_path = out_dir / f"{safe_name}.diagnostics.json"
+    second_files = _SecondSolveFiles.beside(out_dir / safe_name)
 
     # Warm-start basis-cache slots (populated only with warm start on;
     # declared here so the ``finally`` cleanup can reference them safely).
@@ -648,6 +740,12 @@ def _solve_highs_subprocess(
             # child's HiGHS threads come from the options.
             "--threads", str(child_threads),
         ]
+
+        # Before the request below is written: these are files of an earlier solve of the same name.
+        _remove_old_results(second_files)
+        if second_solve is not None:
+            second_files.request.write_text(json.dumps(second_solve(problem._vars, constraints)), encoding="utf-8")
+            cmd += ["--second-solve", *map(str, second_files)]
 
         # --- Warm-start arm (opt-in) ------------------------------------
         # Keyed by the MPS structural fingerprint.  Everything here is
@@ -746,17 +844,20 @@ def _solve_highs_subprocess(
         # earlier one must not be read as this solve's when the child writes none (killed, crashed; the gap
         # write is best-effort).
         _remove_old_results([sol_path, gap_path, feasible_path, diagnostics_path, warm_stats_path])
-        cp = subprocess.run(cmd, env=child_env())
+        returncode = child_end = subprocess.run(cmd, env=child_env()).returncode
+        first_solve = second_files.first_solve()
+        if first_solve is not None:
+            returncode = first_solve["exit_code"]   # the integer solve is complete; only the one after it can have failed
         # Exit 0 is optimal and 1 not optimal (``cmd_solve_mps``); any other code is a crash or a signal
         # (POSIX: negative).  Exit 1 is also an uncaught exception in the child, and on Windows a
         # ``taskkill /F`` / Task Manager stop: without a solution file it is a failure too.  Checked before
         # the warm-start steps, so a stopped run neither publishes a basis nor records an A/B verdict.
-        if cp.returncode not in (0, 1):
-            failure = _describe_child_exit(cp.returncode)
+        if returncode not in (0, 1):
+            failure = _describe_child_exit(returncode)
         elif not sol_path.is_file():
             failure = (
                 f"ended without writing a solution (it crashed, for example out of memory, or was stopped; "
-                f"exit code {cp.returncode})"
+                f"exit code {returncode})"
             )
         else:
             failure = None
@@ -773,12 +874,12 @@ def _solve_highs_subprocess(
             raise SolveOutcomeError(
                 f"the HiGHS child (--save-memory) for solve {solve_name!r} {failure}; {kept}"
             )
-        optimal = cp.returncode == 0
+        optimal = returncode == 0
 
         # --- Warm-start publish + measurement ---------------------------
         if warm_tmp_bas is not None:
             try:
-                if cp.returncode == 0 and warm_tmp_bas.exists():
+                if optimal and warm_tmp_bas.exists():
                     # Atomic publish (write-tmp-then-rename); tmp and cache
                     # share a directory so this is a same-FS rename.
                     os.replace(str(warm_tmp_bas), str(warm_cached))
@@ -879,7 +980,7 @@ def _solve_highs_subprocess(
             logger.info(
                 "save_memory: subprocess complete (exit=%d, optimal=%s); "
                 "reading solution from %s",
-                cp.returncode, optimal, sol_path,
+                returncode, optimal, sol_path,
             )
 
         # Parse the .sol directly — no parent-side ``Highs.readModel``.
@@ -895,58 +996,59 @@ def _solve_highs_subprocess(
             )
         row_names = real_row_names.to_list()
         del real_row_names
-        sol_facts: dict = {}
-        col_value, col_dual, row_dual = _parse_highs_sol(
-            sol_path, len(col_names), len(row_names), require_primal=optimal, facts=sol_facts,
-        )
-        obj = _read_objective_from_sol(sol_path)
-        h = _SolHighsShim(
-            col_value=col_value,
-            col_dual=col_dual,
-            row_dual=row_dual,
-        )
 
-        sol = Solution(
-            optimal=optimal,
-            obj=obj + obj_offset,
-            col_value=col_value,
-            row_dual=row_dual,
-            col_dual=col_dual,
-            col_names=col_names,
-            row_names=row_names,
-            vars=dict(problem._vars),
-            highs=h,
-            obj_offset=obj_offset,
-            constraints=constraints,
-        )
-        # The child exits 0 for kOptimal, 1 otherwise; a non-optimal solve
-        # is told apart by the status and primal lines of its solution file
-        # (``Solution limit reached`` + ``Feasible``: a MIP stopped at its
-        # node limit with an incumbent).  The acceptance check judges a limit
-        # as in-process HiGHS's and records the solve's model status.
-        if optimal:
-            sol.shim_status, sol.shim_primal_feasible = "OPTIMAL", True
-        else:
-            sol.shim_status, sol.shim_primal_feasible = _highs_sol_status(sol_path)
-            if sol.shim_status in LIMIT_SHIM_STATUSES:
-                # With user scaling, the verdict in the space HiGHS solved (the child's sidecar); the solution
-                # file's line is HiGHS's verdict after removing that scaling.
-                solved_space = _read_highs_primal_feasible(feasible_path)
-                if solved_space is not None:
-                    sol.shim_primal_feasible = solved_space
-            elif sol.shim_status == "UNKNOWN":
+        def read_solution(path: Path, diagnostics: Path, *, optimal: bool) -> "Solution":
+            facts: dict = {}
+            col_value, col_dual, row_dual = _parse_highs_sol(
+                path, len(col_names), len(row_names), require_primal=optimal, facts=facts,
+            )
+            sol = Solution(
+                optimal=optimal,
+                obj=_read_objective_from_sol(path) + obj_offset,
+                col_value=col_value,
+                row_dual=row_dual,
+                col_dual=col_dual,
+                col_names=col_names,
+                row_names=row_names,
+                vars=dict(problem._vars),
+                highs=_SolHighsShim(
+                    col_value=col_value, col_dual=col_dual, row_dual=row_dual, dual_valid=facts["dual_valid"],
+                ),
+                obj_offset=obj_offset,
+                constraints=constraints,
+            )
+            # The child exits 0 for kOptimal, 1 otherwise; a non-optimal solve
+            # is told apart by the status and primal lines of its solution file
+            # (``Solution limit reached`` + ``Feasible``: a MIP stopped at its
+            # node limit with an incumbent).  The acceptance check judges a limit
+            # as in-process HiGHS's and records the solve's model status.
+            sol.shim_status, sol.shim_primal_feasible = ("OPTIMAL", True) if optimal else _highs_sol_status(path)
+            if sol.shim_status == "UNKNOWN":
                 # Judged on the child's counters as the in-process check judges the live handle's (near-optimal
                 # acceptance of an interior-point solve without crossover).
-                read = _read_highs_diagnostics(diagnostics_path, obj_offset)
+                read = _read_highs_diagnostics(diagnostics, obj_offset)
                 if read is not None:
                     sol.shim_diagnostics, sol.shim_primal_feasibility_tolerance = read
-        sol.shim_solver = "highs"
-        # Whether the solve ended at a vertex (a valid basis) or inside (interior point without crossover).
-        sol.shim_basis_valid = sol_facts.get("basis_valid")
+            sol.shim_solver = "highs"
+            # Whether the solve ended at a vertex (a valid basis) or inside (interior point without crossover).
+            sol.shim_basis_valid = facts.get("basis_valid")
+            return sol
+
+        sol = read_solution(sol_path, diagnostics_path, optimal=optimal)
+        if sol.shim_status in LIMIT_SHIM_STATUSES:
+            # With user scaling, the verdict in the space HiGHS solved (the child's sidecar); the solution
+            # file's line is HiGHS's verdict after removing that scaling.
+            solved_space = _read_highs_primal_feasible(feasible_path)
+            if solved_space is not None:
+                sol.shim_primal_feasible = solved_space
         # The gap HiGHS stopped at, named in the limit warning; also of an optimal end (``_lp_solver.CostBound``).
         sol.shim_mip_gap = _read_highs_mip_gap(gap_path)
+        if second_solve is not None:
+            sol.second_solve = second_files.read(
+                first_solve, child_end, lambda path, diagnostics: read_solution(path, diagnostics, optimal=_highs_sol_is_optimal(path)))
         return sol
     finally:
+        second_files.remove()
         if cleanup:
             paths = [mps_path, sol_path, opts_path, options_json, gap_path, feasible_path, diagnostics_path]
             # The warm-start stats sidecar and A/B probe throwaways live

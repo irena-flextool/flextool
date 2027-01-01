@@ -40,8 +40,8 @@ if TYPE_CHECKING:
     from flextool.engine.input._solver_settings import SolverConfig
 
 from flextool.engine.solve._solver_dispatch import FlexToolSolveOutcomeError, integer_variables, problem_is_mip
-from flextool.engine.solve._subprocess_solve import SolveOutcomeError
-from flextool.engine.solve._orchestration._fixed_integers import can_solve_again, solve_with_fixed_integers
+from flextool.engine.solve._subprocess_solve import SolveOutcomeError, _SolHighsShim
+from flextool.engine.solve._orchestration._fixed_integers import can_solve_again, for_the_child, solve_with_fixed_integers, solved_in_child
 from flextool.engine.solve._orchestration._highs_options import (
     _baseline_highs_options,
     _basis_cache_active,
@@ -164,7 +164,7 @@ class SolveOutcome:
     proved that this is within the gap asked for: then it is a solve like any other.
     ``bound``: only of a HiGHS solve with free integers.
 
-    A HiGHS solve in this process of a problem with integers, to the end: ``solution`` is that of the LP with the integers fixed at their values, which has prices
+    A HiGHS solve of a problem with integers, to the end: ``solution`` is that of the LP with the integers fixed at their values, which has prices
     (:mod:`._fixed_integers`); ``acceptance`` and ``bound`` are those of the integer solve.  ``prices``: the verdict on the LP; None where there is none or it failed, and the solution is
     that of the integer solve, without prices.  ``prices_seconds``: how long the LP took, a part of the time until ``ended``.
     """
@@ -366,11 +366,14 @@ class LpSolver:
         # Before the solve: a cold one releases the rows of the Problem.
         row_keys = pb.cstr_index() if s.keep_row_keys else None
         _phase_prof("solve_start")
+        again_line = f"{s.roll_label}: solving again with the integers fixed, for the prices"
+        # For a HiGHS in a process of its own, which solves the LP for the prices too.
+        second = partial(for_the_child, again_line, first) if s.solver.name == "highs" and not relaxed and problem_is_mip(pb._vars) else None
         started = time.perf_counter()
         try:
             before_run = _objective_options.before_highs_runs(pb, scaling.recheck) if s.solver.name == "highs" else None
             sol = (self._warm_problem.solve(pre_run_check=before_run) if s.reuse
-                   else self._solve_once(pb, s, commercial, before_run, keep_basis=not (relaxed or fixed or first)))
+                   else self._solve_once(pb, s, commercial, before_run, second=second, keep_basis=not (relaxed or fixed or first)))
         except (SolveOutcomeError, FlexToolSolveOutcomeError) as exc:
             if not (relaxed or fixed or first):
                 raise
@@ -397,10 +400,12 @@ class LpSolver:
             if acceptance.accepted:
                 solved_again = True
                 bound = _cost_bound(sol, highs_options, s.objective_scale)
-                print(f"{s.roll_label}: solving again with the integers fixed, for the prices", flush=True)
+                in_child = solved_in_child(sol)
+                if not in_child:
+                    print(again_line, flush=True)
                 again = solve_with_fixed_integers(sol, judge)
                 prices_seconds = again.seconds
-                write_log_only(f"Solve {s.roll_label}: the integer solve took {ended - started:.2f} s and the solve with the integers fixed, for the prices, {again.seconds:.2f} s")
+                write_log_only(f"Solve {s.roll_label}: the integer solve took {ended - started - (prices_seconds if in_child else 0.0):.2f} s and the solve with the integers fixed, for the prices, {again.seconds:.2f} s")
                 ended = time.perf_counter()
                 if again.solution is None:
                     run_warnings.warn_grouped("W-0670", solve=s.solve_name, why=again.status, details=f"in '{s.solve_name}': {again.problem}")
@@ -441,9 +446,9 @@ class LpSolver:
                                None if fixed else bound, prices, prices_seconds)
         if integer is None:
             return outcome
-        # Its model is that of the LP now.
+        # Its model is that of the LP now.  It can become the result, whose writers ask for a handle.
         integer = copy.copy(integer)
-        integer.highs = None
+        integer.highs = _SolHighsShim(col_value=integer.col_value, col_dual=integer.col_dual, row_dual=integer.row_dual, dual_valid=False)
         _autoscale_unscale_post_solve(integer, scaling.layer2_plan, solve_name=s.solve_name, logger=self.state.logger, problem=pb, flex_data=data)
         return replace(outcome, integer=replace(outcome, solution=integer, prices=None))
 
@@ -623,9 +628,9 @@ class LpSolver:
                                         translated=_objective_options.echo_values(translated))
 
     def _solve_once(self, pb: "Problem", s: SolveSettings, commercial: "list | None",
-                    before_run: "Callable[..., Any] | None", *, keep_basis: bool):
+                    before_run: "Callable[..., Any] | None", *, second: "Callable[..., dict] | None", keep_basis: bool):
         """The solution of an LP that nothing reuses: HiGHS in this process or, with --save-memory, in a child; a commercial
-        program.  *keep_basis* False: neither takes nor leaves a basis for ``--warm-start``, which goes by names."""
+        program.  *second*: what the child needs to solve a problem with integers again (:func:`for_the_child`).  *keep_basis* False: neither takes nor leaves a basis for ``--warm-start``, which goes by names."""
         from flextool.engine.solve._solver_dispatch import run_one_solve
 
         paths, run_options = self.run_state.paths, self.run_options
@@ -635,7 +640,7 @@ class LpSolver:
         return run_one_solve(
             pb, s.solver, logger=self.run_state.logger, save_memory=s.save_memory, solve_name=s.solve_name,
             work_folder=paths.work_folder, run_options=run_options, solver_config_dir=paths.solver_config_dir,
-            commercial_options=commercial, solver_option_files=paths.solver_option_files, pre_run_check=before_run)
+            commercial_options=commercial, solver_option_files=paths.solver_option_files, pre_run_check=before_run, second_solve=second)
 
     # --- the basis cache (--warm-start) -----------------------------------
     # Keyed on the exact set of names, so a roll starts only from the same roll of an earlier run, never from the previous

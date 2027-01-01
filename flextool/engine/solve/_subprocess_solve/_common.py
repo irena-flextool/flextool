@@ -160,7 +160,7 @@ class _SolHighsShim:
     """Stand-in for the ``highspy.Highs`` handle of a solve that ran in another process (``Solution.highs``).
 
     ``getSolution()`` gives the arrays parsed from the solver's result file: an object with ``col_value`` /
-    ``col_dual`` / ``row_dual`` (numpy arrays).
+    ``col_dual`` / ``row_dual`` (numpy arrays) and ``dual_valid``, as HiGHS's own.
 
     It has no ``getInfo`` / ``getModelStatus``, by which the acceptance check and the solver-outcome note tell it from
     a live handle.  The result writers read the ``Solution`` itself, with its variables' index columns.
@@ -169,17 +169,19 @@ class _SolHighsShim:
     __slots__ = ("_solution",)
 
     class _SolutionView:
-        __slots__ = ("col_value", "col_dual", "row_dual")
+        __slots__ = ("col_value", "col_dual", "row_dual", "dual_valid")
 
         def __init__(
             self,
             col_value: np.ndarray,
             col_dual: np.ndarray,
             row_dual: np.ndarray,
+            dual_valid: bool,
         ):
             self.col_value = col_value
             self.col_dual = col_dual
             self.row_dual = row_dual
+            self.dual_valid = dual_valid
 
     def __init__(
         self,
@@ -187,8 +189,9 @@ class _SolHighsShim:
         col_value: np.ndarray,
         col_dual: np.ndarray,
         row_dual: np.ndarray,
+        dual_valid: bool = True,
     ):
-        self._solution = self._SolutionView(col_value, col_dual, row_dual)
+        self._solution = self._SolutionView(col_value, col_dual, row_dual, dual_valid)
 
     def getSolution(self) -> "_SolHighsShim._SolutionView":
         return self._solution

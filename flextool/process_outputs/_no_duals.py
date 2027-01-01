@@ -1,7 +1,7 @@
 """The solves that have no duals: their prices, marginal values and reduced costs are empty in every result, never 0.
 
 A solve with integer variables has those of a second solve by HiGHS, with the integers fixed (``engine.solve._orchestration._fixed_integers``).  It has none where that
-second solve failed, where a commercial solver solved it, and with ``--save-memory``; nor has a solve whose solver returned none that are valid
+second solve failed and where a commercial solver solved it; nor has a solve whose solver returned none that are valid
 (``engine.output._horizon_dump._duals_valid``).  A solve that leaves all its integers out (``reduce_unit_detail_method`` *integers*, and
 ``reduce_network_detail_method`` *whole_units* where it decides capacity in whole units) is an LP and has them.
 
@@ -65,9 +65,9 @@ def _why(sol: Solution) -> str:
     if not any(getattr(variable, "integer", False) for variable in sol._vars.values()):
         return "none from the solver"
     solver = str(getattr(sol, "shim_solver", None) or "")
-    if not solver:
+    if not solver or solver.lower() == "highs":
         return "integer variables, and the solve with the integers fixed failed"
-    return "integer variables with --save-memory" if solver.lower() == "highs" else f"integer variables with {solver}; HiGHS gives prices"
+    return f"integer variables with {solver}; HiGHS gives prices"
 
 
 def solves_without_duals(rolls: StoredRolls) -> list[str]:
