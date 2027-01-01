@@ -1,6 +1,6 @@
 """A CO2 plan (``co2_max_nested_method`` *cap_from_upper_level*) of a solve that holds only the later part of a period.
 
-The period p1 is t1-t8, 1 h each, with equal weights.  Solve A holds them all and realizes t1-t4.  Solve U plans t5-t8 and hands its plan
+The period p1 is t1-t8, 1 h each, with equal weights unless a case says otherwise.  Solve A holds them all and realizes t1-t4.  Solve U plans t5-t8 and hands its plan
 to L, which it contains and which realizes t5-t8 in two rolls of 2 h without look-ahead.  The annual cap is 8760 t/a, so 8 t in the
 period.  Coal emits 1 t per MWh and costs 10 CUR/MWh; the clean unit costs 100 and runs only in t7 and t8, so what is emitted in
 each step is unique.  Unmet demand costs 10,000.
@@ -23,9 +23,9 @@ CAP = 8760.0
 ROLLS = {"solve_mode": "rolling_window", "rolling_solve_jump": 2.0, "rolling_solve_horizon": 2.0}
 
 
-def _model(tmp_path_factory, demand: list, *, fee=None, start: str = "t5", forecasts: bool = False, just_db: bool = False):
+def _model(tmp_path_factory, demand: list, *, fee=None, start: str = "t5", first: float = 2.0, forecasts: bool = False, just_db: bool = False):
     """The steps of A, U and the two rolls of L with the *demand* of t1-t8 [MW] and a *fee* above the cap.  *start* t1: U and L hold the
-    whole period and A does not run.  *forecasts*: U plans two equal forecasts from t5, of which f1 is the realized one."""
+    whole period and A does not run.  *first*: the weight of t1-t4, 4 - *first* in t5-t8 (2: equal).  *forecasts*: U plans two equal forecasts from t5, of which f1 is the realized one."""
     part = _map({"p1": "late"} if start == "t5" else {"p1": "ts"}, "period")
     solves = {"A": {}, "U": {"period_timeset": part, "contains_solves": api.Array(["L"]), "realized_periods": api.Array([]),
                              "plans_to_lower_solve_periods": api.Array(["p1"])},
@@ -40,7 +40,7 @@ def _model(tmp_path_factory, demand: list, *, fee=None, start: str = "t5", forec
         ("group", "g", "co2_max_nested_method", "cap_from_upper_level")]
     if fee is not None:
         values.append(("group", "g", "fee_above_co2_max_annual", fee))
-    return _run(tmp_path_factory, first=2.0, solves=solves, timesets={"late": ("t5", 4, None)}, values=values,
+    return _run(tmp_path_factory, first=first, solves=solves, timesets={"late": ("t5", 4, None)}, values=values,
                 top=["A", "U"] if start == "t5" else ["U"], entities=[("group", "g"), ("group__node", ("g", "mine"))], just_db=just_db)
 
 
@@ -63,6 +63,26 @@ def test_the_rolls_may_emit_what_the_upper_solve_planned(tmp_path_factory, deman
     _a, *nested = _model(tmp_path_factory, demand).values()
     assert [_coal(s) for s in nested] == pytest.approx(emitted, abs=1e-6)
     assert _of_group(nested[1:], "p_co2_plan_quota_annual") == pytest.approx(limits, abs=1e-6)
+
+
+@pytest.mark.parametrize("first, demand, before, emitted, limits", [
+    # t5-t8 count 1.5.  A 3 MWh, 1.5 t, so 6.5 t are left: 6 t in t5-t6 and a third of a MWh in t7.
+    (1.0, [0.75] * 4 + [2.0, 2.0, 2.0, 0.0], 1.5, [13 / 3, 4.0, 1 / 3], [7.5, 8.0]),
+    # t5-t8 count 0.5.  A 4.5 t, so 3.5 t are left, 7 MWh of coal: 6 in t5-t6 and 1 in t7.
+    (3.0, [0.75] * 4 + [3.0, 3.0, 2.0, 0.0], 4.5, [7.0, 6.0, 1.0], [7.5, 8.0]),
+    # t5-t8 count 1.5 and A emits nothing: 8 t are 16/3 MWh, 4 in t5-t6 and 4/3 in t7.
+    (1.0, [0.0] * 4 + [2.0, 2.0, 2.0, 0.0], 0.0, [16 / 3, 4.0, 4 / 3], [6.0, 8.0])],
+    ids=["light_first", "heavy_first", "nothing_before"])
+def test_unequal_weights_end_at_the_cap(tmp_path_factory, first, demand, before, emitted, limits):
+    """``timeset_weights`` of *first* in t1-t4 and 4 - *first* in t5-t8 have mean 2: a step counts half its weight.  U weighs t5-t8 as
+    A and L do, so its plan is in the tonnes of the rolls, and the period ends at the 8 t of the cap."""
+    a, *nested = _model(tmp_path_factory, demand, first=first).values()
+    weight = (4.0 - first) / 2
+    for step in nested:
+        assert set(utf8(step.flex_data.p_timestep_weight.frame)["value"]) == {weight}
+    assert [_coal(s) for s in nested] == pytest.approx(emitted, abs=1e-6)
+    assert _of_group(nested[1:], "p_co2_plan_quota_annual") == pytest.approx(limits, abs=1e-6)
+    assert before + weight * sum(_coal(s) for s in nested[1:]) == pytest.approx(8.0, abs=1e-6)
 
 
 def test_a_plan_from_the_start_of_the_period(tmp_path_factory):

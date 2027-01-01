@@ -270,6 +270,49 @@ def test_the_calibrator_sizes_an_adder_for_the_year(tmp_path_factory, investor):
     assert sum(weights.values()) * MWH == pytest.approx(8760.0, rel=1e-9)
 
 
+#: t1-t6 weigh 1 and t7-t8 5: mean 2, so 0.5 and 2.5.  The period is 6 * 0.5 + 2 * 2.5 = 8 h.
+STEEP = {f"t{i}": 1.0 if i < 7 else 5.0 for i in range(1, 9)}
+
+
+def _storage_plan(tmp_path_factory, *, weights: dict = STEEP, **upper) -> list:
+    """A (t1-t8), U (t5-t8, with the parameters *upper*) and the two rolls of 2 h of L, which U contains.  1 MW of demand in t5 and in
+    t7, which the clean unit serves at 30 and at 20 CUR/MWh and nothing else; a storage holds 1 MWh and cannot be charged."""
+    at = {"t5": 30.0, "t7": 20.0}
+    steps = [f"t{i}" for i in range(1, 9)]
+    solves = {"A": _solve("steep"), "L": _solve("late", **_rolls(2.0)),
+              "U": _solve("late", contains_solves=api.Array(["L"]), realized_periods=api.Array([]), **upper)}
+    storage = {"storage_method": "round_trip_combined_limit", "unit_size_energy": 1.0, "unit_size_flow": 1.0, "efficiency": 1.0,
+               "number_of_existing_storages": 1.0, "storage_binding_method": "bind_forward_only",
+               "storage_start_end_method": "fix_start", "storage_state_start": 1.0, "storage_nested_method": "fix_quantity"}
+    return list(_run(
+        tmp_path_factory, first=1.0, solves=solves, top=["A", "U"], timesets={"steep": ("t1", 8, weights), "late": ("t5", 4, None)},
+        entities=[("storage", "S"), ("storage__node", ("S", "e"))], values=[
+            ("node", "e", "inflow", _map({t: -1.0 if t in at else 0.0 for t in steps}, "time")),
+            ("unit", "coal", "availability", 0.0),
+            ("unit", "clean", "availability", _map({t: 0.02 if t in at else 0.0 for t in steps}, "time")),
+            ("unit__outputNode", ("clean", "e"), "other_operational_cost", _map({t: at.get(t, 0.0) for t in steps}, "time")),
+            *(("storage", "S", key, value) for key, value in storage.items())]).values())
+
+
+@pytest.mark.solver
+def test_a_storage_plan_for_a_part_of_a_period(tmp_path_factory):
+    """There is no limit here.  The MWh of the storage saves 30 * 0.5 = 15 in t5 or 20 * 2.5 = 50 in t7, so U keeps it for t7, and pays 15
+    in its period of 2 * 0.5 + 2 * 2.5 = 6 h: 15 * 8760 / 6 = 21,900 CUR.  The rolls end t6 with the 1 MWh of the plan: 15 * 1095 = 16,425,
+    then 0.  (When U weighed its steps alike it used the storage in t5: 20 * 8760 / 4 = 43,800, and the rolls paid 50 * 1095 = 54,750.)"""
+    _a, *nested = _storage_plan(tmp_path_factory, plans_to_lower_solve_periods=api.Array(["p1"]))
+    assert _values(nested[0], "p_timestep_weight") == {"t5": 0.5, "t6": 0.5, "t7": 2.5, "t8": 2.5}
+    assert [s.obj for s in nested] == pytest.approx([21_900.0, 16_425.0, 0.0], abs=1e-3)
+
+
+@pytest.mark.solver
+def test_a_solve_that_hands_no_plan_weighs_its_own_steps(tmp_path_factory):
+    """The same U without ``plans_to_lower_solve_periods``: 43,800 CUR, as it weighs t5 and t7 alike.  The rolls see one step of demand
+    each and use the storage in the first: 20 * 2.5 * 1095 = 54,750 in t7."""
+    _a, *nested = _storage_plan(tmp_path_factory)
+    assert set(_values(nested[0], "p_timestep_weight").values()) == {1.0}
+    assert [s.obj for s in nested] == pytest.approx([43_800.0, 0.0, 54_750.0], abs=1e-3)
+
+
 # ---------------------------------------------------------------------------
 # StepWeights on its own
 
@@ -345,6 +388,40 @@ def test_only_solves_that_hold_the_same_steps_need_a_common_weight():
     assert [weights.hours("C", "p", _step(t)) for t in T[6:]] == [0.5, 1.5]
     with pytest.raises(FlexToolConfigError, match="^Solves 'A', 'D' realize"):
         _weights({**of, "D": (T[4:6], more)}, rp=("A",)).share({"p": ["A", "B", "C", "D"]}, _span)
+
+
+def _all_hours(weights: StepWeights, solve: str, steps: list) -> list:
+    return [weights.hours(solve, "p", _step(t)) for t in steps]
+
+
+def test_a_solve_that_hands_a_plan_has_the_weights_of_those_that_realize():
+    """U, t5-t8 with weights of its own, hands a plan for p, which A (t1-t8: 0.5, 1.5) and B (t5-t8) share.  U counts 1.5 h a step and
+    changes nothing for A and B.  With equal weights in A and B, U counts 1 h a step."""
+    own = dict(zip(T[4:], (1.0, 1.0, 1.0, 5.0)))
+    for raw, late in (((1.0, 3.0), 1.5), ((1.0, 1.0), 1.0)):
+        of = {"A": (T, {t: raw[i > 3] for i, t in enumerate(T)}), "B": (T[4:], None), "U": (T[4:], own)}
+        alone, weights = _weights(of), _weights(of)
+        alone.share({"p": ["A", "B"]}, _span)
+        weights.share({"p": ["A", "B"]}, _span, {"p": ["U"]})
+        assert _all_hours(weights, "U", T[4:]) == pytest.approx([late] * 4) and weights.period_hours("U") == {"p": pytest.approx(4 * late)}
+        assert _all_hours(alone, "U", T[4:]) == [0.5, 0.5, 0.5, 2.5]
+        for solve in ("A", "B"):
+            assert _all_hours(weights, solve, of[solve][0]) == _all_hours(alone, solve, of[solve][0])
+            assert weights.period_hours(solve) == alone.period_hours(solve)
+            steps = {"p": [_step(t) for t in of[solve][0]]}
+            assert [f.rows() for f in weights.roll_frames(solve, steps, [])] == [f.rows() for f in alone.roll_frames(solve, steps, [])]
+
+
+@pytest.mark.parametrize("rp", ["U", "A"])
+def test_a_plan_with_representative_periods_keeps_its_own_weights(rp):
+    """U or A has representative periods and the others have unequal weights: no common weight for U, and no error."""
+    unequal = dict(zip(T, (1.0, 5.0) * 4))
+    of = {s: (steps, None if s == rp else {t: unequal[t] for t in steps}) for s, steps in (("A", T[:6]), ("B", T[6:]), ("U", T[4:6]))}
+    weights = _weights(of, rp=(rp,))
+    weights.share({"p": ["A", "B"]}, _span, {"p": ["U"]})
+    alone = _weights(of, rp=(rp,))
+    alone.share({"p": ["A", "B"]}, _span)
+    assert _all_hours(weights, "U", T[4:6]) == _all_hours(alone, "U", T[4:6]) and weights.period_hours("U") == {}
 
 
 # ---------------------------------------------------------------------------

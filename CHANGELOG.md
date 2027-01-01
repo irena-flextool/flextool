@@ -8,7 +8,11 @@
     step of its ladder, were due already.
   - *What changes*: the rolls can now emit what the planning solve planned.  In the table `group__co2_plan__period__t` the `limit` counts from the start of the period, as `realised` does.
   - Plans that start at the beginning of the period, and `co2_max_cumulative`, give the same results as before.
-  - *Known limitation*: with unequal `timeset_weights` such a plan still does not fit the limit of the rolls, and the period can end below `co2_max_annual` or above it.  Do not split such a period between solves.
+- **A solve that hands its plan for a part of a period to the solves it contains weighs the time steps as they do.**  Affected are models with unequal `timeset_weights` in a period that several solves realize, and a solve above one of them
+  that lists the period in `plans_to_lower_solve_periods`, for example a storage solve above a dispatch.  The solves that realize the period have one set of weights for it (since 4.8.3), but the solve above kept its own.
+  - Its CO2 plan (*cap_from_upper_level*) was in other tonnes than the limits of the rolls, and the period could end below `co2_max_annual` or above it.  Now it ends at the limit.
+  - Its costs, and so its storage plan, can change, also without a CO2 limit: it now saves the stored energy for the hours that count most in the year, as the dispatch below it does.
+  - Solves without `timeset_weights` or with equal ones, periods that one solve realizes, and representative periods are as before.
 
 ## Unreleased (4.10.0)
 

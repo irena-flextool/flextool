@@ -418,11 +418,16 @@ def native_run_model(state, solver) -> int:
     for _cs, _periods in realized_period_hours(realized_time_lists, complete_solve, _realized_period_names).items():
         for _p in _periods:
             _realizers.setdefault(_p, []).append(_cs)
-    # A stochastic solve weighs a shared period as the realization solve that realizes it.
+    # A stochastic solve weighs a shared period as the realization solve that realizes it, and so does a solve that hands its plan
+    # for the period to the solves it contains (plans_to_lower_solve_periods): the plan is then in their units.
     _planner = _realization.planning_solves(all_solves, complete_solve, realization_parent)
+    _hands_down = {_p: [_s for _s in dict.fromkeys(complete_solve[_r] for _r in all_solves)
+                        if _p in dict(state.solve.timesets_used_by_solves.get(_s, []))
+                        and any(state.solve.hands_plans(_s, _p, _lower) for _lower in state.solve.contains_solves.get(_s) or ())]
+                   for _p, _by in _realizers.items() if len(_by) > 1}
     _step_weights.share({_p: list(dict.fromkeys(_s for _cs in _by for _s in (_planner.get(_cs, _cs), _cs)
                                                 if _p in dict(state.solve.timesets_used_by_solves.get(_s, []))))
-                         for _p, _by in _realizers.items() if len(_by) > 1}, spans_of_time_index(_time_index))
+                         for _p, _by in _realizers.items() if len(_by) > 1}, spans_of_time_index(_time_index), _hands_down)
     _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names, _step_weights.hours)
     # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what a limit over
     # the periods of the run counts of a period, and how far the run has got in it), where there is such a limit.
