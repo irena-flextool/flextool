@@ -1741,7 +1741,7 @@
   "entity_alternatives": [["unit", ["coal,plant"], "bad_names", true], ["node", ["'quoted"], "bad_names", true]],
   "rows": []},
  {"name": "nested_prices.1",
-  "from": "tests/engine/test_nested_prices.py::test_whole_units_in_the_solve_above_are_an_error", "base": "",
+  "from": "tests/engine/test_nested_prices.py::test_whole_units_in_the_solve_above_give_its_prices", "base": "",
   "chain": ["a"], "entities": [
    ["model", "flextool"],
    ["timeline", "tl"],

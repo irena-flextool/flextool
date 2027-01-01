@@ -2979,7 +2979,7 @@
   "entities": [["timeline", "spare_tl"], ["timeset", "spare_ts"]], "rows": [
    ["timeset", "spare_ts", "timeline", "spare_tl"],
    ["solve", "y2020_2day_dispatch", "period_timeset", {"type": "map", "value": {"index_type": "str", "data": [["p2020", "spare_ts"]], "index_name": "period"}}]]},
- {"name": "period_key_checks.8", "from": "tests/model/test_period_key_checks.py::test_nan_step_duration_is_an_error",
+ {"name": "period_key_checks.8", "from": "tests/model/test_period_key_checks.py::test_nan_step_duration_is_an_error", "fast": true,
   "base": "tests.json", "chain": ["init", "b8_nan"], "rows": [
    ["timeline", "y2020", "timestep_duration", {"type": "map", "value": {"index_type": "str", "steps": "t0001..t0072", "data": [1.0, 1.0, 1.0, 1.0, NaN, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]}}]]},
  {"name": "period_key_checks.9",

@@ -10,7 +10,20 @@
 # comparison: delete it when the change is in both snapshots.
 
 [[accepted]]
-reason = "the message names the file as the user does, not by the read-only address that FlexTool opens"
-cases = ["err.newer_spine_schema/*"]
-removed = ["[error *.InputVersionError] The SpineDB schema of the input database is newer * (The database at 'sqlite:///file:*?mode=ro&uri=true' is not the expected version.)"]
-added = ["[error *.InputVersionError] The SpineDB schema of the input database is newer * (The database at '*input.sqlite' is not the expected version.)"]
+reason = "a solve with integers has prices, so the solve above can decide whole units and hand a price on: the run goes on to its first LP"
+cases = ["err.nested_prices.1/*"]
+removed = ["[error *.FlexToolConfigError] The solve 'up' hands the price of stored energy to solve 'disp' * an integer problem has no prices. *"]
+added = ["[end] the first LP build, of solve up"]
+
+[[accepted]]
+reason = "a NaN is refused where the input is read, for every parameter, before the check of the step durations"
+cases = ["err.period_key_checks.8/*"]
+removed = ["[error *.FlexToolConfigError] timeline 'y2020' * timestep_duration = nan *"]
+added = [
+  "[error *.FlexToolConfigError] A value of the input data is NaN (not a number), so FlexTool cannot calculate with it. Give a number, or remove the value.",
+  "    | Entity class: timeline",
+  "    | Entity: y2020",
+  "    | Alternative: b8_nan",
+  "    | Parameter: timestep_duration",
+  "    | Key: t0005",
+]
