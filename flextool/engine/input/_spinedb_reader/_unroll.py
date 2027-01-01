@@ -258,7 +258,7 @@ class _ValueUnroll:
         #
         # A Spine ``null`` value (``None``) carries no data — it is how a
         # higher-priority alternative *clears* a value set in the base
-        # alternative (e.g. ``S4_Dry`` nulling out a base Map on
+        # alternative (e.g. ``no_cap`` nulling out a base Map on
         # ``node.constraint_invested_capacity_coeff``).  Such a row must
         # resolve to "unset" for that entity, NOT to a value-less scalar
         # row.  Left in place, a scalar-``None`` row overriding a base

@@ -69,7 +69,7 @@ BOTTOM_PAD = 0.35           # Bottom margin for x-axis ticks/labels below axes
 
 # Category (bar) tick labels are middle-ellipsised to at most this many
 # characters PER index/group component. A single pathological name (e.g.
-# "EGNGSC_Shoubra_El-Kheima_Steam_Turbines") would otherwise set the left
+# "north_river_combined_cycle_gas_turbines") would otherwise set the left
 # margin for every subplot in the grid, squeezing all the bars. Middle
 # truncation keeps both the head and the tail so the name stays
 # recognisable; the GUI shows the full text on hover.

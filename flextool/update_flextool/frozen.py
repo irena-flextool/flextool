@@ -431,7 +431,7 @@ def frozen_guard(database: str | Path, *, allow_frozen: bool = False) -> FrozenI
 def _validate_label(label: str) -> str:
     label = (label or "").strip()
     if not label:
-        raise FreezeError("A frozen database needs a label, e.g. \"UAE reference 1.0\".")
+        raise FreezeError("A frozen database needs a label, e.g. \"reference 1.0\".")
     if _SEPARATOR in label:
         raise FreezeError(f"The label cannot contain '{_SEPARATOR}'.")
     if len(label) > MAX_LABEL_LENGTH:

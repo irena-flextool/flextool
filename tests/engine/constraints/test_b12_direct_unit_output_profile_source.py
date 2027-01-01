@@ -4,7 +4,7 @@ profile must key the constraint LHS on the unit's REAL input-node source.
 The bug
 -------
 A DIRECT (``constant_efficiency``) unit with a real input node and an
-output-node ``fixed`` profile (the Koeberg class) builds its real flow
+output-node ``fixed`` profile (a must-run nuclear plant) builds its real flow
 arc as ``v_flow[unit, input_node, output_node]``.  But the per-roll
 *projection* producer
 :func:`flextool.engine.preprocess.params._projection._process._profile_method_arc`

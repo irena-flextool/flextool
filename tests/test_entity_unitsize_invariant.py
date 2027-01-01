@@ -34,16 +34,16 @@ def _fake_flex_data(*, with_carrier: bool):
     reads: ``p_all_entity_unitsize`` (carrier), ``p_unitsize`` (process
     side, keyed ``p``), ``p_state_unitsize`` (node side, keyed ``n``).
 
-    The carrier carries ``CaboVerde_wind`` (an invest candidate absent
+    The carrier carries ``north_wind`` (an invest candidate absent
     from the LAST solve), which the filtered params do NOT.
     """
     fd = SimpleNamespace()
-    # Filtered per-solve params — DO NOT mention CaboVerde_wind.
+    # Filtered per-solve params — DO NOT mention north_wind.
     fd.p_unitsize = Param(
-        ("p",), pl.DataFrame({"p": ["Aruba_coal"], "value": [500.0]})
+        ("p",), pl.DataFrame({"p": ["east_coal"], "value": [500.0]})
     )
     fd.p_state_unitsize = Param(
-        ("n",), pl.DataFrame({"n": ["Aruba_elec"], "value": [100.0]})
+        ("n",), pl.DataFrame({"n": ["east_elec"], "value": [100.0]})
     )
     if with_carrier:
         # Whole-model carrier — includes the absent invest candidate.
@@ -51,7 +51,7 @@ def _fake_flex_data(*, with_carrier: bool):
             ("e",),
             pl.DataFrame(
                 {
-                    "e": ["Aruba_coal", "Aruba_elec", "CaboVerde_wind"],
+                    "e": ["east_coal", "east_elec", "north_wind"],
                     "value": [500.0, 100.0, 250.0],
                 }
             ),
@@ -66,19 +66,19 @@ def test_entity_unitsize_includes_carrier_only_entity():
     though it is absent from ``p_unitsize`` / ``p_state_unitsize`` and
     from the densify ``entity_universe``."""
     fd = _fake_flex_data(with_carrier=True)
-    # An ``entity_universe`` that pointedly EXCLUDES CaboVerde_wind, to
+    # An ``entity_universe`` that pointedly EXCLUDES north_wind, to
     # prove the carrier — not the densify — is what surfaces it.
     s = _sizes(
-        fd, entity_universe=["Aruba_coal", "Aruba_elec"]
+        fd, entity_universe=["east_coal", "east_elec"]
     )
-    assert "CaboVerde_wind" in s.index, (
+    assert "north_wind" in s.index, (
         "invest candidate present in p_all_entity_unitsize but absent "
         "from filtered params/universe must still appear in entity_unitsize"
     )
-    assert s.loc["CaboVerde_wind"] == 250.0
+    assert s.loc["north_wind"] == 250.0
     # Sanity: carrier values for the other entities are intact.
-    assert s.loc["Aruba_coal"] == 500.0
-    assert s.loc["Aruba_elec"] == 100.0
+    assert s.loc["east_coal"] == 500.0
+    assert s.loc["east_elec"] == 100.0
     assert s.index.name == "entity"
 
 
@@ -87,13 +87,13 @@ def test_entity_unitsize_fallback_without_carrier():
     densify still works and does NOT invent the carrier-only entity."""
     fd = _fake_flex_data(with_carrier=False)
     s = _sizes(
-        fd, entity_universe=["Aruba_coal", "Aruba_elec", "new_invest"]
+        fd, entity_universe=["east_coal", "east_elec", "new_invest"]
     )
     # Reconstructed values present.
-    assert s.loc["Aruba_coal"] == 500.0
-    assert s.loc["Aruba_elec"] == 100.0
+    assert s.loc["east_coal"] == 500.0
+    assert s.loc["east_elec"] == 100.0
     # Densify default applies to universe entities missing from params.
     assert s.loc["new_invest"] == 1000.0
-    # CaboVerde_wind is NOT in the fallback (no carrier, not in universe).
-    assert "CaboVerde_wind" not in s.index
+    # north_wind is NOT in the fallback (no carrier, not in universe).
+    assert "north_wind" not in s.index
     assert s.index.name == "entity"
