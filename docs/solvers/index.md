@@ -780,6 +780,11 @@ of them:
   reached; the run goes on;
 - an LP, or a MIP without a solution, stops the run with an error naming the
   limit and its option (an LP stopped at a limit has no usable solution);
+- a MIP that HiGHS solves is solved once more with its integers fixed, for the
+  [prices](../results.md#prices-of-a-solve-with-integers). The time limit holds for
+  each of the two solves, so they can take twice the limit together. When a
+  limit stops the second one, the run goes on with the solution of the first,
+  without prices (warning W-0670);
 - in a Benders decomposition, a master or region solve stopped by any limit
   stops the run with an error, MIP or not: the decomposition needs each of its
   solves to be optimal.

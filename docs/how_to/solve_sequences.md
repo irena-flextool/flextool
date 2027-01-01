@@ -328,14 +328,15 @@ Each solve also needs its `period_timeset` and `realized_periods`, as any solve;
   the 30 MW with free hydro: 20 MWh are left. At hour 3 the intraday fix of 50 MW is more than the reservoir holds: it
   is lowered to 20 MW (note W-0599 in the run log) and 40 MW are short.
 
-The day-ahead stage keeps the units online integer, so it is a MIP and gives no prices; the later stages hold the
-commitment fixed and leave out the integers (`reduce_unit_detail_method` *integers*), so they are LPs with prices.
+The day-ahead stage keeps the units online integer. Its prices are those with the coal unit on or off as it decided
+([Prices of a solve with integers](../results.md#prices-of-a-solve-with-integers)). The later stages hold the commitment fixed, so they leave
+out the integers (`reduce_unit_detail_method` *integers*), which makes them faster.
 
 **Results.** The realization's results are the run's results. The stages add the tables of
 [Market stages](../results.md#market-stages):
 
 - `market_online__dt`: `da`'s coal online, 0, 0, 1, 1, 0, 0, 1, 1; `market_flow__dt`: `id`'s hydro flow;
-- `market_prices__dt` (CUR/MWh): `id` 30, 30, 10 000, 30 | 30, 30, 30 (steps 2–8: gas sets the price, the shortage at
+- `market_prices__dt` (CUR/MWh): `da` 30, 30, 30, 10 000, 30, 30, 30, 30; `id` 30, 30, 10 000, 30 | 30, 30, 30 (steps 2–8: gas sets the price, the shortage at
   step 4); `rt` 0, 30, 30, 10 000, 30, 30, 30, 30 (free hydro at step 1);
 - `market_imbalance_flow__dt`: hydro −30 MW at step 4 (20 MW realized − 50 MW fixed), 0 elsewhere.
 
@@ -389,7 +390,7 @@ The long term storage solve can be implemented using a lower resolution solve. T
 - *fix_usage* does the same but not taking into account the inflow or slacks. Forces the summed usage of the storage during the dispatch solve to be the same as during the same time span in the storage solve. This avoids infeasibilities when modelling inflow stochastics in comparison to the *fix_quantity*. In a rolling dispatch the usage is counted from the start of the period: each roll may use what the storage solve planned up to the end of its horizon less what the earlier rolls already used, so the realised rolls together use no more than the storage solve planned (a storage-solve step that the horizon cuts counts pro rata). A roll whose horizon reaches into the next period is capped in each period it holds: up to the end of the earlier period, and up to its horizon end in the last one. A dispatch solve that is not rolling and holds several periods is capped in each of them by the storage solve's usage in that period.
 
 Where a dispatch horizon ends inside a step of the storage solve, *fix_quantity* takes the storage solve's level interpolated at that moment (its level changes linearly within its step) and *fix_price* the price of that step.
-- *fix_price* takes the storage's state price (`price_t` of its node, the value of one more MWh of stored energy) from the storage solve at the end timestep of the dispatch solve and uses it in the objective function to give a value to the stored energy at the end of the horizon. It carries no level, so the dispatch starts from the level realised before it, not from the storage solve's level. The storage solve must have prices: leave integer start-ups and whole units of connections out of it with `reduce_unit_detail_method` *integers* (else warning W-0669, or an error for the whole units).
+- *fix_price* takes the storage's state price (`price_t` of its node, the value of one more MWh of stored energy) from the storage solve at the end timestep of the dispatch solve and uses it in the objective function to give a value to the stored energy at the end of the horizon. It carries no level, so the dispatch starts from the level realised before it, not from the storage solve's level. A storage solve with integers has such prices too, when HiGHS solves it ([Prices of a solve with integers](../results.md#prices-of-a-solve-with-integers)); a storage solve without prices hands on none (warning W-0669).
 
 The `rolling_solve_jump` and `rolling_solve_horizon` in the storage solve have to be longer than in the dispatch solve. You can set which storages are included as "long term storages" whose value will be transferred to the dispatch solve.
 

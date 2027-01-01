@@ -26,12 +26,12 @@ Model changes (results will remain the same):
 - Disable outputs that you don't need. This will speed up the result processing. See: [How to enable/disable outputs](outputs.md#how-to-enabledisable-outputs)
 - Switch off the scenario plots (png) when the result viewer is enough; it shows every plot from the results. To see where a run's time goes, phase by phase, use `flextool-time-runs`. See: [Check that exercises run fast enough](../terminal_workflow.md#check-that-exercises-run-fast-enough)
 - When using HiGHS solver: presolve is on by default and parallel mode is off. To try parallel mode, set `parallel = on` in your solve's `solver_arguments` map or give HiGHS more threads (`--highs-threads` in the terminal; more than 1 turns parallel mode on). Keep HiGHS parallel off when executing multiple scenarios in parallel. See [HiGHS](../solvers/highs.md).
-- Especially with MIP problems, consider using a commercial solver like CPLEX (license required). See: [How to use CPLEX as the solver](#how-to-use-cplex-as-the-solver)
+- Especially with MIP problems, consider using a commercial solver like CPLEX (license required). See: [How to use CPLEX as the solver](#how-to-use-cplex-as-the-solver). Only HiGHS gives [prices for a solve with integers](../results.md#prices-of-a-solve-with-integers).
 - With [N-1 security](../reference/groups.md#n-1-security), keep the solve's `n_1_solve_method` at *automatic* (default). A large solve is then solved a few times with only the outages that matter, in a fraction of the time and memory of one solve with all of them. In a rolling solve most rolls need one solve only. With integer variables most of these solves are cheap ones, and the integer problem itself is often solved once: a day of the IEEE 118-node network with integer start-ups takes under three minutes at a gap of 0.2 %.
 
 Model changes (results will be affected):
 
-- Get rid of integer variables. Mixed integer programming can increase the solving time manyfold compared to the linear version especially if commercial solver is not available. MIP parameters are:
+- Get rid of integer variables. Mixed integer programming can increase the solving time manyfold compared to the linear version especially if commercial solver is not available. This is about speed only: with HiGHS a solve with integers has prices too. MIP parameters are:
   - `transfer_method`: *exclusive_mip*, change to *regular*
   - `startup_method`: *integer*, change to *linear*
   - `large_failure_method` of a unit: *exact_subunit*, change to *full_subunit_when_online* (with *integer* start-ups) or *full_subunit_always* ([what fails](../reference/reserves.md#what-fails-in-a-large_failure-requirement)). *exact_subunit* is for a few time steps or very small systems.

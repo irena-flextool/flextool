@@ -1048,9 +1048,10 @@ HiGHS is a regular Python dependency (`highspy`). The solver options files:
 A run reads the files once ("Runtime options" item 6) and `_solve_highs_options` layers the solve's settings and
 the CLI overrides on them (`flextool._resources.package_data_path(...)` finds a template).
 
-**`--save-memory`** (or `FLEXTOOL_SAVE_MEMORY=1`) is an opt-in peak-RSS strategy: it disables warm start and
+**`--save-memory`** (or `FLEXTOOL_SAVE_MEMORY=1`) is an opt-in peak-RSS strategy: it disables warm reuse of the LP and
 round-trips each sub-solve through an on-disk MPS file solved in a HiGHS child process, trading ~5-10 GB peak RSS
-for slower per-solve build time. The orchestrator warns once when it disables warm start because of it.
+for slower per-solve build time. Note W-0551 says so once per run. The basis cache of `--warm-start` works
+with it: the child reads and writes the basis (`.bas` files, `_highs_subprocess`).
 
 **Solver hand-off.** A subprocess solve gets its merged options as a list of `(name, value text)` pairs, never
 through a file it reads back: a commercial script builder (`_subprocess_solve._SCRIPTS`) takes

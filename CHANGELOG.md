@@ -30,14 +30,17 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   - All other models get the same periods and weights as before.
 
 ### Improvements
-- **Solves with integers have prices** (HiGHS, also with `--save-memory`): node, reserve and CO2 prices and the other marginal values are no longer empty after a solve with start-ups, lines in whole units or one-way links as
-  integers.  FlexTool fixes the integers at the values that HiGHS found and solves the rest once more, in the same solver model and with no more memory.  A price is then the cost of one more MWh with the units online and the lines as they are; start-up
-  costs are not in it.
-  - The results are those of the second solve: the same integers, and a cost that is no higher, within the tolerances of the solver.
-  - Such a solve also hands its storage prices to the solves below it (`storage_nested_method` *fix_price*), and lines in whole units are no longer refused there.
-  - `invest_marginal` of a line that is decided in whole units is the value of one more kW beside the chosen units, less its cost.  It is not 0 at the best plan: a positive value means that a larger line would be
+- **Solves with integers have prices** (HiGHS): node, reserve and CO2 prices and the other marginal values are no longer empty after a solve with integer start-ups, connections in whole units, *exclusive_mip* connections or other
+  integer variables.  FlexTool fixes the integers at the values that HiGHS found and solves the rest once more.  This usually adds little time, and no memory.  You no longer need to leave the integers out of a solve to get prices.
+  - *What a price is*: the cost of one more MWh with the units online and the lines as they are.  Start-up costs are not in it, so a unit can run at a loss at these prices.  See *Prices of a solve with integers* in `docs/results.md`.
+  - *The other results* are those of the second solve too: the same integers, and a cost that is no higher, within the tolerances of the solver.  Flows can differ where several solutions cost the same.  The reported reserve can be larger than
+    the requirement where the surplus costs nothing.
+  - *Nested solves*: such a solve also hands its storage prices to the solves below it (`storage_nested_method` *fix_price*), so the results of a model that does this can change.  A solve that decides connections in whole units is no longer
+    refused there.
+  - *`invest_marginal` of a connection that is decided in whole units* is the value of one more kW beside the chosen units, less its cost.  It is not 0 at the best plan: a positive value means that a larger line would be
     better if it could have any size, a negative one that a smaller one would.  For a line that is not built a negative value is shown (it pays at no size), and a positive one is left empty, because it proves nothing.
-  - When the second solve fails, the results are those of the integer solve without prices, as before, and warning W-0670 says so.  `time_limit` holds for each of the two solves.
+  - *When there are still no prices*: with a commercial solver, and when the second solve fails.  The results are then those of the integer solve, as before; for a failed second solve warning W-0670 says so.
+  - *The time limit* (`--solver-time-limit`) holds for each of the two solves.
 - **The export to Excel reads the database faster**: 6 seconds instead of 11 for 1000 hourly series, with a quarter less memory.  The workbook is the same.
 - **Calibrate investments and the network view open faster**: the solve list and the network are read without the rest of the database, once until the file changes.
   When the solves of a scenario cannot be read, for example because parameter defaults were changed, the calibration window now says why and leaves that scenario out; the others can be calibrated.  It reads the solves again

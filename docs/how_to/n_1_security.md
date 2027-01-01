@@ -225,8 +225,9 @@ With *integer* a line that is not built is not there. Warning W-0405 names the *
 
 *Linear* is right for reinforcing a line that exists, and for connections without a DC power flow.
 
-**The price of *integer*:** the solve is an integer problem. It is slower and has no node prices. Set a small
-`solver_mip_gap` on the solve when single lines matter (the example has 0.0001).
+**The price of *integer*:** the solve is an integer problem, which is slower. Set a small
+`solver_mip_gap` on the solve when single lines matter (the example has 0.0001). Its node prices are those with the lines
+as the solve chose them ([Prices of a solve with integers](../results.md#prices-of-a-solve-with-integers)).
 
 ### Let N-1 security decide
 

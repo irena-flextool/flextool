@@ -66,7 +66,7 @@ See [Energy flows](results.md#energy-flows) and [Energy balance in nodes](result
 
 ### 6. Prices and emissions
 
-- `node_prices__dt` [CUR/MWh]: the price of energy at each node and time step, the cost of one more MWh of demand there. A price at the level of the penalty means there was a slack.
+- `node_prices__dt` [CUR/MWh]: the price of energy at each node and time step, the cost of one more MWh of demand there. A price at the level of the penalty means there was a slack. In a solve with integers, start-up costs are not in the price ([Prices of a solve with integers](results.md#prices-of-a-solve-with-integers)).
 - `node_prices__d` *(when used: `balance_within_period` nodes)* [CUR/MWh]: the price of energy at each such node per solve and period, the cost of one more MWh of demand in the period.
 - `group_CO2__d` [t per year]: the CO2 of each CO2 group; `co2.csv` [Mt]: the CO2 total over the years the periods represent. The CO2 price of a binding cap is in `group_CO2_price_annual__d` [CUR/t] for an annual cap, and in `group_CO2_price_cumulative__d` [CUR/t, discounted] for a cumulative cap over all periods.
 

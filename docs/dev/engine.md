@@ -18,6 +18,7 @@ cross-cutting invariants are in [architecture.md](architecture.md).
 | Add an optional model feature | [Where to start when…](#where-to-start-when), [Feature flags](#feature-flags-and-required-fields) |
 | Change a preprocess emit / derive | [Emitters](#emitters), [Vectorized per-roll emit](#vectorized-per-roll-emit), [FlexDataProvider](#flexdataprovider-and-override-translator) |
 | Change solve orchestration, warm start, Benders | [Per-solve pipeline](#per-solve-pipeline), [Solve modes](#solve-modes) |
+| Prices of a solve with integers | [The second solve](#the-second-solve-of-a-problem-with-integers) |
 | Change rolling / nested / stochastic handoff | [Solve-to-solve handoff](#solve-to-solve-handoff), [Realized timeline](#realized-timeline-running-totals-end-states), [Where a sub-solve's storage starts](#where-a-sub-solves-storage-starts), [Stochastic branches](#stochastic-branches) |
 | Storage behaviour | [Worked example: storage](#worked-example-storage), [Where the storage chain ends](#where-the-storage-chain-ends), [RP coupling](#rp-blended-weights-inter-period-coupling) |
 | `reduce_*_detail_method` | [Solve-level detail reduction](#solve-level-detail-reduction) |
@@ -1117,11 +1118,52 @@ The in-process basis cache (`FLEXTOOL_WARM_START`, `NamedBasis`, policy
 `"exact"`) is keyed on the exact column / row name set, so a roll is
 warm-started only from the same roll of an earlier run, never from the
 previous roll. Roll-to-roll LP reuse (adopting the new labels on the live
-LP) and roll-to-roll basis transfer are not implemented. `--save-memory`
-disables warm start (architecture.md [Solver layout](architecture.md#solver-layout)).
+LP) and roll-to-roll basis transfer are not implemented. A problem with
+integers neither takes nor leaves a basis here: the last solve of its HiGHS
+model is another problem with the same names (next section).
+
+`--save-memory` disables the reuse of the LP (note W-0551), not `--warm-start`:
+its child has a basis cache of its own in the same folder (`<fingerprint>.bas`, keyed on the names too,
+with a timing test at the first transfer; `_subprocess_solve/_highs_subprocess.py`).
+That one also serves problems with integers: the basis is written before the
+second solve. Relaxations, first solutions and solves with fixed integers of
+`_repeated_solves` use neither cache.
 
 The `OrchestrationStep.warm_used` boolean reports whether each
 sub-solve re-solved the previous LP or was built cold.
+
+### The second solve of a problem with integers
+
+HiGHS gives no duals for a problem with integers. `LpSolver.solve` therefore
+solves it once more with the integers fixed, and the LP's solution is the
+result (`_orchestration/_fixed_integers.py`; the changes to the HiGHS model are in
+`flextool/_highs_fixed_integers.py`).
+
+- **When**: after an integer solve by HiGHS that `classify_acceptance` accepts,
+  before the unscaling, which writes unscaled values into the live model. Not after a relaxation or a
+  first solution that is not optimal (`_repeated_solves`). Each full or fixed N-1 round
+  has its own, and the LP's solution is the one that is checked for broken rows.
+- **In the same HiGHS model**, so no LP is built again and there is never a second one in
+  memory: every integer column gets its rounded value as both bounds and becomes
+  continuous; `objective_bound` and `objective_target` are switched off; the time limit
+  becomes the time used so far plus the limit, because HiGHS counts over all runs of a model;
+  `clearSolver` drops the basis that the search left, which would keep presolve out.
+- **Freed**: the rows of capacity decisions (`FREED`: `line_in_service_*`, limits on investment and
+  retirement, ...) in which every column is fixed. They cannot bind any more, but the solver could put a part of the value of more
+  capacity on them. With them free, the dual of `wholeInvest_p` has all of it, and
+  `invest_marginal` reads it there (`out_ancillary._synthesize_invest_dual`).
+- **Kept of the integer solve**: the acceptance, the gap and the cost bound (`SolveOutcome.acceptance`, `.bound`). `SolveOutcome.prices` is
+  the verdict on the LP. The variables of the result have no integer flag, so `_duals_valid` and the writers of
+  duals need no special case; ask `integer_variables(sol)` which ones were integer, never `Var.integer`.
+- **When it fails**, the integer solution is the result, its duals are empty and W-0670 says why.
+  It never stops a run.
+- **Afterwards** the HiGHS model is that of the LP: it is not reused for an identical sub-solve, and no basis is taken from it.
+- **With `--save-memory`** the child does it in its own model (`cmd_solve_mps --second-solve`). The run sends the columns to fix and the rows that
+  may be freed (`for_the_child`) and reads a second solution file. The child first completes the files of the integer solve and says so
+  (`first_end`): from then on that result stands, also when the child is killed.
+- **Commercial solvers** have no second solve.
+
+`timings.csv` has its time as `solve_for_prices`, a part of `solve`.
 
 ### Spatial Benders — master + multi-cut loop
 

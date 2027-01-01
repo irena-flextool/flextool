@@ -6,7 +6,8 @@
   the `--save-memory` HiGHS child sends its diagnostics for a kUnknown end (`cmd_solve_mps --diagnostics`).
   A problem with integers is solved once more with them fixed, for the prices (`_orchestration/_fixed_integers.py`), in the same
   HiGHS model: in process, or in the child (`cmd_solve_mps --second-solve`), which says when the integer solve is complete, so that
-  its result stands whatever happens to the child after that.  `flextool/_highs_fixed_integers.py` makes the changes in both.  The
+  its result stands whatever happens to the child after that.  `flextool/_highs_fixed_integers.py` makes the changes in both.  It comes
+  before the unscaling and its model is not used again (engine.md "The second solve"); ask `integer_variables(sol)`, not `Var.integer`.  The
   Benders master uses the same rule (`_BendersMaster.accept`); the region subproblems stay strict (their cuts come
   from duals the rule does not judge).
   `run_crossover` is the model author's choice; never hard-code it on.

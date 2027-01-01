@@ -82,7 +82,7 @@ A solve that decides the capacity of a connection chooses any size: 1.4 circuits
     - *In a solve that leaves out whole units* a line built in part follows the voltage angles only loosely. The cost is still a lower bound. A new line that such a solve built in part stays as it was built in a later solve with whole units.
     - *[N-1 security](groups.md#n-1-security)* can plan such lines, also new ones, together with the reserve for the outages of units, storages and other lines. A new line beside a line with a `large_failure_ratio` counts with its free capacity beside the reserve.
 
-A solve with such a decision is an integer problem (MIP), which is slower. HiGHS then fixes the whole units and solves once more, for the prices and other marginal values. They are those of the network as it was chosen.
+A solve with such a decision is an integer problem (MIP), which is slower. HiGHS then fixes the whole units and solves once more, for the prices and other marginal values. They are those of the network as it was chosen ([Prices of a solve with integers](../results.md#prices-of-a-solve-with-integers)).
 
 - The result `invest_marginal` of the connection is the value of one more kW beside the chosen units, less its cost. It is not 0 at the best plan: positive means that a larger size would be better if it could be any, negative that a smaller one would. It is empty for a connection that is not built, unless it is negative: then no size pays ([Results](../results.md#capacity-and-investment-results)).
 - `solver_mip_gap` is relative to the whole cost, so the choice about a small connection can stay open within it. Use a small gap when single units matter.
