@@ -39,7 +39,11 @@ Use it at a Tool's ``__main__`` boundary, and as the console script
         cli()
 """
 import logging
+import signal
+import subprocess
 import sys
+import threading
+from collections.abc import Sequence
 from contextlib import contextmanager
 
 from flextool._safe_text import PrintableFormatter, PrintableText
@@ -109,6 +113,39 @@ def tolerant_console_encoding(errors: str = "backslashreplace") -> None:
             reconfigure(errors=errors)
         except (OSError, ValueError, TypeError):  # a stream that cannot change now: leave it
             pass
+
+
+def let_ctrl_c_end_a_read() -> None:
+    """Make Ctrl+C end a read from the terminal again (it raises ``KeyboardInterrupt`` there).
+
+    Importing polars puts its own handler of the signal before Python's, with which the system goes on with a read that Ctrl+C
+    interrupted: the program then seems to ignore it until Enter.  Python's handler is set anew, which takes its place."""
+    if threading.current_thread() is not threading.main_thread():
+        return                                                      # (only the main thread may, and only it gets the signal)
+    handler = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGINT, signal.default_int_handler if handler is None else handler)
+
+
+def ask(text: str) -> str:
+    """:func:`input`, which Ctrl+C ends at once with ``KeyboardInterrupt``: for every question of a command."""
+    let_ctrl_c_end_a_read()
+    return input(text)
+
+
+def run_step(argv: Sequence[str], env: dict[str, str]) -> int:
+    """Run the command *argv*, which may ask the user something, and return its exit status.  Ctrl+C reaches both programs: the
+    command answers it in its own way, and this one waits for that.  ``KeyboardInterrupt`` when it had succeeded all the same."""
+    if threading.current_thread() is not threading.main_thread():
+        return subprocess.run(argv, env=env, check=False).returncode
+    pressed = []
+    before = signal.signal(signal.SIGINT, lambda *_signal: pressed.append(True))
+    try:
+        returncode = subprocess.run(argv, env=env, check=False).returncode
+    finally:
+        signal.signal(signal.SIGINT, signal.default_int_handler if before is None else before)
+    if pressed and returncode == 0:
+        raise KeyboardInterrupt
+    return returncode
 
 
 def run_tool(entry):

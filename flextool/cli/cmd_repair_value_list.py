@@ -233,7 +233,7 @@ def _quit_file(output: Path, suspects, key: str, answers: dict) -> Path:
 
 
 def main(argv: list[str] | None = None, *, ask=None) -> int:
-    """Run the tool; *ask* (a callable like :func:`input`) makes it interactive without a terminal (tests)."""
+    """Run the tool; *ask* (a callable like :func:`flextool.cli._console.ask`) makes it interactive without a terminal (tests)."""
     args = build_parser().parse_args(argv)
     if args.write_answers and not args.dry_run:
         build_parser().error("--write-answers needs --dry-run")
@@ -243,13 +243,13 @@ def main(argv: list[str] | None = None, *, ask=None) -> int:
         build_parser().error("--archive is evidence for the tool's own questions; --checked-by-hand asks none")
     from spinedb_api.exception import SpineDBAPIError
 
-    from flextool.cli._console import tolerant_console_encoding
+    from flextool.cli._console import ask as console_ask, tolerant_console_encoding
     from flextool.update_flextool import value_list_answers as va
     from flextool.update_flextool import value_list_repair as vr
 
     tolerant_console_encoding()  # an entity name outside a cp1252 pipe's code page must not stop the tool
     try:
-        return _run(args, ask if ask is not None else (input if _interactive() else None))
+        return _run(args, ask if ask is not None else (console_ask if _interactive() else None))
     except (vr.RepairError, va.AnswersError, OSError) as exc:
         print(f"{PROG}: {exc}", file=sys.stderr)
     except SpineDBAPIError as exc:
