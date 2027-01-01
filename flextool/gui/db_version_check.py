@@ -196,17 +196,24 @@ def _upgrade_locked(
     """The upgrade of :func:`check_and_upgrade_database`, run while holding the migration lock."""
     from flextool.update_flextool.db_handle import open_database_mapping
 
+    from flextool.gui.input_facts import PROBE_WAIT_S, DatabaseBusy
+    from flextool.update_flextool.frozen import is_locked
+
     was_upgraded = False
     failed = False
     db_url = sqlite_url_string(db_path)
 
     # Probe the schema read-only first so a database that is already current
-    # is never copied.  An out-of-date schema makes this raise.
+    # is never copied.  An out-of-date schema makes this raise; so does another program that has the file locked, which
+    # is left as it is.
     try:
-        with open_database_mapping(db_url, create=False, upgrade=False):
+        with open_database_mapping(db_url, create=False, upgrade=False, sqlite_timeout=PROBE_WAIT_S):
             pass
         schema_current = True
-    except Exception:
+    except Exception as exc:
+        if is_locked(exc):
+            messages.append(f"{db_path.name}: not upgraded: {DatabaseBusy(db_path)}")
+            return was_upgraded, True, messages
         schema_current = False
 
     backup: Path | None = None

@@ -21,9 +21,10 @@ from spinedb_api import Array
 
 from flextool.gui import input_facts
 from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
+from flextool.gui.db_version_check import _upgrade_locked
 from flextool.gui.dialogs import calibrate_dialog
 from flextool.gui.settings_io import load_project_settings
-from flextool.update_flextool import frozen
+from flextool.update_flextool import FLEXTOOL_DB_VERSION, frozen
 from flextool.update_flextool.frozen import lock_wait, locked_ro
 from tests.db_utils import leave_unfinished_commit, new_db
 from tests.gui.test_gui_messages import _set_version
@@ -211,3 +212,17 @@ def test_the_short_wait_ends_with_its_block(tmp_path: Path, monkeypatch) -> None
             assert locked_ro(tmp_path / "x.sqlite") and frozen._wait.get() == 0
         assert frozen._wait.get() is None and locked_ro(tmp_path / "x.sqlite")
     assert not any(locked_ro(tmp_path / name) for name in ("x.sqlite", "junk.sqlite", "none.sqlite"))
+
+
+def test_an_upgrade_leaves_a_locked_database_alone(project):
+    """Spine would wait for the lock for half an hour, without a word."""
+    file = project / C
+    _set_version(file, FLEXTOOL_DB_VERSION - 1)
+    before = file.read_bytes()
+    messages: list[str] = []
+    begun = time.monotonic()
+    with _locked(file):
+        assert _upgrade_locked(file, messages, None, None, False) == (False, True, messages)
+    assert time.monotonic() - begun < 10
+    assert len(messages) == 1 and "c.sqlite: not upgraded: c.sqlite is being written by another program" in messages[0]
+    assert file.read_bytes() == before and sorted(p.name for p in file.parent.iterdir()) == ["a.sqlite", "c.sqlite"]
