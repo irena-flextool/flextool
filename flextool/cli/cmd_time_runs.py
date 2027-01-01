@@ -13,7 +13,8 @@ from another folder resolves its option files as a terminal run does) and the sa
 otherwise.  It does not pass the project's active output configurations, so with plots on the default plot set
 is drawn.  A ``--db`` database is copied into the temporary folder first and the runs read the copy.  The time of each phase is read from the run's ``timings.csv``:
 
-* **start-up**: the run's wall time minus the engine's ``total`` row (Python start and the imports);
+* **start-up**: the run's wall time minus the engine's ``total`` row (Python start and the first imports) + the
+  ``imports`` rows (the engine and the writer of the results, which a run imports when it gets to them);
 * **read input**: ``read_input`` (reading the database, preparing the input data, setting up the run);
 * **preprocess**: ``preprocessing_global`` + ``roll_setup`` + the per-solve ``preprocessing`` and ``lp_build``;
 * **solve**: the per-solve ``solve`` rows; of a solve that is repeated with more rows of N-1 security the time in the solver of all its
@@ -213,7 +214,7 @@ def phase_seconds(rows: list[dict[str, str]], wall_s: float) -> dict[str, float 
         "plots": plots,
     }
     if has(lambda p, s: p == "total"):
-        phases["startup"] = max(0.0, wall_s - total(lambda p, s: p == "total"))
+        phases["startup"] = max(0.0, wall_s - total(lambda p, s: p == "total")) + total(lambda p, s: p == "imports")
         known = sum(v for v in phases.values() if v is not None)
         phases["untimed"] = wall_s - known
     else:

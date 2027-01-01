@@ -200,7 +200,9 @@ def _run_solve(args, scenario_name, work_folder, timing_recorder, run_options=No
     # ``solve_data/`` from the writer-port modules.
     csv_dump_on = bool(getattr(args, 'csv_dump', False))
 
+    t_import = time.perf_counter()
     from flextool.engine import run_chain_from_db
+    import_seconds = time.perf_counter() - t_import
 
     # Drive the native cascade end-to-end.  ``run_chain_from_db``
     # handles flextool's preprocessing (write_input) AND the per-solve
@@ -238,6 +240,8 @@ def _run_solve(args, scenario_name, work_folder, timing_recorder, run_options=No
 
     all_solves_seconds = time.perf_counter() - t_solve_start
     print("--- All Flextool solves time %.1f seconds ---" % all_solves_seconds)
+    # Only now: the engine starts timings.csv afresh.
+    timing_recorder.record('imports', subphase='engine', seconds=import_seconds, t_start=t_import)
     timing_recorder.record('all_solves', seconds=all_solves_seconds,
                            t_start=t_solve_start)
 
@@ -1302,7 +1306,9 @@ def _write_results(*, args, rec, scenario_name, last_step, run_options, work_fol
     clean-up of ``output_raw/``.  Returns ``(solve summary text or None, ViewerFilesFailed or None)``; any other
     error is raised (the caller ends the run with :data:`EXIT_OUTPUT_FAILED`)."""
     # The writer (matplotlib, the plot and table modules: about 0.2 s) is imported only when a run gets here.
+    t_import = time.perf_counter()
     from flextool.process_outputs.write_outputs import write_outputs
+    timing_recorder.record('imports', subphase='outputs', seconds=time.perf_counter() - t_import, t_start=t_import)
     settings_db_url = args.settings_db_url
     wf = work_folder
     solve_summary = None  # the text of summary_solve.csv (write_outputs), printed at the end of the run

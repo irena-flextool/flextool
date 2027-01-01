@@ -25,6 +25,7 @@ def _rows(*rows: tuple[str, str, float]) -> list[dict[str, str]]:
 def test_phase_split_from_whitelisted_rows() -> None:
     """Hand-summed buckets; ``warm_used`` (a 1.0 flag) and ``handoff_part`` (inside ``handoff``) are not added."""
     rows = _rows(
+        ("imports", "engine", 0.4), ("imports", "outputs", 0.1),
         ("read_input", "", 0.5),
         ("preprocessing_global", "", 0.01),
         ("roll_setup", "", 0.02), ("roll_setup", "", 0.03),
@@ -42,8 +43,8 @@ def test_phase_split_from_whitelisted_rows() -> None:
         ("total", "", 4.6),
     )
     got = phase_seconds(rows, wall_s=6.0)
-    expected = {"startup": 1.4, "read_input": 0.5, "preprocess": 1.06, "solve": 0.2, "outputs": 1.1,
-                "viewer": 0.4, "plots": 0.6, "untimed": 0.74}
+    expected = {"startup": 1.9, "read_input": 0.5, "preprocess": 1.06, "solve": 0.2, "outputs": 1.1,
+                "viewer": 0.4, "plots": 0.6, "untimed": 0.24}
     assert got == pytest.approx(expected)
 
 
@@ -94,7 +95,7 @@ def test_one_example_run(coal_run: tuple[int, str, dict[str, str]]) -> None:
 
 
 # A performance check, not a correctness one: the share of the run that no timings.csv row names depends on the
-# computer and its load (lazy imports and set-up inside the engine's ``total``; a shared macOS CI runner gave 21 %).
+# computer and its load (the set-up between the phases; a shared macOS CI runner gave 21 %).
 # Timing checks run locally, at each minor release, never on the shared CI runners.
 @pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_one_example_run_leaves_little_untimed(coal_run: tuple[int, str, dict[str, str]]) -> None:
