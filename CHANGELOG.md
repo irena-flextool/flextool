@@ -3,47 +3,39 @@
 Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 
 ### Behaviour changes
-- **The import of a workbook into a frozen database is refused** by `flextool-read-self-describing-tabular-input`, as by the other commands.  Until now it replaced the data.  Use another file, or unfreeze it first
-  (`flextool-freeze FILE --unfreeze`).
-- **A stray key in a time series stops the run**: a key such as `time`, `period`, the index name or the period above it, among keys that are valid time steps or as the only key, is now an
-  input error, like any other key that is no time step.  Until now its value was left out without a message, so a model that ran can stop.  The message names
-  the entity, the parameter, the alternative and the key: remove the key, or rename it to the time step that it stands for.
-- **The FlexTool window lists no scenarios of a database at another data version**: an external database whose upgrade you cancelled, one whose upgrade failed, and one from a newer FlexTool.  Such a database cannot be run.  Its
-  row in *Input sources* is red and the tooltip says why.  Press *Refresh* to upgrade an older one: its scenarios are then listed with the check marks that they had.
-- **The workbook export takes only a database that this FlexTool can run**: `flextool-export-to-tabular`, and the conversion to Excel in the window, now refuse a database at an older data version and one whose
-  parameter defaults were changed.  A workbook does not carry changed defaults, so the imported model gave other results without a message.  The message says what to do: upgrade the database
-  (`flextool-migrate-database`) or set the defaults back (`flextool-reset-defaults`).  A database whose own list of allowed values lacks FlexTool's default is still exported: that is the way to repair it.
-  The command also refuses an address with a scenario or alternative filter; it exported that scenario only.
 - **The AI assistant reads only a database at this FlexTool's data version**: for an older or newer one it says which version the file has and what to do (upgrade the database, or update FlexTool).  Until now it showed the
   values and scenarios that it found, some under old parameter names.  It still reads a database whose parameter defaults were changed, and says that a run refuses it and why.
-- **The import of a workbook asks before it leaves anything out** (`flextool-read-self-describing-tabular-input`): when the database refuses some items, for example a parameter that it does not have, nothing is written until you
-  answer.  The command lists the refused items with their sheets and cells and asks whether to write the rest; the default is to write nothing, and Ctrl+C does that too.  Until now it wrote the rest and then listed what was missing.
-  Where it cannot ask, as in Spine Toolbox or a script, it writes nothing and ends with exit status 3; add `--skip-refused` to write the rest.  `flextool-read-tabular-input` and `flextool-execute-workflow` do the same, and in the window
-  a dialog asks.  What needs a refused item, such as the values of a refused entity, is listed too.  A long list is shortened in a terminal, and the whole one is in the file `<workbook>.refused.txt`.
-  Refused are now also a constant that a sheet gives two different values (the first counted, without a message), a `NaN`, a value of a type that the parameter does not take, a key that stands twice in a map, numbers and texts mixed as the keys of `delay` or a part-load curve, and `(null)` in an array.  They were written,
-  and a run stopped later at a wrong type or a doubled key.  Of a key that stood twice in a map of several levels, the import took one value without a message.
 - **Representative periods: the net load counts a storage's inflow in the unit of its node.**  Affected are models with a built-in storage that has both an `inflow` and a `unit_conversion` other than 1, for example a hydrogen tank in
   tonnes on a node in MWh.  The model converted the inflow, but the selection of representative periods added the tonnes to the MWh, for hydrogen a demand 33 times too small.
   - *What changes*: a new selection for such a model can choose other periods, so the results can change.  This holds for `--netload-clustering` and `netload_iterate` with region groups (`use_for_representative_periods`), and for
     the forced periods (`--force-highest-net-load`, `--force-peak-load`).  A selection without these looks only at the shape of each series, and chooses the same periods.
   - *What you do*: a selection that was made earlier stays in the database, and runs use it until you run the tool again.  Do that for the models that are affected.
   - All other models get the same periods and weights as before.
+- **A solve with integers has prices, and some of its other results can change** (HiGHS).  Integers are, for example, start-ups with `startup_method` *integer*, connections in whole units and *exclusive_mip* connections.  After
+  such a solve FlexTool keeps the integers that it found, and solves the same problem once more with them fixed.  The results are those of this second solve.  Its cost is the same or slightly lower.
+  What a price means, and when there are still none (then the results do not change either), is under Improvements, *Solves with integers have prices*.
+
+    1. *A single solve*: node, reserve and CO2 prices and other marginal values are no longer empty.  Integer units online and start-ups, and whole lines, are those of the first solve.  Flows, storage levels and
+       reserves can differ.  The reported reserve can be larger than the requirement, where the surplus costs nothing.
+    2. *Rolling solves*: every roll with integers is solved twice, over its whole window with the look-ahead.  Only the integers are kept; flows and storage levels are decided again.  The next roll starts from the
+       storage levels of the second solve, so it can start units at other hours than before.  The cost of the whole run can then be a little higher or lower.
+    3. *From an upper solve to a lower one* (`storage_nested_method`): with *fix_price* the lower solve now gets storage prices from an upper solve with integers, and its results change.  Until now it got none (warning
+       W-0669), and the run stopped if the upper solve decided connections in whole units.  With *fix_quantity*, *follow_quantity* and *fix_usage* the lower solve follows the storage plan of the second solve.  This can be
+       another plan of the same cost, so the results and the cost of the lower solve can change.  The same holds for the CO2 plan of `co2_max_nested_method` *cap_from_upper_level*.
+    4. *Investment solves*: lines in whole units stay as the first solve decided.  Investments of any size are decided again beside them, and with the units online as they are.  The solves after it get these capacities.
+       `invest_marginal` has values, but not for a unit, connection or storage whose own operation has integers, nor for a whole line that is not built and for which the value would be positive
+       (why: see Improvements).
 
 ### Improvements
 - **Solves with integers have prices** (HiGHS): node, reserve and CO2 prices and the other marginal values are no longer empty after a solve with integer start-ups, connections in whole units, *exclusive_mip* connections or other
   integer variables.  FlexTool fixes the integers at the values that HiGHS found and solves the rest once more.  This usually adds little time, and no memory.  You no longer need to leave the integers out of a solve to get prices.
   - *What a price is*: the cost of one more MWh with the units online and the lines as they are.  Start-up costs are not in it, so a unit can run at a loss at these prices.  See *Prices of a solve with integers* in `docs/results.md`.
-  - *The other results* are those of the second solve too.  It keeps the integers of the first, and its cost is no higher, within the tolerances of the solver; a second solution that costs more is not used.
-    Flows, storage levels and which unit holds a reserve can differ where several solutions cost the same, and the reported reserve can be larger than the requirement where the surplus costs nothing.
-    In a rolling model the next roll starts from these levels, so it can start units at other hours than before.
-  - *Nested solves*: such a solve also hands its storage prices to the solves below it (`storage_nested_method` *fix_price*), so the results of a model that does this can change.  They can also change with
-    *fix_quantity* and *fix_usage*: the solve above can have another storage plan that costs the same, and the solves below follow it, at their own cost.  A solve that decides connections in whole units is no longer
-    refused there.
+  - *The other results* are those of the second solve too, and can change: Behaviour changes has the cases.
   - *`invest_marginal` stays empty for a unit or connection whose own operation has integers*: integer start-ups, *exclusive_mip*, a storage with *round_trip_exclusive_mip*, `large_failure_method` *exact_subunit*.  The prices hold for the
     units online as they are, so more capacity would look worthless whatever it is worth.  The other units and connections in the solve have their value.
   - *`invest_marginal` of a connection that is decided in whole units* is the value of one more kW beside the chosen units, less its cost.  It is not 0 at the best plan: a positive value means that a larger line would be
     better if it could have any size, a negative one that a smaller one would.  For a line that is not built a negative value is shown (it pays at no size), and a positive one is left empty, because it proves nothing.
-  - *When there are still no prices*: with a commercial solver, when the second solve fails, and with the HiGHS option `solve_relaxation`, whose solution is not in whole numbers.  The results are then those of the integer solve, as
+  - *When there are still no prices*: with a commercial solver, when the second solve fails or costs more than the first, and with the HiGHS option `solve_relaxation`, whose solution is not in whole numbers.  The results are then those of the integer solve, as
     before; for a failed second solve warning W-0670 says so.
   - *`--warm-start` with `--save-memory`* no longer uses the basis of a solve with integers, as without `--save-memory`.
   - *The time limit* (`--solver-time-limit`) holds for each of the two solves.
@@ -100,6 +92,15 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **`flextool-read-self-describing-tabular-input`**: a database that does not exist or cannot be read gives a message and no Python error.
   The import of a FlexTool 2.x workbook into a database that another program uses names that database after 30 seconds too.
   With `--no-purge` the log names a scenario whose alternatives stay in another order than in the workbook.
+- **The import of a workbook asks before it leaves anything out** (`flextool-read-self-describing-tabular-input`): when the database refuses some items, for example a parameter that it does not have, nothing is written until you
+  answer.  The command lists the refused items with their sheets and cells and asks whether to write the rest; the default is to write nothing, and Ctrl+C does that too.  Until now it wrote the rest and then listed what was missing.
+  Where it cannot ask, as in Spine Toolbox or a script, it writes nothing and ends with exit status 3; add `--skip-refused` to write the rest.  `flextool-read-tabular-input` and `flextool-execute-workflow` do the same, and in the window
+  a dialog asks.  What needs a refused item, such as the values of a refused entity, is listed too.  A long list is shortened in a terminal, and the whole one is in the file `<workbook>.refused.txt`.
+  Refused are now also a constant that a sheet gives two different values (the first counted, without a message), a `NaN`, a value of a type that the parameter does not take, a key that stands twice in a map, numbers and texts mixed as the keys of `delay` or a part-load curve, and `(null)` in an array.  They were written,
+  and a run stopped later at a wrong type or a doubled key.  Of a key that stood twice in a map of several levels, the import took one value without a message.
+  The same holds for a sheet that says both that an entity is active and that it is not, in the same alternative, with both cells: the first row counted, without a message.
+- **The import of a workbook into a frozen database is refused** by `flextool-read-self-describing-tabular-input`, as by the other commands.  Until now it replaced the data.  Use another file, or unfreeze it first
+  (`flextool-freeze FILE --unfreeze`).
 - **Spine Toolbox, *Read input spreadsheet***: a workbook that cannot be imported ended the Basic Console ("Kernel died").  The step now fails with its message, and the console goes on.
 - **Ctrl+C at a question in a terminal** did nothing until Enter, in `flextool-trust-workspace`, in `flextool-repair-value-list` and in the chat of the AI assistant.  It now ends the question at once.
 - **A null inside a time series of a storage with a `unit_conversion`** stopped the run with a Python error (`float() argument must be ... not 'NoneType'`), for example in the `inflow` of a hydrogen tank in tonnes.  It is now treated
@@ -114,11 +115,13 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **Net-load iteration when no investment solve has representative periods to replace**, for example because a null in a higher alternative hides `period_timeset`: the command ended with a Python error.  It now gives a message.
 - **Representative periods longer than the timeline**, for example `--period-length 168` for a timeline of 72 time steps: the net-load iteration ended with a Python error.  Both commands now give a message with the length, the timeline
   and the longest period that is possible.  The same holds for a period length or a number of periods below 1, and for a scenario without a timeline.
-- **Import of a workbook: one sheet says both that an entity is active and that it is not**, in the same alternative: the first row counted, without a message.  The entity's activity is now one of the refused items,
-  with both cells, like a constant that is given twice.
 - **AI assistant and a damaged value**: a value that cannot be read, or a map in which a key stands twice, is now shown as such, with the reason why a run refuses it.  Until now an unreadable one gave "a fault in the
   assistant tools", also for the other values of the entity.
 - **Excel export of a damaged value**: a value that cannot be read stopped the export with a Python error that did not say where it was.  The message now names the entity, the parameter and the alternative.
+- **The workbook export takes only a database that this FlexTool can run**: `flextool-export-to-tabular`, and the conversion to Excel in the window, now refuse a database at an older data version and one whose
+  parameter defaults were changed.  A workbook does not carry changed defaults, so the imported model gave other results without a message.  The message says what to do: upgrade the database
+  (`flextool-migrate-database`) or set the defaults back (`flextool-reset-defaults`).  A database whose own list of allowed values lacks FlexTool's default is still exported: that is the way to repair it.
+  The command also refuses an address with a scenario or alternative filter; it exported that scenario only.
 - **Conversion of a database to Excel in the window**: when you chose to replace a workbook of the same name and the conversion failed, the old workbook was gone.  It now stays until the new one is complete;
   the same holds for a database that a converted workbook replaces.
 - **Representative periods of a database that cannot be run**: a database that needs an upgrade, or whose parameter defaults were changed, now always stops the two commands with the message of a run.  With `--solves` or
@@ -133,6 +136,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **An input source that another program is writing**: the window stood still until the other program was done.  It now waits a quarter of a second for each such source when the list is refreshed or a run is added, and
   goes on.  The source shows ▶ and its scenarios are not listed; when the file is free, the window reads it by itself, without *Refresh*.  The ticks and the order of its scenarios are kept, as are those of a source that
   cannot be read for another reason.  An older database that was locked at the refresh is upgraded at the next one.
+- **The FlexTool window lists no scenarios of a database at another data version**: an external database whose upgrade you cancelled, one whose upgrade failed, and one from a newer FlexTool.  Such a database cannot be run.  Its
+  row in *Input sources* is red and the tooltip says why.  Press *Refresh* to upgrade an older one: its scenarios are then listed with the check marks that they had.
 - **A database after a program was stopped in the middle of saving it**, or when the disk was full: the file `<name>.sqlite-journal` stayed beside it, every run ended with "attempt to write a readonly database", and the
   window showed the source as being edited (▶) for ever.  FlexTool now takes the unfinished change back when it opens the database: it is then as before that change.  When the file or its folder is read-only, the
   message says so.  Do not delete the `-journal` file yourself: the database is damaged without it.
@@ -161,6 +166,9 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   - `profile` by period, or by period and time: with an index name other than *period*, *time* or none on a level, **the profile was 0**.  A two-level map is now always read as period and time; a one-level map
     with a name of your own is read by its keys, like one without a name.
   - Keys that are no period or time step are now an input error in maps with such names too (`profile`, `existing`, `inflow` and others, and the periods of a price ladder).
+- **A stray key in a time series stops the run**: a key such as `time`, `period`, the index name or the period above it, among keys that are valid time steps or as the only key, is now an
+  input error, like any other key that is no time step.  Until now its value was left out without a message, so a model that ran can stop.  The message names
+  the entity, the parameter, the alternative and the key: remove the key, or rename it to the time step that it stands for.
 - **Error for a map that holds an array** (or a duration, a date-time or a time pattern): the message did not name the alternative, or it counted the array as an index level.  It now names the
   entity, the parameter, the alternative and the key that holds the array, and says what to give instead.
 
