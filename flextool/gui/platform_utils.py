@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from flextool._child_python import python_module_argv
+from flextool.update_flextool.open_programs import SPINE_DB_EDITOR_MODULE
 
 if TYPE_CHECKING:
     import tkinter as tk
@@ -96,22 +97,20 @@ def open_folder(dirpath: Path) -> None:
         )
 
 
-#: Module run (``python -m``) to start the standalone Spine DB editor — the
-#: target of Spine Toolbox's ``spine-db-editor`` console script.
-SPINE_DB_EDITOR_MODULE = "spinetoolbox.spine_db_editor.main"
-
-
 def spine_toolbox_available() -> bool:
     """Whether Spine Toolbox is importable by the interpreter running FlexTool.
 
     Deliberately not a PATH lookup: ``flextool-gui`` started from a venv that
     is not activated (``.venv/bin/flextool-gui``) does not have the venv's
     ``bin`` on PATH, and a ``spine-db-editor`` found on PATH may belong to a
-    different environment.
+    different environment.  A folder ``spinetoolbox`` without the package's
+    code (files that an uninstall left behind) is not Spine Toolbox.
     """
     import importlib.util
 
-    return importlib.util.find_spec("spinetoolbox") is not None
+    importlib.invalidate_caches()       # an install or removal by a job of this window
+    spec = importlib.util.find_spec("spinetoolbox")
+    return spec is not None and spec.origin is not None
 
 
 def spine_db_editor_argv(db_urls: str | Sequence[str]) -> list[str]:
