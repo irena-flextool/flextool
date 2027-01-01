@@ -86,6 +86,10 @@ TEXTS: dict[str, str] = {
                             "cumulative one)."),
     "hint_value_negative": ("The investment value is negative in {periods} ({table}): consistent with more "
                             "capacity not paying off (or a minimum investment forcing more than pays off)."),
+    "hint_value_empty": ("The investment value is empty in {periods} ({table}): it is not known, which is not the same as 0. "
+                         "This is so for a unit or connection with startup_method integer, a connection with "
+                         "exclusive_mip and a storage with round_trip_exclusive_mip; for a connection in whole units "
+                         "that is not built and would pay at some size; and in a solve without prices."),
     "hint_whole_positive": ("The investment value is positive in {periods} ({table}): consistent with a size above the "
                             "chosen one being the best, but not by a whole unit, or with an upper limit holding the "
                             "investment back (the entity's own, a group's{groups} or a cumulative one). With "
@@ -609,6 +613,8 @@ def hints(inputs: dict[str, Any], blocks: dict[str, dict], groups: list[str]) ->
                                                              groups=named))
         if negative:
             out.append(TEXTS[f"hint_{kind}_negative"].format(periods=", ".join(negative), table=value["table"]))
+        if empty := [r[0] for r in value["rows"] if r[1] is None]:
+            out.append(TEXTS["hint_value_empty"].format(periods=", ".join(empty), table=value["table"]))
     return out
 
 

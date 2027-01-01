@@ -621,10 +621,11 @@ def test_the_value_of_a_line_in_whole_units_is_read_by_its_sign_built_or_not() -
     capacity = {**_CAPACITY, "rows": [["p1", 0.0, 100.0, None, 0.0, 100.0], ["p2", 0.0, 0.0, None, 0.0, 100.0], ["p3", 0.0, 0.0, None, 0.0, 100.0]]}
     value = {"table": "dual_invest_effective_connection_d_e", "rows": [["p1", -2.0], ["p2", 3.0], ["p3", None]]}
     inputs = {"invest_method": "invest_no_limit", "capacity_integrality_method": "integer"}
-    positive, negative = _entity.hints(inputs, {"capacity": capacity, "investment_value": value}, [])
+    positive, negative, empty = _entity.hints(inputs, {"capacity": capacity, "investment_value": value}, [])
     assert positive.startswith("The investment value is positive in p2 (") and "not by a whole unit, or with an upper limit" in positive
     assert negative.startswith("The investment value is negative in p1 (") and "a smaller size than the chosen one being enough" in negative
     assert all(hint.endswith("the value is not expected to be 0.") for hint in (positive, negative))
+    assert empty.startswith("The investment value is empty in p3 (") and "it is not known, which is not the same as 0" in empty
 
 
 @pytest.mark.parametrize("max_chars", [1000, 600])

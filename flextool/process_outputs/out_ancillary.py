@@ -5,7 +5,7 @@ import polars as pl
 
 from flextool.process_outputs._annualize import periods_of, realized_timestep_weight, weighted_period_average
 from flextool.process_outputs.out_flows import capacity_factor
-from flextool.process_outputs.out_storage import by_storage, processes_by_storage, to_storage_unit
+from flextool.process_outputs.out_storage import by_storage, processes_by_storage, storage_of_entity, to_storage_unit
 from flextool.result_table import ResultTable
 
 
@@ -52,7 +52,7 @@ def investment_duals(par, s, v, r, debug):
     def of(entities: pl.DataFrame) -> ResultTable:
         return combined.where(columns=pl.col("entity").is_in(entities.to_series().to_list()))
 
-    combined = _without_lines_that_may_not_pay(combined, v, r)
+    combined = _without_own_integers(_without_lines_that_may_not_pay(combined, v, r), v, s)
 
     # Only a storage's state node is invested in among the nodes: its value is reported under the storage.
     units, connections, storages = of(s.process_unit), of(s.process_connection), of(s.node_state)
@@ -82,6 +82,18 @@ def _without_lines_that_may_not_pay(combined: ResultTable, v, r) -> ResultTable:
     for place, entity in enumerate(combined.columns["entity"]):
         periods = absent.filter(pl.col("entity") == entity)["period"]
         combined = combined.emptied(combined.rows["period"].is_in(periods.to_list()), [place])
+    return combined
+
+
+def _without_own_integers(combined: ResultTable, v, s) -> ResultTable:
+    """*combined* with empty cells for the units and connections whose own operation has integers, which are fixed where the prices come from (:data:`._no_duals.OWN_INTEGERS`), and for a
+    storage with such a connection inside: in every period that such a solve decides, as the value of one period counts the later ones too."""
+    storages = storage_of_entity(s)
+    for column, entity in zip(v.own_integers.values.iter_columns(), v.own_integers.columns["entity"], strict=True):
+        periods = v.own_integers.rows["period"].filter(column == 1.0)
+        same = [place for place, name in enumerate(combined.columns["entity"]) if name == entity or (entity in storages and storages.get(name) == storages[entity])]
+        if same:
+            combined = combined.emptied(combined.rows["period"].is_in(periods.to_list()), same)
     return combined
 
 

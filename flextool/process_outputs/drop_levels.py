@@ -16,7 +16,7 @@ _V_DROP = [
     'online_integer', 'startup_integer', 'shutdown_integer',
     'q_state_up', 'q_state_down', 'q_reserve',
     'q_inertia', 'q_non_synchronous', 'q_capacity_margin',
-    'invest', 'divest', 'invest_fan',
+    'invest', 'divest', 'invest_fan', 'own_integers',
     'divest_built', 'divested_built', 'divest_built_lines',
     'extend', 'extended', 'extend_lines', 'divest_fan',
     # trade (v_trade, commodity price ladder, #57) has its own reduction
@@ -153,7 +153,7 @@ def _reduce_share_per_period(share: ResultTable) -> ResultTable:
 # comes from the solve that realizes the investment there (``d_realize_invest``), see ``_keep_realizing_solve_rows``.
 # The investment duals too (item 266): the v_invest reduced costs and the per-period cap / floor duals.
 _V_REALIZING_SOLVE = frozenset({
-    'invest', 'divest', 'q_capacity_margin',
+    'invest', 'divest', 'own_integers', 'q_capacity_margin',
     'divest_built', 'divested_built', 'divest_built_lines',
     'extend', 'extended', 'extend_lines',
     'dual_invest_connection', 'dual_invest_node', 'dual_invest_unit',

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Sequence
 
 import polars as pl
 
-from flextool.process_outputs._no_duals import solves_without_duals
+from flextool.process_outputs._no_duals import own_integers, solves_without_duals
 from flextool.result_table import ResultTable
 
 if TYPE_CHECKING:
@@ -74,6 +74,7 @@ def read_variables(rolls: "StoredRolls", *, group_entity_invest: pl.DataFrame, d
     v.q_non_synchronous = _read("vq_non_synchronous", ("group",))
     v.q_capacity_margin = _read("vq_capacity_margin", ("group",), has_time=False)
     v.invest = _read("v_invest", ("entity",), has_time=False)
+    v.own_integers = own_integers(rolls, v.invest)
     v.divest = _read("v_divest", ("entity",), has_time=False)
     # The retirements of model-built capacity (empty frames without retirable built capacity): units retired in a
     # period, units retired so far counting in it and their objective term by cost line and report period (CUR;
