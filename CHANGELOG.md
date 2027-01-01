@@ -1,3 +1,15 @@
+## Unreleased (4.11.0)
+
+### Fixes
+- **`co2_max_nested_method` *cap_from_upper_level*: a dispatch below a solve that plans only the later part of a period had too little CO2 left** (since 4.8.0).  Affected are models with `co2_max_annual` in which an earlier
+  solve realizes the first part of a period and the solve that hands down its plan starts after it.  What the earlier solve had emitted was taken off twice: from the limit of the planning solve, and again from each roll of the
+  solve that it contains.  Example: 8 t for the period, 3 t emitted before the plan; the rolls got 2 t instead of 5 t.
+  - *What you saw*: unmet demand or more expensive generation in the dispatch although the plan had none, without an error; or no solution.  With `fee_above_co2_max_annual` the dispatch avoided emissions as if the fee, or a dearer
+    step of its ladder, were due already.
+  - *What changes*: the rolls can now emit what the planning solve planned.  In the table `group__co2_plan__period__t` the `limit` counts from the start of the period, as `realised` does.
+  - Plans that start at the beginning of the period, and `co2_max_cumulative`, give the same results as before.
+  - *Known limitation*: with unequal `timeset_weights` such a plan still does not fit the limit of the rolls, and the period can end below `co2_max_annual` or above it.  Do not split such a period between solves.
+
 ## Unreleased (4.10.0)
 
 Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.

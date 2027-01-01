@@ -5,15 +5,16 @@ U is the solve that directly contains the sub-solve S; it hands its plan for the
 ``plans_to_lower_solve_periods`` (``SolveConfig.plan_periods_handed``).  For a roll of S whose horizon ends at h in
 period d (the end of the roll's last step of d on the base timeline):
 
-    Q_per[g,d] = Pl[g,d](h) + M_per[g,d]·f[d](h)                                           (tonnes)
+    Q_per[g,d] = R_U[g,d] + Pl[g,d](h) + M_per[g,d]·f[d](h)                                (tonnes)
     Pl_tot[g,D](h) = R_rep,U[g,D] + Σ_{d∈U, d≤D} w[d]·Pl[g,d](h_d) + M_tot[g,D]·G(h)   (represented; D: the end of a total)
     Q_tot[g,D] = max(Pl_tot(h) − X, min(Pl_tot(h), E(h)));  X = max(0, Pl_tot(z) − E(z));  E(h) = max(E, R_rep,U + G(h)·(E − R_rep,U))
     E          = R_rep,U + max(U's right side, U's emissions up to D)
     G(h)       = Σ_{d∈U, d≤D} y_d·f[d](h_d) / Σ_{d∈U, d≤D} y_d
 
-Pl: U's cumulative planned tonnes (``SolveHandoff.co2_plan``), linear by hours inside a U step, 0 at the start of the
-period; f: the share of U's hours of d reached by h; a period of U before the roll's periods counts whole (its plan
-end, f = 1), a later one 0.  M, R_rep,U, w (y_d/s_d, what a tonne of the plan counts in U's row): ``SolveHandoff.
+Pl: U's cumulative planned tonnes (``SolveHandoff.co2_plan``), linear by hours inside a U step, 0 at the start of U's
+first step of the period; R_U: the tonnes realized in the period before U, as the row of S takes off all that is realized since
+the start of the period; f: the share of U's hours of d reached by h; a period of U before the roll's periods counts whole (its plan
+end, f = 1), a later one 0.  R_U, M, R_rep,U, w (y_d/s_d, what a tonne of the plan counts in U's row): ``SolveHandoff.
 co2_plan_allowance``.  A period that counts nothing in U's row (an earlier solve realized it) is in neither sum: what was
 emitted there is in R_rep,U.
 
@@ -152,6 +153,7 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
                           f"of solve '{parent_complete}'.")
 
     unused_per: dict[tuple[str, str], float] = {}
+    before_upper: dict[tuple[str, str], float] = {}
     of_period: dict[tuple[str, str], tuple["float | None", float]] = {}   # (above, rounding)
     counted: dict[str, list[tuple[int, str, float, float]]] = {}   # per group (position, period, weight, years)
     totals: dict[str, list[tuple]] = {}   # per group (position, period, unused, carried, at_end, above, rounding)
@@ -161,6 +163,7 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
                 totals.setdefault(g, []).append((position, d, unused, carried, at_end, above, rounding))
                 continue
             of_period[(g, d)] = (above, rounding)
+            before_upper[(g, d)] = carried
             if unused is not None:
                 unused_per[(g, d)] = unused
             if w is not None and position is not None:
@@ -214,7 +217,7 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
             a = anchor.get(d, d)
             if has_plan(g, a):
                 level, share = reached(g, a, at)
-                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share, False, None, *of_period.get((g, a), (None, 0.0))))
+                rows.append((g, d, before_upper.get((g, a), 0.0) + level + unused_per.get((g, a), 0.0) * share, False, None, *of_period.get((g, a), (None, 0.0))))
     for g in sorted(total_groups):
         for end, last, unused, carried, at_end, above, rounding in totals.get(g, ()) if g not in missing else ():
             def planned_up_to(level_of) -> tuple[float, float]:

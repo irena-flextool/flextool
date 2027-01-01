@@ -28,10 +28,10 @@ def _map(rows: dict, name: str) -> api.Map:
 
 def _run(tmp_path_factory, *, first: float, solve: dict = ROLLS, entities: list = (), values: list = (),
          solves: "dict | None" = None, light_hours: "int | None" = None,
-         timesets: "dict | None" = None, just_db: bool = False) -> "dict | str":
+         timesets: "dict | None" = None, top: "list | None" = None, just_db: bool = False) -> "dict | str":
     """The toy with weight *first* in t1-t4 and 4 - *first* in t5-t8, *solve* as its one solve or *solves*.  With
     *light_hours*, 10 steps: that many of weight *first*, then 4 - *first*.  *timesets* ``{name: (first step, hours, {step:
-    weight} or None)}`` are added; then every solve is in ``model.solves``.  *just_db*: the database's URL, without a run."""
+    weight} or None)}`` are added; then every solve is in ``model.solves``, or those of *top*.  *just_db*: the database's URL, without a run."""
     n, change = (8, 4) if light_hours is None else (10, light_hours)
     steps = [f"t{i}" for i in range(1, n + 1)]
     common = {"solve_mode": "single_solve", "period_timeset": _map({"p1": "ts"}, "period"),
@@ -41,12 +41,13 @@ def _run(tmp_path_factory, *, first: float, solve: dict = ROLLS, entities: list 
                 ("commodity", "fuel"), ("commodity__node", ("fuel", "mine")), ("unit", "coal"), ("unit", "clean"),
                 ("unit__inputNode", ("coal", "mine")), ("unit__outputNode", ("coal", "e")),
                 ("unit__outputNode", ("clean", "e")), *(("solve", s) for s in solves), *entities]
-    values = [("model", "flextool", "solves", api.Array(list(solves) if timesets else [next(iter(solves))])),
+    values = [("model", "flextool", "solves", api.Array(top or (list(solves) if timesets else [next(iter(solves))]))),
               ("timeline", "tl", "timestep_duration", _map(dict.fromkeys(steps, 1.0), "time")),
               *((("timeset", ts, name, value)) for ts in ("ts", "ts_up") for name, value in (
                   ("timeline", "tl"), ("timeset_duration", _map({"t1": float(n)}, "time")),
                   ("timeset_weights", _map({t: first if i < change else 4.0 - first for i, t in enumerate(steps)}, "time")))),
-              ("node", "e", "node_type", "balance"), ("node", "e", "inflow", -10.0),
+              ("node", "e", "node_type", "balance"),
+              *([] if any(v[:3] == ("node", "e", "inflow") for v in values) else [("node", "e", "inflow", -10.0)]),
               ("node", "e", "penalty_up", 10_000.0), ("node", "e", "penalty_down", 10_000.0),
               ("node", "mine", "node_type", "commodity"), ("commodity", "fuel", "co2_content", 1.0),
               *((("unit", u, "existing", 50.0)) for u in ("coal", "clean")),
