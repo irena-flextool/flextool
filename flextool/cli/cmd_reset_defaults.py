@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 from flextool._child_python import database_command
+from flextool.run_input import refuse_nodal_file
 
 MODULE = "flextool.cli.cmd_reset_defaults"
 PROG = "flextool-reset-defaults"
@@ -70,6 +71,7 @@ def summary(path: Path, outcome) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    refuse_nodal_file(args.database)
     from flextool.cli._console import tolerant_console_encoding
     from flextool.engine.input._solve_state import FlexToolConfigError
     from flextool.update_flextool.database_copy import DatabaseCopyError

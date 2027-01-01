@@ -21,6 +21,7 @@ from flextool.cli._console import run_tool
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
 from flextool.process_inputs.refused_items import EXIT_REFUSED, SKIP_REFUSED, SKIP_REFUSED_HELP
 from flextool.process_inputs.write_to_input_db import write_to_flextool_input_db
+from flextool.run_input import refuse_nodal_file
 
 
 def _target_path(target_db_url: str) -> Path | None:
@@ -51,6 +52,7 @@ def main():
                         help=f"{SKIP_REFUSED_HELP}. Not for FlexTool 2.x and 3.x inputs.")
 
     args = parser.parse_args()
+    refuse_nodal_file(args.target_db_url)
 
     if args.migration_follows:
         script_dir = os.path.dirname(os.path.abspath(__file__))

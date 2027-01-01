@@ -34,6 +34,7 @@ from flextool.assistant.errors import ToolError
 from flextool.assistant.inputs._values import shown
 from flextool.input_data._data import Definition, InputData, ValueTable
 from flextool.input_data._scenario_rules import active_entities, stated_activity, winners
+from flextool.source_kinds import is_nodal_file
 
 if TYPE_CHECKING:
     from flextool.update_flextool.shipped_defaults import DefaultDifference
@@ -388,7 +389,7 @@ def load_uncached(path: Path) -> InputDB:
     try:
         data = load_input(Path(path), alternatives="all", lock_timeout=SQLITE_TIMEOUT_S)
     except InputVersionError as exc:
-        refusal = _version_refusal(exc, name)
+        refusal = _version_refusal(exc, name, only_read=is_nodal_file(path))
     except Exception as exc:  # noqa: BLE001 — SQLAlchemy errors of a damaged or locked file
         from flextool.update_flextool.frozen import is_locked
 
@@ -403,10 +404,13 @@ def load_uncached(path: Path) -> InputDB:
     return InputDB(Path(path), key, data)
 
 
-def _version_refusal(exc: InputVersionError, name: str) -> ToolError:
-    """The loader's refusal in the assistant's words (its own name the path of the file)."""
+def _version_refusal(exc: InputVersionError, name: str, *, only_read: bool) -> ToolError:
+    """The loader's refusal in the assistant's words (its own name the path of the file); for a file that FlexTool *only*
+    *reads* and cannot upgrade, its own words say what to do."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
+    if only_read and exc.state in ("older", "schema"):
+        return ToolError("unreadable", name=name, reason=_first_line(exc))
     if exc.state in ("older", "newer"):
         return ToolError("needs_migration" if exc.state == "older" else "newer_database", db=exc.found,
                          tool=FLEXTOOL_DB_VERSION)

@@ -18,6 +18,7 @@ from flextool.process_inputs.write_old_flextool_to_db import (
     ImportStrictError,
     import_old_flextool_xlsm,
 )
+from flextool.run_input import refuse_nodal_file
 
 
 def main() -> int:
@@ -76,6 +77,7 @@ def main() -> int:
         help="Enable verbose (DEBUG) logging",
     )
     args = parser.parse_args()
+    refuse_nodal_file(args.target_db_url)
 
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,

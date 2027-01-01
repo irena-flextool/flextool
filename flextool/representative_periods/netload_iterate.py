@@ -100,6 +100,7 @@ from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
 )
 from flextool.representative_periods.scenario_stack import SOLVES_SUFFIX, has_selection
+from flextool.run_input import refuse_nodal_file
 from flextool.scenario_solves import SOLVE_PARAMETERS, SolveInfo, solves_of
 from flextool.sqlite_url import as_db_url
 from flextool.update_flextool.db_handle import chooses_values, url_filters
@@ -782,6 +783,7 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
+    refuse_nodal_file(args.db)
     url = as_db_url(args.db)
 
     alternative_name = args.alternative_name or (

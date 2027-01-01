@@ -39,6 +39,7 @@ from flextool.representative_periods._scenario_input import read_scenario
 from flextool.representative_periods.netload_inputs import read_netload_inputs, split_series
 from flextool.representative_periods.scenario_stack import hidden_by, other_scenarios, place_on_top
 from flextool.representative_periods.weights import compute_weight_matrix
+from flextool.run_input import refuse_nodal_file
 from flextool.scenario_solves import solves_of
 from flextool.sqlite_url import as_db_url
 from flextool.update_flextool.extensions import shipped_tags
@@ -898,6 +899,7 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    refuse_nodal_file(args.db_url)
     region_groups = (
         [g.strip() for g in args.region_groups.split(",") if g.strip()]
         if args.region_groups

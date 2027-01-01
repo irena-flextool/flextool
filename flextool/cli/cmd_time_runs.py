@@ -54,6 +54,7 @@ from flextool._errors import FlexToolConfigError
 from flextool._child_python import engine_env, python_module_argv
 from flextool._resources import package_data_path
 from flextool._solver_config_source import gui_solver_config_ladder, solver_config_dir_flags
+from flextool.source_kinds import is_nodal_file
 from flextool.sqlite_url import sqlite_url_string
 
 #: "Threads per run" default of the FlexTool window (``gui/data_models.py``, ``max_cores_per_job``).
@@ -422,10 +423,12 @@ def collect_runs(args: argparse.Namespace, build_folder: Path) -> list[Run]:
 
         path = sqlite_path_from(db)
         if path is None or not path.is_file():
-            raise SystemExit(f"No .sqlite file at {db}")
+            raise SystemExit(f"No input database at {db}")
         path = path.resolve()
         scenarios = db_scenarios(path)  # (first: a clear message for a file that cannot be run, before copying)
-        sources.append((path.name, sqlite_url_string(_copy_db(path, build_folder, index)), scenarios))
+        # A run cannot write to a nodal-db file, so it needs no copy.
+        url = str(path) if is_nodal_file(path) else sqlite_url_string(_copy_db(path, build_folder, index))
+        sources.append((path.name, url, scenarios))
     json_paths = ([_resolve_source(s) for s in args.source] if args.source
                   else ([] if args.db else canonical_sources()))
     for json_path in json_paths:

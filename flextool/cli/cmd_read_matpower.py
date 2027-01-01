@@ -8,6 +8,7 @@ from flextool.process_inputs.read_matpower import (
     create_flextool_db_from_matpower,
     read_matpower,
 )
+from flextool.run_input import refuse_nodal_file
 from flextool.update_flextool.extensions import add_selection_arguments, selection_from_args
 
 
@@ -43,6 +44,7 @@ def main() -> None:
     )
     add_selection_arguments(parser)
     args = parser.parse_args()
+    refuse_nodal_file(args.target_db)
 
     print(f"Reading MATPOWER file: {args.matpower_file}")
     try:

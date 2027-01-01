@@ -31,6 +31,7 @@ from flextool.calibrate._final_outputs import (
 from flextool.calibrate._report import format_summary, remaining_by_cause, write_report
 from flextool.calibrate._sizing import DEFAULT_SIZING, SIZING_MODES
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.run_input import refuse_nodal_file
 
 DEFAULT_WORK_DIR = Path("calib_work")
 DEFAULT_OUT_ROOT = Path("calib_out")
@@ -334,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
+    refuse_nodal_file(args.db)
     # The scenario name (or --output-subdir) becomes folder names (output_parquet/<folder>/,
     # calibration_reports/<folder>/).
     from flextool.safe_names import UnsafeNameError, check_output_name

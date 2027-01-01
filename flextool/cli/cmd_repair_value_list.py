@@ -244,10 +244,12 @@ def main(argv: list[str] | None = None, *, ask=None) -> int:
     from spinedb_api.exception import SpineDBAPIError
 
     from flextool.cli._console import ask as console_ask, tolerant_console_encoding
+    from flextool.run_input import refuse_nodal_file
     from flextool.update_flextool import value_list_answers as va
     from flextool.update_flextool import value_list_repair as vr
 
     tolerant_console_encoding()  # an entity name outside a cp1252 pipe's code page must not stop the tool
+    refuse_nodal_file(args.database)
     try:
         return _run(args, ask if ask is not None else (console_ask if _interactive() else None))
     except (vr.RepairError, va.AnswersError, OSError) as exc:

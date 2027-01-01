@@ -34,6 +34,7 @@ from flextool.process_inputs.workbook_import import (
     refuse_other_version,
 )
 from flextool.process_inputs.write_self_describing_to_db import import_sheets
+from flextool.run_input import refuse_nodal_file
 from flextool.sqlite_url import sqlite_file_path
 from flextool.update_flextool.data_version import DataVersionError
 from flextool.update_flextool.db_handle import database_url
@@ -74,6 +75,7 @@ def main() -> None:
     )
     parser.add_argument(SKIP_REFUSED, action="store_true", help=f"{SKIP_REFUSED_HELP}.")
     args = parser.parse_args()
+    refuse_nodal_file(args.target_db_url)
 
     print(f"Reading Excel: {args.xlsx_path}")
     info = detect_excel_format(args.xlsx_path)
