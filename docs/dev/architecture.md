@@ -934,6 +934,9 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | `generate_canonical.py` | Project authoritative fixtures into derived canonical DBs. |
 | `extend_tests_fixture.py` | Agent-friendly YAML-delta workflow for append-only fixture additions. |
 | `install_info.py` | How FlexTool is installed (editable git checkout or wheel), its self-upgrade commands, and FlexTool's own version (below). |
+| `addons.py` | The programs an extra of FlexTool installs beside it (Spine Toolbox; nodal-editor is listed, not available yet): the table `ADDONS`, their states and versions, and `run`, which installs and removes them. `flextool-update --list / --add / --remove` calls it, and the Update FlexTool dialog starts that command as a job. |
+| `environment_packages.py` | The installed packages by their metadata, and `removal_plan`: which of them only an add-on needed (in doubt a package stays). |
+| `open_programs.py` | The programs of this Python environment that are open (editors, add-ons, runs, FlexTool windows): pip waits for them. |
 
 **FlexTool's own version** is read only by `install_info.flextool_version()` (a static guard in
 `tests/test_invariant_guards.py` refuses `version("flextool")` elsewhere): in an editable git checkout it reads

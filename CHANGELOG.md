@@ -39,6 +39,15 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
     before; for a failed second solve warning W-0670 says so.
   - *`--warm-start` with `--save-memory`* no longer uses the basis of a solve with integers, as without `--save-memory`.
   - *The time limit* (`--solver-time-limit`) holds for each of the two solves.
+- **Spine Toolbox can be installed, updated and removed in *Update FlexTool***: the dialog lists the add-ons as check boxes with their versions; nodal-editor is listed too, and is not available for installation yet.  Tick or clear a box and
+  press *Apply*, which shows what will be done and asks once.
+  - *Removing* also takes away the packages that only Spine Toolbox needed (about 790 MB).  They are listed first, and one check box keeps them.  What FlexTool or another installed package needs stays.
+  - *Versions*: *Check* also looks for the newest Spine Toolbox that fits this FlexTool, and only that one is offered.  *Update* now brings the installed Spine Toolbox up to date too; until now it was only kept.
+  - *While scenarios run or an editor is open*, *Apply* and *Update* are greyed out, and the dialog names what to close.
+  - *Afterwards* a message says what was done, by the installed versions before and after, and whether FlexTool needs a restart.  When something fails, it has the command that repairs it.
+  - *In a terminal*: `flextool-update --list`, `--add toolbox` and `--remove toolbox`.
+  - *In the Windows bundle*, an update from the window no longer ties FlexTool to the folder where it was made: the bundle can still be moved afterwards.
+  - Opening the results database from Spine Toolbox's workflow or a terminal now says when Spine Toolbox is missing, and how to install it.
 - **The export to Excel reads the database faster**: 6 seconds instead of 11 for 1000 hourly series, with a quarter less memory.  The workbook is the same.
 - **Calibrate investments and the network view open faster**: the solve list and the network are read without the rest of the database, once until the file changes.
   When the solves of a scenario cannot be read, for example because parameter defaults were changed, the calibration window now says why and leaves that scenario out; the others can be calibrated.  It reads the solves again

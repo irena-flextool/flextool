@@ -38,7 +38,7 @@ Editing an input source jumps out to the Spine database editor or a spreadsheet 
 
 Each project lives in `projects/<name>/` and owns its own input sources, execution history, and `settings.yaml`. The **Project** drop-down switches between projects; **Projects…** next to it opens the project dialog. **Create** makes an empty project and opens it. Under the list of projects, **Rename…** (or F2) and **Delete** act on the selected project, **Export…** writes it to a project package, **Verify…** checks a package file and **Import…** unpacks one (see [Sharing a project](#sharing-a-project)); **Open the selected project** opens it.
 
-At the top right are **Messages** (see [Messages](#messages)), **UI settings…** and **Update FlexTool…** ([Update notifications](install_gui.md#update-notifications)). **UI settings…** opens a menu with:
+At the top right are **Messages** (see [Messages](#messages)), **UI settings…** and **Update FlexTool…** ([Update notifications](install_gui.md#update-notifications), and [Add-ons](install_gui.md#add-ons): install or remove Spine Toolbox). **UI settings…** opens a menu with:
 
 - **UI font size** (not on Windows, where the theme's fonts ignore it; use the display scaling there) — radio choices (8, 9, 10, 11, 12, 14 pt; default 9 pt) plus **Custom…** to enter any integer between 6 and 32. The chosen size is applied live to every named Tk font (body / menu / heading / tooltip / fixed) and persisted to `projects/projects.yaml`. See [Display and fonts](#display-and-fonts).
 - **Code/log font size** — the size of the fixed-width font of the logs: **Auto (match UI)**, the same choices, or **Custom…**.

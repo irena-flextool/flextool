@@ -181,13 +181,38 @@ python update_flextool.py --skip-git
 
 Click **Update FlexTool…** in the top-right of the main window (next to **UI settings…**). FlexTool detects how it is installed and runs the right upgrade automatically — for a git checkout the pull of `flextool-update` (the Spine Toolbox files under `.spinetoolbox/` put back first, your project's settings merged back, `git pull --ff-only`) plus an editable reinstall, or `pip install --upgrade` for a PyPI install — and streams the output to the Execution window. **Restart FlexTool when it finishes** for the new version to take effect.
 
-The dialog has an **Install Spine Toolbox** checkbox. Spine Toolbox is a large, optional dependency that is required to open `.sqlite` input sources in the Spine DB Editor; leave it unticked if you do not need it. (It is ticked by default when Spine Toolbox is already installed, so updating keeps it.)
+The installed [add-ons](#add-ons) are updated too, to the newest versions that FlexTool allows.
+
+### Add-ons
+
+The **Update FlexTool…** dialog lists the programs that can be installed beside FlexTool, in FlexTool's own Python environment:
+
+- **Spine Toolbox**: its Spine DB Editor edits `.sqlite` input sources (**Edit**) and opens `results.sqlite`. It takes about 800 MB on the disk.
+- **nodal-editor**, an editor for nodal-db files: not available for installation yet.
+
+A ticked box is an installed add-on, with its version beside it. To install one, tick its box; to remove it, clear the box. Nothing happens until you press **Apply**, which lists what will be done and asks once. The work runs as a job in the Execution window, and a message then says what was done and whether FlexTool needs a restart. After a **Check**, each row also shows the newest version that this FlexTool allows, and an older add-on gets an **update to …** box.
+
+- *Removing* an add-on also removes the packages that only it needed. The question lists them with their sizes. They are found from what the installed packages say they need: a package that FlexTool or another installed package needs stays, and so does one that you installed by its name. FlexTool cannot know that you use one of the listed packages in your own scripts: then clear **Remove also the … packages**, and they all stay.
+- *While something is open*, **Apply** and **Update** are greyed out and the dialog names it: running or waiting scenarios and other jobs, a Spine DB Editor, Spine Toolbox, or another FlexTool window of the same Python environment. Close it; the dialog closes nothing itself.
+- *If it fails*, for example without a network, FlexTool keeps working, and the message has the command that installs the add-on or repairs the packages.
+- *In the Windows bundle* Spine Toolbox is a program of its own (`spinetoolbox.exe`): its box is fixed.
+- A Spine Toolbox that you installed from a folder or a Git address is shown with that address, and is never updated here.
+
+The same from a terminal, with the FlexTool environment active:
+
+```bash
+flextool-update --list                # the add-ons, their versions and the newest one that FlexTool allows
+flextool-update --add toolbox         # install Spine Toolbox, or update it
+flextool-update --remove toolbox      # remove it; lists the packages and asks (--yes: does not ask; --keep-packages: only the add-on)
+```
+
+Do not use `pip install spinetoolbox`: pip then does not look at FlexTool's limits, and can install a version of `spinedb-api` that FlexTool cannot use. `flextool-update --add toolbox` also repairs that.
 
 ### Update notifications
 
 By default FlexTool makes one lightweight check at startup — against PyPI, or your git remote for a git checkout — for a newer version. When one is available the **Update FlexTool…** button is highlighted. For a FlexTool installed from PyPI, the [message list](flextool_gui_interface.md#messages) also shows "A newer FlexTool is available" until you update or dismiss it. The check fails silently if you are offline or the network is restricted.
 
-The dialog's **Check** button asks again.  Its **Update** button is on when a newer version is known or nothing was checked yet, and off when FlexTool is up to date or a check could not tell (offline, or no answer): then the status says so, and **Update** stays off until a check finds a newer version.
+The dialog's **Check** button asks again, and asks PyPI for the add-ons' versions.  Its **Update** button is on when a newer version is known or nothing was checked yet, and off when FlexTool is up to date or a check could not tell (offline, or no answer): then the status says so, and **Update** stays off until a check finds a newer version.
 
 To disable it, untick **Check for updates on startup** in the Update FlexTool dialog (the choice is remembered), or set the environment variable `FLEXTOOL_NO_UPDATE_CHECK=1` to suppress the check entirely.
 

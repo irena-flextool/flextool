@@ -230,7 +230,7 @@ On each run it:
    project's *Input data* database; one that cannot be migrated is listed and
    the update exits with 1
 
-The window's *Update FlexTool* button runs `install_info.upgrade_steps` instead.
+The window's *Update FlexTool* button runs `addons.update_steps` (`install_info.upgrade_steps` with the installed add-ons) instead.
 
 ## Adding a schema change
 
