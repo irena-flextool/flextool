@@ -192,9 +192,14 @@ The **Update FlexTool…** dialog lists the programs that can be installed besid
 
 A ticked box is an installed add-on, with its version beside it. To install one, tick its box; to remove it, clear the box. Nothing happens until you press **Apply**, which lists what will be done and asks once. The work runs as a job in the Execution window, and a message then says what was done and whether FlexTool needs a restart. After a **Check**, each row also shows the newest version that this FlexTool allows, and an older add-on gets an **update to …** box.
 
-- *Removing* an add-on also removes the packages that only it needed. The question lists them with their sizes. They are found from what the installed packages say they need: a package that FlexTool or another installed package needs stays, and so does one that you installed by its name. FlexTool cannot know that you use one of the listed packages in your own scripts: then clear **Remove also the … packages**, and they all stay.
-- *While something is open*, **Apply** and **Update** are greyed out and the dialog names it: running or waiting scenarios and other jobs, a Spine DB Editor, Spine Toolbox, or another FlexTool window of the same Python environment. Close it; the dialog closes nothing itself.
-- *If it fails*, for example without a network, FlexTool keeps working, and the message has the command that installs the add-on or repairs the packages.
+- *Removing* an add-on also removes the packages that only it needed. The question lists them with their sizes, and says in one line what stays and why. When in doubt, a package stays:
+    - what FlexTool or another installed package needs, and what FlexTool can use without needing it (`networkx`, for the network view);
+    - what shares files with a package that stays;
+    - what was installed by its own name, as far as pip has noted it. pip notes nothing when the package was there already: if you installed Spine Toolbox first and then ran `pip install ipykernel`, `ipykernel` is still on the list. If you use one of the listed packages yourself, for example in notebooks, clear **Remove also the … packages**, and they all stay.
+- *While something is open*, **Apply** and **Update** are greyed out and the dialog names it: running or waiting scenarios and other jobs, and every program that runs from the same Python environment, such as a Spine DB Editor, another FlexTool window, a notebook, or an AI agent that is connected to FlexTool. Close it; the dialog closes nothing itself. If a program cannot be closed, or is named wrongly, tick **Go on all the same**: an open program can then stop working, and on Windows the change can fail in the middle. This does not skip FlexTool's own jobs.
+- *While the packages are changed*, scenarios and other jobs wait, and **Edit** says why it does not open a database.
+- *If it fails or is stopped*, for example without a network, FlexTool keeps working in most cases, and the message has the command that goes on. Packages that are left without the add-on are counted in its row: tick **remove them**, or run `flextool-update --remove toolbox` again. If pip was stopped while it moved files, it leaves folders whose names start with `~`. FlexTool names them, and removes no packages until they are deleted: the dialog offers that with the next removal, and `flextool-update --clean-up` does it in a terminal.
+- *If other programs in the environment no longer fit together* after a change, the message names them. FlexTool and the add-on work all the same.
 - *In the Windows bundle* Spine Toolbox is a program of its own (`spinetoolbox.exe`): its box is fixed.
 - A Spine Toolbox that you installed from a folder or a Git address is shown with that address, and is never updated here.
 
@@ -204,7 +209,10 @@ The same from a terminal, with the FlexTool environment active:
 flextool-update --list                # the add-ons, their versions and the newest one that FlexTool allows
 flextool-update --add toolbox         # install Spine Toolbox, or update it
 flextool-update --remove toolbox      # remove it; lists the packages and asks (--yes: does not ask; --keep-packages: only the add-on)
+flextool-update --clean-up            # delete what a stopped pip left, and install again what FlexTool then misses
 ```
+
+`--even-if-open` goes on while programs of the environment are open.
 
 Do not use `pip install spinetoolbox`: pip then does not look at FlexTool's limits, and can install a version of `spinedb-api` that FlexTool cannot use. `flextool-update --add toolbox` also repairs that.
 

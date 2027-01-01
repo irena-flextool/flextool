@@ -41,10 +41,13 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   - *The time limit* (`--solver-time-limit`) holds for each of the two solves.
 - **Spine Toolbox can be installed, updated and removed in *Update FlexTool***: the dialog lists the add-ons as check boxes with their versions; nodal-editor is listed too, and is not available for installation yet.  Tick or clear a box and
   press *Apply*, which shows what will be done and asks once.
-  - *Removing* also takes away the packages that only Spine Toolbox needed (about 790 MB).  They are listed first, and one check box keeps them.  What FlexTool or another installed package needs stays.
+  - *Removing* also takes away the packages that only Spine Toolbox needed (about 790 MB).  They are listed first, and one check box keeps them.  When in doubt, a package
+    stays: what FlexTool or another package needs or can use (`networkx` for the network view), what shares files with a package that stays, and what pip has noted as installed by name.  One line says what stays and why.
   - *Versions*: *Check* also looks for the newest Spine Toolbox that fits this FlexTool, and only that one is offered.  *Update* now brings the installed Spine Toolbox up to date too; until now it was only kept.
-  - *While scenarios run or an editor is open*, *Apply* and *Update* are greyed out, and the dialog names what to close.
-  - *Afterwards* a message says what was done, by the installed versions before and after, and whether FlexTool needs a restart.  When something fails, it has the command that repairs it.
+  - *While scenarios run or another program of the same Python environment is open*, *Apply* and *Update* are greyed out, and the dialog names what to close.  *Go on all the same* skips this for the programs, if one cannot be closed
+    or is named wrongly.  While the packages are changed, scenarios and other jobs wait, and *Edit* says why.
+  - *Afterwards* a message says what was done, by the installed versions before and after, and whether FlexTool needs a restart.  When something fails or is stopped, it has the command that
+    goes on, and a second attempt finishes the removal.  `flextool-update --clean-up` deletes the folders that a stopped pip leaves.
   - *In a terminal*: `flextool-update --list`, `--add toolbox` and `--remove toolbox`.
   - *In the Windows bundle*, an update from the window no longer ties FlexTool to the folder where it was made: the bundle can still be moved afterwards.
   - Opening the results database from Spine Toolbox's workflow or a terminal now says when Spine Toolbox is missing, and how to install it.
