@@ -52,13 +52,11 @@ def _real_periods(time_list: dict, period_branch: list) -> list[str]:
     return [str(p) for p, steps in (time_list or {}).items() if steps and str(p) not in branches]
 
 
-def _span(time_index, period: str, steps: list) -> "tuple[int, str, int, int] | None":
-    """``(rank, base timeline, start of the first step, end of the last step)`` of ``steps`` of ``period``."""
-    first = time_index.span(period, str(steps[0].timestep), steps[0].duration)
-    last = time_index.span(period, str(steps[-1].timestep), steps[-1].duration)
-    if first is None or last is None or first[1] != last[1]:
-        return None
-    return first[0], first[1], first[2], last[3]
+def _time(spans) -> "set[tuple[int, str, int]]":
+    """The base time steps ``(rank, base timeline, index)`` that the steps *spans* ``(rank, base timeline, start, stop)``
+    cover, so that steps of different length compare by time; empty when a step has no place on a base timeline."""
+    spans = list(spans)
+    return set() if None in spans else {(rank, root, at) for rank, root, start, stop in spans for at in range(start, stop)}
 
 
 def _points(upper: list, period: str, value_of: dict) -> dict:
@@ -248,27 +246,36 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
 def _check_span(*, state, solve_periods: list, complete_solve_name: str, parent_complete: "str | None",
                 upper: list, complete_active_time_list: dict, time_index, warned: set,
                 stochastic: bool = False) -> None:
-    """Raise once per solve when U's steps of a planned period do not span the same hours of the same base timeline
-    as the solve's complete steps of it: the plan cannot be placed on the solve's time (another timeline), or the
-    solve holds only part of the period (a chain of solves that splits it)."""
+    """Raise once per solve when U's steps of a planned period do not cover the same hours of the same base timeline
+    as the solve's complete steps of it: the plan cannot be placed on the solve's time (another timeline), the
+    solve holds only part of the period (a chain of solves that splits it), or one of them holds a sample of the other's
+    hours, so that the plan is for another amount of time.  The same gaps in both are fine."""
     if ("co2_span", complete_solve_name) in warned:
         return
     warned.add(("co2_span", complete_solve_name))
-    bad = []
+    bad, lacking = [], []
     for d in solve_periods:
         rows = [u for u in upper if u[4] == d]
         steps = complete_active_time_list.get(d) or []
-        mine = _span(time_index, d, steps) if steps else None
-        theirs = (rows[0][0], rows[0][1], rows[0][2], rows[-1][3]) if rows else None
-        if mine is None or theirs is None or mine != theirs:
+        mine = _time(time_index.span(d, str(step.timestep), step.duration) for step in steps)
+        theirs = _time(u[:4] for u in rows)
+        if not mine or mine != theirs:
             bad.append(d)
+        if {at[:2] for at in mine} == {at[:2] for at in theirs}:    # one timeline: name the first step that one of them lacks
+            for name, lacks in ((parent_complete, mine - theirs), (complete_solve_name, theirs - mine)):
+                if lacks:
+                    _rank, root, first = min(lacks)
+                    lacking.append(f"'{name}' does not hold {time_index.step_names(root)[first]} of {d}"
+                                   + (f" and {len(lacks) - 1} more of its time steps" if len(lacks) > 1 else ""))
     if bad:
         from flextool.engine.input._solve_state import FlexToolConfigError
         raise FlexToolConfigError(
             f"Solve '{parent_complete}' hands its CO2 plan for {', '.join(bad)} to solve '{complete_solve_name}' "
             "(co2_max_nested_method cap_from_upper_level), but the two solves do not cover the same hours of "
-            f"{'that period' if len(bad) == 1 else 'those periods'} on the same timeline. Give both solves the same "
-            "timeline and the whole period, or set co2_max_nested_method to evenly_over_time."
+            f"{'that period' if len(bad) == 1 else 'those periods'} on the same timeline"
+            f"{' (' + '; '.join(lacking) + ')' if lacking else ''}. Give both solves the same "
+            "timeline and the same hours of the period (timeset_duration of their timesets; the time steps can differ in "
+            "length), or set co2_max_nested_method to evenly_over_time."
             + (f" A stochastic solve plans the realised branch only: give the period a branch realized: yes in the "
                f"stochastic_branches of '{parent_complete}'." if stochastic else ""))
 

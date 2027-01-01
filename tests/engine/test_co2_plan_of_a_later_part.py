@@ -13,6 +13,7 @@ from __future__ import annotations
 import pytest
 import spinedb_api as api
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.result_frames import read_lean_parquet
 from tests.engine._unit_db import utf8, write_run_outputs
 from tests.engine.test_rolling_timeset_weights import _coal, _map, _run
@@ -158,3 +159,33 @@ def test_a_period_of_two_planning_solves_keeps_its_plan(tmp_path_factory):
                          ("group", "g", "co2_method", "annual"), ("group", "g", "co2_max_annual", CAP),
                          ("group", "g", "co2_max_nested_method", "cap_from_upper_level")])
     assert [_coal(step) for name, step in steps.items() if name.startswith("L")] == pytest.approx([3.0, 5.0] * 3, abs=1e-6)
+
+
+@pytest.mark.parametrize("upper, lower, lacks", [
+    ("gaps", "ts", "'U' does not hold t3 of p1 and 3 more"), ("ts", "gaps", "'L' does not hold t3 of p1 and 3 more"),
+    ("gaps", "gaps", None), ("gaps_2h", "gaps", None)], ids=["upper", "lower", "both", "both_upper_2h"])
+def test_solves_with_gaps_in_their_time(tmp_path_factory, upper, lower, lacks):
+    """The timeset *gaps* has t1-t2 and t7-t8 only.  A plan for 4 of the 8 h is 4 t of the 8 t, so the run stops (it went on with half of
+    the cap, and unmet demand).  With the same gaps in both solves the period is 4 h, and the cap 4 t: 3 t in t1-t2, where only coal can
+    run, and 1 of the 2 MWh in t7-t8.  (A solve with gaps cannot roll.)"""
+    steps = [f"t{i}" for i in range(1, 9)]
+
+    def run():
+        solves = {"U": {"period_timeset": _map({"p1": upper}, "period"), "contains_solves": api.Array(["L"]), "realized_periods": api.Array([]),
+                        "plans_to_lower_solve_periods": api.Array(["p1"]), **({"new_stepduration": 2.0} if upper == "gaps_2h" else {})},
+                  "L": {"period_timeset": _map({"p1": lower}, "period"), **({} if lower == "gaps" else ROLLS)}}
+        return _run(tmp_path_factory, first=2.0, solves=solves, top=["U"], timesets={"all": ("t1", 8, None)},
+                    entities=[("group", "g"), ("group__node", ("g", "mine")), ("timeset", "gaps"), ("timeset", "gaps_2h")],
+                    values=[*(("timeset", name, key, value) for name in ("gaps", "gaps_2h") for key, value in (
+                                ("timeline", "tl"), ("timeset_duration", _map({"t1": 2.0, "t7": 2.0}, "time")))),
+                            ("node", "e", "inflow", _map({t: -1.5 if t < "t3" else -1.0 for t in steps}, "time")),
+                            ("unit", "clean", "availability", _map({t: float(t > "t6") for t in steps}, "time")),
+                            ("group", "g", "co2_method", "annual"), ("group", "g", "co2_max_annual", CAP),
+                            ("group", "g", "co2_max_nested_method", "cap_from_upper_level")])
+    if lacks:
+        with pytest.raises(FlexToolConfigError, match=f"do not cover the same hours.*{lacks}"):
+            run()
+        return
+    nested = list(run().values())
+    assert [_coal(s) for s in nested] == pytest.approx([4.0, 4.0], abs=1e-6)
+    assert _of_group(nested[1:], "p_co2_plan_quota_annual") == pytest.approx([4.0], abs=1e-6)

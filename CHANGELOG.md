@@ -8,11 +8,19 @@
     step of its ladder, were due already.
   - *What changes*: the rolls can now emit what the planning solve planned.  In the table `group__co2_plan__period__t` the `limit` counts from the start of the period, as `realised` does.
   - Plans that start at the beginning of the period, and `co2_max_cumulative`, give the same results as before.
-- **A solve that hands its plan for a part of a period to the solves it contains weighs the time steps as they do.**  Affected are models with unequal `timeset_weights` in a period that several solves realize, and a solve above one of them
-  that lists the period in `plans_to_lower_solve_periods`, for example a storage solve above a dispatch.  The solves that realize the period have one set of weights for it (since 4.8.3), but the solve above kept its own.
+- **A solve that hands its plan for a part of a period to the solves it contains weighs the time steps as they do.**  Affected are models in which several solves realize parts of one period, one of them has unequal
+  `timeset_weights` there, and a solve above them lists the period in `plans_to_lower_solve_periods`, for example a storage solve above a dispatch.  The solves that realize the period have one set of weights for it
+  (since 4.8.3), but the solve above kept its own (without `timeset_weights`: every time step alike).
   - Its CO2 plan (*cap_from_upper_level*) was in other tonnes than the limits of the rolls, and the period could end below `co2_max_annual` or above it.  Now it ends at the limit.
-  - Its costs, and so its storage plan, can change, also without a CO2 limit: it now saves the stored energy for the hours that count most in the year, as the dispatch below it does.
-  - Solves without `timeset_weights` or with equal ones, periods that one solve realizes, and representative periods are as before.
+  - Its costs, and so its storage plan and investments, can change, also without a CO2 limit: it now counts each hour as much as the dispatch below it does.
+  - This holds for a solve with all the time that the solves below it have in the period.  A solve with a sample of it, such as some weeks with `timeset_weights`, keeps its own weights: they say how much of the year
+    each time step stands for.
+  - Periods that one solve realizes, periods in which no solve has unequal `timeset_weights`, and representative periods are as before.
+- **`co2_max_nested_method` *cap_from_upper_level*: a CO2 plan for only some of the hours stops the run with an error** (since 4.8.0).  Affected are models in which the solve that hands down the plan and the solve that it contains
+  start and end at the same time in a period, but one of them leaves out hours in between, for example an investment solve with two weeks of a month above a dispatch of the whole month.  Such models ran until now, with wrong
+  results: a plan for half of the hours gave the dispatch half of `co2_max_annual`, and demand was not met.
+  - *What you do*: the message names the first time step that is missing.  Give both solves the same hours of the period (their time steps can differ in length), or set `co2_max_nested_method` to *evenly_over_time*.
+  - Two solves that leave out the same hours run as before.
 - **A rolling solve with forecasts weighed its look-ahead too much in a period that it shares with another solve** (since 4.8.0).  Affected are models in which several solves realize parts of one period, and one of them has
   `solve_mode` *rolling_window*, `stochastic_branches` and `dispatch_realization_method` *within_solve*.  In each roll the steps that it realizes counted as a part of the whole period, but the forecasts after them as a part
   of the shorter time that this solve holds.  Example: the solve holds half of the period; a MWh in the forecasts then cost twice as much as a MWh in the steps before them.
