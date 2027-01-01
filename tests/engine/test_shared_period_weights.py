@@ -402,7 +402,7 @@ def test_a_solve_that_hands_a_plan_has_the_weights_of_those_that_realize():
         of = {"A": (T, {t: raw[i > 3] for i, t in enumerate(T)}), "B": (T[4:], None), "U": (T[4:], own)}
         alone, weights = _weights(of), _weights(of)
         alone.share({"p": ["A", "B"]}, _span)
-        weights.share({"p": ["A", "B"]}, _span, {"p": ["U"]})
+        weights.share({"p": ["A", "B"]}, _span, {"p": {"U": {"B": [_step(t) for t in T[4:]]}}})
         assert _all_hours(weights, "U", T[4:]) == pytest.approx([late] * 4) and weights.period_hours("U") == {"p": pytest.approx(4 * late)}
         assert _all_hours(alone, "U", T[4:]) == [0.5, 0.5, 0.5, 2.5]
         for solve in ("A", "B"):
@@ -418,7 +418,7 @@ def test_a_plan_with_representative_periods_keeps_its_own_weights(rp):
     unequal = dict(zip(T, (1.0, 5.0) * 4))
     of = {s: (steps, None if s == rp else {t: unequal[t] for t in steps}) for s, steps in (("A", T[:6]), ("B", T[6:]), ("U", T[4:6]))}
     weights = _weights(of, rp=(rp,))
-    weights.share({"p": ["A", "B"]}, _span, {"p": ["U"]})
+    weights.share({"p": ["A", "B"]}, _span, {"p": {"U": {"A": [_step(t) for t in T[4:6]]}}})
     alone = _weights(of, rp=(rp,))
     alone.share({"p": ["A", "B"]}, _span)
     assert _all_hours(weights, "U", T[4:6]) == _all_hours(alone, "U", T[4:6]) and weights.period_hours("U") == {}

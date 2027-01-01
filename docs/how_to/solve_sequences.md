@@ -113,8 +113,11 @@ one set of weights for the period:
 - Time steps that a later solve adds to the period stand for their own hours, divided between them by the weights of that solve.
 - Steps of different length (`new_stepduration`) are compared by time: a longer step has the mean weight of the time it covers.
 - A solve that realizes nothing of the period but hands its plan for it to the solves it contains (`plans_to_lower_solve_periods`), for example a
-  storage solve above a dispatch, has these weights too: its costs, its limits and its plan then weigh each time step as the solves that
-  follow the plan. Its own `timeset_weights` have an effect only on time steps that none of the solves that realize the period holds.
+  storage solve above a dispatch, has these weights too when it holds all the time that the solves below it hold in the period: its
+  costs, its limits and its plan then weigh each time step as the solves that follow the plan.
+- Such a solve keeps its own weights when it holds a sample of that time, for example some weeks with `timeset_weights`: they say how much of
+  the year each time step stands for. The same is true when it holds all of that time and a sample of other time in the
+  period, with unequal `timeset_weights`.
 - Any other solve that only plans the period and realizes nothing of it (an investment solve before a dispatch solve) keeps its own weights.
   So does a solve with `representative_period_weights`, or above solves with them, also when it hands its plan down.
 - If one of the solves has `representative_period_weights` and another has unequal `timeset_weights` for the same time steps,

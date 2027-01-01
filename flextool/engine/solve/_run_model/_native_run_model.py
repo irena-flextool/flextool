@@ -73,7 +73,7 @@ from flextool.engine.input._timeline import (
 
 from flextool.engine.solve._run_model._storage_frames import _RollingStorage, _frame_nodes, _restore_methods
 from flextool.engine.solve._run_model._step_clock import StepClock
-from flextool.engine.solve._run_model._step_weights import StepWeights
+from flextool.engine.solve._run_model._step_weights import StepWeights, plans_for_shared_periods
 from flextool.engine.solve._run_model._nested_co2 import (
     check_co2_plan_sources,
     co2_plan_quota,
@@ -420,12 +420,11 @@ def native_run_model(state, solver) -> int:
         for _p in _periods:
             _realizers.setdefault(_p, []).append(_cs)
     # A stochastic solve weighs a shared period as the realization solve that realizes it, and so does a solve that hands its plan
-    # for the period to the solves it contains (plans_to_lower_solve_periods): the plan is then in their units.
+    # for the period to the solves it contains (plans_to_lower_solve_periods) and holds all their time of it: the plan is then in
+    # their units.  One that holds a sample keeps its own weights, which say how much of the year each step stands for.
     _planner = _realization.planning_solves(all_solves, complete_solve, realization_parent)
-    _hands_down = {_p: [_s for _s in dict.fromkeys(complete_solve[_r] for _r in all_solves)
-                        if _p in dict(state.solve.timesets_used_by_solves.get(_s, []))
-                        and any(state.solve.hands_plans(_s, _p, _lower) for _lower in state.solve.contains_solves.get(_s) or ())]
-                   for _p, _by in _realizers.items() if len(_by) > 1}
+    _hands_down = plans_for_shared_periods([_p for _p, _by in _realizers.items() if len(_by) > 1], state.solve, all_solves,
+                                           complete_solve, parent_roll, _sub_solve_windows)
     _step_weights.share({_p: list(dict.fromkeys(_s for _cs in _by for _s in (_planner.get(_cs, _cs), _cs)
                                                 if _p in dict(state.solve.timesets_used_by_solves.get(_s, []))))
                          for _p, _by in _realizers.items() if len(_by) > 1}, spans_of_time_index(_time_index), _hands_down)
