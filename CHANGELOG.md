@@ -21,6 +21,11 @@
     *Limits over the whole run* (`co2_max_cumulative`, `price_ladder_cumulative`) counted the forecasts too much, and the roll used too little.  Fees for exceeding a limit were wrong in the same way.
   - *What changes*: the costs and limits of a roll now weigh every hour of the period alike, as without forecasts.  The dispatch of such models can change.
   - Periods that one solve realizes, rolls without forecasts, and a stochastic solve that only plans the period are as before.
+- **Two storage solves that share a period, above a rolling dispatch: no solution with `storage_nested_method` *fix_usage* and a plan that fills the storage** (since 4.6.0).  Example: the first storage solve has p1 and p2, the second p2
+  and p3.  The dispatch ran over p2 below both, and the results of the first run were replaced.  In that first run each roll forgot what the rolls before it had put into the storage or taken from it.  With a plan of 20 MWh a roll, the
+  rolls had to store 20, 40, 60 and 80 MWh.
+  - *What changes*: the dispatch of a shared period runs below the later storage solve only, whatever the `storage_nested_method`.  Such models have a solution, and take less time.  The earlier storage solve still plans all its periods.
+  - The results of models that had a solution are as before: the replaced run was never in them.  The raw output of `output_horizon` no longer has its rolls.
 
 ## Unreleased (4.10.0)
 

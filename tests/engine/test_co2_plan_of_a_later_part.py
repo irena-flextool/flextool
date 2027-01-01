@@ -135,3 +135,26 @@ def test_the_table_of_the_plan(tmp_path_factory):
     assert got == {"planned": pytest.approx({"t5": 2.0, "t6": 4.0, "t7": 5.0, "t8": 5.0}, abs=1e-6),
                    "realised": pytest.approx({"t5": 5.0, "t6": 7.0, "t7": 8.0, "t8": 8.0}, abs=1e-6),
                    "limit": pytest.approx({"t6": 7.0, "t8": 8.0}, abs=1e-6)}
+
+
+def test_a_period_of_two_planning_solves_keeps_its_plan(tmp_path_factory):
+    """U1 holds p1 and p2, U2 p2 and p3, above rolls of 4 h; 8 t and 9 MWh in each period, of which 3 in t1-t4.  So each period has
+    rolls of 3 and 5 t, and p2 is dispatched below U2 only.  Before, L ran p2 below U1 too, and its second roll did not count the
+    3 t of the first one: 3 + 6 = 9 t."""
+    def solve(*periods: str, **more) -> dict:
+        return {"period_timeset": _map(dict.fromkeys(periods, "ts"), "period"), "realized_periods": api.Array(list(periods)),
+                "years_represented": _map(dict.fromkeys(periods, 1.0), "period"), **more}
+
+    def plan(*periods: str) -> dict:
+        return solve(*periods, realized_periods=api.Array([]), contains_solves=api.Array(["L"]),
+                     plans_to_lower_solve_periods=api.Array(list(periods)))
+
+    steps = _run(tmp_path_factory, first=2.0, top=["U1", "U2"], timesets={"all": ("t1", 8, None)},
+                 entities=[("group", "g"), ("group__node", ("g", "mine"))],
+                 solves={"U1": plan("p1", "p2"), "U2": plan("p2", "p3"),
+                         "L": solve("p1", "p2", "p3", **{**ROLLS, "rolling_solve_jump": 4.0, "rolling_solve_horizon": 4.0})},
+                 values=[("node", "e", "inflow", _map({f"t{i}": -mw for i, mw in enumerate([0.75] * 4 + [2.0, 2.0, 2.0, 0.0], 1)}, "time")),
+                         ("unit", "clean", "availability", _map({f"t{i}": float(i > 6) for i in range(1, 9)}, "time")),
+                         ("group", "g", "co2_method", "annual"), ("group", "g", "co2_max_annual", CAP),
+                         ("group", "g", "co2_max_nested_method", "cap_from_upper_level")])
+    assert [_coal(step) for name, step in steps.items() if name.startswith("L")] == pytest.approx([3.0, 5.0] * 3, abs=1e-6)

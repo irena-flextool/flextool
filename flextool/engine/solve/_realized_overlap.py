@@ -17,6 +17,12 @@ Two kinds of overlap can occur between the solves of one model run
   that realizes only a part of an earlier solve's step is an error: the
   step's results cannot be split by hour.
 
+* **Rolls that run for nothing.**  Of a dispatch solve contained in two storage
+  solves that share a period, the rolls below the first one lose all their
+  results in that period to those below the second.  :func:`replaced_rolls`
+  finds them (and the storage rolls that contain no other), and the run leaves
+  them out.
+
 * **Time that nobody realizes.**  A solve of the run realizes a period, but
   some of its time steps are in no roll (a containing solve that does not
   have them, or not the period at all).  :func:`unrealized_steps` finds them and
@@ -224,6 +230,38 @@ def resolve_realized_dispatch_overlap(
     for solve in solve_order:
         out.extend(per_solve.get(solve, ()))
     return out
+
+
+def replaced_rolls(solves: Sequence[str], overlaps: Iterable[DispatchOverlap], realizes: Callable[[str], bool],
+                   parent_roll: Mapping[str, str | None], complete_solve: Mapping[str, str],
+                   may_go: Callable[[str], bool]) -> set[str]:
+    """The sub-solves whose results a later run of the same time replaces whole: nothing would use what they find.
+
+    Call it after :func:`resolve_realized_dispatch_overlap` (*overlaps*).  Such a roll is contained in another sub-solve and
+    *realizes* nothing any more; or it realizes nothing and every sub-solve that it contains is such a roll.  It hands nothing on:
+    the running totals, the storage levels and the units online come from realized steps only.  That is also why it must not
+    run: its next roll would start from the level before the shared period, and would have the energy and the emissions of
+    the plan that it used up already to use again.
+
+    *solves*: the run order, a containing sub-solve before those it contains.  *may_go* (by complete solve): a rolling solve
+    that decides nothing but dispatch.  A roll stays when a later roll of its solve instance (the rolls of one solve in one
+    containing sub-solve) stays, which goes on from it."""
+    lost = {overlap.earlier_solve for overlap in overlaps}
+    contained: dict[str, list[str]] = {}
+    for solve in solves:
+        if (above := parent_roll.get(solve)) is not None:
+            contained.setdefault(above, []).append(solve)
+    gone: set[str] = set()
+    goes_on: set[tuple[str, str | None]] = set()     # the solve instances with a later roll that stays
+    for solve in reversed(solves):
+        instance = (complete_solve[solve], parent_roll.get(solve))
+        below = contained.get(solve)
+        for_nothing = all(s in gone for s in below) if below else solve in lost and instance[1] is not None
+        if for_nothing and instance not in goes_on and may_go(complete_solve[solve]) and not realizes(solve):
+            gone.add(solve)
+        else:
+            goes_on.add(instance)
+    return gone
 
 
 def partial_overlap_message(found: Sequence[PartialOverlap]) -> str:

@@ -1283,7 +1283,9 @@ increments written by the sub-solves that started before it, folded in write ord
 `weight` takes the latest write).  A realization sibling reads what its parent could: every realization roll,
 also the first, counts what earlier solves realized.  Run order, not the sub-solve's first step, bounds a total: a
 solve may hold periods that earlier solves realized, and the realized
-cells of a run are disjoint (`_realized_overlap`, last wins).  The outputs' "realized so far" (the CO2 fee
+cells of a run are disjoint (`_realized_overlap`, last wins).  A contained roll that loses all its steps to a
+later run would count nothing and hand on no level, so its next roll would use the plan twice: it is not solved, nor is a storage roll
+that contains only such rolls (`_realized_overlap.replaced_rolls`).  The outputs' "realized so far" (the CO2 fee
 settlement, the flow-group fee report) add the solve's own part to what it read with the same fold (`add_totals`).
 
 **End states** (`RealizedEnd`): after each sub-solve the cascade builds its realized end

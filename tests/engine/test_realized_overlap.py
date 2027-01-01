@@ -20,6 +20,7 @@ from flextool.engine.solve._realized_overlap import (
     find_realized_invest_overlaps,
     look_ahead_steps,
     period_hours,
+    replaced_rolls,
     resolve_realized_dispatch_overlap,
     split_period_hours,
     unrealized_steps,
@@ -480,3 +481,51 @@ def test_the_steps_that_no_solve_realizes_are_found_and_named(caplog):
     assert _warnings(caplog) == ["Warning: the results lack 4 time steps of solve 'd' (1 period) [W-0560]",
                                  "Warning: the results lack 2 time steps of solve 'c' (1 period) [W-0560]"]
     assert "p: t0005, t0007-t0009" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Rolls whose results a later run replaces whole
+# ---------------------------------------------------------------------------
+
+_ROLLING_ABOVE = {"s1_0": None, "a_0": "s1_0", "s1_1": None, "a_1": "s1_1", "a_2": "s1_1"}
+
+
+@pytest.mark.parametrize(("parent", "times", "gone"), [
+    # s1 (p, q) and s2 (q, r) above a: the rolls of q below s1, and not s1, which has p too.
+    pytest.param({"s1": None, "a_0": "s1", "a_1": "s1", "a_2": "s1", "s2": None, "a_3": "s2", "a_4": "s2"},
+                 {"a_0": "p", "a_1": "q", "a_2": "q", "a_3": "q", "a_4": "r"}, {"a_1", "a_2"}, id="single"),
+    # s1 rolls: its roll of q contains only such rolls.
+    pytest.param({**_ROLLING_ABOVE, "s2": None, "a_3": "s2"}, {"a_0": "p", "a_1": "q", "a_2": "q", "a_3": "q"},
+                 {"s1_1", "a_1", "a_2"}, id="rolling"),
+    # Another solve dispatches q again.
+    pytest.param({"s1": None, "a_0": "s1", "a_1": "s1", "s2": None, "b_0": "s2"}, {"a_0": "p", "a_1": "q", "b_0": "q"}, {"a_1"},
+                 id="another_dispatch"),
+    # a_2 has r, which nobody dispatches again, and goes on from a_1.
+    pytest.param({"s1": None, "a_0": "s1", "a_1": "s1", "a_2": "s1", "s2": None, "a_3": "s2"},
+                 {"a_0": "p", "a_1": "q", "a_2": "r", "a_3": "q"}, set(), id="a_later_roll_stays"),
+    # st realizes p itself, and the dispatch that it contains realizes p again: the later rolls follow the plan of st.
+    pytest.param({"st_0": None, "a_0": "st_0"}, {"st_0": "p", "a_0": "p"}, set(), id="a_plan_above_its_dispatch"),
+    pytest.param({"a_0": None, "b_0": None}, {"a_0": "p", "b_0": "p"}, set(), id="not_contained"),
+    # inv is no rolling solve, and it may decide investments.
+    pytest.param({"s1": None, "inv_0": "s1", "s2": None, "a_0": "s2"}, {"inv_0": "p", "a_0": "p"}, set(), id="may_not_go"),
+    pytest.param({"s1": None, "a_0": "s1", "s2": None, "a_1": "s2"}, {"a_0": "p", "a_1": "q"}, set(), id="nothing_shared"),
+])
+def test_rolls_that_a_later_run_replaces(parent, times, gone):
+    """*times*: the period, 2 steps long, that each sub-solve is to realize, for two rolls in one period one step each."""
+    order = {solve: list(times.values())[:i].count(period) for i, (solve, period) in enumerate(times.items())}
+    halves = {"a_1", "a_2"} if times.get("a_1") == times.get("a_2") else set()
+    lists = {solve: {times[solve]: _window(*((order[solve] + 1,) * 2 if solve in halves else (1, 2)))} if solve in times else {}
+             for solve in parent}
+    overlaps = resolve_realized_dispatch_overlap(lists)
+    complete = {solve: solve.split("_")[0] for solve in parent}
+    assert replaced_rolls(list(parent), overlaps, lambda s: bool(lists[s]), parent, complete, lambda cs: cs != "inv") == gone
+
+
+def test_a_roll_that_keeps_a_part_of_its_time_stays():
+    """a_1 has the end of p, which nobody else realizes, and the start of q."""
+    parent = {"s1": None, "a_0": "s1", "a_1": "s1", "a_2": "s1", "s2": None, "a_3": "s2"}
+    lists = {"s1": {}, "a_0": {"p": _window(1, 2)}, "a_1": {"p": _window(3, 3), "q": _window(1, 1)}, "a_2": {"q": _window(2, 3)},
+             "s2": {}, "a_3": {"q": _window(1, 3)}}
+    overlaps = resolve_realized_dispatch_overlap(lists)
+    complete = {solve: solve.split("_")[0] for solve in parent}
+    assert replaced_rolls(list(parent), overlaps, lambda s: bool(lists[s]), parent, complete, lambda _cs: True) == {"a_2"}

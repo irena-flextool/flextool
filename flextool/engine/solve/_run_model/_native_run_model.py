@@ -40,6 +40,7 @@ from flextool.engine.solve._realized_overlap import (
     spans_of_time_index,
     run_solve_periods,
     realized_period_hours,
+    replaced_rolls,
     split_period_hours,
     unrealized_steps,
     warn_realized_dispatch_overlaps,
@@ -703,6 +704,25 @@ def native_run_model(state, solver) -> int:
     if _check_run_inputs is not None:
         _check_run_inputs(lambda: run_time_steps(all_solves, active_time_lists, complete_solve, state.solve,
                                                  state.timeline, period__branch_lists))
+
+    # ------------------------------------------------------------------
+    # 4d. The rolls whose results a later run replaces whole are not solved (_realized_overlap.replaced_rolls).  Everything
+    # above is made for all rolls, so the others get the problem that they would have with them.
+    # ------------------------------------------------------------------
+    # A realization solve takes the results of the rolls that it realizes, and continues from them: both stay.
+    _realization_pairs = {*realization_parent, *realization_parent.values()}
+    _replaced = replaced_rolls(
+        all_solves, _dispatch_overlaps,
+        lambda s: s in _realization_pairs or any(realized_time_lists.get(s, {}).get(p) for p in _realized_period_names.get(s, ())),
+        parent_roll, complete_solve,
+        lambda cs: (state.solve.solve_modes.get(cs) == "rolling_window" and not state.solve.invest_periods.get(cs)
+                    and not state.solve.realized_invest_periods.get(cs)))
+    if _replaced:
+        state.logger.info(f"{len(_replaced)} rolls are not solved: a later solve dispatches the same time again")
+        _runs = [i for i, s in enumerate(all_solves) if s not in _replaced]
+        all_solves, storage_solve_at_model_end, storage_rp_chain_at_model_end, storage_solve_at_solve_end = (
+            [of_all[i] for i in _runs] for of_all in (
+                all_solves, storage_solve_at_model_end, storage_rp_chain_at_model_end, storage_solve_at_solve_end))
 
     # ------------------------------------------------------------------
     # 5. Per-solve loop.
