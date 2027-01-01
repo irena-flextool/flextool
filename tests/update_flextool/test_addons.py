@@ -269,17 +269,19 @@ def pip(made_up, monkeypatch):
 
 
 @pytest.mark.parametrize("how", ["ctrl+c", "killed"])
-def test_a_second_attempt_finishes_a_removal_that_was_stopped(made_up, pip, capsys, how):
+def test_a_second_attempt_finishes_a_removal_that_was_stopped(made_up, pip, monkeypatch, capsys, how):
     """Toolbox goes in a call of its own.  The second call stops before c: a is gone, c and plugin-base are left and
     counted.  Since then another package needs plugin-base.  The second attempt removes c only."""
     pip.stop_at, pip.stop = "c", addons._Stopped if how == "ctrl+c" else pip.killed
+    checks = iter([{}, addons.problems_in("c 1.0 requires a, which is not installed.\n")])
+    monkeypatch.setattr(addons, "_pip_problems", lambda: next(checks, {}))
     if how == "killed":
         with pytest.raises(pip.killed):
             addons.run(Changes(remove=("toolbox",)))
     else:
         assert addons.run(Changes(remove=("toolbox",))) == 1
         out = capsys.readouterr().out
-        assert "Stopped." in out and "2 packages that Spine Toolbox needed are still there." in out
+        assert "Stopped." in out and "requires a" not in out and "2 packages that Spine Toolbox needed are still there." in out
         assert "To go on, run:" in out and "--remove toolbox" in out.split("To go on, run:")[1]
     assert pip.calls == [["uninstall", "-y", "spinetoolbox"], ["uninstall", "-y", "a", "c", "plugin-base"]]
     assert addons.state_of(TOOLBOX).rest == 2

@@ -634,9 +634,13 @@ def _step(step: Changes, agree: Callable[[], bool]) -> bool:
     for item in map(addon, (*step.add, *step.remove)):
         settle(item)
     after = installed_versions()
-    failed = _tell_problems({key: line for key, line in _pip_problems().items() if key not in problems})
+    # What is still to be removed after a stop misses what has gone already: that is said below, by its number.
+    unfinished = {name for key in step.remove for name in _rest(addon(key))}
+    failed = _tell_problems({key: line for key, line in _pip_problems().items()
+                             if key not in problems and key[0] not in unfinished})
     done, lines = result_lines(step, before, after)
-    _say("\n".join(["", *(["Stopped."] if stopped else []), *lines]))
+    if stopped or lines:
+        _say("\n".join(["", *(["Stopped."] if stopped else []), *lines]))
     folders = leftovers()
     if folders and not (step.remove and before == after):
         _say(leftovers_text(folders))
