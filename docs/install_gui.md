@@ -100,7 +100,10 @@ If you do not need a clone of the source tree, FlexTool can be installed directl
 ```bash
 pip install flextool                # lean / GUI only
 pip install "flextool[toolbox]"     # with Spine Toolbox
+pip install "flextool[nodal]"       # lean, and reads nodal-db files (experimental)
 ```
+
+The extra `nodal` is needed only to run a scenario of a [nodal-db file](how_to/nodal_db.md). Extras can be combined: `"flextool[toolbox,nodal]"`.
 
 **Test builds.** TestPyPI sometimes carries pre-release test builds that are not yet on PyPI. To try one, point pip at the TestPyPI index, keep PyPI as a fallback for dependencies that are not mirrored on TestPyPI, and add `--pre` so pip accepts a pre-release:
 

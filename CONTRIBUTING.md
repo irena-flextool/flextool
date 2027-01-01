@@ -281,7 +281,12 @@ When the FlexTool database schema needs to change (new parameters, renamed entit
    from `spinedb_schema.json`.  `python tools/make_release_seeds.py --check` confirms that the committed release
    seeds of the migration tests (`tests/update_flextool/data/release_seeds/`) still match their tags.
 
-8. **Commit all files together** — the migration code, the regenerated master template, and any canonical-database / test-fixture JSON diffs should land in the same commit or pull request.
+8. **Make the stored nodal-db file again** — `tests/input_data/nodal_files/case.duckdb.xz`.  First the head template of the converter has to be brought
+   to the new data version (its `sync_head_template.py`), then `tests/input_data/nodal_files/make_case.py` makes the file; its first lines say
+   how.  CI cannot do this, and the converter is not public yet: without it, ask the maintainers.  `tests/input_data/test_nodal_loader.py` fails
+   until it is done.  The same holds for a new schema version of nodal-db (`SCHEMA_VERSION` in `flextool/input_data/nodal.py`).
+
+9. **Commit all files together** — the migration code, the regenerated master template, the stored nodal-db file, and any canonical-database / test-fixture JSON diffs should land in the same commit or pull request.
 
 ### Adding a new scenario via YAML delta
 

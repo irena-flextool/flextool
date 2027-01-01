@@ -103,6 +103,10 @@ Each example will either include an example database file that is located in the
 - [How to make the Flextool run faster](performance.md#how-to-make-the-flextool-run-faster)
 - [How to use Benders decomposition (spatial)](performance.md#how-to-use-benders-decomposition-spatial)
 
+## [nodal-db files as input (experimental)](nodal_db.md)
+
+- [How to run a scenario of a nodal-db file](nodal_db.md#how-to-run-a-scenario-of-a-nodal-db-file)
+
 ## Elsewhere: running, reading results and limitations
 
 - [Run several scenarios in a batch (terminal)](../terminal_workflow.md#7-run-several-scenarios-in-a-batch)

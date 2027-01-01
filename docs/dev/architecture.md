@@ -190,7 +190,7 @@ flextool/                          The installed Python package
 ├── cli/                           Argparse wrappers (cmd_*.py) +
 │                                    cli/_timing.py (TimingRecorder)
 ├── spinedb_backend/               Axis contract and names (axis-Enum mode).
-├── input_data/                    The loader: Spine DB → `InputData`, once per run.
+├── input_data/                    The loader: Spine DB or nodal-db file → `InputData`, once per run.
 ├── input_writer/                  The writer of input data: checked changes, one commit.
 ├── input_derivation/              Once-per-run input checks and derivations.
 ├── engine/                        Optimization engine + cascade coordinator
@@ -285,6 +285,19 @@ and the defaults (`_database_checks.py`), reads the scenario and closes the
 database. A value that cannot be read and a key that stands twice in one map
 stop the run here. The result, `InputData`, knows nothing of Spine, and all
 later code takes the input from it.
+
+**Which module reads which format.** `load_input` (`__init__.py`) tells the format by the content of the file
+(`source_kinds.is_nodal_file`), not by its name:
+
+| Input | Module |
+|---|---|
+| Spine database: a SQLite file, a database server, the address of a Spine DB server | `spine.py`, with `_database_checks.py` and `_time_series_maps.py` |
+| nodal-db file (a DuckDB database; experimental, [how-to](../how_to/nodal_db.md)) | `nodal.py`, the only module that imports `duckdb` (the extra `nodal`) |
+
+What both share is in `_request.py` (options, the wording of errors, the longest wait) and `_scenario_rules.py` (which alternative's
+value wins). `nodal.py` reads one version of nodal-db's schema (`SCHEMA_VERSION`) and FlexTool's own data version, and refuses others:
+such a file is not upgraded but made again. Before the load, `run_input.RunInput` says what the input of a run is; a command that writes to its
+input database calls `run_input.refuse_nodal_file`.
 
 Spine Toolbox gives a tool the address of a Spine DB server (`http://127.0.0.1:50123`)
 that stands before the URL with the filters. `db_handle.database_url` asks the server
@@ -413,7 +426,7 @@ too adds it to `WHOLE_PARAMETERS` (`_builder.py`).
 **To add an input check or a derived frame**, see
 [`input_derivation`](#flextoolinput_derivation-once-per-run-input-checks-and-derivations).
 
-**Another database format** needs a module beside `spine.py` that fills an
+**Another database format** needs a module beside `spine.py` and `nodal.py` that fills an
 `InputBuilder` (`_builder.py`), and the choice of the module in `load_input` of
 `__init__.py`. It adds, in this order:
 

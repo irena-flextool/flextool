@@ -1,0 +1,43 @@
+# nodal-db files as input (experimental)
+
+[nodal-db](https://github.com/nodal-tools/nodal-db) is a file format for the input data of energy system models, built on [DuckDB](https://duckdb.org/). FlexTool can run the scenarios of a FlexTool database that has been converted to a nodal-db file (`.duckdb`). A large database is read faster from it than from a Spine database, and the results are the same.
+
+**This is an experiment, and there is no complete way to use it yet:**
+
+- **The program that makes a nodal-db file from a FlexTool database is not part of FlexTool yet.** This page is for those who have been given such a file.
+- **FlexTool only reads these files.** You edit the data in the Spine database, and the file is made again from it.
+- **The files cannot be upgraded.** Each file belongs to one data version of FlexTool and one version of nodal-db's format. When either changes, the file is made again from the Spine database. FlexTool refuses a file of another version and says so.
+
+**Keep the Spine database.** It is the only one that can be edited and upgraded, and there is no way back from a nodal-db file to a Spine database.
+
+## How to run a scenario of a nodal-db file
+
+Install FlexTool with the extra `nodal`, which adds the `duckdb` package (version 2):
+
+```bash
+pip install "flextool[nodal]"
+```
+
+Give the path of the file to `flextool-run`, and the scenario, which has to be named:
+
+```bash
+flextool-run model.duckdb --scenario-name S
+```
+
+The options are those of any other run ([model execution](../terminal_workflow.md#run_flextoolpy-model-execution)), and so are the results: parquet files, plots, and `results.sqlite` if you ask for it. FlexTool knows the file by its content, so it can have any name.
+
+While another program has the file open for writing, the run waits for it, for half an hour at most. After 30 seconds the log says so.
+
+## What works and what does not
+
+| With a nodal-db file | |
+|---|---|
+| `flextool-run`, `flextool-execute-workflow`, `flextool-time-runs` | Work |
+| `flextool-export-to-tabular` (to an Excel workbook) | Works |
+| The FlexTool window and Spine Toolbox | Do not take these files as input |
+| Upgrade: `flextool-migrate-database`, and `--migrate` of a run | Refused: make the file again from the upgraded Spine database |
+| Import of workbooks, MATPOWER cases and FlexTool 2.x files into the file | Refused |
+| `flextool-extensions`, `flextool-freeze`, `flextool-repair-value-list`, `flextool-reset-defaults`, `flextool-flatten-storages` | Refused |
+| Investment calibration, selection of representative periods, net-load iteration | Refused: they write their result to the input database |
+
+A command that refuses the file leaves it as it is and says to use the Spine database instead. Do there what the command does, and have the file made again.

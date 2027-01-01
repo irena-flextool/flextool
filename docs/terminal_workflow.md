@@ -189,7 +189,7 @@ solver's native output and any crash dump.
 
 | Argument | Description |
 |---|---|
-| `INPUT_DB_URL` | Input database URL |
+| `INPUT_DB_URL` | Input database: its path or URL. It can also be the path of a [nodal-db file](how_to/nodal_db.md) (experimental) |
 | `OUTPUT_DB_URL` | Output database URL for result metadata (optional) |
 
 ### Options
