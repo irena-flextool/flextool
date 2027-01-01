@@ -145,6 +145,28 @@ def test_an_open_file_is_read_when_it_is_free(project, file):
     assert (source.status, source.scenarios) == ("ok", SCENARIOS)
 
 
+def test_a_link_to_a_file_elsewhere(project, file, tmp_path):
+    """Its row, its package and the AI assistant, also of the changes beside the file behind the link."""
+    from flextool.assistant.inputs._db import load_uncached
+
+    save_project_settings(project, ProjectSettings())
+    elsewhere = tmp_path / "data" / "m.duckdb"
+    elsewhere.parent.mkdir()
+    file.rename(elsewhere)
+    try:
+        file.symlink_to(elsewhere)
+    except OSError:
+        pytest.skip("this system lets the user make no symbolic links")
+    assert (_read(project).status, _read(project).scenarios) == ("ok", SCENARIOS)
+    assert list(load_uncached(file).data.whole.scenarios) == SCENARIOS
+    assert project_package.export_project(project, tmp_path / "p.zip").db_versions == {NODAL_KEY: FLEXTOOL_DB_VERSION}
+    stopped_writer(elsewhere)
+    assert _read(project).scenarios == [*SCENARIOS[:-1], "plan_b"]
+    with pytest.raises(project_package.PackageError) as refused:
+        project_package.export_project(project, tmp_path / "q.zip")
+    assert f"m.duckdb.wal, beside {elsewhere}, to which case.duckdb is a link, has changes" in str(refused.value)
+
+
 def test_an_external_file(tmp_path, stored):
     project = make_project(tmp_path)
     (tmp_path / "outside.duckdb").write_bytes(stored)

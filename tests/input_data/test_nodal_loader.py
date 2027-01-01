@@ -4,6 +4,7 @@ wrong with a file in the same words.  The file is stored (``nodal_files/make_cas
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -17,10 +18,10 @@ from flextool import run_record
 from flextool._errors import FlexToolConfigError, InputInUseError, InputVersionError
 from flextool.input_data import ArrayValue, InputData, MapValue, UnreadValue, load_input, load_when_free, nodal
 from flextool.run_input import RunInput
-from flextool.source_kinds import NODAL, is_nodal_file, kind_of_file
+from flextool.source_kinds import NODAL, file_state, is_nodal_file, kind_of_file, wal_of
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
-from tests.input_data._nodal import PROPERTY, WRITER, change, needs_nodal_db
+from tests.input_data._nodal import PROPERTY, WRITER, change, needs_nodal_db, stopped_writer
 from tests.input_data.nodal_files.case import rows
 
 nodal_db = needs_nodal_db()
@@ -385,6 +386,53 @@ def test_a_second_read_in_this_program_waits_its_turn_and_says_who_has_the_file(
             load_input(file, "up", lock_timeout=0.1)
         with pytest.raises(InputInUseError, match=r"^FlexTool is still reading case\.duckdb for something else \(waited 0\.3 s\)"):
             load_when_free(file, "up", wait=0.3)
+
+
+# -- other names of the file
+
+
+@pytest.fixture(params=["the file", "a folder above", "a link to a link"])
+def link(request, file) -> Path:
+    """``case.duckdb`` in the folder ``real``, by a path with a symbolic link."""
+    real, links = file.parent / "real", file.parent / "links"
+    real.mkdir()
+    links.mkdir()
+    file = file.rename(real / "case.duckdb")
+    try:
+        if request.param == "a folder above":
+            (links / "folder").symlink_to(real, target_is_directory=True)
+            return links / "folder" / "case.duckdb"
+        (links / "first.duckdb").symlink_to(Path("..") / "real" / "case.duckdb")
+        if request.param == "the file":
+            return links / "first.duckdb"
+        (links / "link.duckdb").symlink_to("first.duckdb")
+        return links / "link.duckdb"
+    except OSError:
+        pytest.skip("this system lets the user make no symbolic links")
+
+
+def test_a_file_is_read_through_a_symbolic_link(link, monkeypatch):
+    assert load_input(link, "up").scenario == "up"
+    assert load_input(f"sqlite:///{link}", alternatives="all").whole.scenarios
+    assert load_when_free(RunInput.of(link).address, "up", wait=1.0).scenario == "up"
+    monkeypatch.chdir(link.parent)
+    assert load_input(link.name, "up").scenario == "up"
+
+
+def test_the_messages_have_the_name_of_the_link(link):
+    change(link.resolve(), PROPERTY.format(FLEXTOOL_DB_VERSION, "no_such"), "delete from entity where name = 'city'")
+    with pytest.raises(FlexToolConfigError, match=f"^{re.escape(str(link))} is not in order: "):
+        load_input(link, "plan")
+    link.resolve().write_bytes(link.read_bytes()[:5000])
+    with pytest.raises(FlexToolConfigError, match=f"^{re.escape(str(link))} could not be read: the file is damaged"):
+        load_input(link, "plan")
+
+
+def test_the_changes_beside_the_file_behind_a_link_are_read(link):
+    before = file_state(link)
+    wal = stopped_writer(link.resolve())
+    assert wal_of(link).samefile(wal) and file_state(link) != before
+    assert "plan_b" in load_input(link, alternatives="all", parameters="names").whole.scenarios
 
 
 # -- the package that reads the files

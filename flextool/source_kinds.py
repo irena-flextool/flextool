@@ -125,13 +125,20 @@ def is_nodal_file(path: str | os.PathLike[str]) -> bool:
 
 def wal_of(path: Path) -> Path:
     """The file beside the nodal-db file *path* in which DuckDB keeps changes until they are put into the file itself: it is there
-    while a program writes, and stays when that program was killed.  Whoever copies, moves or deletes the file thinks of it."""
-    return path.with_name(path.name + ".wal")
+    while a program writes, and stays when that program was killed.  Whoever copies, moves or deletes the file thinks of it.
+    That of a symbolic link stands beside the file behind the link (:func:`beside`)."""
+    file = path.resolve()
+    return file.with_name(file.name + ".wal")
+
+
+def beside(path: Path) -> str:
+    """Where the :func:`wal_of` of *path* is, in a sentence that has named *path*."""
+    return f"beside {path.resolve()}, to which {path.name} is a link" if path.is_symlink() else "beside it"
 
 
 def unsaved_text(path: Path) -> str:
     """What is said of a nodal-db file that is to be copied while it has a :func:`wal_of`."""
-    return (f"{path.name} is not complete: {wal_of(path).name}, beside it, has changes that are not in the file itself yet. Close "
+    return (f"{path.name} is not complete: {wal_of(path).name}, {beside(path)}, has changes that are not in the file itself yet. Close "
             f"{path.name} in the program that has it open. If none has, a program was stopped while it saved: open the file there "
             "again and save some change, which puts all of them into the file.")
 

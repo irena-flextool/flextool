@@ -48,6 +48,7 @@ from flextool.input_data._request import (
     unreadable_value,
     wanted_of,
 )
+from flextool.source_kinds import beside
 from flextool.update_flextool.shipped_schema import shipped_schema
 
 TEMPLATE = "flextool"
@@ -131,10 +132,11 @@ def in_use(path: Path, wait: float) -> bool:
 @contextmanager
 def _open(path: Path, wait: float, time_limit: float | None = None) -> Iterator[Any]:
     """A reader of the file, which is waited for *wait* seconds and closed at the end. What nodal-db finds wrong comes out as an
-    error in FlexTool's words."""
+    error in FlexTool's words, with the *path* of the user: the file is opened by its own one, as nodal-db looks for the second
+    file (``source_kinds.wal_of``) beside the name that it gets, and DuckDB beside the file behind a link."""
     nodal_db = _nodal_db(path)
     try:
-        with nodal_db.open(str(path.absolute())).reader(wait=wait, time_limit=time_limit) as reader:
+        with nodal_db.open(str(path.resolve())).reader(wait=wait, time_limit=time_limit) as reader:
             yield reader
     except nodal_db.Busy as exc:
         raise InputInUseError(path.name, wait, by_flextool=exc.holder == "this_program") from exc
@@ -164,17 +166,19 @@ def _not_readable(nodal_db: Any, path: Path, exc: Exception) -> str:
         return (f"{path} was written by another version of DuckDB than the installed Python package nodal-db reads. Update the "
                 f'package:  pip install --upgrade "flextool[nodal]"\nDuckDB says: {_first_line(exc.cause)}')
     if isinstance(exc, nodal_db.NoPermission):
-        return f"FlexTool may not read {exc.path}: check the permissions of the file, and whether another program has it open."
+        refused = path if Path(exc.path) == path.resolve() else exc.path
+        return f"FlexTool may not read {refused}: check the permissions of the file, and whether another program has it open."
     if isinstance(exc, nodal_db.UnreplayableWal):
         wal = Path(exc.wal).name
-        return (f"{path} could not be read because of the file {wal} beside it. That file has changes to another version of "
+        return (f"{path} could not be read because of the file {wal} {beside(path)}. That file has changes to another version of "
                 f"{path.name}: a program that was stopped left it there, or {path.name} was replaced since. Move {wal} to another "
                 f"folder; {path.name} is then read without those changes.\nDuckDB says: {_first_line(exc.cause)}")
     if isinstance(exc, nodal_db.Damaged):
         return (f"{path} could not be read: the file is damaged or not complete. Use a copy of it, or convert the Spine database "
                 f"again.\nDuckDB says: {_first_line(exc.cause)}")
-    if "?" in str(path.absolute()):
-        return f"DuckDB cannot open {path}, as its path has a question mark. Rename the file or its folder."
+    if "?" in str(path.resolve()):
+        shown = f"{path.resolve()}, to which {path} leads" if "?" not in str(path.absolute()) else path
+        return f"DuckDB cannot open {shown}, as its path has a question mark. Rename the file or its folder."
     return f"{path} could not be read. nodal-db says: {exc}"
 
 
