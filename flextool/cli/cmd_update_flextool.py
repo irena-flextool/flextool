@@ -8,8 +8,8 @@ def _parser() -> argparse.ArgumentParser:
     names = ", ".join(item.key for item in ADDONS)
     parser = argparse.ArgumentParser(
         prog="flextool-update",
-        description="Update FlexTool and the files of the FlexTool folder; with --list, --add or --remove only "
-                    "FlexTool's add-ons.",
+        description="Update FlexTool and the files of the FlexTool folder; with --list, --add, --remove or "
+                    "--clean-up only FlexTool's add-ons.",
     )
     parser.add_argument(
         "--skip-git",
@@ -26,7 +26,12 @@ def _parser() -> argparse.ArgumentParser:
                        help="remove the add-on and the packages that only it needed; lists them and asks first")
     group.add_argument("--keep-packages", action="store_true",
                        help="with --remove: keep the packages that only the add-on needed")
-    group.add_argument("--yes", action="store_true", help="with --remove: do not ask")
+    group.add_argument("--clean-up", action="store_true",
+                       help="delete the folders that a stopped pip left behind (their names start with ~), and install "
+                            "again what FlexTool then misses; lists them and asks first")
+    group.add_argument("--even-if-open", action="store_true",
+                       help="go on while programs of this environment are open")
+    group.add_argument("--yes", action="store_true", help="with --remove and --clean-up: do not ask")
     return parser
 
 
@@ -44,15 +49,19 @@ def _list_addons() -> int:
             text += f", {available} available"
         elif not state.version and not state.fixed:
             text += f", {available} available" if available else ", the available version is not known (no answer from PyPI)"
+        if state.rest:
+            text += f"; {state.rest} packages of an unfinished change are left (--remove {item.key} takes them away)"
         print(f"{item.key:<14}{item.title}: {text}")
+    if addons.leftovers():
+        print(addons.leftovers_text(addons.leftovers()) + " --clean-up deletes them.")
     return 0
 
 
 def _agreed() -> bool:
     try:
-        return input("Remove them? [y/N] ").strip().lower() in ("y", "yes")
+        return input("Go on? [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
-        print("No answer: nothing was removed (--yes removes without asking).")
+        print("No answer: nothing was removed (--yes does not ask).")
         return False
 
 
@@ -61,15 +70,21 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if set(args.add) & set(args.remove):
         parser.error("--add and --remove name the same add-on")
-    if (args.keep_packages or args.yes) and not (args.add or args.remove):
-        parser.error("--keep-packages and --yes go with --add or --remove")
-    if args.skip_git and (args.list or args.add or args.remove):
+    change = args.add or args.remove or args.clean_up
+    if (args.keep_packages or args.yes or args.even_if_open) and not change:
+        parser.error("--keep-packages, --even-if-open and --yes go with --add, --remove or --clean-up")
+    if args.skip_git and (args.list or change):
         parser.error("--skip-git is for the update of FlexTool, not for its add-ons")
-    if args.add or args.remove:
+    if change:
         from flextool.update_flextool import addons
 
-        changes = addons.Changes(tuple(dict.fromkeys(args.add)), tuple(dict.fromkeys(args.remove)), args.keep_packages)
-        code = addons.run(changes, (lambda: True) if args.yes else _agreed)
+        changes = addons.Changes(tuple(dict.fromkeys(args.add)), tuple(dict.fromkeys(args.remove)), args.keep_packages,
+                                 args.clean_up, args.even_if_open)
+        try:
+            code = addons.run(changes, (lambda: True) if args.yes else _agreed)
+        except KeyboardInterrupt:       # outside pip: while the packages were read or compared, or at the question
+            print("\nStopped. 'flextool-update --list' tells what is installed.")
+            return 130
         return _list_addons() if args.list and code == 0 else code
     if args.list:
         return _list_addons()

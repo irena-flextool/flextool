@@ -5,13 +5,14 @@ the tests: the made-up packages are written by the tests.
 """
 from __future__ import annotations
 
-import importlib.metadata
 import os
+import signal
 import subprocess
 import sys
 import tomllib
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,14 +30,19 @@ TOOLBOX = addons.addon("toolbox")
 
 
 class MadeUp:
-    """Package metadata in ``<prefix>/site``, which the code under test takes for the environment."""
+    """Package metadata in ``<prefix>/site-packages``, which the code under test takes for the environment."""
 
     def __init__(self, prefix: Path) -> None:
-        self.site = prefix / "site"
+        self.site = prefix / "site-packages"
         self.site.mkdir(parents=True)
 
+    def leftover(self, name: str) -> Path:
+        """What pip leaves of *name* when it is stopped: its folder under a name that starts with ``~``."""
+        (info,) = self.site.glob(f"{name}-*.dist-info")
+        return info.rename(info.with_name("~" + info.name[1:]))
+
     def add(self, name: str, *requires: str, version: str = "1.0", extras: tuple[str, ...] = (), asked: bool = False,
-            installer: str = "pip", size: int = 1000, origin: str | None = None) -> None:
+            installer: str = "pip", size: int = 1000, origin: str | None = None, files: tuple[str, ...] = ()) -> None:
         stem = f"{name.replace('-', '_')}-{version}"
         info = self.site / f"{stem}.dist-info"
         info.mkdir()
@@ -45,7 +51,7 @@ class MadeUp:
         (info / "METADATA").write_text("\n".join(lines) + "\n", encoding="utf-8")
         (info / "INSTALLER").write_text(installer + "\n", encoding="utf-8")
         (self.site / f"{stem}.data").write_bytes(b"x" * size)
-        (info / "RECORD").write_text(f"{stem}.data,,\n", encoding="utf-8")
+        (info / "RECORD").write_text("".join(f"{f},,\n" for f in (f"{stem}.data", *files)), encoding="utf-8")
         if asked:
             (info / "REQUESTED").write_bytes(b"")
         if origin:
@@ -54,7 +60,7 @@ class MadeUp:
 
 def _take_for_the_environment(monkeypatch: pytest.MonkeyPatch, prefix: Path, site: Path) -> None:
     monkeypatch.setattr(sys, "prefix", str(prefix))
-    monkeypatch.setattr(environment_packages, "_distributions", lambda: importlib.metadata.distributions(path=[str(site)]))
+    monkeypatch.setattr(environment_packages, "_search_path", lambda: [str(site)])
 
 
 @pytest.fixture
@@ -90,23 +96,64 @@ def test_a_removal_takes_only_what_nothing_else_needs(made_up):
     made_up.add("other", "D>=0.1")
     plan = _plan()
     assert _names(plan.only_needed_by_it) == {"a.pkg", "c", "e"}
-    assert plan.kept_as_asked == ["f"] and plan.blocked_by == [] and plan.dependents == []
+    assert plan.stay == {environment_packages.BY_NAME: ["f"]} and plan.needed_elsewhere == 3
+    assert addons.stay_text(plan) == (
+        "These stay: f (installed by name); 3 packages that FlexTool or other installed packages need.")
+    assert plan.blocked_by == [] and plan.dependents == []
     assert {p.name: p.size for p in plan.only_needed_by_it}["a.pkg"] == 2_000_000
     assert [p.name for p in plan.removed(keep_packages=True)] == ["spinetoolbox"]
     assert plan.removed(keep_packages=False)[0].name == "spinetoolbox"
 
 
-@pytest.mark.parametrize(("viewer_complete", "stays"), [(True, True), (False, False)])
-def test_an_installed_extra_of_flextool_keeps_its_packages(made_up, viewer_complete, stays):
-    """Toolbox needs graph, and so does FlexTool's extra viewer with sampler: graph stays when both are there."""
+@pytest.mark.parametrize("viewer_complete", [True, False])
+def test_what_any_extra_of_flextool_names_stays(made_up, viewer_complete):
+    """Toolbox brings graph, which FlexTool's extra viewer names beside sampler.  The network view needs graph alone,
+    so it stays with what it needs, whether sampler is there or not."""
     made_up.add("flextool", *FLEXTOOL, extras=("toolbox", "viewer"))
-    made_up.add("spinetoolbox", "graph")
-    made_up.add("graph")
-    made_up.add("spinedb-api")
-    made_up.add("b")
-    if viewer_complete:
-        made_up.add("sampler")
-    assert ("graph" not in _names(_plan().only_needed_by_it)) is stays
+    made_up.add("spinetoolbox", "graph", "a")
+    made_up.add("graph", "needed-by-graph")
+    for name in ("needed-by-graph", "spinedb-api", "b", "a", *(["sampler"] if viewer_complete else [])):
+        made_up.add(name)
+    plan = _plan()
+    assert _names(plan.only_needed_by_it) == {"a"}
+    assert plan.stay == {environment_packages.OF_AN_EXTRA: ["graph", "needed-by-graph"]}
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_packages_that_own_a_file_together_go_or_stay_together(made_up, asked):
+    """x and y both own ``qt/__init__.py``; x needs z.  With y installed by name all three stay, else all go.  The
+    add-on shares a file with spinedb-api, which does not keep it; compiled files do not count."""
+    made_up.add("flextool", "spinedb-api", 'spinetoolbox; extra == "toolbox"', extras=("toolbox",))
+    made_up.add("spinetoolbox", "x", "y", "w", "spinedb-api", files=("benchmarks/utils.py",))
+    made_up.add("spinedb-api", files=("benchmarks/utils.py", "qt/__pycache__/w.pyc"))
+    made_up.add("x", "z", files=("qt/__init__.py",))
+    made_up.add("y", files=("qt/__init__.py",), asked=asked)
+    made_up.add("z")
+    made_up.add("w", files=("qt/__pycache__/w.pyc",))
+    plan = _plan()
+    assert _names(plan.only_needed_by_it) == ({"w"} if asked else {"w", "x", "y", "z"})
+    if asked:
+        assert plan.stay == {environment_packages.BY_NAME: ["y"], environment_packages.SHARES_FILES: ["x"]}
+
+
+def test_a_leftover_of_a_stopped_pip_is_no_package_and_stops_a_removal(made_up, monkeypatch, capsys):
+    """pip ignores ``~pinetoolbox-1.0.dist-info``.  Taken for Toolbox, a removal would delete Toolbox's packages and
+    leave Toolbox.  It is named with the command that deletes it; that one deletes nothing else."""
+    made_up.add("flextool", 'spinetoolbox; extra == "toolbox"', extras=("toolbox",))
+    made_up.add("spinetoolbox", "a")
+    made_up.add("a")
+    folder = made_up.leftover("spinetoolbox")
+    assert addons.state_of(TOOLBOX).version is None
+    made_up.add("spinetoolbox", "a", version="1.1")
+    assert addons.state_of(TOOLBOX).version == "1.1"
+    monkeypatch.setattr(addons, "_pip", lambda _argv: pytest.fail("pip ran"))
+    monkeypatch.setattr(addons, "_pip_problems", dict)
+    assert addons.run(Changes(remove=("toolbox",))) == 1
+    out = capsys.readouterr().out
+    assert "Nothing was removed. pip was stopped here" in out and str(folder) in out and "--clean-up" in out
+    before = environment_packages.installed_versions()
+    assert cmd_update_flextool.main(["--clean-up", "--yes"]) == 0
+    assert not folder.exists() and environment_packages.installed_versions() == before
 
 
 def test_markers_and_extras_of_requirements_count(made_up):
@@ -144,20 +191,168 @@ def test_a_package_that_needs_the_addon_goes_with_it_or_stops_the_removal(made_u
 
 
 @pytest.mark.parametrize("damage", ["requirement", "no metadata"])
-def test_nothing_is_removed_when_the_list_cannot_be_made(made_up, damage, capsys, monkeypatch):
+def test_only_the_addon_goes_when_the_list_cannot_be_made(made_up, damage):
     made_up.add("flextool", 'spinetoolbox; extra == "toolbox"', extras=("toolbox",))
     made_up.add("spinetoolbox", "a")
+    made_up.add("a")
     if damage == "requirement":
-        made_up.add("a", "not a requirement !!")
+        made_up.add("other", "not a requirement !!")
     else:
-        made_up.add("a")
         (made_up.site / "broken-1.0.dist-info").mkdir()
+    plan = _plan()
+    assert [p.name for p in plan.removed(keep_packages=False)] == ["spinetoolbox"]
+    assert "the other packages stay, because" in addons.unsure_text(plan)
+
+
+def test_a_requirement_in_an_old_form_keeps_what_it_names(made_up):
+    """``pytz>=2011k`` is no valid requirement any more, but it says that pytz is needed."""
+    made_up.add("flextool", 'spinetoolbox; extra == "toolbox"', extras=("toolbox",))
+    made_up.add("spinetoolbox", "pytz", "a", "c")
+    for name in ("pytz", "a"):
+        made_up.add(name)
+    made_up.add("c", "d>=1.0.*; extra == 'x'")
+    made_up.add("d")
+    made_up.add("other", "pytz>=2011k")
+    plan = _plan()
+    assert plan.unsure is None and _names(plan.only_needed_by_it) == {"a", "c"}
+
+
+def test_nothing_is_removed_when_flextool_is_not_among_the_packages(made_up, capsys, monkeypatch):
+    made_up.add("spinetoolbox", "a")
+    made_up.add("a")
     with pytest.raises(PlanError):
         _plan()
     monkeypatch.setattr(addons, "_pip", lambda _argv: pytest.fail("pip ran"))
-    monkeypatch.setattr(addons, "_pip_problems", set)
+    monkeypatch.setattr(addons, "_pip_problems", dict)
     assert addons.run(Changes(remove=("toolbox",))) == 1
     assert "Nothing was removed: FlexTool cannot tell which packages go with Spine Toolbox" in capsys.readouterr().out
+
+
+# ── A change that is stopped ────────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def pip(made_up, monkeypatch):
+    """A made-up pip: it removes the folders of the packages.  ``pip.stop_at`` stops it before that package, by Ctrl+C
+    or as a killed job (``pip.stop``)."""
+    class Killed(BaseException):
+        pass
+
+    class Pip:
+        calls: list[list[str]] = []
+        stop_at, stop, killed = None, addons._Stopped, Killed
+
+        def __call__(self, argv: list[str]) -> bool:
+            words = argv[argv.index("pip") + 1:]
+            self.calls.append(words)
+            for name in words[2:]:
+                if name == self.stop_at:
+                    raise self.stop
+                for path in made_up.site.glob(f"{name.replace('-', '_')}-*"):
+                    if path.is_dir():
+                        for file in path.iterdir():
+                            file.unlink()
+                        path.rmdir()
+            return True
+
+    found = Pip()
+    found.calls = []
+    monkeypatch.setattr(addons, "_pip", found)
+    monkeypatch.setattr(addons, "_pip_problems", dict)
+    monkeypatch.setattr(install_info, "git_checkout_root", lambda: None)
+    monkeypatch.setattr(install_info, "flextool_version", lambda: "4.10.0")
+    made_up.add("flextool", 'spinetoolbox; extra == "toolbox"', extras=("toolbox",))
+    made_up.add("spinetoolbox", "a", "c", "plugin-base")
+    for name in ("a", "c", "plugin-base"):
+        made_up.add(name)
+    return found
+
+
+@pytest.mark.parametrize("how", ["ctrl+c", "killed"])
+def test_a_second_attempt_finishes_a_removal_that_was_stopped(made_up, pip, capsys, how):
+    """Toolbox goes in a call of its own.  The second call stops before c: a is gone, c and plugin-base are left and
+    counted.  Since then another package needs plugin-base.  The second attempt removes c only."""
+    pip.stop_at, pip.stop = "c", addons._Stopped if how == "ctrl+c" else pip.killed
+    if how == "killed":
+        with pytest.raises(pip.killed):
+            addons.run(Changes(remove=("toolbox",)))
+    else:
+        assert addons.run(Changes(remove=("toolbox",))) == 1
+        out = capsys.readouterr().out
+        assert "Stopped." in out and "2 packages that Spine Toolbox needed are still there." in out
+        assert "To go on, run:" in out and "--remove toolbox" in out.split("To go on, run:")[1]
+    assert pip.calls == [["uninstall", "-y", "spinetoolbox"], ["uninstall", "-y", "a", "c", "plugin-base"]]
+    assert addons.state_of(TOOLBOX).rest == 2
+    made_up.add("mine", "plugin-base", asked=True)
+    pip.stop_at = None
+    assert cmd_update_flextool.main(["--remove", "toolbox", "--yes"]) == 0
+    assert pip.calls[2:] == [["uninstall", "-y", "c"]]
+    assert set(environment_packages.installed_versions()) == {"flextool", "mine", "plugin-base"}
+    assert addons.state_of(TOOLBOX).rest == 0 and not addons._record_file().exists()
+
+
+def test_the_packages_stay_when_the_addon_was_not_removed(pip, monkeypatch, capsys):
+    monkeypatch.setattr(addons, "_pip", lambda argv: pip.calls.append(argv) or True)     # pip skips it, and says 0
+    assert addons.run(Changes(remove=("toolbox",))) == 1
+    assert len(pip.calls) == 1 and pip.calls[0][-1] == "spinetoolbox"
+    assert "version 1.0 is still installed" in capsys.readouterr().out
+
+
+def test_an_install_that_was_stopped_can_be_taken_back(made_up, pip, monkeypatch, capsys):
+    """Three packages came without Toolbox.  They are counted, the command installs again, and a removal takes them."""
+    for name in ("spinetoolbox", "a", "c", "plugin-base"):
+        (made_up.site / f"{name.replace('-', '_')}-1.0.dist-info").rename(made_up.site.parent / name)
+
+    def stopped_install(_argv):
+        for name in ("a", "c", "plugin-base"):
+            (made_up.site.parent / name).rename(made_up.site / f"{name.replace('-', '_')}-1.0.dist-info")
+        raise addons._Stopped
+
+    monkeypatch.setattr(addons, "_pip", stopped_install)
+    assert addons.run(Changes(add=("toolbox",))) == 1
+    assert "flextool[toolbox]==4.10.0" in capsys.readouterr().out.split("To go on, run:")[1]
+    assert addons.state_of(TOOLBOX).rest == 3
+    monkeypatch.setattr(addons, "_pip", pip)
+    assert addons.run(Changes(remove=("toolbox",))) == 0
+    assert set(environment_packages.installed_versions()) == {"flextool"}
+    assert "3 packages of an unfinished change of Spine Toolbox were removed." in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a console program cannot be sent Ctrl+C alone on Windows")
+def test_pip_ends_by_itself_after_ctrl_c(tmp_path):
+    """Ctrl+C reaches pip and FlexTool.  pip needs a second to put its files in order, and gets it."""
+    code = ("import signal, time\ntry:\n    print('ready', flush=True); time.sleep(60)\n"
+            "except KeyboardInterrupt:\n    time.sleep(1); print('in order', flush=True)")
+    run = ("import sys\nfrom flextool.update_flextool import addons\ntry:\n    addons._pip([sys.executable, '-c', sys.argv[1]])\n"
+           "except addons._Stopped:\n    print('stopped')")
+    with subprocess.Popen([sys.executable, "-c", run, code], stdout=subprocess.PIPE, text=True, cwd=ROOT,
+                          start_new_session=True) as process:
+        for line in process.stdout:
+            if line.strip() == "ready":
+                os.killpg(process.pid, signal.SIGINT)
+                break
+        out = process.stdout.read()
+    assert out.index("Stopping") < out.index("in order") < out.index("stopped")
+
+
+# ── Conflicts ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("package", "code"), [("tool", 0), ("a", 1)])
+def test_only_a_conflict_of_what_flextool_needs_is_a_failure(made_up, pip, monkeypatch, capsys, package, code):
+    """Another tool of the user does not fit any more: named, and the change is done.  Toolbox's own package a: failed.
+    The conflict of old was there before, with another version in pip's line."""
+    made_up.add("tool")
+    checks = iter(["old 1.0 has requirement x<2, but you have x 2.0.\n",
+                   "old 1.0 has requirement x<2, but you have x 2.1.\n"
+                   f"{package} 1.0 has requirement pydantic<2.11, but you have pydantic 2.12.\n"])
+    monkeypatch.setattr(addons, "_pip_problems", lambda: addons.problems_in(next(checks)))
+    monkeypatch.setattr(addons, "_pip", lambda _argv: True)
+    assert addons.run(Changes(add=("toolbox",))) == code
+    out = capsys.readouterr().out
+    line = f"{package} 1.0 has requirement pydantic<2.11, but you have pydantic 2.12."
+    assert line in out and "old 1.0" not in out and ("To go on, run:" in out) is (code == 1)
+    assert addons.others_problems(out) == ([line] if code == 0 else [])
 
 
 # ── The table, the states and the commands ──────────────────────────────────────────────────────────────────────────
@@ -225,6 +420,28 @@ def test_the_nodal_editor_cannot_be_installed_yet(made_up, capsys):
     assert "nodal-editor: not available for installation yet." in capsys.readouterr().out
 
 
+def test_an_installed_nodal_editor_is_not_updated_by_its_bare_name(made_up, monkeypatch, capsys):
+    """Its extra does not exist yet, so pip would take whatever PyPI has under the name."""
+    made_up.add("nodal-editor")
+    monkeypatch.setattr(addons, "_pip", lambda _argv: pytest.fail("pip ran"))
+    assert cmd_update_flextool.main(["--add", "nodal-editor"]) == 1
+    assert "nodal-editor: not available for installation yet." in capsys.readouterr().out
+
+
+def test_an_addon_outside_the_environment_is_fixed(made_up, monkeypatch, tmp_path, capsys):
+    """Found over PYTHONPATH: pip would leave it and remove the packages it needs."""
+    outer = MadeUp(tmp_path / "outer")
+    outer.add("spinetoolbox", "a")
+    made_up.add("flextool", 'spinetoolbox; extra == "toolbox"', extras=("toolbox",))
+    made_up.add("a")
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+    monkeypatch.setattr(environment_packages, "_search_path", lambda: [str(outer.site), str(made_up.site)])
+    assert addons.state_of(TOOLBOX).fixed == "installed outside this environment"
+    monkeypatch.setattr(addons, "_pip", lambda _argv: pytest.fail("pip ran"))
+    assert cmd_update_flextool.main(["--remove", "toolbox", "--yes"]) == 1
+    assert "Spine Toolbox: installed outside this environment." in capsys.readouterr().out
+
+
 # ── The newest version that FlexTool allows ─────────────────────────────────────────────────────────────────────────
 
 
@@ -271,8 +488,9 @@ def test_without_an_answer_no_version_is_told(made_up, monkeypatch, capsys):
 
 
 class _Process:
-    def __init__(self, pid: int, name: str, cmdline: list[str], exe: str = "", parents: tuple = ()) -> None:
+    def __init__(self, pid: int, name: str, cmdline: list[str], exe: str = "", parents: tuple = (), maps: tuple = ()) -> None:
         self.pid, self.info, self._cmdline, self._exe, self._parents = pid, {"name": name}, cmdline, exe, parents
+        self._maps = maps
 
     def cmdline(self):
         return self._cmdline
@@ -281,45 +499,86 @@ class _Process:
         return self._exe
 
     def parents(self):
-        return self._parents
+        return list(self._parents)
 
     def environ(self):
         return {"PATH": self._exe}
 
+    def memory_maps(self):
+        return [SimpleNamespace(path=path) for path in self._maps]
+
+
+def _system(monkeypatch, me: _Process, processes: list[_Process]) -> None:
+    monkeypatch.setattr(open_programs.psutil, "Process", lambda: me)
+    monkeypatch.setattr(open_programs.psutil, "process_iter", lambda _attrs: iter(processes))
+
+
+def _environment(folder: Path, marker: str = "pyvenv.cfg") -> Path:
+    (folder / "bin").mkdir(parents=True)
+    if marker == "conda-meta":
+        (folder / marker).mkdir()
+    else:
+        (folder / marker).write_text("", encoding="utf-8")
+    for name in ("python3", "python3.exe"):
+        (folder / "bin" / name).write_bytes(b"")
+        (folder / "bin" / name).chmod(0o755)
+    return folder
+
 
 def test_open_programs_of_this_environment_are_named(monkeypatch, tmp_path):
-    """Found: an editor with its database, Toolbox, a second FlexTool window, a run from a terminal.  Not found: this
-    process and the window that started it, a run of this process, programs of another environment (also those started
-    by name), a pip that only names spinetoolbox."""
-    here, there = tmp_path / "env", tmp_path / "other"
+    """Named is every program that runs from this environment, known or not, and a Python from elsewhere that has the
+    environment's files loaded.  Not named: this process and the window that started it, the window's helpers, what a
+    named program started, and programs of another environment or of none."""
+    here, there = _environment(tmp_path / "env"), _environment(tmp_path / "other")
     monkeypatch.setattr(sys, "prefix", str(here))
+    site = here / "site-packages"
+    site.mkdir()
+    monkeypatch.setattr(open_programs.sysconfig, "get_path", lambda _kind: str(site))
     python, other = str(here / "bin" / "python3"), str(there / "bin" / "python3")
-    me = _Process(1, "python3", [python, "-P", "-m", "flextool.gui"])
-    window = _Process(2, "flextool-gui", [python, str(here / "bin" / "flextool-gui")])
-    me._parents = (window,)
-    processes = [
-        me, window,
-        _Process(3, "python3", [python, "-P", "-m", open_programs.SPINE_DB_EDITOR_MODULE, "--", "sqlite:////data/a.sqlite"]),
+    shell = _Process(90, "bash", ["bash"])
+    window = _Process(2, "flextool-gui", [python, str(here / "bin" / "flextool-gui")], parents=(shell,))
+    me = _Process(1, "python3", [python, "-P", "-m", "flextool.cli.cmd_update_flextool"], parents=(window, shell))
+    run = _Process(6, "flextool-run", [python, str(here / "bin" / "flextool-run"), "sqlite:///x"], parents=(shell,))
+    _system(monkeypatch, me, [
+        me, window, shell,
+        _Process(3, "python3", [python, "-P", "-m", open_programs.SPINE_DB_EDITOR_MODULE, "--", "sqlite:////data/a.sqlite"],
+                 parents=(window, shell)),
         _Process(4, "spinetoolbox", [python, str(here / "bin" / "spinetoolbox")]),
         _Process(5, "python3", [python, "-X", "utf8", "-m", "flextool.gui"]),
-        _Process(6, "flextool-run", [python, str(here / "bin" / "flextool-run"), "sqlite:///x"]),
-        _Process(7, "flextool-run", [python, str(here / "bin" / "flextool-run"), "sqlite:///x"], parents=(me,)),
+        run,
+        _Process(7, "python3", [python, "-m", "flextool.cli.cmd_solve_mps"], parents=(run, shell)),
         _Process(8, "spinetoolbox", [other, str(there / "bin" / "spinetoolbox")]),
         _Process(9, "python3", [python, "-m", "pip", "install", "spinetoolbox"]),
         _Process(10, "bash", ["bash", "-c", "spinetoolbox"]),
         # Started by name from an activated environment: the PATH of the process tells which.
         _Process(11, "python3", ["python3", "-m", "nodal-editor"], exe=str(here / "bin")),
         _Process(12, "python3", ["python3", "-m", "flextool.cli.cmd_run_flextool"], exe=str(there / "bin")),
-    ]
-    for folder in (here, there):
-        (folder / "bin").mkdir(parents=True)
-        for name in ("python3", "python3.exe"):
-            (folder / "bin" / name).write_bytes(b"")
-            (folder / "bin" / name).chmod(0o755)
-    monkeypatch.setattr(open_programs.psutil, "Process", lambda: me)
-    monkeypatch.setattr(open_programs.psutil, "process_iter", lambda _attrs: iter(processes))
-    assert addons.open_now() == ["the Spine DB Editor (a.sqlite)", "Spine Toolbox", "another FlexTool window",
-                                 "a FlexTool run that was started elsewhere", "nodal-editor"]
+        _Process(13, "python3", [python, "-m", "flextool.env_check"], parents=(window, shell)),
+        _Process(14, "python3", [python, "/home/me/my_model.py"]),
+        _Process(15, "python3", ["/usr/bin/python3", "/home/me/loads.py"], maps=(str(site / "numpy" / "core.so"),)),
+        _Process(16, "python3", ["/usr/bin/python3", "/home/me/loads_not.py"]),
+        _Process(17, "ruff", [str(here / "bin" / "ruff"), "server"]),
+        _Process(18, "python3", [python, "-m", "ipykernel_launcher", "-f", "x.json"]),
+        _Process(19, "python3", [python, "run_flextool.py", "sqlite:///x"]),
+        _Process(20, "flextool-assistant", [python, str(here / "bin" / "flextool-assistant"), "--mcp"]),
+    ])
+    assert addons.open_now() == [
+        "the Spine DB Editor (a.sqlite)", "Spine Toolbox", "another FlexTool window",
+        "a FlexTool run that was started elsewhere", "pip, which changes packages", "nodal-editor",
+        "my_model (process 14)", "loads (process 15)", "ruff (process 17)", "a Jupyter notebook",
+        "an AI agent or a terminal that uses FlexTool's assistant"]
+
+
+def test_the_environments_inside_a_conda_base_are_not_this_one(monkeypatch, tmp_path):
+    base = _environment(tmp_path / "miniconda3", "conda-meta")
+    other = _environment(base / "envs" / "other", "conda-meta")
+    monkeypatch.setattr(sys, "prefix", str(base))
+    me = _Process(1, "python3", [str(base / "bin" / "python3")])
+    _system(monkeypatch, me, [_Process(n, "spinetoolbox", [str(env / "bin" / "python3"), str(env / "bin" / "spinetoolbox")])
+                              for n, env in ((2, other),)])
+    assert addons.open_now() == []
+    _system(monkeypatch, me, [_Process(3, "spinetoolbox", [str(base / "bin" / "python3"), str(base / "bin" / "spinetoolbox")])])
+    assert addons.open_now() == ["Spine Toolbox"]
 
 
 def test_nothing_is_changed_while_an_editor_is_open(made_up, monkeypatch, capsys):
@@ -327,7 +586,14 @@ def test_nothing_is_changed_while_an_editor_is_open(made_up, monkeypatch, capsys
     monkeypatch.setattr(addons, "open_programs", lambda _programs: ["the Spine DB Editor (a.sqlite)"])
     monkeypatch.setattr(addons, "_pip", lambda _argv: pytest.fail("pip ran"))
     assert cmd_update_flextool.main(["--remove", "toolbox", "--yes"]) == 1
-    assert "Close these first, then try again: the Spine DB Editor (a.sqlite)." in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Close these first, then try again: the Spine DB Editor (a.sqlite)." in out and "--even-if-open" in out
+
+
+def test_a_wrong_finding_can_be_overruled(pip, monkeypatch):
+    monkeypatch.setattr(addons, "open_programs", lambda _programs: ["my_model (process 14)"])
+    assert cmd_update_flextool.main(["--remove", "toolbox", "--yes", "--even-if-open"]) == 0
+    assert pip.calls
 
 
 # ── A whole round with pip ──────────────────────────────────────────────────────────────────────────────────────────
@@ -394,7 +660,7 @@ def test_install_update_remove_and_a_failed_install_with_pip(tmp_path, monkeypat
     before = versions()
     assert cmd_update_flextool.main(["--add", "toolbox"]) == 1
     out = capfd.readouterr().out
-    assert "Spine Toolbox was not installed." in out and "To repair it, run:" in out and "flextool[toolbox]==4.10.0" in out
+    assert "Spine Toolbox was not installed." in out and "To go on, run:" in out and "flextool[toolbox]==4.10.0" in out
     assert versions() == before
 
 
@@ -402,7 +668,7 @@ def test_a_removal_asks_and_no_is_no(made_up, monkeypatch, capsys):
     made_up.add("flextool", 'spinetoolbox; extra == "toolbox"', extras=("toolbox",))
     made_up.add("spinetoolbox")
     monkeypatch.setattr(addons, "_pip", lambda _argv: pytest.fail("pip ran"))
-    monkeypatch.setattr(addons, "_pip_problems", set)
+    monkeypatch.setattr(addons, "_pip_problems", dict)
     monkeypatch.setattr("builtins.input", lambda _question: "n")
     assert cmd_update_flextool.main(["--remove", "toolbox"]) == 1
     assert "version 1.0 is still installed" in capsys.readouterr().out
