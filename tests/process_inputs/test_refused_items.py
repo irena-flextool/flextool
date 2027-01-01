@@ -261,6 +261,34 @@ def test_a_constant_that_a_sheet_gives_two_values(tmp_path, filled, monkeypatch,
     assert {key[2]: value for key, (_type, value) in database_rows(filled)["values"].items()} == written
 
 
+_WITH_ACTIVITY = [("navigate", None, "description"), (None, None, "data type", None, "float"),
+                  ("alternative", "entity: node", "parameter", "entity existence", "penalty_up")]
+_ACTIVITY = "cell D4: the activity of node 'west' (alternative 'base'): the sheet gives it another value in cell "
+
+
+@pytest.mark.parametrize(("given", "fault", "written"), [
+    (["TRUE", "FALSE"], f"{_ACTIVITY}D5", {}),
+    (["FALSE", "FALSE", "TRUE"], f"{_ACTIVITY}D6", {}),
+    (["FALSE", None, "FALSE"], None, {("node", ("west",), "base"): False}),
+], ids=["differ", "the third", "the same"])
+def test_an_activity_that_a_sheet_gives_two_values(tmp_path, filled, monkeypatch, capsys, given, fault, written):
+    """The value of the same rows is written; the database says nothing of an activity that is refused."""
+    book = workbook(tmp_path / "twice.xlsx", [("base", "west", None, active, 5) for active in given], head=_WITH_ACTIVITY)
+    assert run(monkeypatch, DIRECT, book, f"sqlite:///{filled}", "--skip-refused") == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("  - ")]
+    assert lines == ([] if fault is None else [f"  - sheet 'node_c', {fault}"])
+    rows = database_rows(filled)
+    assert rows["values"] == {("node", ("west",), "penalty_up", "base"): ("float", b"5.0")}
+    assert rows["activity"] == written
+
+
+def test_an_activity_on_two_sheets_counts_as_the_first_gives_it(tmp_path, filled, monkeypatch):
+    book = workbook(tmp_path / "two.xlsx", [("base", "west", None, "FALSE", 5)], head=_WITH_ACTIVITY,
+                    node_p=[*_WITH_ACTIVITY, ("base", "west", None, "TRUE", 5)])
+    assert run(monkeypatch, DIRECT, book, f"sqlite:///{filled}") == 0
+    assert database_rows(filled)["activity"] == {("node", ("west",), "base"): False}
+
+
 def test_a_constant_on_two_sheets_counts_as_the_first_gives_it(tmp_path, filled, monkeypatch):
     """As in workbooks of older versions."""
     book = workbook(tmp_path / "two.xlsx", [("base", "west", None, None, 5)], node_p=[*_head("node", "penalty_up"), ("base", "west", None, 7)])

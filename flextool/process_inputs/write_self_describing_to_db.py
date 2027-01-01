@@ -659,8 +659,8 @@ def sheet_values(sheet: SheetData) -> dict[tuple[str, tuple[str, ...], str, str]
 def workbook_changes(sheets: Iterable[SheetData]) -> Iterator[Change]:
     """The changes that write the *sheets*, each with its cell.  An item that several rows or sheets give comes once, as the
     first gives it: a parameter that is a constant or a map by period stands on two sheets, and workbooks of older versions
-    have its constant on both.  A value that stands twice on one sheet, and not the same, is refused, like a key that stands twice
-    in a map."""
+    have its constant on both.  A value or an activity that stands twice on one sheet, and not the same, is refused, like a key
+    that stands twice in a map."""
     sheets = list(sheets)
     seen: set[tuple] = set()
 
@@ -698,26 +698,29 @@ def workbook_changes(sheets: Iterable[SheetData]) -> Iterator[Change]:
                 if element and is_new("entity", of_cls, (element,)):
                     yield AddEntity(of_cls, (element,), where=Cell(name, *cell))
             yield AddEntity(cls, byname, where=Cell(name, *cell))
+        values = list(_of_values(sheet))
+        differ = _given_differently(name, [rec for rec in records if rec["param_name"] == ENTITY_EXISTENCE] + values)
         for rec in records:
             cls, byname, kind, alternative = _key_of(rec)
             where = Cell(name, *rec["cell"])
             if kind == ENTITY_DESCRIPTION:
                 yield AddEntity(cls, byname, rec["value"], where)
             elif kind == ENTITY_EXISTENCE and is_new("activity", cls, byname, alternative):
-                if alternative:
-                    yield SetActivity(cls, byname, alternative, bool(rec["value"]), where)
+                what = f"the activity of {cls} '{', '.join(byname)}'"
+                if not alternative:
+                    yield CannotWrite(what, _NO_ALTERNATIVE, where)
+                elif fault := differ.get(_key_of(rec)):
+                    yield CannotWrite(f"{what} (alternative '{alternative}')", fault, where)
                 else:
-                    yield CannotWrite(f"the activity of {cls} '{', '.join(byname)}'", _NO_ALTERNATIVE, where)
-        values = list(_of_values(sheet))
-        others = _other_values(values)
+                    yield SetActivity(cls, byname, alternative, bool(rec["value"]), where)
         for rec in values:
             if not is_new(*_key_of(rec)):
                 continue
             where = Cell(name, *rec["cell"])
             if not rec["alternative"]:
                 yield CannotWrite(_what(rec), _NO_ALTERNATIVE, where)
-            elif other := others.get(_key_of(rec)):
-                yield CannotWrite(_what(rec), f"the sheet gives it another value in cell {Cell(name, *other['cell']).name}", where)
+            elif fault := differ.get(_key_of(rec)):
+                yield CannotWrite(_what(rec), fault, where)
             elif isinstance(rec["value"], _Unusable):
                 yield CannotWrite(_what(rec), rec["value"].fault, where)
             else:
@@ -726,15 +729,16 @@ def workbook_changes(sheets: Iterable[SheetData]) -> Iterator[Change]:
         yield from _scenario_changes(sheet, is_new)
 
 
-def _other_values(values: list[dict[str, Any]]) -> dict[tuple, dict[str, Any]]:
-    """Of the *values* of one sheet, those that it gives twice and not the same: ``{key: the first record that differs}``."""
+def _given_differently(sheet: str, values: list[dict[str, Any]]) -> dict[tuple, str]:
+    """Of the *values* and activities of one *sheet*, those that it gives twice and not the same: ``{key: what is wrong, with the
+    cell of the first that differs}``."""
     first: dict[tuple, dict[str, Any]] = {}
-    others: dict[tuple, dict[str, Any]] = {}
+    differ: dict[tuple, str] = {}
     for rec in values:
         given = first.setdefault(_key_of(rec), rec)
         if given is not rec and given["value"] != rec["value"]:
-            others.setdefault(_key_of(rec), rec)
-    return others
+            differ.setdefault(_key_of(rec), f"the sheet gives it another value in cell {Cell(sheet, *rec['cell']).name}")
+    return differ
 
 
 _NO_ALTERNATIVE = "the row names no alternative"
