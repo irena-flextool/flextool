@@ -8,7 +8,7 @@ get their ``period_timeset`` repointed at the freshly-built RP timeset:
   passes the full solve list explicitly.
 * ``solves=["s1"]`` updates only that solve; the others are left untouched (no
   ``period_timeset`` value lands for them in the new alternative).
-* A solve name absent from the database raises ``ValueError``.
+* A solve name absent from the database raises ``FlexToolConfigError``.
 
 The fixture is built from the FlexTool JSON schema (CLAUDE.md invariant #3 —
 never read a checked-in ``.sqlite``) and carries three solves so the subset
@@ -20,6 +20,7 @@ from __future__ import annotations
 import pytest
 from spinedb_api import Map
 
+from flextool._errors import FlexToolConfigError
 from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
 )
@@ -141,7 +142,7 @@ def test_default_none_matches_explicit_full_list(tmp_path):
 
 def test_bogus_solve_name_raises(tmp_path):
     url = _build_controlled_db(str(tmp_path / "bogus.sqlite"))
-    with pytest.raises(ValueError, match="no_such_solve"):
+    with pytest.raises(FlexToolConfigError, match="no_such_solve"):
         preprocess_representative_periods(
             url,
             SCENARIO,

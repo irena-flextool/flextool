@@ -162,11 +162,17 @@ def test_a_series_that_repeats_is_left_out_with_a_warning(tmp_path, capsys) -> N
 
 
 def test_a_key_that_stands_twice_has_a_row_for_each(tmp_path) -> None:
-    """A run refuses the map; in the workbook the user sees both rows."""
+    """A run and the import refuse the map; in the workbook the user sees both rows."""
     twice = {"index_type": "str", "rank": 1, "index_name": "period", "data": [["p1", 1.0], ["p1", 2.0]]}
     url = _database(tmp_path, raw=(json.dumps(twice), "map"))
-    back = stored_values(round_trip(url, tmp_path))
-    assert plain(back["node", ("east",), "penalty_down", "base"]) == ("period", (("p1", 1.0), ("p1", 2.0)))
+    export_to_excel(url, str(tmp_path / "book.xlsx"), verbose=False)
+    book = openpyxl.load_workbook(tmp_path / "book.xlsx")
+    lines = list(book["node_p"].iter_rows(values_only=True))
+    book.close()
+    head = next(line for line in lines if line[0] == "alternative")
+    places = [head.index(name) for name in ("alternative", "entity: node", "index: period", "penalty_down")]
+    assert [tuple(line[place] for place in places) for line in lines if line[1] == "east"] == [
+        ("base", "east", "p1", 1.0), ("base", "east", "p1", 2.0)]
 
 
 @pytest.mark.parametrize("raw", [("{", "map"), ('{"value_type": "float", "data": [1.0, null]}', "array"),
