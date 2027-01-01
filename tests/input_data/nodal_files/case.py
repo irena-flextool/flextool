@@ -3,11 +3,14 @@
 It has every form of a value that a nodal-db file keeps: numbers, texts and truth values, nulls, series with and without
 gaps, maps of up to three levels with keys out of order, number, date-time and text keys, arrays, and the values of
 FlexTool's own parameters that the loader treats by name.  Two alternatives say different things of the same entity, and a
-user has added classes and parameters."""
+user has added classes and parameters.  The scenarios of these are no whole models; the two of ``models.py``, in the same
+database so that FlexTool's schema (most of the file) is stored once, are."""
 
 from __future__ import annotations
 
 from spinedb_api import Array, DateTime, Map
+
+from tests.input_data.nodal_files import models
 
 STEPS = [f"t{step:04d}" for step in range(1, 25)]
 STAMPS = [DateTime(f"2030-01-01T{hour:02d}:00:00") for hour in range(4)]
@@ -31,7 +34,7 @@ FARM = {
 
 def rows() -> dict:
     values = [("farm", "b farm", name, value, "low") for name, value in FARM.items()]
-    return {
+    forms = {
         "alternatives": [("low", "the low one"), ("high", "")],
         "scenarios": [("up", False, "low, then high"), ("down", False, ""), ("low_only", False, ""), ("empty", False, "")],
         "scenario_alternatives": [("up", "low", "high"), ("up", "high", None), ("down", "high", "low"), ("down", "low", None),
@@ -64,3 +67,5 @@ def rows() -> dict:
             ("solve", "main", "realized_periods", Array(["p2", "p1"]), "low"),
         ],
     }
+    whole = models.rows()
+    return {section: [*forms.get(section, ()), *whole.get(section, ())] for section in {**forms, **whole}}

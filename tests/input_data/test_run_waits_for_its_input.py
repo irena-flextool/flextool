@@ -20,7 +20,7 @@ from flextool.update_flextool.initialize_database import initialize_database
 from flextool._resources import package_data_path
 from tests.db_utils import new_db
 from tests.input_data.test_load_when_free import _locked, _wait_told
-from tests.input_data.test_nodal_loader import _WRITER
+from tests.input_data._nodal import WRITER, needs_duckdb
 
 WAIT = 0.3
 
@@ -62,8 +62,8 @@ def test_a_run_names_the_spine_database_that_it_waits_for(tmp_path, monkeypatch,
 
 
 def test_a_run_names_the_nodal_db_file_that_it_waits_for(tmp_path, monkeypatch, caplog, file):
-    pytest.importorskip("duckdb", minversion="2.0")
-    with subprocess.Popen([sys.executable, "-c", _WRITER, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    needs_duckdb()
+    with subprocess.Popen([sys.executable, "-c", WRITER, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                           encoding="utf-8") as other:
         assert other.stdout.readline() == "open\n"
         code, waited, log = _run(tmp_path, monkeypatch, caplog, file)

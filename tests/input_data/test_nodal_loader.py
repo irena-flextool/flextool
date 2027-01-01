@@ -17,9 +17,10 @@ from flextool._errors import FlexToolConfigError, InputInUseError, InputVersionE
 from flextool.input_data import ArrayValue, InputData, MapValue, UnreadValue, load_input, load_when_free, nodal
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
+from tests.input_data._nodal import PROPERTY, WRITER, change, needs_duckdb
 from tests.input_data.nodal_files.case import rows
 
-duckdb = pytest.importorskip("duckdb", minversion="2.0")
+duckdb = needs_duckdb()
 
 
 @pytest.fixture(scope="module")
@@ -28,16 +29,6 @@ def pair(tmp_path_factory, unpacked) -> tuple[str, Path]:
     folder = tmp_path_factory.mktemp("pair")
     (folder / "case.duckdb").write_bytes(unpacked)
     return new_db(folder / "case.sqlite", **rows()), folder / "case.duckdb"
-
-
-def change(file: Path, *statements: str) -> Path:
-    connection = duckdb.connect(str(file))
-    try:
-        for statement in statements:
-            connection.execute(statement)
-    finally:
-        connection.close()
-    return file
 
 
 def contents(value: object) -> object:
@@ -83,8 +74,8 @@ FEW = [("node", "inflow"), "solve"]
 
 
 @pytest.mark.parametrize("arguments", [
-    {"scenario": "up"}, {"scenario": "down"}, {"scenario": "low_only"}, {"alternatives": "all"},
-    {"scenario": "up", "parameters": FEW}, {"alternatives": "all", "parameters": FEW},
+    {"scenario": "up"}, {"scenario": "down"}, {"scenario": "low_only"}, {"scenario": "forecasts"}, {"scenario": "plan"},
+    {"alternatives": "all"}, {"scenario": "up", "parameters": FEW}, {"alternatives": "all", "parameters": FEW},
     {"scenario": "up", "parameters": "names"}, {"alternatives": "all", "parameters": "names"},
     {"scenario": "up", "classes": ["farm__sleeper", "node"]}, {"alternatives": "all", "classes": ["farm__sleeper", "node"]},
     {"alternatives": "all", "parameters": "names", "classes": []},
@@ -93,6 +84,18 @@ def test_the_input_is_that_of_the_spine_database(pair, arguments):
     spine, stored = (everything(load_input(source, **arguments)) for source in pair)
     for part, expected in spine.items():
         assert stored[part] == expected, part
+
+
+def test_the_stored_file_is_up_to_date(pair):
+    """Every new data version of FlexTool and every new schema version of nodal-db makes this fail, until the file is made again."""
+    connection = duckdb.connect(str(pair[1]), read_only=True)
+    try:
+        said = dict(connection.execute("select key, value from database_property_current").fetchall())
+    finally:
+        connection.close()
+    assert (said["template_version"], said["schema_version"]) == (str(FLEXTOOL_DB_VERSION), nodal.SCHEMA_VERSION), (
+        "The stored nodal-db file is out of date: make it again with tests/input_data/nodal_files/make_case.py, whose first lines "
+        "say how. It has to be made again with every FlexTool data version and every schema version of nodal-db.")
 
 
 def test_the_values_by_hand(pair):
@@ -184,9 +187,6 @@ def test_a_key_that_stands_twice(file):
     assert kept["low"].problem.startswith("The key 'p2' stands twice in a map") and kept["high"].indexes == ["p3"]
 
 
-PROPERTY = "update database_property set value = '{}' where key = '{}'"
-
-
 @pytest.mark.parametrize("value, key, state, says", [
     ("90", "template_version", "older", r"is at FlexTool data version 90; this FlexTool needs version \d+\. .* convert the Spine database again\."),
     ("9999", "template_version", "newer", r"is at FlexTool data version 9999, newer than this FlexTool .* Update FlexTool"),
@@ -244,14 +244,10 @@ def test_an_old_duckdb_is_named(file, monkeypatch):
 
 # -- the file belongs to others too
 
-_WRITER = ("import duckdb, sys\nconnection = duckdb.connect(sys.argv[1])\nprint('open', flush=True)\nsys.stdin.readline()\n"
-           "connection.close()\n")
-
-
 @pytest.fixture
 def writer(file):
     """Another program that has the file open to write, until its input ends."""
-    with subprocess.Popen([sys.executable, "-c", _WRITER, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    with subprocess.Popen([sys.executable, "-c", WRITER, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                           encoding="utf-8") as other:
         assert other.stdout.readline() == "open\n"
         yield other

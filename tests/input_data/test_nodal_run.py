@@ -1,5 +1,5 @@
-"""A nodal-db file as the input of ``flextool-run``, and what the commands say that cannot take one.  The scenarios of the
-stored file are no whole models: the runs here end before a solve."""
+"""A nodal-db file as the input of ``flextool-run``, and what the commands say that cannot take one.  Two scenarios of the
+stored file are whole models (``nodal_files/models.py``); a run of the others ends before a solve."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import importlib
 import json
 import logging
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,9 +20,15 @@ from flextool.run_input import RunInput, input_address
 from flextool.source_kinds import NODAL, SERVER, SQLITE
 from flextool.update_flextool import FLEXTOOL_DB_VERSION, db_handle, value_list_history
 from flextool.update_flextool.migrate_before_run import migrate_before_run
-from tests.input_data.test_nodal_loader import PROPERTY, change
+from tests._support.output_compare import diff_output_trees
+from tests._support.result_frames import read_lean_parquet
+from tests.db_utils import new_db
+from tests.input_data._nodal import PROPERTY, change, needs_duckdb
+from tests.input_data.nodal_files.case import rows
 
-duckdb = pytest.importorskip("duckdb", minversion="2.0")
+needs_duckdb()
+
+FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -94,6 +101,39 @@ def test_a_scenario_that_cannot_run_is_refused_as_in_a_spine_database(run, named
     assert Path(record["input"]["db_path"]) == named.resolve()
 
 
+#: Scenario -> further options of its runs; a unit, its node and the MW that it gives in the first two steps, by hand.
+WHOLE_MODELS = {
+    # 50 MW of wind turbines, no cost: the branch that is realized has 0.30 in the first hour and 0.02 more in each later one.
+    "forecasts": ([], ("turbines", "town"), [50 * 0.30, 50 * 0.32]),
+    # A wind park of 20 MW at most, which pays at a coal price of 20 and 35 per MWh; the profile has 0.15 and 0.50.
+    "plan": (["--save-memory"], ("park", "city"), [20 * 0.15, 20 * 0.50]),
+}
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("scenario", WHOLE_MODELS)
+def test_a_whole_run_gives_the_results_of_the_spine_database(named, tmp_path, scenario):
+    """``flextool-run`` of both files at the same time, as a user starts it.  Every result table is the same; what differs is the
+    log and the record of the run, which name the file."""
+    options, unit, gives = WHOLE_MODELS[scenario]
+    runs = {}
+    for kind, database in (("spine", new_db(tmp_path / "case.sqlite", **rows())), ("nodal", str(named))):
+        work = tmp_path / kind
+        work.mkdir()
+        with open(work / "said.txt", "w", encoding="utf-8") as said:
+            runs[kind] = subprocess.Popen(
+                [sys.executable, "-m", "flextool_run_supervisor", database, "--scenario-name", scenario, "--work-folder", str(work),
+                 "--output-location", str(work / "out"), "--write-methods", "parquet", *options],
+                stdout=said, stderr=subprocess.STDOUT, cwd=FLEXTOOL_ROOT)
+    for kind, process in runs.items():
+        assert process.wait(timeout=300) == 0, (tmp_path / kind / "said.txt").read_text(encoding="utf-8")
+    flows = read_lean_parquet(tmp_path / "nodal" / "out" / "output_parquet" / scenario / "unit_outputNode_dt_ee.parquet")
+    assert flows[(scenario, *unit)].tolist()[:2] == pytest.approx(gives, abs=1e-6)
+    of_the_run = f"out/output_parquet/{scenario}"
+    assert diff_output_trees(tmp_path / "spine", tmp_path / "nodal", scenario) == [
+        f"{of_the_run}/_run.log: differs", f"{of_the_run}/_run_status.json: differs"]
+
+
 def test_migrate_changes_nothing_and_says_that_there_is_no_upgrade(run, file):
     change(file, PROPERTY.format("90", "template_version"))
     before = file.read_bytes()
@@ -153,7 +193,7 @@ def test_the_timing_runs_take_the_file_itself(named, tmp_path):
 
 def test_the_assistant_reads_it(file):
     """It is told what to do with a file of another version: not the upgrade of a Spine database."""
-    assert sorted(_db.load_uncached(file).data.whole.scenarios) == ["down", "empty", "low_only", "up"]
+    assert sorted(_db.load_uncached(file).data.whole.scenarios) == ["down", "empty", "forecasts", "low_only", "plan", "up"]
     change(file, PROPERTY.format("90", "template_version"))
     with pytest.raises(ToolError, match="convert the Spine database again"):
         _db.load_uncached(file)

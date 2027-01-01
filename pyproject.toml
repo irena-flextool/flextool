@@ -225,7 +225,7 @@ dev = [
     "pandas>=2.2.3,<4",
     "pyarrow>=19.0",
     "ruff>=0.5",
-    # The nodal extra, for tests/input_data/test_nodal_loader.py.
+    # The nodal extra, for the tests of nodal-db files (tests/input_data/).
     "duckdb>=2.0,<3",
     "setuptools>=61",
 ]

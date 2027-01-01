@@ -17,6 +17,8 @@
   `scenario_run`) writes result files only with `results=True`.  Never read a
   template `.sqlite` in place: it lags the schema, and concurrent xdist opens of one SQLite file can hang a Windows
   shard.  If one must be read, open it read-only or from a `tmp_path` copy (`tests/test_invariant_guards.py`).
+  The one stored database is the nodal-db file `tests/input_data/nodal_files/case.duckdb.xz`, since CI cannot make such files;
+  `make_case.py` beside it makes it again, with every new data version.
   Open a mapping with `open_database_mapping`, never `with DatabaseMapping(...)`: that block leaves the engine's
   SQLite connection open, and its finalisation fails whichever later test the garbage collector runs in (guarded).
 - **An input without a database**: a test of a check, a derivation or a step fills an `InputBuilder` (`tests/input_data/`).  A bare
