@@ -1,11 +1,11 @@
 """What the FlexTool window knows of an input database: the one place in the window that reads one.
 
 Each fact is read through :func:`flextool.input_data.load_input`, with options that limit the read to it, when it is
-first asked for, and kept while the file has the same modification time and size.  So a fact is read once for each
+first asked for, and kept while the file has the same modification time and size (``source_kinds.file_state``).  So a fact is read once for each
 state of a file, whoever asks, and from any thread (:func:`kept_fact`).  Only small things are kept: names, and the
 numbers of the network graph, never the loaded input.
 
-A read that fails is not kept, and its error goes to the caller: ``FlexToolConfigError`` for a database that a run would
+A read that fails is not kept, but for one that took too long, and its error goes to the caller: ``FlexToolConfigError`` for a database that a run would
 refuse too (:func:`other_version` says whether it is at another version), :class:`DatabaseBusy` for one that another
 program has locked, else what the database library raises for a file that is no Spine database.
 
@@ -17,14 +17,16 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
 from flextool.scenario_solves import SolveInfo, read_scenario_solves
-from flextool._errors import InputVersionError
+from flextool._errors import InputTooSlowError, InputVersionError
 from flextool.input_data import InputData, UnreadValue, load_input
+from flextool.source_kinds import file_state
 
 if TYPE_CHECKING:
     from flextool.update_flextool.shipped_defaults import DefaultDifference
@@ -38,6 +40,10 @@ LOCK_TIMEOUT_S = 1.0
 #: Seconds the sqlite3 probes of a refresh wait for such a file.  A locked source is read again by itself a moment later
 #: (``InputSourceManager.read_again``), so this only has to outlast the commit of a small change.
 PROBE_WAIT_S = 0.25
+#: Seconds that the read of a nodal-db file may take, whose own SQL need not end (a file in good order takes far less than one),
+#: and seconds for which one that took longer is not tried again, as each try would hold the window up.
+READ_LIMIT_S = 15.0
+TOO_SLOW_KEPT_S = 120.0
 
 #: The node parameters that hold a node's location (either name of each pair).  FlexTool does not define them.
 LATITUDE = ("latitude", "lat")
@@ -93,11 +99,13 @@ _DISPATCH_AGGREGATORS = ("dispatch_plots_only", "both")
 
 @dataclass
 class _Kept:
-    """The facts of one state (modification time, size) of a file."""
+    """The facts of one state (:func:`~flextool.source_kinds.file_state`) of a file."""
 
     lock: threading.RLock = field(default_factory=threading.RLock)
-    state: tuple[int, int] | None = None
+    state: tuple[int, ...] | None = None
     facts: dict[Hashable, Any] = field(default_factory=dict)
+    #: The error of a read that took too long, and when it was raised.
+    too_slow: tuple[InputTooSlowError, float] | None = None
 
 
 _kept: dict[Path, _Kept] = {}
@@ -112,13 +120,17 @@ def kept_fact(path: Path, name: Hashable, read: Callable[[Path], T]) -> T:
     with _kept_lock:
         kept = _kept.setdefault(path, _Kept())
     with kept.lock:
-        stat = path.stat()  # (before the read: a file that changes meanwhile is read again next time)
-        state = (stat.st_mtime_ns, stat.st_size)
+        state = file_state(path)  # (before the read: a file that changes meanwhile is read again next time)
         if kept.state != state:
-            kept.state, kept.facts = state, {}
+            kept.state, kept.facts, kept.too_slow = state, {}, None
         if name not in kept.facts:
+            if kept.too_slow is not None and time.monotonic() - kept.too_slow[1] < TOO_SLOW_KEPT_S:
+                raise kept.too_slow[0]
             try:
                 kept.facts[name] = read(path)
+            except InputTooSlowError as exc:
+                kept.too_slow = exc, time.monotonic()
+                raise
             except Exception as exc:
                 from flextool.update_flextool.frozen import is_locked
 
@@ -225,7 +237,8 @@ def _names(path: Path) -> _Names:
     def read(p: Path) -> _Names:
         from flextool.update_flextool.shipped_defaults import input_differences
 
-        data = load_input(p, alternatives="all", parameters="names", classes=[], lock_timeout=LOCK_TIMEOUT_S)
+        data = load_input(p, alternatives="all", parameters="names", classes=[], lock_timeout=LOCK_TIMEOUT_S,
+                          time_limit=READ_LIMIT_S)
         return _Names(data.whole.details.version, tuple(data.whole.scenarios), tuple(data.alternatives),
                       frozenset(name for name in LATITUDE + LONGITUDE if ("node", name) in data.definitions),
                       tuple(input_differences(data)))
@@ -238,7 +251,7 @@ def _read_network(path: Path) -> Network:
 
     def load(parameters: Any, classes: list[str]) -> InputData:
         return load_input(path, alternatives="all", parameters=parameters, classes=classes,
-                          lock_timeout=LOCK_TIMEOUT_S)
+                          lock_timeout=LOCK_TIMEOUT_S, time_limit=READ_LIMIT_S)
 
     data = load([("node", name) for name in LATITUDE + LONGITUDE if name in defined], ["node"])
     nodes = tuple(name for (name,) in data.entities("node"))
@@ -256,7 +269,7 @@ def _read_network(path: Path) -> Network:
 
 def _read_plot_names(path: Path) -> PlotNames:
     data = load_input(path, alternatives="all", parameters=[("flowGroup", "flow_aggregator")],
-                      classes=[*_PLOT_CLASSES, "group__node"], lock_timeout=LOCK_TIMEOUT_S)
+                      classes=[*_PLOT_CLASSES, "group__node"], lock_timeout=LOCK_TIMEOUT_S, time_limit=READ_LIMIT_S)
     entities = {cls: tuple(sorted(name for (name,) in data.entities(cls))) for cls in _PLOT_CLASSES}
     entities["nodeGroup"] = tuple(sorted({group for group, _ in data.entities("group__node")}))
     return PlotNames(entities, frozenset(

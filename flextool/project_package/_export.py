@@ -50,7 +50,7 @@ from flextool.project_package._solver_config import (
 )
 from flextool.project_package._runs import active_run_message, axis_bounds_for_runs, list_runs, scrub_run_status
 from flextool.project_package._verify import _in_nested_solver_config
-from flextool.source_kinds import SourceKind, kind_of_file
+from flextool.source_kinds import SourceKind, kind_of_file, unsaved_text, wal_of
 
 
 def always_included(project_dir: str | Path, solver_config_dir: object = None) -> dict:
@@ -165,9 +165,8 @@ def _nodal_version(path: Path) -> int | None:
     from flextool._errors import FlexToolConfigError, InputInUseError, InputVersionError
     from flextool.input_data import load_input
 
-    if path.with_name(path.name + ".wal").exists():
-        raise PackageError(f"{path.name} has changes that the program that writes it has not put into the file yet "
-                           f"({path.name}.wal is beside it). Open and close the file in that program, and export again.")
+    if wal_of(path).exists():
+        raise PackageError(f"{unsaved_text(path)} Then export again.")
     try:
         details = load_input(path, alternatives="all", parameters="names", classes=[], lock_timeout=1.0).whole.details
     except InputInUseError as exc:

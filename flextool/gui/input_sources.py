@@ -591,7 +591,7 @@ class InputSourceManager:
         ``editing``: what is in it is not known now (:meth:`read_again` reads it later)."""
         filepath = self.resolve_path(source)
         if not filepath.exists():
-            source.status = "error"
+            source.status, source.reason = "error", f"{filepath.name} is not there any more."
             return
         if source.kind.workbook:
             source.data_version = self.workbook_info(filepath).version

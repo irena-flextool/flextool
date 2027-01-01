@@ -357,7 +357,7 @@ class InputSourceInfo:
     data_version: int | None = None
     # The FlexTool data version of a database with the status "old" or "newer", else None.
     other_version: int | None = None
-    # Why a run of a nodal-db file stops, in the words of the loader ("" for one that runs, and for other kinds).
+    # Why a source does not run: of a nodal-db file in the words of the loader, of any kind that the file is missing; else "".
     reason: str = ""
 
     @property

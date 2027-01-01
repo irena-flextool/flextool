@@ -21,6 +21,7 @@ from flextool.gui.data_models import ScenarioInfo
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.run_input import input_address
+from flextool.source_kinds import wal_of
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.main_window._helpers import _DOCS_EXCEL, _DOCS_TROUBLESHOOTING, logger
 
@@ -898,6 +899,8 @@ class ConversionMixin:
         backup_name = f"{filepath.stem}.{content_hash}.backup{filepath.suffix}"
         backup_path = filepath.parent / backup_name
         filepath.rename(backup_path)
+        if wal_of(filepath).exists():  # (changes of a nodal-db file that are not in the file itself)
+            wal_of(filepath).rename(wal_of(backup_path))
         return backup_path
 
     def _resolve_file_conflict(self, target_path: Path) -> bool:
@@ -932,9 +935,12 @@ class ConversionMixin:
                 self._backup_with_hash(dest)
             elif action == "overwrite":
                 dest.unlink()
+                wal_of(dest).unlink(missing_ok=True)
 
         try:
             shutil.move(str(source_path), str(dest))
+            if wal_of(source_path).exists():
+                shutil.move(str(wal_of(source_path)), str(wal_of(dest)))
             return True
         except OSError as exc:
             message_box.tell(

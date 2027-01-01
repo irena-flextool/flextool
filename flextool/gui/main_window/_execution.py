@@ -277,6 +277,8 @@ class ExecutionMixin:
                     input_facts.scenarios(path)
             except input_facts.DatabaseBusy:
                 stale[path] = _LOCKED
+            except FileNotFoundError:
+                stale[path] = f"{path.name} is not there any more."
             except Exception as exc:  # noqa: BLE001 - whatever is wrong with the file, its scenarios do not run
                 stale[path] = str(exc)
         for path in dict.fromkeys(s.source_path for s in scenarios if s.kind.upgraded):

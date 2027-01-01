@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +25,7 @@ import pytest
 from flextool import project_package
 from flextool.gui import input_facts
 from flextool.gui.data_models import ProjectSettings
-from flextool.gui.dialogs.add_dialog import _supported_or_tell
+from flextool.gui.dialogs.add_dialog import AddDialog, _supported_or_tell
 from flextool.gui.dialogs.calibrate_dialog import _not_written_to
 from flextool.gui.dialogs.plot_settings_picker._discovery import _PickerDiscovery
 from flextool.gui.dialogs.source_properties_dialog import source_properties
@@ -34,7 +35,7 @@ from flextool.source_kinds import EXPERIMENTAL, NODAL, NOT_FOR_NODAL, SQLITE, ki
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
 from tests.gui.window_kit import boxes, column, enabled, make_project, point_at, right_click
-from tests.input_data._nodal import PROPERTY, WRITER, change, needs_duckdb
+from tests.input_data._nodal import ENDLESS, PROPERTY, WRITER, change, needs_duckdb, stopped_writer
 from tests.input_data.nodal_files.case import rows
 
 needs_duckdb()
@@ -199,8 +200,41 @@ def test_a_package_carries_the_file(project, file, tmp_path):
     with _open_in_a_program(file), pytest.raises(project_package.PackageError, match="open in another program"):
         project_package.export_project(project, tmp_path / "q.zip")
     Path(f"{file}.wal").write_bytes(b"")
-    with pytest.raises(project_package.PackageError, match="Open and close the file in that program"):
+    with pytest.raises(project_package.PackageError, match="puts all of them into the file. Then export again"):
         project_package.export_project(project, tmp_path / "q.zip")
+
+
+def test_the_changes_beside_the_file_are_seen(project, file):
+    assert _read(project).scenarios == SCENARIOS
+    before = file.stat()
+    stopped_writer(file)
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))  # (only the second file tells of the change)
+    assert _read(project).scenarios == [*SCENARIOS[:-1], "plan_b"]
+
+
+def test_the_assistant_sees_the_changes_beside_the_file(file):
+    from flextool.assistant.inputs._db import source_key
+
+    before = source_key(file)
+    file.with_name("case.duckdb.wal").write_bytes(b"x")
+    assert source_key(file) != before
+
+
+def test_a_file_that_is_gone(project, file, tmp_path):
+    manager = _manager(project)
+    (source,) = manager.refresh()
+    file.rename(tmp_path / "away.duckdb")
+    manager._read_source(source)
+    assert (source.status, source.reason) == ("error", "case.duckdb is not there any more.")
+
+
+def test_a_file_whose_sql_does_not_end(project, file, monkeypatch):
+    monkeypatch.setattr(input_facts, "READ_LIMIT_S", 0.5)
+    change(file, *ENDLESS)
+    source = _read(project)
+    assert source.status == "error" and "was not read within 0.5 seconds" in source.reason
+    begun = time.monotonic()
+    assert "was not read within" in _read(project).reason and time.monotonic() - begun < 0.4  # (not tried again at once)
 
 
 # -- the window --------------------------------------------------------------------------------------------------------
@@ -284,3 +318,55 @@ def test_the_calibration_window_leaves_the_file_alone():
 def test_a_copy_of_the_project_folder_has_the_file(project, tmp_path):
     shutil.copytree(project, tmp_path / "copy")
     assert _read(tmp_path / "copy").scenarios == SCENARIOS
+
+
+@pytest.mark.gui
+def test_a_copy_is_made_of_a_complete_file_only(project, file, open_window, tmp_path, stored, monkeypatch):
+    window = open_window("P")
+    monkeypatch.setattr(window, "wait_window", lambda *_: None)  # (the dialog waits for its own end)
+    dialog = AddDialog(window, project)
+    (tmp_path / "new").mkdir()
+    new = tmp_path / "new" / "other.duckdb"
+    new.write_bytes(stored)
+    there = project / "input_sources" / "other.duckdb"
+    with _open_in_a_program(new), boxes(window, "close") as said:
+        assert dialog._copy_files([new]) == []
+    assert "other.duckdb is open in another program" in said[0]
+    wal = stopped_writer(new)
+    with boxes(window, "close") as said:
+        assert dialog._copy_files([new]) == []
+    assert "other.duckdb is not complete: other.duckdb.wal, beside it, has changes" in said[0] and not there.exists()
+    change(new, "checkpoint")  # (what nodal-db does when it saves; to open and close the file is not enough)
+    assert not wal.exists()
+    there.with_name("other.duckdb.wal").write_bytes(b"of a file that is gone")
+    assert dialog._copy_files([new]) == ["other.duckdb"]
+    assert list(input_facts.scenarios(there)) == [*SCENARIOS[:-1], "plan_b"]
+    assert not there.with_name("other.duckdb.wal").exists()
+    dialog.destroy()
+
+
+@pytest.mark.gui
+def test_the_second_file_goes_with_the_first(project, file, open_window):
+    wal = stopped_writer(file)
+    window = open_window("P")
+    window._move_to_converted(file, project / "converted")
+    assert sorted(path.name for path in (project / "converted").iterdir()) == [file.name, wal.name]
+    assert not file.exists() and not wal.exists()
+    (project / "converted" / file.name).rename(file)
+    (project / "converted" / wal.name).rename(wal)
+    window._refresh_input_sources()
+    window.input_sources_tree.selection_set(NODAL_KEY)
+    window.update()
+    with boxes(window, "delete"):
+        window.delete_source_btn.invoke()
+    assert not file.exists() and not wal.exists()
+
+
+@pytest.mark.gui
+def test_a_run_of_a_file_that_is_gone_names_it(project, file, open_window, tmp_path):
+    window = open_window("P")
+    scenarios = window.input_source_mgr.get_all_scenarios()
+    file.rename(tmp_path / "away.duckdb")
+    with boxes(window, "close") as said:
+        assert window._migrate_sources_before_run(scenarios) == []
+    assert "case.duckdb is not there any more." in said[0] and "Errno" not in said[0]

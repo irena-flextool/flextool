@@ -18,7 +18,7 @@ from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.dialogs.file_picker import FilePickerDialog
 from flextool.gui.project_utils import get_projects_dir
 from flextool.safe_names import typed_name_problem
-from flextool.source_kinds import NODAL, XLSM, XLSX, is_nodal_file, kind_of, kind_of_file, listed_kinds, patterns, source_filetypes, suffixes_text
+from flextool.source_kinds import NODAL, XLSM, XLSX, is_nodal_file, kind_of, kind_of_file, listed_kinds, patterns, source_filetypes, suffixes_text, unsaved_text, wal_of
 from flextool.sqlite_url import sqlite_url_string
 
 logger = logging.getLogger(__name__)
@@ -116,6 +116,28 @@ def _supported_or_tell(parent: tk.Misc, path: Path) -> bool:
         "Save it as a .xlsx workbook and add that.",
         kind="warning", docs=_DOCS_SOURCES,
     )
+    return False
+
+
+def _complete_or_tell(parent: tk.Misc, path: Path) -> bool:
+    """True when a copy of *path* has all of it. A nodal-db file that a program is writing has a part of its contents beside it
+    (``source_kinds.wal_of``), so it is not copied now; say so and return False."""
+    from flextool.gui import input_facts
+
+    if not is_nodal_file(path):
+        return True
+    wal = wal_of(path)
+    if not wal.exists() and not input_facts.locked(path, input_facts.PROBE_WAIT_S):
+        return True
+    reason = f"{path.name} is open in another program. Close it there."
+    if wal.exists():
+        reason = unsaved_text(path)
+        try:
+            input_facts.scenarios(path)
+        except Exception as exc:  # noqa: BLE001 - only what the loader says of the second file matters here
+            if wal.name in str(exc):  # (changes that do not belong to this file)
+                reason = str(exc)
+    message_box.tell(parent, "The file cannot be copied now", reason, "Then add it again.", kind="warning")
     return False
 
 
@@ -563,8 +585,12 @@ class AddDialog(tk.Toplevel):
             dest = self._input_dir / name
             if dest.exists() and not _ask_replace(self, name):
                 continue
+            if not _complete_or_tell(self, fp):
+                continue
             try:
                 shutil.copy2(str(fp), str(dest))
+                if is_nodal_file(dest):  # (changes to a file that was replaced, or is gone: they would spoil this one)
+                    wal_of(dest).unlink(missing_ok=True)
                 copied_names.append(name)
             except OSError as exc:
                 errors.append(f"{fp.name}: {exc}")

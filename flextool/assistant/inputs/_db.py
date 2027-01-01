@@ -13,13 +13,12 @@ chooses by the loader's own rules (:mod:`flextool.input_data._scenario_rules`) a
 views are kept in a small LRU per database (:data:`VIEW_LRU_SIZE` scenarios).  spinedb-api's scenario filter is the
 oracle of the rules (``tests/assistant/test_input_scenario_view_matches_filter.py``).
 
-Loaded databases are cached by ``(path, mtime_ns, size)``: a database replaced or saved is loaded again.  At most
+Loaded databases are cached by path and ``source_kinds.file_state``: a database replaced or saved is loaded again.  At most
 :data:`LRU_SIZE` are kept.  An :class:`InputDB` is never changed after it is loaded: a changed file is a new ``InputDB``.
 """
 from __future__ import annotations
 
 import functools
-import os
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
@@ -34,7 +33,7 @@ from flextool.assistant.errors import ToolError
 from flextool.assistant.inputs._values import shown
 from flextool.input_data._data import Definition, InputData, ValueTable
 from flextool.input_data._scenario_rules import active_entities, stated_activity, winners
-from flextool.source_kinds import is_nodal_file
+from flextool.source_kinds import file_state, is_nodal_file
 
 if TYPE_CHECKING:
     from flextool.update_flextool.shipped_defaults import DefaultDifference
@@ -55,13 +54,11 @@ VIEW_LRU_SIZE = 2
 @dataclass(frozen=True, slots=True)
 class SourceKey:
     path: str
-    mtime_ns: int
-    size: int
+    state: tuple[int, ...]
 
 
 def source_key(path: Path) -> SourceKey:
-    st = os.stat(path)
-    return SourceKey(str(Path(path).absolute()), st.st_mtime_ns, st.st_size)
+    return SourceKey(str(Path(path).absolute()), file_state(Path(path)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,7 +380,7 @@ def load_uncached(path: Path) -> InputDB:
     from flextool.input_data import load_input
 
     key, name = source_key(path), Path(path).name
-    if key.size == 0:
+    if key.state[1] == 0:
         raise ToolError("not_flextool", name=name)
     refusal: ToolError | None = None              # (raised outside, without the loader's error as its context)
     try:

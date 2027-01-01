@@ -19,7 +19,7 @@ from flextool.gui.dialogs.migration_progress_dialog import MigrationProgressDial
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app
-from flextool.source_kinds import KINDS, only_read_text, suffixes_text
+from flextool.source_kinds import KINDS, only_read_text, suffixes_text, wal_of
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.data_models import InputSourceInfo
@@ -777,6 +777,8 @@ class SourceActionsMixin:
             try:
                 if filepath.exists():
                     filepath.unlink()
+                if source.kind.only_read:
+                    wal_of(filepath).unlink(missing_ok=True)
             except OSError as exc:
                 message_box.tell(
                     self, "The input source was not deleted", str(exc),
