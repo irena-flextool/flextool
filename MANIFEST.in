@@ -32,6 +32,7 @@ include docs/how_to/emissions.md
 include docs/how_to/n_1_security.md
 include docs/how_to/outputs.md
 include docs/how_to/performance.md
+include docs/how_to/nodal_db.md
 include docs/results.md
 include docs/compliance_fees.md
 include docs/reading_results.md
