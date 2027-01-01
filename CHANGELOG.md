@@ -161,6 +161,12 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **Conversion to a workbook that is open in Excel**: the message now names the workbook and says to close the programs that use it; it spoke of a database editor.
 - **A database of another Spine tool**: FlexTool advised to upgrade a database that has a class `model` but is not FlexTool's, for example one of SpineOpt, and the upgrade then failed.  It now says that this is no FlexTool
   database.
+- **The upgrade of databases at data version 51 or older that hold values of `storage_binding_method`** stopped with "can't modify the parameter value list of a parameter that already has values", and the database stayed as
+  it was.  It concerned databases in which that parameter of a node had no list of choices yet, with any value in it, also an array.  They are now upgraded and keep their values; an array becomes one method, as before.  This
+  never worked since FlexTool 4.0.0, which brought that step of the upgrade.
+  - For the same reason, parameters of some older databases silently went without their list of choices and default: the `transfer_method` of a group (data versions 26 to 28) and, in databases of the
+    first FlexTool 3 versions (data version 3 or older), `is_DC` and `storage_nested_fix_method`.  They get them now.  A database that was upgraded already stays as it is.
+  - An empty (null) value in `storage_binding_method`, `is_DC`, `has_inertia`, `has_non_synchronous`, `has_capacity_margin` or `is_non_synchronous` also stopped the upgrade (from data versions 53 to 55 or older).  It is now kept.
 - **A database that has lost its data version**: a database of a recent FlexTool without the parameter `version` of the class `model` was taken for one of FlexTool 3.0, and the upgrade could change its results: it wrote old
   defaults as values.  It is now refused, also by the upgrade, and the message says what to do.  A real database of FlexTool 3.0 to 3.2, which never had a version, is still upgraded.
 - **Advice to upgrade an older database**: the export, the network view, the calibration window and the commands for representative periods also advised to add `--migrate` to the run command, which does not help there.  Only a run

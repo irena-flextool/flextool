@@ -852,6 +852,8 @@ def _migrate_v56_retype_yes_only_to_yes_no(db) -> None:
             entity_class_name=entity_class_name,
             parameter_definition_name=name,
         ):
+            if pv["parsed_value"] is None:
+                continue  # a null cancels the value of a lower alternative and stays
             if pv["type"] != "str":
                 raise SpineDBAPIError(
                     f"v56 D.3: {entity_class_name}.{name} row "
