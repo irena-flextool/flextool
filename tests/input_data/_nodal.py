@@ -1,4 +1,5 @@
-"""What the tests of nodal-db files share.  Only these skip without ``duckdb``, which CI has from the ``dev`` extra."""
+"""What the tests of nodal-db files share.  Only these skip without ``nodal_db``, which reads the files, or ``duckdb``, which is for
+the tests alone: it makes the files that no write of nodal-db leaves, and holds one open as another program does."""
 
 from __future__ import annotations
 
@@ -14,22 +15,24 @@ WRITER = ("import duckdb, sys\nconnection = duckdb.connect(sys.argv[1])\nprint('
           "connection.close()\n")
 #: Sets a property of the file, for :func:`change`: the value, then the name.
 PROPERTY = "update database_property set value = '{}' where key = '{}'"
-
-#: Makes the names of the scenarios a query that takes years, for :func:`change`.
-ENDLESS = ("drop view scenario_current", "create view scenario_current as select 1 as id, (select count(*)::varchar from "
-           "range(100000000) a, range(100000) b where a.range * b.range % 7 = 3) as name, '' as description")
 _STOPPED = ("import duckdb, os, sys\nc = duckdb.connect(sys.argv[1])\nc.execute(\"set wal_autocheckpoint = '1GB'\")\n"
             "c.execute(\"update scenario set name = 'plan_b' where name = 'plan'\")\nos._exit(9)\n")
 
 
-def needs_duckdb() -> ModuleType:
-    """The package ``duckdb``; the test, or the module that asks for it, is skipped without it."""
-    return pytest.importorskip("duckdb", minversion="2.0", reason='nodal-db files need DuckDB 2: pip install "flextool[nodal]"')
+def needs_nodal_db() -> ModuleType:
+    """The package ``nodal_db``; the test, or the module that asks for it, is skipped without it and without ``duckdb``."""
+    nodal_db = pytest.importorskip("nodal_db", reason="nodal-db files need the package nodal-db 0.2, which is not installed here")
+    if not hasattr(nodal_db.Database, "reader"):
+        pytest.skip("nodal-db files need the package nodal-db 0.2; an older version is installed", allow_module_level=True)
+    pytest.importorskip("duckdb", minversion="2.0", reason="the tests of nodal-db files need the package duckdb 2")
+    return nodal_db
 
 
 def change(file: Path, *statements: str) -> Path:
     """The nodal-db file with the SQL *statements* carried out in it."""
-    connection = needs_duckdb().connect(str(file))
+    import duckdb
+
+    connection = duckdb.connect(str(file))
     try:
         for statement in statements:
             connection.execute(statement)

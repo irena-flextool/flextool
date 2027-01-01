@@ -1,26 +1,29 @@
 """``load_input`` of a nodal-db file gives what it gives for the Spine database that the file was made from, and says what is
-wrong with a file in the same words.  The file is stored (``nodal_files/make_case.py`` makes it): ``nodal_db``, which writes
-such files, is not in CI."""
+wrong with a file in the same words.  The file is stored (``nodal_files/make_case.py`` makes it): the converter is not in CI."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from flextool import run_record
 from flextool._errors import FlexToolConfigError, InputInUseError, InputVersionError
 from flextool.input_data import ArrayValue, InputData, MapValue, UnreadValue, load_input, load_when_free, nodal
+from flextool.run_input import RunInput
+from flextool.source_kinds import NODAL, is_nodal_file, kind_of_file
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
-from tests.input_data._nodal import PROPERTY, WRITER, change, needs_duckdb
+from tests.input_data._nodal import PROPERTY, WRITER, change, needs_nodal_db
 from tests.input_data.nodal_files.case import rows
 
-duckdb = needs_duckdb()
+nodal_db = needs_nodal_db()
 
 
 @pytest.fixture(scope="module")
@@ -88,12 +91,12 @@ def test_the_input_is_that_of_the_spine_database(pair, arguments):
 
 def test_the_stored_file_is_up_to_date(pair):
     """Every new data version of FlexTool and every new schema version of nodal-db makes this fail, until the file is made again."""
-    connection = duckdb.connect(str(pair[1]), read_only=True)
     try:
-        said = dict(connection.execute("select key, value from database_property_current").fetchall())
-    finally:
-        connection.close()
-    assert (said["template_version"], said["schema_version"]) == (str(FLEXTOOL_DB_VERSION), nodal.SCHEMA_VERSION), (
+        with nodal_db.open(str(pair[1])).reader() as reader:
+            found = reader.properties["template_version"]
+    except nodal_db.SchemaMismatch as exc:
+        found = str(exc)
+    assert found == str(FLEXTOOL_DB_VERSION), (
         "The stored nodal-db file is out of date: make it again with tests/input_data/nodal_files/make_case.py, whose first lines "
         "say how. It has to be made again with every FlexTool data version and every schema version of nodal-db.")
 
@@ -140,8 +143,7 @@ def test_what_cannot_be_read_is_refused_in_the_same_words(pair, arguments):
 def test_a_changed_default_is_refused_before_a_value_is_read(tmp_path, file):
     change(file, "update definition_value_scalar set v_float = 0.5 where valid_to_commit is null and parameter_definition_id in "
                  "(select d.id from parameter_definition_current d join entity_class_current c on c.id = d.entity_class_id "
-                 "where c.name = 'unit' and d.name = 'efficiency')",
-           "drop view value_scalar_current")
+                 "where c.name = 'unit' and d.name = 'efficiency')", UNREADABLE["a missing value"][0])
     with pytest.raises(FlexToolConfigError, match=r"(?s)1 default that differs from FlexTool's:\n  unit\.efficiency: 0\.5 \(FlexTool: 1\)") as error:
         load_input(file, "up")
     assert "flextool-reset-defaults" not in str(error.value)  # (that command changes Spine databases)
@@ -176,13 +178,14 @@ def _of(parameter: str) -> str:
     return f"parameter_definition_id in (select id from parameter_definition_current where name = '{parameter}')"
 
 
+BROKEN = "its keys or its content are missing in the file, or do not fit together"
 UNREADABLE = {
     "another kind of value": (f"update value_scalar set value_kind = 'colour' where {_of('plain')} and value_kind = 'float'",
-                              "plain", "a value of the kind 'colour'"),
-    "a missing value": (f"update value_scalar set v_float = null where {_of('plain')} and value_kind = 'float'", "plain", "the float is missing"),
+                              "plain", BROKEN),
+    "a missing value": (f"update value_scalar set v_float = null where {_of('plain')} and value_kind = 'float'", "plain", BROKEN),
     "a text for a number key": (f"update axis_label set label = 'soon' where label = '0.5' and axis_id in "
                                 f"(select axis1_id from value_array where {_of('delay')})", "delay", "could not convert string to float: 'soon'"),
-    "too few numbers": (f'update value_array set "values" = [1.0] where {_of("dated")}', "dated", "it does not have one number for each of its keys"),
+    "too few numbers": (f'update value_array set "values" = [1.0] where {_of("dated")}', "dated", BROKEN),
 }
 
 
@@ -217,7 +220,7 @@ def test_a_key_that_stands_twice(file):
     ("12", "schema_version", "schema", "has version 12 of nodal-db's schema; this FlexTool reads version 13.* convert the Spine database again"),
     ("14", "schema_version", "schema", "has version 14 of nodal-db's schema; this FlexTool reads version 13. Update FlexTool")])
 def test_another_version_stops_before_a_value_is_read(file, value, key, state, says):
-    change(file, PROPERTY.format(value, key), "drop view value_scalar_current")
+    change(file, PROPERTY.format(value, key), UNREADABLE["a missing value"][0])
     with pytest.raises(InputVersionError, match=says) as error:
         load_input(file, "up")
     assert error.value.state == state
@@ -236,11 +239,18 @@ def test_a_damaged_file_is_named(file, unpacked, length):
         load_input(file, "up")
 
 
-def test_a_file_of_a_newer_duckdb_is_named(file, monkeypatch):
-    def connect(*_, **__):  # (the version is under a checksum of the file, so a file cannot be changed to have another)
-        raise duckdb.IOException("IO Error: Trying to read a database file with version number 1200, but we can only read others")
+def _opening_raises(monkeypatch, error: Exception) -> None:
+    """Each opening of a file ends with the *error*, which no file of a test causes."""
+    def reader(**_):
+        raise error
 
-    monkeypatch.setattr(duckdb, "connect", connect)
+    monkeypatch.setattr(nodal_db, "open", lambda _: SimpleNamespace(reader=reader))
+
+
+def test_a_file_of_a_newer_duckdb_is_named(file, monkeypatch):
+    error = nodal_db.VersionTooOld("too old")  # (the version is under a checksum of the file, so a file cannot be changed to have another)
+    error.path, error.cause = str(file), "IO Error: Trying to read a database file with version number 1200"
+    _opening_raises(monkeypatch, error)
     with pytest.raises(FlexToolConfigError, match=r'was written by another version of DuckDB .*pip install --upgrade "flextool\[nodal\]"'):
         load_input(file, "up")
 
@@ -252,15 +262,27 @@ def test_the_file_is_known_by_its_content(tmp_path, file, pair):
     assert load_input(tmp_path / "spine.duckdb", "up").scenario == "up"
 
 
-def test_without_duckdb_the_extra_is_named(file, monkeypatch):
-    monkeypatch.setitem(sys.modules, "duckdb", None)
+def test_without_the_package_the_extra_is_named(file, monkeypatch):
+    monkeypatch.setitem(sys.modules, "nodal_db", None)
     with pytest.raises(FlexToolConfigError, match=r'case\.duckdb is a nodal-db file\. .*pip install "flextool\[nodal\]"'):
         load_input(file, "up")
 
 
-def test_an_old_duckdb_is_named(file, monkeypatch):
-    monkeypatch.setattr(duckdb, "__version__", "1.4.4")
-    with pytest.raises(FlexToolConfigError, match=r"version 2 or newer; version 1\.4\.4 is installed.*flextool\[nodal\]"):
+def test_an_old_package_is_named(file, monkeypatch):
+    """One without the reading functions: 0.1 is on PyPI."""
+    monkeypatch.setattr(nodal_db, "Database", object)
+    with pytest.raises(FlexToolConfigError, match=r"version 0\.2 or newer; version \d+\.\d+\.\d+ is installed.*flextool\[nodal\]"):
+        load_input(file, "up")
+
+
+def test_a_file_that_changes_while_it_is_read_is_named(file, monkeypatch):
+    """Not a file of half one state and half another."""
+    def after_the_opening(path, properties, purpose):
+        os.utime(file)
+        return FLEXTOOL_DB_VERSION
+
+    monkeypatch.setattr(nodal, "_check_version", after_the_opening)
+    with pytest.raises(FlexToolConfigError, match=r"case\.duckdb was changed by another program while FlexTool read it\. Run the step again\."):
         load_input(file, "up")
 
 
@@ -328,15 +350,10 @@ def test_several_loads_at_a_time(file):
 # -- the SQL that comes with the file
 
 
-@pytest.mark.parametrize("does", ["select content from read_text('{secret}')", "select file from glob('{folder}/*')"])
-def test_the_sql_of_a_file_reaches_no_other_file(file, tmp_path, does):
-    secret = tmp_path / "secret.txt"
-    secret.write_text("SECRET-123", encoding="utf-8")
-    does = does.format(secret=secret.as_posix(), folder=tmp_path.as_posix())
-    change(file, f"create or replace view alternative_current as select 1 as id, ({does} limit 1) as name")
-    with pytest.raises(FlexToolConfigError, match="disabled by configuration") as error:
-        load_input(file, "up")
-    assert "SECRET-123" not in str(error.value)
+@pytest.mark.parametrize("view", ["alternative_current", "scenario_current", "value_scalar_current"])
+def test_the_sql_of_a_file_is_not_run(file, view):
+    change(file, f"create or replace view {view} as select error('this SQL was run') as id, '' as name")
+    assert load_input(file, "up").alternatives == ("low", "high")
 
 
 def test_names_with_quotes_are_only_names(file):
@@ -350,6 +367,21 @@ def test_a_load_changes_nothing_in_the_folder(file, unpacked):
     assert file.read_bytes() == unpacked and [path.name for path in file.parent.iterdir()] == ["case.duckdb"]
 
 
-def test_the_connection_is_locked(file):
-    with nodal._open(file, 0) as connection, pytest.raises(duckdb.Error, match="configuration has been locked"):
-        connection.execute("set enable_external_access = true")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows holds a file by its handle, not by the process")
+def test_a_file_that_is_being_read_stays_locked_while_this_program_looks_at_it(file):
+    """On Linux, a program that closes a file loses its lock on it, whoever in the program took it."""
+    writes = [sys.executable, "-c", "import duckdb, sys\nduckdb.connect(sys.argv[1]).close()", str(file)]
+    load_input(file, "up")
+    with nodal._open(file, 0):
+        assert is_nodal_file(file) and kind_of_file(file) is NODAL and RunInput.of(file).kind is NODAL
+        assert not nodal.in_use(file, 0)
+        assert subprocess.run(writes, check=False, stderr=subprocess.DEVNULL).returncode != 0
+    assert subprocess.run(writes, check=False).returncode == 0
+
+
+def test_a_second_read_in_this_program_waits_its_turn_and_says_who_has_the_file(file):
+    with nodal._open(file, 0):
+        with pytest.raises(InputInUseError, match=r"^FlexTool is still reading case\.duckdb for something else \(waited 0\.1 s\)"):
+            load_input(file, "up", lock_timeout=0.1)
+        with pytest.raises(InputInUseError, match=r"^FlexTool is still reading case\.duckdb for something else \(waited 0\.3 s\)"):
+            load_when_free(file, "up", wait=0.3)

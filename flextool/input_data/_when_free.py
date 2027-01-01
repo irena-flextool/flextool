@@ -111,4 +111,5 @@ def when_free(source: str | os.PathLike[str], wait: float | Wait, attempt: Calla
     except Exception as exc:
         if isinstance(exc, WaitStopped) or not is_locked(exc):
             raise
-        raise InputInUseError(path.name if path else shown_url(str(source)), waiting.seconds) from exc
+        raise InputInUseError(path.name if path else shown_url(str(source)), waiting.seconds,
+                              by_flextool=isinstance(exc, InputInUseError) and exc.by_flextool) from exc

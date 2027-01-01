@@ -90,32 +90,24 @@ reason = "a run always names its scenario (the command takes it from the filter 
 sites = ["flextool/input_data/spine.py::_scenario_of", "flextool/input_data/nodal.py::load_input"]
 
 [[group]]
-reason = "the cases of the tool are Spine databases, none is a nodal-db file: tests/input_data/test_nodal_loader.py and test_nodal_edited.py have these messages, but for a lack of memory (_open) and two values of one parameter (_read_values)"
+reason = "the cases of the tool are Spine databases, none is a nodal-db file: tests/input_data/test_nodal_loader.py and test_nodal_edited.py have these messages, but for a lack of memory and what nodal-db has no name for (_not_readable) and two values of one parameter (_Load._wrong)"
 sites = [
   "flextool/input_data/_request.py::filtered_scenario",
-  "flextool/input_data/nodal.py::_duckdb",
+  "flextool/input_data/nodal.py::_nodal_db",
   "flextool/input_data/nodal.py::_open",
-  "flextool/input_data/nodal.py::_in_time",
-  "flextool/input_data/nodal.py::_connect",
   "flextool/input_data/nodal.py::_check_version",
-  "flextool/input_data/nodal.py::_Reader.read",
-  "flextool/input_data/nodal.py::_Reader._read_scenarios",
-  "flextool/input_data/nodal.py::_Reader._read_definitions",
-  "flextool/input_data/nodal.py::_Reader._check_defaults",
-  "flextool/input_data/nodal.py::_Reader._read_entities",
-  "flextool/input_data/nodal.py::_Reader._read_values",
-  "flextool/input_data/nodal.py::_Reader._add",
-  "flextool/input_data/nodal.py::_Reader._check_listed",
-  "flextool/input_data/nodal.py::_Reader._map_of_list",
-  "flextool/input_data/nodal.py::_scalar",
+  "flextool/input_data/nodal.py::_Load.read",
+  "flextool/input_data/nodal.py::_Load._read",
+  "flextool/input_data/nodal.py::_Load._check_defaults",
+  "flextool/input_data/nodal.py::_Load._add",
+  "flextool/input_data/nodal.py::_Load._check_listed",
+  "flextool/input_data/nodal.py::_broken",
 ]
 
 [[group]]
 reason = "a nodal-db file with a default, a key or a duration in a form that no file of the tests has: no test reaches them either"
 sites = [
-  "flextool/input_data/nodal.py::_Reader._own",
-  "flextool/input_data/nodal.py::_Reader._axis",
-  "flextool/input_data/nodal.py::_Reader._map_of_entries",
+  "flextool/input_data/nodal.py::_Load._own",
   "flextool/input_data/nodal.py::_duration",
   "flextool/input_data/nodal.py::_nested",
 ]

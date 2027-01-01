@@ -23,10 +23,10 @@ from flextool.update_flextool.migrate_before_run import migrate_before_run
 from tests._support.output_compare import diff_output_trees
 from tests._support.result_frames import read_lean_parquet
 from tests.db_utils import new_db
-from tests.input_data._nodal import PROPERTY, change, needs_duckdb
+from tests.input_data._nodal import PROPERTY, change, needs_nodal_db
 from tests.input_data.nodal_files.case import rows
 
-needs_duckdb()
+needs_nodal_db()
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 

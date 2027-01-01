@@ -12,7 +12,7 @@
 
 ## How to run a scenario of a nodal-db file
 
-Install FlexTool with the extra `nodal`, which adds the `duckdb` package (version 2):
+Install FlexTool with the extra `nodal`, which adds the package `nodal-db` (version 0.2):
 
 ```bash
 pip install "flextool[nodal]"
@@ -34,7 +34,7 @@ A program that is stopped while it saves can leave a second file beside the firs
 
 Add the file to a project like any other input source ([the FlexTool window](../flextool_gui_interface.md)), as a copy or as a reference to where it is. Its name has to end with `.duckdb`. Its scenarios are listed and run beside those of other sources, and the results can be compared. The tooltip of its row shows the data version.
 
-- A file that cannot be run has a red row without scenarios, and the tooltip says why: another version, a damaged file, or `duckdb` not installed.
+- A file that cannot be run has a red row without scenarios, and the tooltip says why: another version, a damaged file, or the package `nodal-db` not installed.
 - While another program has the file open for writing, the row shows ▶. The scenarios are listed when the program closes it.
 - *Edit*, upgrading, database extensions, freezing and *Calibrate investments...* are not available for these files.
 - *Convert* makes an Excel workbook of the file and moves the file to the folder `converted`.

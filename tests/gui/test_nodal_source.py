@@ -31,14 +31,15 @@ from flextool.gui.dialogs.plot_settings_picker._discovery import _PickerDiscover
 from flextool.gui.dialogs.source_properties_dialog import source_properties
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.settings_io import save_project_settings
+from flextool.input_data import nodal
 from flextool.source_kinds import EXPERIMENTAL, NODAL, NOT_FOR_NODAL, SQLITE, kind_of_file
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
 from tests.gui.window_kit import boxes, column, enabled, make_project, point_at, right_click
-from tests.input_data._nodal import ENDLESS, PROPERTY, WRITER, change, needs_duckdb, stopped_writer
+from tests.input_data._nodal import PROPERTY, WRITER, change, needs_nodal_db, stopped_writer
 from tests.input_data.nodal_files.case import rows
 
-needs_duckdb()
+needs_nodal_db()
 
 SCENARIOS = ["up", "down", "low_only", "empty", "forecasts", "plan"]
 NODAL_KEY, SPINE_KEY = "input_sources/case.duckdb", "input_sources/spine.sqlite"
@@ -128,8 +129,8 @@ def test_files_that_cannot_be_read(project, file):
     assert (source.status, source.reason) == ("error", "case.duckdb is not a nodal-db file, or it is damaged.")
 
 
-def test_without_duckdb_the_row_says_how_to_install_it(project, monkeypatch):
-    monkeypatch.setitem(sys.modules, "duckdb", None)
+def test_without_nodal_db_the_row_says_how_to_install_it(project, monkeypatch):
+    monkeypatch.setitem(sys.modules, "nodal_db", None)
     source = _read(project)
     assert source.status == "error" and 'pip install "flextool[nodal]"' in source.reason
 
@@ -228,9 +229,9 @@ def test_a_file_that_is_gone(project, file, tmp_path):
     assert (source.status, source.reason) == ("error", "case.duckdb is not there any more.")
 
 
-def test_a_file_whose_sql_does_not_end(project, file, monkeypatch):
+def test_a_file_that_takes_too_long_to_read(project, file, monkeypatch):
     monkeypatch.setattr(input_facts, "READ_LIMIT_S", 0.5)
-    change(file, *ENDLESS)
+    monkeypatch.setattr(nodal, "_check_version", lambda *_: time.sleep(0.8))
     source = _read(project)
     assert source.status == "error" and "was not read within 0.5 seconds" in source.reason
     begun = time.monotonic()

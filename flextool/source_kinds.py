@@ -14,6 +14,7 @@ reading its scenarios and telling that it is open in another program in ``InputS
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePath
@@ -97,12 +98,25 @@ def kind_of_file(path: Path) -> SourceKind:
     return NODAL if kind.listed and is_nodal_file(path) else kind
 
 
+#: What :func:`is_nodal_file` found, by the identity and the state of the file.
+_looked_at: dict[tuple[int, ...], bool] = {}
+_looking = threading.Lock()
+
+
 def is_nodal_file(path: str | os.PathLike[str]) -> bool:
     """Whether the file *path* is a DuckDB database, by its content. One that Windows lets nobody read while a program
-    writes to it is told by its suffix."""
+    writes to it is told by its suffix.
+
+    The answer is remembered as long as the file is the same: on Linux, closing it here would end the lock of a reader that
+    this program has open on it in another thread (``input_data/nodal.py``), and it was asked before that reader was opened."""
     try:
-        with open(path, "rb") as file:
-            return file.read(12)[8:] == b"DUCK"
+        with _looking:
+            stat = os.stat(path)
+            known = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+            if known not in _looked_at:
+                with open(path, "rb") as file:
+                    _looked_at[known] = file.read(12)[8:] == b"DUCK"
+            return _looked_at[known]
     except PermissionError:
         return kind_of(Path(path)) is NODAL
     except (OSError, ValueError):

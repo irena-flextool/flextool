@@ -284,7 +284,7 @@ When the FlexTool database schema needs to change (new parameters, renamed entit
 8. **Make the stored nodal-db file again** — `tests/input_data/nodal_files/case.duckdb.xz`.  First the head template of the converter has to be brought
    to the new data version (its `sync_head_template.py`), then `tests/input_data/nodal_files/make_case.py` makes the file; its first lines say
    how.  CI cannot do this, and the converter is not public yet: without it, ask the maintainers.  `tests/input_data/test_nodal_loader.py` fails
-   until it is done.  The same holds for a new schema version of nodal-db (`SCHEMA_VERSION` in `flextool/input_data/nodal.py`).
+   until it is done.  The same holds when a new version of the package `nodal-db` reads another version of its format.
 
 9. **Commit all files together** — the migration code, the regenerated master template, the stored nodal-db file, and any canonical-database / test-fixture JSON diffs should land in the same commit or pull request.
 

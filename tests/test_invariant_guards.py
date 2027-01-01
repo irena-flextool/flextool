@@ -605,7 +605,7 @@ _MAY_WRITE_A_DATABASE = {
 #: What only adds items to an open mapping needs no rule.
 _DB_WRITERS = frozenset({"commit_session", "purge_items", "import_data", "purge_url"})
 #: Packages for databases, and FlexTool's own modules that read values from one.
-_DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "duckdb", "flextool.scenario_solves")
+_DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "duckdb", "nodal_db", "flextool.scenario_solves")
 #: Functions that open a database or read an open one.
 _DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only", "create_engine",
                          "_connect_ro", "db_data_version", "stored_data_version", "read_data_version_ro", "export_data",
@@ -667,15 +667,18 @@ def _refused_uses(file: str, text: str) -> list[str]:
         return _database_uses(text)
     if _in(file, _ASSISTANT):
         return _database_uses(text, methods=False)
-    return _database_uses(text, modules=("sqlite3", "duckdb"), methods=False)
+    return _database_uses(text, modules=("sqlite3", "duckdb", "nodal_db"), methods=False)
 
 
-def test_duckdb_is_imported_only_by_the_loader_of_nodal_db_files():
-    """It is an optional package, and the loader opens a file so that its own SQL reaches nothing else."""
-    importing = [path.relative_to(ROOT).as_posix() for path in _tracked_python("flextool")
-                 if any(use.endswith(": duckdb") for use in
-                        _database_uses(path.read_text(encoding="utf-8"), modules=("duckdb",), methods=False))]
-    assert importing == ["flextool/input_data/nodal.py"]
+def test_nodal_db_is_imported_only_by_the_loader_of_its_files_and_duckdb_nowhere():
+    """``nodal_db`` is an optional package, and a file must not be opened in two ways at a time.  ``duckdb`` is for tests only."""
+    def importing(module: str) -> list[str]:
+        return [path.relative_to(ROOT).as_posix() for path in _tracked_python("flextool")
+                if any(use.split(": ")[1].split(".")[0] == module for use in
+                       _database_uses(path.read_text(encoding="utf-8"), modules=(module,), methods=False))]
+
+    assert importing("nodal_db") == ["flextool/input_data/nodal.py"]
+    assert importing("duckdb") == []
 
 
 def test_an_input_database_is_read_only_in_the_loader():

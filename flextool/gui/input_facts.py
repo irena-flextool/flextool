@@ -40,7 +40,7 @@ LOCK_TIMEOUT_S = 1.0
 #: Seconds the sqlite3 probes of a refresh wait for such a file.  A locked source is read again by itself a moment later
 #: (``InputSourceManager.read_again``), so this only has to outlast the commit of a small change.
 PROBE_WAIT_S = 0.25
-#: Seconds that the read of a nodal-db file may take, whose own SQL need not end (a file in good order takes far less than one),
+#: Seconds that the read of a nodal-db file may take (a file in good order takes far less than one),
 #: and seconds for which one that took longer is not tried again, as each try would hold the window up.
 READ_LIMIT_S = 15.0
 TOO_SLOW_KEPT_S = 120.0
