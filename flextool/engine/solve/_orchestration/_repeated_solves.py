@@ -27,6 +27,10 @@ status is passed on as it is.  A solution that the solver calls the best, but th
 row, that of an earlier 3 where this one is worse or there is none, with a warning that has the gap.  Without any the run stops with an error.
 An earlier solution is solved again with its integers fixed: two solutions, each with a HiGHS model, would need the memory of two.
 
+**Prices.**  The result of a solve with integers is the solution of a second solve, with the integers fixed (:mod:`._fixed_integers`), and that is the one that is checked.  It can break a
+row that was left out where the integer solution breaks none.  Then 3 follows for the prices only: where it does not get to an end, the integer solution is the result, without prices, and
+there is no other solve with free integers.
+
 What a caller must keep to: rows are only added, never taken away or changed, and the costs stay as they are.  Else a bound does not hold for the next solve."""
 from __future__ import annotations
 
@@ -92,6 +96,9 @@ class Problem(Protocol):
     def add_broken(self, outcome: "SolveOutcome") -> Broken:
         """Find what the solution breaks and add rows for it, at least one if it breaks any.  Keeps nothing of the outcome."""
 
+    def holds(self, outcome: "SolveOutcome") -> bool:
+        """Whether another solution of the problem that the last ``add_broken`` was for breaks no row that it left out.  Adds nothing."""
+
     def end(self, outcome: "SolveOutcome", ending: Ending) -> None:
         """The solution breaks nothing: say so."""
 
@@ -100,15 +107,15 @@ class Problem(Protocol):
         said of that) and none was found with its integers fixed either."""
 
 
-def solve_until_done(solver: "LpSolver", problem: Problem, settings: "SolveSettings") -> "tuple[SolveOutcome, list[tuple[float, float]], int]":
-    """Solve until nothing is broken or a solution is rejected: the last outcome, when the solver started and ended in each solve, and how many
-    solves were of the problem itself.
+def solve_until_done(solver: "LpSolver", problem: Problem, settings: "SolveSettings") -> "tuple[SolveOutcome, list[tuple[float, float]], int, float]":
+    """Solve until nothing is broken or a solution is rejected: the last outcome, when the solver started and ended in each solve, how many
+    solves were of the problem itself, and how many seconds of all of them were for the prices.
 
     The messages of a solve that is not the last (its coded warnings and the scaling line) go to the run log only.  A solve that
     raises is the last: its messages are shown and the error goes on."""
     run_warnings.flush()        # what was gathered before the first solve
-    settings = replace(settings, hold_scaling_line=True)
-    steps, spans = _Steps(problem), []
+    settings = replace(settings, hold_scaling_line=True, keep_integer_solution=True)
+    steps, spans, for_prices = _Steps(problem, settings.solve_name), [], 0.0
     request: "dict[str, Any] | SolveOutcome" = steps.first()
     while True:
         once = _behaviour_changes.once_keys()
@@ -121,11 +128,12 @@ def solve_until_done(solver: "LpSolver", problem: Problem, settings: "SolveSetti
                 spans.append((begun, time.perf_counter()))
             else:
                 spans.append((outcome.started, outcome.ended))
+                for_prices += outcome.prices_seconds
                 request = steps.next(outcome)
         if not isinstance(request, dict):
             request.print_scaling_line()
             held.show()
-            return request, spans, steps.in_full
+            return request, spans, steps.in_full, for_prices
         held.to_run_log(f"solve {len(spans)} of {settings.roll_label}, solved again: ")
         _behaviour_changes.restore_once_keys(once)      # the next solve says it again if it is still so
         # The solution holds a HiGHS model: it goes before the next one is built.
@@ -165,8 +173,8 @@ class _Best(NamedTuple):
 class _Steps:
     """Which solve comes next: the fields of ``SolveSettings`` that it has of its own.  An empty one is the problem itself."""
 
-    def __init__(self, problem: Problem) -> None:
-        self._problem = problem
+    def __init__(self, problem: Problem, solve_name: str) -> None:
+        self._problem, self._solve_name = problem, solve_name
         #: How many solves of each kind there were.
         self._solves: "Counter[str]" = Counter()
         self._cheap = 0             # how many of the last solves in a row were without integers or with fixed ones
@@ -179,6 +187,8 @@ class _Steps:
         self._bound: "CostBound | None" = None
         #: Why no solve with free integers follows any more, for the warning, with the acceptance that it goes with.
         self._stopped: "tuple[Acceptance, str] | None" = None
+        #: An integer solution that would be the end, but for the prices: the solution with its integers fixed breaks a row.  It holds no HiGHS model.
+        self._kept: "SolveOutcome | None" = None
 
     @property
     def in_full(self) -> int:
@@ -209,6 +219,8 @@ class _Steps:
             self._firsts_left = 0
             return self._free()
         broken = self._problem.add_broken(outcome)
+        if broken.count and outcome.integer is not None and self._is_an_end(outcome.integer) and self._problem.holds(outcome.integer):
+            self._kept = outcome.integer
         said = f"{which}{seconds}; {broken.said}"
         if kind == _RELAXED:
             return self._after_relaxed(broken, said)
@@ -247,6 +259,27 @@ class _Steps:
             self._firsts_left = 0       # it took all the time that the user allows, say: so would the next
         return self._fixed() if broken.count else self._free()
 
+    def _is_an_end(self, integer: "SolveOutcome") -> bool:
+        """Whether an integer solution that breaks no row ends the solves, and is better than the one that is kept."""
+        cost = cost_of(integer.solution)
+        if integer.fixed and not (self._last.in_full and (self._stopped is not None or self._bound is not None and self._bound.within(cost))):
+            return False
+        return self._kept is None or cost < cost_of(self._kept.solution)
+
+    def _end_without_prices(self, said: str) -> "SolveOutcome":
+        """The integer solution that is kept is the result."""
+        self._log(f"{said}; the integer solution found before is the result, without prices")
+        run_warnings.warn_grouped("W-0670", solve=self._solve_name, why="no N-1 secure solution", details=f"{self._problem.title}: {said}")
+        kept = self._kept
+        if not kept.fixed:
+            return self._checked(kept)
+        above = "" if self._bound is None else self._above(cost_of(kept.solution))
+        ended = self._end(kept, above)
+        if self._stopped is None:
+            return ended
+        acceptance, why = self._stopped
+        return replace(ended, acceptance=_warning(acceptance, why + (f", {above}." if above else ".")))
+
     def _after_relaxed(self, broken: Broken, said: str) -> dict[str, Any]:
         self._cheap += 1
         if broken.count and self._cheap < MAX_CHEAP:
@@ -276,6 +309,8 @@ class _Steps:
         earlier_is_better = self._last.values is not self._best.values
         if earlier_is_better and (self._stopped is not None or self._bound is not None and self._bound.within(self._best.cost)):
             return self._fall_back(outcome.acceptance if self._stopped is None else self._stopped[0], said)
+        if self._kept is not None and self._stopped is None:
+            return self._end_without_prices(said)
         if self._stopped is not None:
             self._log(said)
             acceptance, why = self._stopped
@@ -309,8 +344,10 @@ class _Steps:
         self._last, self._cheap = _Integers(self._best.values, True), 0
         return self._fixed()
 
-    def _fixed_failed(self, said: str) -> dict[str, Any]:
+    def _fixed_failed(self, said: str) -> "dict[str, Any] | SolveOutcome":
         """No solution that breaks no row with these integers."""
+        if self._kept is not None:
+            return self._end_without_prices(said)
         if self._stopped is None:
             self._log(f"{said}; {_GOES_ON}")
             return self._free()

@@ -20,9 +20,10 @@ import pytest
 
 from flextool.engine import run_chain_from_db
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.output._horizon_dump import _duals_valid
 from flextool.engine.solve._orchestration import _lp_solver, _n_1_rounds, _repeated_solves
 from flextool.engine.solve._orchestration._lp_solver import LpSolver
-from flextool.engine.solve._solver_dispatch import problem_is_mip
+from flextool.engine.solve._orchestration._repeated_solves import Broken
 from flextool.engine.solve._subprocess_solve import SolveOutcomeError
 from flextool.run_record import RunRecorder, set_active, set_log_only_sink
 from tests.engine._unit_db import b64, make_db, unitsize, utf8
@@ -121,7 +122,8 @@ def test_the_search_beside_a_line_in_whole_units_stops_at_first_solutions(tmp_pa
     [step] = _run(tmp_path_factory, "integers_first", (entities, values))
     assert [kind for kind, *_rest in solves] == ["relaxed", "relaxed", "relaxed", "full", "fixed", "full"]
     # To a first solution, which breaks (ac, ab); with its line fixed, which breaks nothing more; to a first solution again, which breaks nothing; then the problem itself.
-    assert (asked, judged) == ([(True, 1), (False, None), (True, 1), (False, None), (False, None), (False, None)], [False] * 3 + [True] * 3)
+    # Each of the last three is judged twice: the solve with integers, and the one with them fixed that gives the prices.
+    assert (asked, judged) == ([(True, 1), (False, None), (True, 1), (False, None), (False, None), (False, None)], [False] * 3 + [True] * 6)
     assert step.obj / 8760.0 == pytest.approx(2500.0, rel=1e-6)
     assert _outputs(step) == {"gA": 50.0, "gB": 30.0, "gC": 0.0}
 
@@ -133,8 +135,8 @@ def test_each_roll_has_its_own_rounds(tmp_path_factory, solves) -> None:
     assert solves[5][1] == [AB] and solves[4][2] == pytest.approx(solves[8][2], rel=1e-7) and len(steps) == 2
 
 
-def test_warm_start_keeps_the_relaxation_out_of_its_basis(tmp_path_factory, monkeypatch, solves) -> None:
-    """--warm-start keeps a basis per set of names, which the problems with and without integers share: only those with integers save and load one."""
+def test_warm_start_keeps_no_basis_of_a_problem_with_integers(tmp_path_factory, monkeypatch, solves) -> None:
+    """--warm-start keeps a basis per set of names, which a problem with integers shares with its relaxation and with the LP that is left when the integers are fixed: none of them saves or loads one."""
     monkeypatch.setenv("FLEXTOOL_WARM_START", "1")
     monkeypatch.setenv("FLEXTOOL_BASIS_CACHE_DIR", str(tmp_path_factory.mktemp("bases")))
     used, load, save = [], LpSolver._load_basis, LpSolver._save_basis
@@ -143,7 +145,7 @@ def test_warm_start_keeps_the_relaxation_out_of_its_basis(tmp_path_factory, monk
     for turn in range(2):
         [step] = _run(tmp_path_factory, f"integers_warm_{turn}", _model())
         assert _outputs(step)["gB"] == 30.0
-    assert used and not any(used)
+    assert used == []
     assert solves[:5] == [(r, p, pytest.approx(c, rel=1e-9)) for r, p, c in solves[5:]]
 
 
@@ -217,8 +219,34 @@ def test_an_integer_solution_within_the_gap_is_the_end(tmp_path_factory, solves,
     [said] = _said(capsys)
     assert 26.9 < float(re.search(r"at most ([\d.]+)% above the lowest cost", said)[1]) < 36.9
     assert "above the lowest cost): up to 10 MW above the rating on ac after cb" in said and said.startswith("not N-1 secure after ")
-    # An integer problem has no marginal values, whichever of its solves was the last.
-    assert problem_is_mip(step.solution._vars)
+    # The prices are those of the last solve, with its integers fixed.
+    assert _duals_valid(step.solution) and "v_online_integer" in _lp_solver.integer_values(step.solution)
+
+
+@pytest.mark.parametrize("then", ["another_round", pytest.param("no_solution", marks=pytest.mark.release_only)])
+def test_the_solution_with_the_prices_is_secure_too(tmp_path_factory, monkeypatch, solves, capsys, coded_log, then) -> None:
+    """The LP with the integers fixed can break a row that the integer solution does not need.  Here it is made to: where the integer solution breaks nothing, the first check of the LP's solution is
+    that of the insecure dispatch A = 80.  Another solve with the integers fixed follows and the end, 2500, is secure and has prices.  Where that has no solution, the integer solution is the
+    result, without prices: the run ends as it did before there were any."""
+    add, seen, judge = _n_1_rounds.N1Rounds.add_broken, [], _lp_solver.classify_acceptance
+
+    def add_broken(self, outcome):
+        found = add(self, outcome)
+        if outcome.integer is not None and not found.count and not outcome.fixed and not seen:
+            seen.append(self.holds(outcome.integer))
+            return Broken(1, "1 row left out is violated")
+        return found
+
+    def classify(sol, **kwargs):
+        found = judge(sol, **kwargs)
+        return dataclasses.replace(found, accepted=False, message="No solution.") if seen and then == "no_solution" else found
+
+    monkeypatch.setattr(_n_1_rounds.N1Rounds, "add_broken", add_broken)
+    monkeypatch.setattr(_lp_solver, "classify_acceptance", classify)
+    [step] = _run(tmp_path_factory, f"integers_prices_{then}", _model())
+    assert seen == [True] and [kind for kind, *_rest in solves] == ["relaxed", "relaxed", "full", "fixed", "full", "fixed"]
+    assert _outputs(step) == {"gA": 50.0, "gB": 30.0, "gC": 0.0} and _said(capsys)[-1].startswith("N-1 secure after 6 solves ")
+    assert _duals_valid(step.solution) == (then == "another_round") == ("W-0670" not in coded_log())
 
 
 def test_a_solve_that_stops_at_a_limit_is_checked_and_says_both(tmp_path_factory, monkeypatch, solves, capsys, caplog) -> None:
@@ -372,7 +400,7 @@ def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, mon
         found["started"] = variant(start=integers).solution.obj
         with pytest.raises(ValueError, match="no values to fix the integers of v_exact_forward"):
             variant(fixed_integers={name: frame for name, frame in integers.items() if name != "v_exact_forward"})
-        # The next solve can use a kept LP with the same data again, but not for its relaxation.
+        # No solve uses a kept LP again: the integers of the first are fixed in its HiGHS model, for the prices.
         first, same, other = variant(reuse=True), variant(reuse=True), variant(reuse=True, relax_integers=True)
         found["reused"] = [(outcome.reused, outcome.relaxed) for outcome in (first, same, other)], other.solution.obj
         return best
@@ -386,7 +414,7 @@ def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, mon
     assert (found["some"][0], found["some"][2]) == (True, {"v_exact_forward"}) and relaxed[1] <= found["some"][1] * (1.0 + 1e-9) and found["some"][1] < best[1]
     assert relaxed[4] is None and best[4].asked == 0.0 and best[4].lowest == pytest.approx(best[1], rel=1e-6)
     assert found["fixed"][1] == pytest.approx(best[1], rel=1e-7) and found["started"] == pytest.approx(best[1], rel=1e-7)
-    assert found["reused"] == ([(False, False), (True, False), (False, True)], pytest.approx(relaxed[1], rel=1e-7))
+    assert found["reused"] == ([(False, False), (False, False), (False, True)], pytest.approx(relaxed[1], rel=1e-7))
     assert all(frame.equals(found["fixed"][2][name]) for name, frame in found["integers"].items())
 
 

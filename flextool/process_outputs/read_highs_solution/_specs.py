@@ -274,6 +274,9 @@ VARIABLE_SPECS: list[VariableSpec] = [
     _invest_dual("maxInvest_var_bound",              "entity", "maxInvest_units",
                  derived_from=("maxInvest_var_bound",
                                 "maxInvest_var_bound_n")),
+    # The row that makes an investment in whole units equal to its integer column, which is fixed when there are duals
+    # (model/_whole_units.py): which investments are in whole units, and per unit of v_invest what one more unit changes.
+    _invest_dual("wholeInvest_p",                    "entity", "wholeInvest"),
     _invest_dual("maxCumulative_capacity",           "entity", "maxCumulative",
                  derived_from=("maxCumulative_capacity_p",
                                 "maxCumulative_capacity_n")),

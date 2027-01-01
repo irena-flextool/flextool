@@ -26,7 +26,7 @@ _V_DROP = [
     # solve's per step / investment period.
     'noise_floor', 'noise_floor_d',
     'dual_invest_connection', 'dual_invest_node', 'dual_invest_unit',
-    'dual_maxInvest_period', 'dual_maxInvest_units', 'dual_maxCumulative',
+    'dual_maxInvest_period', 'dual_maxInvest_units', 'dual_wholeInvest', 'dual_maxCumulative',
     'dual_maxInvestGroup_period', 'dual_maxInvestGroup_cumulative',
     'angle',
     # Investment-floor (min-side) duals — keep a ('solve', 'period') index,
@@ -157,7 +157,7 @@ _V_REALIZING_SOLVE = frozenset({
     'divest_built', 'divested_built', 'divest_built_lines',
     'extend', 'extended', 'extend_lines',
     'dual_invest_connection', 'dual_invest_node', 'dual_invest_unit',
-    'dual_maxInvest_period', 'dual_maxInvest_units', 'dual_maxCumulative', 'dual_maxInvestGroup_period',
+    'dual_maxInvest_period', 'dual_maxInvest_units', 'dual_wholeInvest', 'dual_maxCumulative', 'dual_maxInvestGroup_period',
     'dual_maxInvestGroup_cumulative',
     'dual_minInvest_period', 'dual_minCumulative', 'dual_minInvestGroup_period', 'dual_minInvestGroup_cumulative',
 })

@@ -1,10 +1,11 @@
-"""Storage prices for the solve below (``storage_nested_method`` *fix_price*) come from a solve that has prices, never from a MIP.
+"""Storage prices for the solve below (``storage_nested_method`` *fix_price*) come from a solve that has prices; one with integers has those of the solve
+with the integers fixed (``_orchestration/_fixed_integers.py``), and where that fails it hands none.
 
 The model of ``test_nested_plan_start``: 10 MW of demand, PV, gas at 100 CUR/MWh, the storage S; ``up`` holds 2 x 96 h and contains the rolling
 dispatch ``disp``.  A source at 60 CUR/MWh is behind the link src-e in units of 2 MW, which ``up`` can build in both periods (at most 4 MW).
 
 With the link of any size, energy in store at the end of the second roll is worth 60 (discounted) and the third roll pays for 136 875 CUR of gas.
-A MIP gave a price of 0: the second roll emptied the store and the third paid 547 500.
+A price of 0 is wrong: the second roll emptied the store and the third paid 547 500.
 """
 from __future__ import annotations
 
@@ -12,7 +13,6 @@ import polars as pl
 import pytest
 import spinedb_api as api
 
-from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.result_files import result_files
 from tests.engine.test_nested_plan_start import STATE, _build
 from tests.engine.test_storage_level_plan import _m
@@ -34,6 +34,17 @@ WHOLE = ("connection", "link", "capacity_integrality_method", "integer")
 START_UPS = [("unit", "gas", "startup_method", "integer")]
 RELAXED = ("solve", "up", "reduce_unit_detail_method", "integers")
 ANY_SIZE = ("solve", "up", "reduce_network_detail_method", "whole_units")
+
+
+@pytest.fixture
+def no_second_solve(monkeypatch) -> None:
+    """The solve with the integers fixed, which has the prices, fails."""
+    from flextool.engine.solve._orchestration import _fixed_integers
+
+    def fails(_sol):
+        raise RuntimeError("no solution")
+
+    monkeypatch.setattr(_fixed_integers, "_solve", fails)
 
 
 def _steps(tmp_path_factory, values: list, entities: list = (), *, method: str = "fix_price") -> dict:
@@ -76,12 +87,19 @@ def _warned(coded_log) -> list[str]:
     return [line for line in coded_log().splitlines() if "W-0669" in line]
 
 
-@pytest.mark.parametrize("relaxed", [[], [RELAXED]], ids=["none", "units_only"])
-def test_whole_units_in_the_solve_above_are_an_error(tmp_path_factory, relaxed) -> None:
-    with pytest.raises(FlexToolConfigError) as error:
-        _steps(tmp_path_factory, [*LINK_VALUES, WHOLE, *relaxed], LINK)
-    for text in ("solve 'up'", "'disp'", "connection 'link'", "storage 'S'", "fix_quantity", "fix_usage", "reduce_network_detail_method whole_units"):
-        assert text in str(error.value), text
+def test_whole_units_in_the_solve_above_give_its_prices(tmp_path_factory, coded_log) -> None:
+    """The 10 MW of demand leave the whole link of 2 x 2 MW as full as one of any size: the same price of 60 and the same third roll."""
+    steps = _steps(tmp_path_factory, [*LINK_VALUES, WHOLE], LINK)
+    assert max(price for _d, _t, price in _handed(steps["up"])) == pytest.approx(60.0, rel=1e-3)
+    assert _rolls(steps)[2].solution.obj == pytest.approx(136875.0, rel=1e-6)
+    assert _warned(coded_log) == []
+
+
+def test_integer_start_ups_in_the_solve_above_change_no_price(tmp_path_factory, coded_log) -> None:
+    """They cost nothing and have no minimum load."""
+    whole, plain = (_handed(_steps(tmp_path_factory, values)["up"]) for values in (START_UPS, []))
+    assert len(whole) == 192 and whole == [(d, t, pytest.approx(p, rel=1e-6)) for d, t, p in plain]
+    assert _warned(coded_log) == []
 
 
 def test_whole_units_relaxed_in_the_solve_above_give_its_prices(tmp_path_factory, coded_log) -> None:
@@ -93,12 +111,7 @@ def test_whole_units_relaxed_in_the_solve_above_give_its_prices(tmp_path_factory
     assert _warned(coded_log) == []
 
 
-def test_a_storage_without_prices_needs_no_error(tmp_path_factory) -> None:
-    steps = _steps(tmp_path_factory, [*LINK_VALUES, WHOLE], LINK, method="fix_quantity")
-    assert any(v.integer for v in steps["up"].solution._vars.values()) and steps["disp_roll_0"].solution.optimal
-
-
-def test_integer_start_ups_in_the_solve_above_hand_no_price(tmp_path_factory, coded_log) -> None:
+def test_integer_start_ups_in_the_solve_above_hand_no_price_without_the_second_solve(tmp_path_factory, coded_log, no_second_solve) -> None:
     """The dispatch is then that of a storage that is handed nothing, not one whose energy is worth 0."""
     steps = _steps(tmp_path_factory, START_UPS)
     (line,) = _warned(coded_log)
@@ -117,7 +130,7 @@ def test_start_ups_relaxed_in_the_solve_above_give_its_prices(tmp_path_factory, 
     assert _warned(coded_log) == []
 
 
-def test_every_roll_of_a_rolling_solve_above_hands_no_price(tmp_path_factory, coded_log) -> None:
+def test_every_roll_of_a_rolling_solve_above_hands_no_price(tmp_path_factory, coded_log, no_second_solve) -> None:
     rolling = [("solve", "up", "solve_mode", "rolling_window"), ("solve", "up", "rolling_solve_horizon", 48.0),
                ("solve", "up", "rolling_solve_jump", 48.0), ("solve", "up", "realized_periods", api.Array([], value_type=str))]
     steps = _steps(tmp_path_factory, START_UPS + rolling)
@@ -125,7 +138,7 @@ def test_every_roll_of_a_rolling_solve_above_hands_no_price(tmp_path_factory, co
     assert len(_warned(coded_log)) == 1
 
 
-def test_the_prices_of_a_solve_further_up_pass_through(tmp_path_factory, coded_log) -> None:
+def test_the_prices_of_a_solve_further_up_pass_through(tmp_path_factory, coded_log, no_second_solve) -> None:
     """``top`` has prices (its integers are relaxed), ``up`` has none: the dispatch gets those of ``top``."""
     both = ["p1", "p2"]
     top = [("solve", "top", name, value) for name, value in {

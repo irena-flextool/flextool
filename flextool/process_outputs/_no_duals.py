@@ -1,8 +1,9 @@
 """The solves that have no duals: their prices, marginal values and reduced costs are empty in every result, never 0.
 
-A solve with integer variables has no duals (HiGHS gives zeros for them, the commercial solvers nothing), nor has one whose solver
-returned none that are valid (``engine.output._horizon_dump._duals_valid``).  A solve that leaves all its integers out
-(``reduce_unit_detail_method`` *integers*, and ``reduce_network_detail_method`` *whole_units* where it decides capacity in whole units) is an LP and has them.
+A solve with integer variables has those of a second solve by HiGHS, with the integers fixed (``engine.solve._orchestration._fixed_integers``).  It has none where that
+second solve failed, where a commercial solver solved it, and with ``--save-memory``; nor has a solve whose solver returned none that are valid
+(``engine.output._horizon_dump._duals_valid``).  A solve that leaves all its integers out (``reduce_unit_detail_method`` *integers*, and
+``reduce_network_detail_method`` *whole_units* where it decides capacity in whole units) is an LP and has them.
 
 * ``write_all_variables`` hands the writers of the duals a :class:`WithoutDuals` block for such a solve and marks the solve (:func:`dual_block`).
 * ``read_variables`` empties the rows of the marked solves (:func:`solves_without_duals`): a table over several solves has 0 where a solve
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The report that marks a solve without duals; its column ``integers``: whether that is because of integer variables.
+#: The report that marks a solve without duals; its column ``why``: the reason, for the log.
 MARKER = "no_duals"
 
 
@@ -55,9 +56,18 @@ def dual_block(sol: Solution, block: RollBlock) -> RollBlock | WithoutDuals:
 
     if _duals_valid(sol):
         return block
-    integers = any(getattr(variable, "integer", False) for variable in sol._vars.values())
-    block.report(MARKER, pl.DataFrame({"integers": [integers]}))
+    block.report(MARKER, pl.DataFrame({"why": [_why(sol)]}))
     return WithoutDuals(block)
+
+
+def _why(sol: Solution) -> str:
+    """Why the solve of *sol* has no duals."""
+    if not any(getattr(variable, "integer", False) for variable in sol._vars.values()):
+        return "none from the solver"
+    solver = str(getattr(sol, "shim_solver", None) or "")
+    if not solver:
+        return "integer variables, and the solve with the integers fixed failed"
+    return "integer variables with --save-memory" if solver.lower() == "highs" else f"integer variables with {solver}; HiGHS gives prices"
 
 
 def solves_without_duals(rolls: StoredRolls) -> list[str]:
@@ -67,10 +77,11 @@ def solves_without_duals(rolls: StoredRolls) -> list[str]:
 
 def log_solves_without_duals(rolls: StoredRolls) -> None:
     """One line in the log for each solve of the run without duals, its rolls together."""
-    marked = {solve: report["integers"].any() for solve, report in zip(solves_without_duals(rolls), rolls.reports(MARKER), strict=True)}
+    marked = {solve: report["why"][0] for solve, report in zip(solves_without_duals(rolls), rolls.reports(MARKER), strict=True)}
     all_rolls, without = (Counter(map(complete_solve_name, solves)) for solves in (rolls.solves, marked))
-    integers = {complete_solve_name(solve) for solve, of_integers in marked.items() if of_integers}
+    reasons: dict[str, list[str]] = {}
+    for solve, why in marked.items():
+        reasons.setdefault(complete_solve_name(solve), []).append(why)
     for solve, count in without.items():
         part = f" in {count} of its {all_rolls[solve]} rolls" if count < all_rolls[solve] else ""
-        why = "integer variables" if solve in integers else "none from the solver"
-        logger.info("Solve '%s' has no prices%s (%s): empty in the results.", solve, part, why)
+        logger.info("Solve '%s' has no prices%s (%s): empty in the results.", solve, part, "; ".join(dict.fromkeys(reasons[solve])))

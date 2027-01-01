@@ -1,4 +1,5 @@
-"""A solve with integer variables has no prices: they are empty in every result, never 0, and the log says so (``process_outputs._no_duals``).
+"""A solve without prices has empty cells in every result, never 0, and the log says so (``process_outputs._no_duals``).  Here: with integer variables, where the solve with the integers
+fixed, which has the prices (``tests/engine/test_prices_after_integers.py``), fails.
 
 The toy of ``tests/engine/test_rolling_timeset_weights``, 8 steps of 1 h with equal weights and 10 MW of demand at e: coal at 10 CUR/MWh, a clean unit at 100.
 Solve A holds t1-t8 and decides the investments, solve B holds t5-t8 again and realizes them, so A keeps t1-t4.
@@ -19,6 +20,7 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine import run_chain_from_db
+from flextool.engine.solve._orchestration import _fixed_integers
 from flextool.process_outputs._no_duals import MARKER, log_solves_without_duals
 from flextool.process_outputs.roll_store import StoredRolls
 from flextool.scenario_comparison.plan_union import union_raw_data
@@ -51,8 +53,18 @@ def _outputs(tmp_path_factory, *, a: dict, b: dict, model: dict, integer: bool):
     return folder, work, out
 
 
+@pytest.fixture(scope="module", autouse=True)
+def no_second_solve():
+    def fails(_sol):
+        raise RuntimeError("no solution")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_fixed_integers, "_solve", fails)
+        yield
+
+
 @pytest.fixture(scope="module")
-def runs(tmp_path_factory) -> dict:
+def runs(tmp_path_factory, no_second_solve) -> dict:
     """The investment with and without integers in solve A."""
     lp = {"reduce_unit_detail_method": "integers"}
     return {name: _outputs(tmp_path_factory, a=INVESTS, b=lp, model=NEW, integer=name == "integer") for name in ("linear", "integer")}
@@ -123,7 +135,7 @@ def test_a_link_with_an_integer_direction_has_no_prices_and_the_log_says_so_once
     # 10 MW of demand and 9 / 0.9 through the link: the dispatch itself is there.
     assert _cells(folder, "unit_outputNode_dt_ee", "coal", "e") == pytest.approx([20.0] * 8, rel=1e-6)
     assert [record.getMessage() for record in caplog.records if "has no prices" in record.getMessage()] == [
-        "Solve 's1' has no prices (integer variables): empty in the results."]
+        "Solve 's1' has no prices (integer variables, and the solve with the integers fixed failed): empty in the results."]
 
 
 def test_the_log_line_of_a_solve_whose_rolls_differ(caplog) -> None:
@@ -134,7 +146,7 @@ def test_the_log_line_of_a_solve_whose_rolls_differ(caplog) -> None:
             return ["day_roll_0", "day_roll_2", "late"] if name == MARKER else []
 
         def reports(self, name: str) -> list:
-            return [pl.DataFrame({"integers": [integers]}) for integers in (True, True, False)]
+            return [pl.DataFrame({"why": [why]}) for why in ("integer variables", "integer variables", "none from the solver")]
 
     with caplog.at_level(logging.INFO):
         log_solves_without_duals(Rolls())

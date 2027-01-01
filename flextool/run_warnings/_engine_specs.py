@@ -1344,16 +1344,33 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
     WarningSpec(
         code="W-0669",
         message="solve '{solve}' has no prices to hand on for a fix_price storage",
-        title="Nested solve: no price of stored energy from an integer problem",
+        title="Nested solve: no price of stored energy from a solve without prices",
         topic=_STORAGE,
         body=(
             "These storages have `storage_nested_method` *fix_price*: the solves below take the price of the stored energy "
-            "from this solve. It has integer variables (start-ups, *exclusive_mip*, `large_failure_method` *exact_subunit*), and an "
-            "integer problem has no prices. A commercial solver that returns no prices gives the same warning. The solves "
+            "from this solve, and it has none. A solve with integer variables (start-ups, lines in whole units, *exclusive_mip*, "
+            "`large_failure_method` *exact_subunit*) has prices only from HiGHS, which solves it once more with the integers fixed: there are none "
+            "when that second solve fails (W-0670), with a commercial solver, or with `--save-memory`. The solves "
             "below get no price from it. They value the energy at the end of a horizon as `storage_solve_horizon_method` says, or not at all, "
             "and may empty the storage there; where a solve further up hands prices too, they use those.\n\n"
-            "**How to fix:** leave the integers out of this solve (`reduce_unit_detail_method` *integers*), or use "
-            "`storage_nested_method` *fix_quantity* or *fix_usage*."
+            "**How to fix:** solve it with HiGHS and without `--save-memory`, leave the integers out of this solve (`reduce_unit_detail_method` "
+            "*integers*, `reduce_network_detail_method` *whole_units*), or use `storage_nested_method` *fix_quantity* or *fix_usage*."
+        ),
+    ),
+    WarningSpec(
+        code="W-0670",
+        message="solve '{solve}' has integers and no prices: the solve with the integers fixed failed ({why})",
+        title="Integers: no prices, because the second solve failed",
+        topic=_SOLVER,
+        entityless=True,
+        body=(
+            "The prices of a solve with integer variables come from a second solve, in which every integer is fixed at its value. HiGHS "
+            "found no solution of it that can be used, for example because of a time or iteration limit, or because it is infeasible within the "
+            "solver's tolerances. The results are those of the integer solve: they are valid, but prices and other marginal values are "
+            "empty, and no storage price goes to the solves below. The rolls of a rolling solve share one line; the debug log has the "
+            "status of each.\n\n"
+            "**How to fix:** if a limit stopped it, raise the limit: the second solve gets `time_limit` once more. Otherwise check the scaling of "
+            "the model and the `penalty_method` of its nodes, or leave the integers out of the solve (`reduce_unit_detail_method` *integers*)."
         ),
     ),
     WarningSpec(

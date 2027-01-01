@@ -2,6 +2,7 @@
 what they are told to: which solve follows which, and what each gets."""
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 
 import polars as pl
@@ -46,6 +47,7 @@ class _Told:
         self.outcomes, self.broken, self.keep_integers = iter(outcomes), iter(broken), keep
         self.asked: list[dict] = []
         self.ending: "Ending | None" = None
+        self.held: list[float] = []
 
     def solve(self, _data, settings: SolveSettings) -> SolveOutcome:
         ask = {"relax": settings.relax_integers, "keep": settings.keep_integers, "first": settings.first_solution,
@@ -65,6 +67,10 @@ class _Told:
     def add_broken(self, _outcome) -> Broken:
         return Broken(next(self.broken), "")
 
+    def holds(self, outcome: SolveOutcome) -> bool:
+        self.held.append(outcome.solution.obj)
+        return True
+
     def end(self, _outcome, ending: Ending) -> None:
         self.ending = ending
 
@@ -73,7 +79,7 @@ class _Told:
 
     def run(self) -> tuple[SolveOutcome, int]:
         settings = SolveSettings(solve_name="s", base_name="s", roll_label="s", solver=None, scaling=None, objective_scale=1.0, reuse=False, save_memory=False)
-        outcome, spans, in_full = solve_until_done(self, self, settings)
+        outcome, spans, in_full, _for_prices = solve_until_done(self, self, settings)
         assert len(spans) == len(self.asked) and next(self.outcomes, None) is None and next(self.broken, None) is None
         return outcome, in_full
 
@@ -85,6 +91,36 @@ def test_a_solution_with_fixed_integers_is_the_end_within_the_gap() -> None:
     assert told.asked == [{"relax": True}, {}, {"fixed": 1.0}]
     assert (outcome.solution.obj, in_full) == (100.9, 1)
     assert told.ending == Ending(3, ("1 without integers", "1 with fixed integers"), "at most 0.991% above the lowest cost")
+
+
+def _with_integer(outcome: SolveOutcome, cost: float, **kind: bool) -> SolveOutcome:
+    """The outcome of the LP with the integers fixed, with its integer solution of this cost beside it."""
+    return dataclasses.replace(outcome, prices=OPTIMAL, integer=_outcome(cost, 1.0, acceptance=outcome.acceptance, **kind))
+
+
+def test_the_prices_can_take_another_solve() -> None:
+    """The integer solution breaks no row, the LP with its integers fixed breaks one: with that row it is the end, for it costs no more than the integer solution."""
+    told = _Told([_outcome(90.0, 0.5, relaxed=True), _with_integer(_outcome(100.0, 1.0, lowest=99.9), 100.0), _outcome(100.0, 1.0, fixed=True)], [0, 1, 0])
+    outcome, in_full = told.run()
+    assert told.asked == [{"relax": True}, {}, {"fixed": 1.0}] and told.held == [100.0]
+    assert (outcome.fixed, in_full) == (True, 1)
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["proved", "at_a_limit"])
+@pytest.mark.parametrize("then", ["no_solution", "breaks_rows_for_ever"])
+def test_an_integer_solution_that_breaks_nothing_is_never_lost(coded_log, stopped, then) -> None:
+    """Where the solves for its prices do not get to an end, it is the result, as it was before there were prices, and there is no other search."""
+    full = _with_integer(_outcome(99.99, 1.0, lowest=99.9 if not stopped else 50.0, acceptance=AT_LIMIT if stopped else OPTIMAL), 100.0)
+    if then == "no_solution":
+        after, broken = [_outcome(0.0, 1.0, fixed=True, acceptance=REJECTED)], []
+    else:
+        after = [_outcome(99.99, 1.0, fixed=True)] * (30 if stopped else 10)
+        broken = [1] * len(after)
+    told = _Told([_outcome(90.0, 0.5, relaxed=True), full, *after], [0, 1, *broken])
+    outcome, in_full = told.run()
+    assert (outcome.solution.obj, outcome.prices, outcome.fixed, in_full) == (100.0, None, False, 1)
+    assert outcome.acceptance == (AT_LIMIT if stopped else OPTIMAL)
+    assert "W-0670" in coded_log()
 
 
 def test_beyond_the_gap_the_next_solve_starts_from_the_best() -> None:

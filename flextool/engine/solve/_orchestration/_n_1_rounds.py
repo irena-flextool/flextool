@@ -48,6 +48,8 @@ class N1Rounds:
         self.keep_integers = ("v_line_in_service", *(whole for whole, _row in FAMILIES.values())) if lines else ()
         self._written = Chosen() if guess is None else check.first_guess(guess, FIRST_GUESS_ROWS)
         self._checked = 0
+        #: The rows that the solution of the last check was solved with.
+        self._solved_with = self._written
         self._last: "CheckResult | None" = None
         #: ``(p, o, steps)``: the pairs whose row was at its limit in the last solution, the first guess of a later solve.
         self.at_limit: "pl.DataFrame | None" = None
@@ -67,11 +69,15 @@ class N1Rounds:
 
     def add_broken(self, outcome: "SolveOutcome") -> Broken:
         self._checked += 1
+        self._solved_with = self._written
         every, in_full = (self._checked >= first and not outcome.partial for first in (ADD_EVERY_FROM, IN_FULL_FROM))
         found = self._last = self._check.of(outcome.data, outcome.solution, self._written, every=every, in_full=in_full)
-        self._written |= found.to_add
+        self._written = self._written | found.to_add
         return Broken(found.violated, f"{found.violated} rows left out are violated, by up to {found.worst:.4g} MW {found.where} after {found.outage}"
                       if found.violated else "no row left out is violated")
+
+    def holds(self, outcome: "SolveOutcome") -> bool:
+        return not self._check.of(outcome.data, outcome.solution, self._solved_with).violated
 
     def end(self, outcome: "SolveOutcome", ending: Ending) -> None:
         """Keep the pairs at their limit, and say whether the solve is N-1 secure: by the rule of the report, for all steps of the solve."""

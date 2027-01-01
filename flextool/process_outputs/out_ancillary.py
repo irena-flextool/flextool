@@ -116,6 +116,9 @@ def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
     A period whose investments a solve without duals decides (integer variables, :mod:`._no_duals`) is empty; a period-less dual of such a solve
     counts as 0, as that of a solve that lacks the limit.
 
+    The cell of an investment that is decided in whole units (``dual_wholeInvest`` has a value) is empty: its value is in the dual of the row that makes it
+    whole, not in those above.
+
     SOLVE-ONLY BROADCAST (``drop_levels.py``): ``dual_maxInvest_total``,
     ``dual_minInvest_total``, and their group counterparts
     ``dual_maxInvestGroup_total`` / ``dual_minInvestGroup_total`` — the rows
@@ -210,6 +213,10 @@ def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
     order = orders[0] if all(o == orders[0] for o in orders) else sorted(set().union(*orders))
     combined = ResultTable.from_long(together, rows=["period"], columns=["entity"], all_columns=pl.DataFrame({"entity": order}),
                                      name="effective investment dual").filled(0.0)
+    if not v.dual_wholeInvest.is_empty:
+        whole = v.dual_wholeInvest.stacked("entity").factors().drop_nulls("value")
+        for i, entity in enumerate(combined.columns["entity"]):
+            combined = combined.emptied(combined.rows["period"].is_in(whole.filter(pl.col("entity") == entity)["period"].to_list()), [i])
     return combined.emptied(combined.rows["period"].is_in(list(unknown)))
 
 

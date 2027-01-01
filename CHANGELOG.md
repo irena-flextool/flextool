@@ -30,6 +30,13 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   - All other models get the same periods and weights as before.
 
 ### Improvements
+- **Solves with integers have prices** (HiGHS, not with `--save-memory`): node, reserve and CO2 prices and the other marginal values are no longer empty after a solve with start-ups, lines in whole units or one-way links as
+  integers.  FlexTool fixes the integers at the values that HiGHS found and solves the rest once more, in the same solver model.  A price is then the cost of one more MWh with the units online and the lines as they are; start-up
+  costs are not in it.
+  - The results are those of the second solve: the same integers, and a cost that is no higher, within the tolerances of the solver.
+  - Such a solve also hands its storage prices to the solves below it (`storage_nested_method` *fix_price*), and lines in whole units are no longer refused there.
+  - `invest_marginal` of a line that is decided in whole units is still empty.
+  - When the second solve fails, the results are those of the integer solve without prices, as before, and warning W-0670 says so.  `time_limit` holds for each of the two solves.
 - **The export to Excel reads the database faster**: 6 seconds instead of 11 for 1000 hourly series, with a quarter less memory.  The workbook is the same.
 - **Calibrate investments and the network view open faster**: the solve list and the network are read without the rest of the database, once until the file changes.
   When the solves of a scenario cannot be read, for example because parameter defaults were changed, the calibration window now says why and leaves that scenario out; the others can be calibrated.  It reads the solves again
