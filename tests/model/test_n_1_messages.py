@@ -54,8 +54,8 @@ def test_unserved_energy_behind_lines_that_are_full_after_an_outage(tmp_path_fac
     """One warning for the solve, also for its two rolls."""
     _write(tmp_path_factory, "n1m_full", triangle(140.0, units=GA, extra=extra))
     [said] = _unserved(coded_log())
-    assert said.startswith(f"solve '{SOLVE}' has unserved energy; N-1 limits may be the cause: 2 steps, worst 40 MW at B in p2020, t0001; to find out, solve with "
-                           "reduce_network_detail_method n_1 or a lower penalty_n_1_overload")
+    assert said == (f"solve '{SOLVE}' has unserved energy; N-1 limits may be the cause: 2 steps, worst 40 MW at B in p2020, t0001; to find out, solve with "
+                    "reduce_network_detail_method n_1 or a lower penalty_n_1_overload ('B') [W-0419]")
 
 
 @pytest.mark.parametrize("demand, extra", [

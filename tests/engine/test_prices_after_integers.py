@@ -127,7 +127,8 @@ def test_a_second_solve_that_fails_leaves_the_integer_result(tmp_path_factory, m
     # 400 x 20 + 10 x 50 in each hour.
     assert step.solution.obj / 8760.0 == pytest.approx(8500.0, rel=1e-6)
     [line] = [line for line in coded_log().splitlines() if line.startswith("Warning:") and "W-0670" in line]
-    assert ("(kIterationLimit)" if how == "iteration_limit" else "(an error of the solver)") in line
+    why = "kIterationLimit" if how == "iteration_limit" else "an error of the solver"
+    assert line == f"Warning: solve '{step.solve_name}' has integers and no prices: the solve with the integers fixed failed ({why}) [W-0670]"
     with caplog.at_level("INFO"):
         folder = write_run_outputs({step.solve_name: step}, work, "s", out)
     prices = pl.read_parquet(folder / "node_prices_dt_e.parquet")

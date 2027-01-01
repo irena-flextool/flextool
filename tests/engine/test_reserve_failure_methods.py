@@ -139,7 +139,7 @@ def _notes(monkeypatch) -> dict:
     return found
 
 
-def test_the_notes(tmp_path_factory, monkeypatch) -> None:
+def test_the_notes(tmp_path_factory, monkeypatch, coded_log) -> None:
     """W-0114 names the units that count otherwise than they say, W-0115 the yes/no variables of a solve of more than three days
     (the timeline has 72 hours: the limit is set to 71 here)."""
     from flextool.engine.model import _failure
@@ -153,6 +153,7 @@ def test_the_notes(tmp_path_factory, monkeypatch) -> None:
     _run(tmp_path_factory, "lfm_notes", cases, 72)
     assert found["W-0114"][0] == ["plant_lin"]
     assert (found["W-0115"][0], found["W-0115"][1]["count"]) == (["plant_ex"], 72)
+    assert "Note: exact_subunit adds 72 yes/no variables to the solve ('plant_ex') [W-0115]" in coded_log().splitlines()
     found.clear()
     monkeypatch.undo()
     found = _notes(monkeypatch)

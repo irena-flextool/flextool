@@ -114,8 +114,7 @@ def test_whole_units_relaxed_in_the_solve_above_give_its_prices(tmp_path_factory
 def test_integer_start_ups_in_the_solve_above_hand_no_price_without_the_second_solve(tmp_path_factory, coded_log, no_second_solve) -> None:
     """The dispatch is then that of a storage that is handed nothing, not one whose energy is worth 0."""
     steps = _steps(tmp_path_factory, START_UPS)
-    (line,) = _warned(coded_log)
-    assert "'up'" in line and "S" in line
+    assert _warned(coded_log) == ["Warning: solve 'up' has no prices to hand on for a fix_price storage ('S') [W-0669]"]
     assert steps["up"].handoff.fix_storage_price is None
     alone = _steps(tmp_path_factory, START_UPS, method="fix_nothing")
     for priced, free in zip(_rolls(steps), _rolls(alone), strict=True):
