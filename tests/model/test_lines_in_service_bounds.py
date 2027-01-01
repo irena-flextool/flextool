@@ -130,7 +130,8 @@ def test_a_small_line_in_service_is_in_the_network(tmp_path_factory, method, bes
     vals = [v for v in vals if v[2] != "reduce_network_detail_method"]
     steps = _steps(tmp_path_factory, (ents, vals))
     assert _in_service(steps["inv"].solution) == {"p2020": 0.0} and _decided(steps["inv"], "v_divest_p") == {"p2020": 1.0}
-    assert _cost(steps["inv"]) == _cost(steps["disp"]) == pytest.approx(6000.0, abs=1e-2)
+    assert _cost(steps["inv"]) == pytest.approx(6000.0, abs=1e-2)
+    assert _cost(steps["disp"]) == pytest.approx(6000.0, abs=1e-2)
     [most] = steps["inv"].flex_data.p_dc_line_most_units.frame["value"].to_list()
     assert 6283.0 < most < 13000.0
 
