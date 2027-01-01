@@ -817,6 +817,49 @@ def test_every_ending_after_a_solve_saves_the_iterations(tmp_path, monkeypatch, 
     assert "0,capacity,wind,5.0" in saved.read_text(encoding="utf-8") and _stack(url, "base") == ["base", "nl"]
 
 
+_FAILED = {"iteration": "net-load iteration failed: ", "selection": "Error: "}
+
+
+def _command(command: str, url: str, tmp_path: Path, monkeypatch, n_rp: int, length: int) -> int:
+    """The exit code of the net-load iteration, or of the selection alone, of *n_rp* periods of *length* steps."""
+    if command == "iteration":
+        return _main(url, tmp_path, "--period-length", str(length), n_rp=n_rp)
+    monkeypatch.setattr(sys, "argv", ["preprocess", url, "base", "--", str(n_rp), str(length)])
+    try:
+        preprocess.main()
+    except SystemExit as ended:
+        return ended.code
+    return 0
+
+
+@pytest.mark.parametrize("command", ["iteration", "selection"])
+@pytest.mark.parametrize("n_rp, length, says", [
+    (1, 0, "The length of a representative period in time steps must be at least 1, not 0."),
+    (1, -2, "The length of a representative period in time steps must be at least 1, not -2."),
+    (0, 2, "The number of representative periods must be at least 1, not 0.")])
+def test_no_periods_and_periods_without_a_length_give_a_message(tmp_path, monkeypatch, capsys, command, n_rp, length, says):
+    url = _build_iter_db(tmp_path / "none.sqlite")
+    before = database_rows(tmp_path / "none.sqlite")
+    assert _command(command, url, tmp_path, monkeypatch, n_rp, length) == 1
+    assert capsys.readouterr().err == f"{_FAILED[command]}{says}  No periods were selected.\n"
+    assert database_rows(tmp_path / "none.sqlite") == before
+
+
+@pytest.mark.parametrize("command", ["iteration", "selection"])
+@pytest.mark.parametrize("steps", [None, MapValue("time", "str", [], [])], ids=["cleared", "empty"])
+def test_a_scenario_without_a_timeline_gives_a_message(tmp_path, monkeypatch, capsys, command, steps):
+    """A higher alternative clears the time steps of the only timeline, or gives it a map without steps."""
+    url = _build_iter_db(tmp_path / "bare.sqlite")
+    _write(url, AddAlternative("bare"), AddToScenario("base", "bare"),
+           SetValue("timeline", ("main",), "timestep_duration", "bare", steps))
+    before = database_rows(tmp_path / "bare.sqlite")
+    assert _command(command, url, tmp_path, monkeypatch, 1, 2) == 1
+    assert capsys.readouterr().err == (
+        f"{_FAILED[command]}The scenario 'base' has no timeline with time steps (timestep_duration of a timeline).  "
+        "No periods were selected.\n")
+    assert database_rows(tmp_path / "bare.sqlite") == before
+
+
 @pytest.mark.parametrize("command", ["iteration", "selection"])
 def test_a_period_longer_than_the_timeline_gives_a_message(tmp_path, monkeypatch, capsys, command):
     """The timeline has 8 time steps; a period of all 8 is accepted."""
@@ -825,17 +868,10 @@ def test_a_period_longer_than_the_timeline_gives_a_message(tmp_path, monkeypatch
     _count_solves(monkeypatch)
 
     def select(length: int) -> int:
-        if command == "iteration":
-            return _main(url, tmp_path, "--period-length", str(length), n_rp=1)
-        monkeypatch.setattr(sys, "argv", ["preprocess", url, "base", "1", str(length)])
-        try:
-            preprocess.main()
-        except SystemExit as ended:
-            return ended.code
-        return 0
+        return _command(command, url, tmp_path, monkeypatch, 1, length)
 
     assert select(9) == 1
-    assert capsys.readouterr().err == ("net-load iteration failed: " if command == "iteration" else "Error: ") + (
+    assert capsys.readouterr().err == _FAILED[command] + (
         "A representative period of 9 time steps is longer than the timeline 'main', which has 8.  Give a period length of at most 8 "
         "time steps, or a scenario with a longer timeline.  No periods were selected.\n")
     assert database_rows(tmp_path / "long.sqlite") == before

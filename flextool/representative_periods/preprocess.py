@@ -170,10 +170,10 @@ def _read_region_maps(
 
 def _read_timeline(data: InputData) -> tuple[str, list[str]]:
     """The name of the main timeline, the first one with step durations, and its time steps in order."""
-    timelines = plain_values(data, "timeline", "timestep_duration")
-    if not timelines:
-        raise ValueError("No timeline found in the database.")
-    timeline_name, durations = next(iter(timelines.items()))
+    timeline_name, durations = next(iter(plain_values(data, "timeline", "timestep_duration").items()), ("", None))
+    if not isinstance(durations, list) or not durations:
+        raise FlexToolConfigError(
+            f"The scenario '{data.scenario}' has no timeline with time steps (timestep_duration of a timeline).  No periods were selected.")
     print(f"Using timeline: '{timeline_name}' with {len(durations)} timesteps")
     return timeline_name, [entry[0] for entry in durations]
 
@@ -518,6 +518,9 @@ def preprocess_representative_periods(
     """
     if add_to_scenario and new_scenario is not None:
         raise ValueError("a selection goes into the scenario or into a new one, not both")
+    for asked, what in ((n_rp, "The number of representative periods"), (period_length, "The length of a representative period in time steps")):
+        if asked < 1:
+            raise FlexToolConfigError(f"{what} must be at least 1, not {asked}.  No periods were selected.")
     # ------------------------------------------------------------------
     # 1. Read the scenario
     # ------------------------------------------------------------------

@@ -106,7 +106,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   database holds.
 - **Net-load iteration when no investment solve has representative periods to replace**, for example because a null in a higher alternative hides `period_timeset`: the command ended with a Python error.  It now gives a message.
 - **Representative periods longer than the timeline**, for example `--period-length 168` for a timeline of 72 time steps: the net-load iteration ended with a Python error.  Both commands now give a message with the length, the timeline
-  and the longest period that is possible.
+  and the longest period that is possible.  The same holds for a period length or a number of periods below 1, and for a scenario without a timeline.
 - **Import of a workbook: one sheet says both that an entity is active and that it is not**, in the same alternative: the first row counted, without a message.  The entity's activity is now one of the refused items,
   with both cells, like a constant that is given twice.
 - **A net-load iteration that ended well was marked as failed** when a file of an earlier one (`iterations_not_finished.csv`) was open in Excel.  It now says that the file could not be deleted.
