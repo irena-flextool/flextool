@@ -1226,7 +1226,10 @@ the hours the run realizes of it (`_realized_overlap.split_period_hours`, after 
 `solve_data/split_period_hours`).  In every sub-solve whose complete solve realizes a part of such a period,
 `complete_period_share_of_year` and `p_period_share` are those hours / 8760 and `p_window_fraction` the sub-solve's
 own part of them, so the objective, the carries above (`f_d_k`, the `represented` and `weight` columns) and the
-outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
+outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  The forecasts of such a sub-solve have the
+length of the period they branch from, so the jump and the look-ahead of a realization roll weigh alike.  A stochastic solve that
+only plans the period (its realization solve realizes it) keeps its own hours: all its steps weigh the same, and in its limits the length
+cancels (`f_d_k` = (realized + planned hours) / own hours can then be above 1).  A period realized by one
 complete solve keeps the solve's own share; `complete_hours_in_period` stays the solve's own hours (the inflow
 scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees is not split.  A limit
 that is a total over the run (the cumulative price ladder, `co2_max_cumulative`: `model/_run_totals`) counts what was

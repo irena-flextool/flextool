@@ -13,6 +13,14 @@
   - Its CO2 plan (*cap_from_upper_level*) was in other tonnes than the limits of the rolls, and the period could end below `co2_max_annual` or above it.  Now it ends at the limit.
   - Its costs, and so its storage plan, can change, also without a CO2 limit: it now saves the stored energy for the hours that count most in the year, as the dispatch below it does.
   - Solves without `timeset_weights` or with equal ones, periods that one solve realizes, and representative periods are as before.
+- **A rolling solve with forecasts weighed its look-ahead too much in a period that it shares with another solve** (since 4.8.0).  Affected are models in which several solves realize parts of one period, and one of them has
+  `solve_mode` *rolling_window*, `stochastic_branches` and `dispatch_realization_method` *within_solve*.  In each roll the steps that it realizes counted as a part of the whole period, but the forecasts after them as a part
+  of the shorter time that this solve holds.  Example: the solve holds half of the period; a MWh in the forecasts then cost twice as much as a MWh in the steps before them.
+  - *What you saw*: storages kept too much energy for the look-ahead, and start-ups and ramps were chosen for it.
+  - *Limits per period* (`co2_max_annual`, user constraints with *period_total*) counted the realized steps of the roll too little, so it could use more than was left.  A later roll then had too little, or no solution.
+    *Limits over the whole run* (`co2_max_cumulative`, `price_ladder_cumulative`) counted the forecasts too much, and the roll used too little.  Fees for exceeding a limit were wrong in the same way.
+  - *What changes*: the costs and limits of a roll now weigh every hour of the period alike, as without forecasts.  The dispatch of such models can change.
+  - Periods that one solve realizes, rolls without forecasts, and a stochastic solve that only plans the period are as before.
 
 ## Unreleased (4.10.0)
 

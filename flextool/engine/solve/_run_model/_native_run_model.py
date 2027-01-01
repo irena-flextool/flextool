@@ -961,10 +961,10 @@ def native_run_model(state, solver) -> int:
                                pl.DataFrame({"value": [bool(storage_solve_at_solve_end[i])]
                                              if state.solve.solve_modes.get(cs) == "rolling_window" else []},
                                             schema={"value": pl.Boolean}))
-        # A forecast of such a period, and a stochastic solve that plans it, keep the solve's own hours of it, as they count.
-        _own_hours = _step_weights.period_hours(cs)
-        _split = {**_own_hours, **{pair[1]: _own_hours[pair[0]] for pair in period__branch_lists.get(solve, []) if pair[0] in _own_hours},
-                  **_split_hours.get(cs, {})}
+        # A stochastic solve that only plans such a period keeps its own hours of it, as they count.  A forecast has the length of
+        # the period it branches from: in a realization roll the jump stands under the period and the look-ahead under the forecasts.
+        _split = {**_step_weights.period_hours(cs), **_split_hours.get(cs, {})}
+        _split.update({_branch: _split[_p] for _p, _branch in period__branch_lists.get(solve, []) if _p in _split})
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_SPLIT_PERIOD_HOURS,
                                pl.DataFrame({"period": list(_split), "value": list(_split.values())},
                                             schema={"period": pl.Utf8, "value": pl.Float64}))
