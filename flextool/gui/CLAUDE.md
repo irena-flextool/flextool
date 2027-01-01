@@ -11,4 +11,6 @@
   `kept_fact` (one read per file state, any thread) with `load_input(..., classes=, parameters=, lock_timeout=)`.  Only
   the sqlite3 probes (version, frozen marker) are outside it.
 - What kind of source a file is, and what can be done with it, is said in `flextool/source_kinds.py`: ask `source.kind`
-  (`InputSourceInfo`, `ScenarioInfo`) or `kind_of(path)`, never test a suffix (`tests/test_invariant_guards.py`).
+  (`InputSourceInfo`, `ScenarioInfo`), `kind_of_file(path)` (by the content too) or `kind_of(name)`, never test a suffix
+  (`tests/test_invariant_guards.py`).  FlexTool only reads a nodal-db source (`kind.only_read`): an action that would write
+  to it is greyed out with `NOT_FOR_NODAL`.  Whether a program has a source locked: `input_facts.locked`.

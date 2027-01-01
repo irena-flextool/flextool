@@ -9,7 +9,6 @@ from pathlib import Path
 from flextool import project_paths
 from flextool.gui import input_facts
 from flextool.gui.dialogs.plot_settings_picker._helpers import _CATEGORY_SECTIONS, logger
-from flextool.source_kinds import SQLITE, patterns
 
 
 class _PickerDiscovery:
@@ -17,23 +16,14 @@ class _PickerDiscovery:
 
     # ── Entity discovery (on-open seeding) ────────────────────────
     def _discover_input_dbs(self) -> list[Path]:
-        """Return the project's input/intermediate DBs.
+        """The databases that the project's input sources are read from, of every kind and external ones too, as far as they
+        are there (``InputSourceManager.database_paths``).  The project is the settings file's folder."""
+        from flextool.gui.input_sources import InputSourceManager
+        from flextool.gui.settings_io import load_project_settings
 
-        The project root is the settings file's parent directory.  Every
-        ``*.sqlite`` under ``<project>/input_sources`` and
-        ``<project>/intermediate`` is a candidate input DB, in a stable
-        (sorted) order.
-        """
-        project_root = self._settings_path.parent
-        found: list[Path] = []
-        for sub in ("input_sources", "intermediate"):
-            db_dir = project_root / sub
-            if not db_dir.is_dir():
-                continue
-            for path in sorted(db_dir.glob(patterns([SQLITE]))):
-                if path.is_file() and project_paths.is_used(path):
-                    found.append(path)
-        return found
+        project = self._settings_path.parent
+        paths = InputSourceManager(project, load_project_settings(project)).database_paths()
+        return [path for path in paths if path.is_file()]
 
     def _discover_scenario_names(self) -> list[str]:
         """Executed-scenario folder names under ``<project>/output_parquet``.

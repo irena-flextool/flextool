@@ -20,6 +20,7 @@ from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.data_models import ScenarioInfo
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
+from flextool.run_input import input_address
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.main_window._helpers import _DOCS_EXCEL, _DOCS_TROUBLESHOOTING, logger
 
@@ -121,7 +122,7 @@ class ConversionMixin:
 
     @safe_callback
     def _on_convert_source(self) -> None:
-        """Convert the selected input source: a workbook (xlsx, ods) to sqlite, a sqlite to xlsx."""
+        """Convert the selected input source: a workbook (xlsx, ods) to sqlite, a database to xlsx."""
         if not self.input_source_mgr or not self.current_project:
             return
 
@@ -466,7 +467,7 @@ class ConversionMixin:
     # ── Conversion: sqlite → xlsx ────────────────────────────────
 
     def _convert_sqlite_to_xlsx(self, source_name: str) -> None:
-        """Convert a sqlite input source to xlsx format via subprocess."""
+        """Convert a database (sqlite, nodal-db) among the input sources to xlsx format via subprocess."""
         project_path = get_projects_dir() / self.current_project
         input_dir = project_path / "input_sources"
         sqlite_path = input_dir / source_name
@@ -501,7 +502,7 @@ class ConversionMixin:
         work_xlsx = work_dir / f"{stem}.convert.xlsx"
         work_xlsx.unlink(missing_ok=True)  # clear any leftover from a crash
 
-        db_url = sqlite_url_string(sqlite_path)
+        db_url = input_address(sqlite_path)
         cmd = [
             sys.executable, SAFE_PATH_FLAG, "-m",
             "flextool.cli.cmd_export_to_tabular",

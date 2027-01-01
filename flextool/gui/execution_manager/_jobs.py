@@ -49,7 +49,7 @@ class ExecutionJob:
     source_name: str = ""
     source_number: int = 0
     output_subdir: str = ""  # on-disk folder under output_parquet/
-    input_db_url: str = ""   # sqlite:///path/to/input.sqlite
+    input_db_url: str = ""   # sqlite:///path/to/input.sqlite, or the path of a nodal-db file
     is_xlsx_source: bool = False
     # The input source's file (ScenarioInfo.source_path): its identity, since two sources may share a name.  Also
     # set on an auxiliary job of a source (its pre-run conversion), so that deleting the source removes it.

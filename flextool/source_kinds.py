@@ -52,7 +52,7 @@ class SourceKind:
     #: The program that the Edit button opens it in: the Spine DB Editor, or the system's program for the file.
     editor: Literal["database editor", "system"] | None = None
     #: FlexTool runs its scenarios and never writes to it: no upgrade, and no tool that adds data to its input database
-    #: (:func:`only_read_text` says so).
+    #: (:func:`only_read_text` says so; in the window :data:`NOT_FOR_NODAL`).
     only_read: bool = False
 
 
@@ -63,9 +63,9 @@ ODS = SourceKind("ods", (".ods",), "OpenDocument spreadsheet", "Excel files", li
                  converted_to_run=True, converts_to="database", editor="system")
 SQLITE = SourceKind("sqlite", (".sqlite",), "SQLite database", "SQLite databases", listed=True, spine_database=True,
                     converts_to="workbook", upgraded=True, frozen=True, extended=True, editor="database editor")
-#: A nodal-db file (a DuckDB database), told by its content (:func:`is_nodal_file`). The run command takes one; the window
-#: does not list it.
-NODAL = SourceKind("nodal-db", (".duckdb",), "nodal-db file", "nodal-db files", only_read=True)
+#: A nodal-db file (a DuckDB database), told by its content (:func:`is_nodal_file`).
+NODAL = SourceKind("nodal-db", (".duckdb",), "nodal-db file", "nodal-db files", listed=True, converts_to="workbook",
+                   only_read=True)
 #: A Spine database on a database server: an address, no file.
 SERVER = SourceKind("server", (), "database server")
 #: A FlexTool 2 workbook: the Add dialog recognises it and says how to convert it; it is no input source.
@@ -77,11 +77,24 @@ OTHER = SourceKind("other", (), "unknown")
 #: Every kind, in the order in which the user reads them.
 KINDS: tuple[SourceKind, ...] = (XLSX, ODS, SQLITE, NODAL, XLSM)
 
+#: Why the window does not offer what would write to a nodal-db file, and what it says of each such source.
+NOT_FOR_NODAL = "FlexTool only reads nodal-db files: use the Spine database"
+EXPERIMENTAL = "Experimental, read only: keep the Spine database."
+
 
 def kind_of(path: PurePath | str) -> SourceKind:
-    """The kind of the file *path*, by its suffix in any case; :data:`OTHER` for a file of none of them."""
+    """The kind of a file with the name *path*, by its suffix in any case; :data:`OTHER` for a file of none of them.  Of a
+    file that is there ask :func:`kind_of_file`."""
     suffix = PurePath(path).suffix.lower()
     return next((kind for kind in KINDS if suffix in kind.suffixes), OTHER)
+
+
+def kind_of_file(path: Path) -> SourceKind:
+    """The kind of the file *path*: a file with the suffix of an input source that holds a DuckDB database is a nodal-db
+    file, whichever suffix it is.  Otherwise the suffix decides, as for a file that is missing: a ``.duckdb`` file with
+    anything else in it is a nodal-db file that cannot be read."""
+    kind = kind_of(path)
+    return NODAL if kind.listed and is_nodal_file(path) else kind
 
 
 def is_nodal_file(path: str | os.PathLike[str]) -> bool:

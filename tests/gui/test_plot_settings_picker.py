@@ -2052,15 +2052,16 @@ def _mock_plot_names(monkeypatch, names):
 
 
 class TestPickerEntityDiscovery:
-    def test_discover_input_dbs_scans_both_dirs(self, tk_root, tmp_path):
-        """Discovery scans <project>/input_sources and <project>/intermediate
-        for *.sqlite (project root = settings file's parent)."""
+    def test_discover_input_dbs_asks_the_input_sources(self, tk_root, tmp_path):
+        """A database itself, and the conversion of a workbook (project root = settings file's parent)."""
         project = tmp_path
         (project / "input_sources").mkdir()
         (project / "intermediate").mkdir()
         (project / "input_sources" / "a.sqlite").write_bytes(b"")
+        (project / "input_sources" / "b.xlsx").write_bytes(b"")
         (project / "intermediate" / "b.sqlite").write_bytes(b"")
-        # A non-sqlite file is ignored.
+        # A conversion whose workbook is gone, and a file that is no input source, are left out.
+        (project / "intermediate" / "gone.sqlite").write_bytes(b"")
         (project / "input_sources" / "notes.txt").write_text("x")
 
         picker, _ = _make_picker(tk_root, tmp_path)

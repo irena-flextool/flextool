@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from flextool.gui.data_models import InputSourceInfo
 from flextool.gui.dialogs._modal_base import ModalBase
+from flextool.source_kinds import EXPERIMENTAL
 
 if TYPE_CHECKING:
     from flextool.gui.input_sources import InputSourceManager
@@ -114,6 +115,13 @@ def source_properties(source: InputSourceInfo, manager: InputSourceManager) -> l
         rows += _database_rows(path)
     elif source.kind.workbook:
         rows += _workbook_rows(path, manager)
+    elif source.kind.only_read:
+        rows += [("Data version", _version_text(source.data_version)), ("Use", EXPERIMENTAL)]
+        if source.reason:
+            rows.append(("Problem", source.reason))
+    if source.reason and not source.scenarios:
+        rows.append(("Scenarios", "not read"))
+        return rows
     known = source.status not in ("old", "newer", "frozen_old")
     rows.append(("Scenarios", str(len(source.scenarios)) if known else "not read (another data version)"))
     return rows

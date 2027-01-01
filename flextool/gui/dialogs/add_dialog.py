@@ -18,7 +18,7 @@ from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.dialogs.file_picker import FilePickerDialog
 from flextool.gui.project_utils import get_projects_dir
 from flextool.safe_names import typed_name_problem
-from flextool.source_kinds import XLSM, XLSX, kind_of, listed_kinds, patterns, source_filetypes, suffixes_text
+from flextool.source_kinds import NODAL, XLSM, XLSX, is_nodal_file, kind_of, kind_of_file, listed_kinds, patterns, source_filetypes, suffixes_text
 from flextool.sqlite_url import sqlite_url_string
 
 logger = logging.getLogger(__name__)
@@ -106,6 +106,10 @@ def _supported_or_tell(parent: tk.Misc, path: Path) -> bool:
     otherwise sit in the project unlisted)."""
     if kind_of(path).listed:
         return True
+    if is_nodal_file(path):
+        message_box.tell(parent, "Give the file another name", f"'{path.name}' is a nodal-db file. In a project its name ends "
+                         f"with {NODAL.suffixes[0]}: rename it and add it again.", kind="warning", docs=_DOCS_SOURCES)
+        return False
     message_box.tell(
         parent, "FlexTool does not read this file",
         f"'{path.name}' is not a FlexTool input source: FlexTool reads {suffixes_text(listed_kinds())} files.",
@@ -509,7 +513,7 @@ class AddDialog(tk.Toplevel):
             # Validate Excel files before copying
             needs_migration = False
             migration_choice: str | None = None
-            if kind_of(fp).workbook:
+            if kind_of_file(fp).workbook:
                 info = detect_excel_format(fp)
 
                 if info.format == ExcelFormat.OLD_V2:
@@ -662,7 +666,7 @@ class AddDialog(tk.Toplevel):
         errors: list[str] = []
         added_names: list[str] = []
         for fp in outside:
-            if kind_of(fp).workbook:
+            if kind_of_file(fp).workbook:
                 info = detect_excel_format(fp)
                 if info.format == ExcelFormat.OLD_V2:
                     _tell_ft2_file(self, fp.name)

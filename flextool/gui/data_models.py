@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from flextool.source_kinds import SourceKind, kind_named, kind_of
+from flextool.source_kinds import SourceKind, kind_named, kind_of_file
 
 if TYPE_CHECKING:
     from flextool import run_record
@@ -333,7 +333,7 @@ class InputSourceInfo:
     number: int
     # "ok", "error", "empty", "editing", "retired", "frozen_old" (a frozen
     # sqlite older than this FlexTool that the user did not migrate: not runnable)
-    # and "old" / "newer" (a sqlite at an older data version or Spine schema, or a newer version, than this FlexTool's).
+    # and "old" / "newer" (a database at an older data version or Spine schema, or a newer version, than this FlexTool's).
     # An "editing" one is open in another program or locked by it, so what is in it is not known now
     # (``InputSourceManager.read_again``).  Only an "ok" one has scenarios.
     status: str
@@ -352,11 +352,13 @@ class InputSourceInfo:
     frozen_label: str | None = None
     # The frozen marker and version for the status tooltip ("" when not frozen).
     frozen_note: str = ""
-    # The FlexTool data version a workbook (xlsx, ods) records, None for a database or a workbook without one;
+    # The FlexTool data version a workbook (xlsx, ods) or a nodal-db file records, None for a Spine database and without one;
     # the row shows it when it is not this FlexTool's (``version_mark``).
     data_version: int | None = None
     # The FlexTool data version of a database with the status "old" or "newer", else None.
     other_version: int | None = None
+    # Why a run of a nodal-db file stops, in the words of the loader ("" for one that runs, and for other kinds).
+    reason: str = ""
 
     @property
     def kind(self) -> SourceKind:
@@ -373,7 +375,7 @@ class InputSourceInfo:
 
     @property
     def version_mark(self) -> str:
-        """`` (v<N>)`` after the row's name when the workbook's data version is not this FlexTool's, else ``""``."""
+        """`` (v<N>)`` after the row's name when its data version is not this FlexTool's, else ``""``."""
         from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
         if self.data_version is None or self.data_version == FLEXTOOL_DB_VERSION:
@@ -393,7 +395,7 @@ class ScenarioInfo:
 
     def __post_init__(self) -> None:
         if self.kind is None:
-            self.kind = kind_of(self.source_path)
+            self.kind = kind_of_file(self.source_path)
 
 
 @dataclass

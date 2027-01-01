@@ -47,6 +47,7 @@ from flextool.gui.main_window._conversion import ConversionMixin
 from flextool.gui.main_window._scenario_lists import ScenarioListsMixin
 from flextool.gui.main_window._execution import ExecutionMixin, run_button_text
 from flextool.gui.main_window._outputs import OutputsMixin
+from flextool.source_kinds import listed_kinds, suffixes_text
 
 if TYPE_CHECKING:  # imported when first opened: the viewer brings matplotlib, Calibrate the engine
     from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
@@ -389,7 +390,7 @@ class MainWindow(
         input_lbl = ttk.Label(outer, text="Input sources", font=self._bold_font)
         input_lbl.grid(row=row, column=0, sticky="sw", pady=(10, 2))
         attach_tooltip(input_lbl, (
-            "Input files (.xlsx/.sqlite) for FlexTool scenarios.\n"
+            f"Input files ({suffixes_text(listed_kinds())}) for FlexTool scenarios.\n"
             "\n"
             "  \u2022 Double-click to edit a source\n"
             "  \u2022 Right-click for actions (Edit, Convert, Delete)\n"
@@ -486,6 +487,7 @@ class MainWindow(
             outer, text="Edit", width=8, command=self._on_edit_source, state="disabled"
         )
         self.edit_source_btn.grid(row=4, column=btn_col, sticky="nw", padx=5, pady=2)
+        self._edit_tip = attach_tooltip(self.edit_source_btn, "")
 
         self.convert_source_btn = ttk.Button(
             outer, text="Convert", width=8, command=self._on_convert_source, state="disabled"

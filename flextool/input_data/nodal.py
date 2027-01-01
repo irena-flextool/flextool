@@ -141,6 +141,18 @@ def _duckdb(path: Path) -> Any:
     return duckdb
 
 
+def in_use(path: Path, wait: float) -> bool:
+    """Whether another program still has the nodal-db file *path* open for writing after *wait* seconds.  ``False`` for one
+    that cannot be opened for another reason, which :func:`load_input` tells."""
+    try:
+        with _open(path, wait):
+            return False
+    except InputInUseError:
+        return True
+    except FlexToolConfigError:
+        return False
+
+
 @contextmanager
 def _open(path: Path, wait: float) -> Iterator[Any]:
     """A connection to the file, which is waited for *wait* seconds and closed at the end."""

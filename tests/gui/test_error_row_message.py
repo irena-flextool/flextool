@@ -25,6 +25,7 @@ from flextool.gui.input_sources import PlanningNote
 from flextool.gui.main_window import MainWindow
 from flextool.gui.message_sources import unreadable_source
 from flextool.gui.messages import MESSAGE_SPECS, GuiMessage, database_key
+from flextool.source_kinds import SQLITE
 from tests.gui.assistant.tk_helpers import pump
 
 gui = pytest.mark.gui
@@ -65,7 +66,7 @@ class _Host(tk.Frame):
             self.input_sources_tree.insert("", "end", iid=_iid(name), values=("", name, number, "✗" if tag else "✓"),
                                            tags=(tag,) if tag else ())
             sources.append(SimpleNamespace(name=name, number=number, frozen_note="", version_mark="", key=_iid(name),
-                                           external_rel_path=None, status="error"))
+                                           external_rel_path=None, status="error", kind=SQLITE))
         self.input_source_mgr = SimpleNamespace(
             _sources=sources, _last_ghosts=[], resolve_path=lambda s: folder / s.name,
             source_by_key=lambda key: next((s for s in sources if s.key == key), None))

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from flextool import project_paths
 from flextool.gui.data_models import InputSourceInfo, ProjectSettings, ScenarioInfo
 from flextool.gui.settings_io import save_project_settings
-from flextool.source_kinds import XLSX, SourceKind, kind_of
+from flextool.source_kinds import XLSX, SourceKind, is_nodal_file, kind_of, kind_of_file
 from flextool.sqlite_url import sqlite_url_string
 from flextool.scenario_key import (
     LEGACY_SOURCE_NUMBER,
@@ -160,14 +160,15 @@ class InputSourceManager:
         then the external references, which may be gone (their path as the settings have it; ``None`` for the
         others)."""
         if self.input_dir.is_dir():
-            files = [f for f in sorted(self.input_dir.iterdir()) if wanted(kind_of(f)) and f.is_file()]
+            files = [f for f in sorted(self.input_dir.iterdir()) if f.is_file() and wanted(kind_of_file(f))]
             for path in project_paths.input_files(files):
-                yield path.name, path, kind_of(path), None
+                yield path.name, path, kind_of_file(path), None
         project_paths.external_refs(self.settings.external_refs, self.project_path)
         for name, rel_path in self.settings.external_refs.items():
-            kind = kind_of(name)
+            path = (self.project_path / rel_path).resolve()
+            kind = kind_of_file(path)
             if wanted(kind):
-                yield name, (self.project_path / rel_path).resolve(), kind, rel_path
+                yield name, path, kind, rel_path
 
     def workbook_info(self, filepath: Path) -> ExcelFormatInfo:
         """The format and data version of the workbook *filepath* (``detect_excel_format``), read again only when
@@ -449,7 +450,7 @@ class InputSourceManager:
 
         # Read scenarios for each live source and determine status.  The plan of this refresh has asked which are locked.
         if not self._locks_asked:
-            self._ask_locks(self.resolve_path(s) for s in sources)
+            self._ask_locks()
         self._locks_asked = False
         for source in sources:
             self._read_source(source)
@@ -568,11 +569,13 @@ class InputSourceManager:
         save_project_settings(self.project_path, self.settings)
         return moved, conflicts
 
-    def _ask_locks(self, paths: Iterable[Path]) -> None:
-        """Ask each of the ``.sqlite`` files *paths* once whether another program has it locked (:attr:`locked`)."""
-        from flextool.update_flextool.frozen import locked_ro
+    def _ask_locks(self) -> None:
+        """Ask each database of the sources once whether another program has it locked (:attr:`locked`)."""
+        from flextool.gui import input_facts
 
-        self.locked = {path.resolve() for path in paths if kind_of(path).spine_database and locked_ro(path)}
+        self.locked = {path.resolve() for _name, path, _kind, _rel_path
+                       in self._source_files(lambda kind: kind.listed and not kind.workbook)
+                       if input_facts.locked(path, input_facts.PROBE_WAIT_S)}
 
     def _locked_now(self, path: Path) -> bool:
         """Whether *path*, of which a probe just failed, is locked: since :meth:`_ask_locks` asked it."""
@@ -599,6 +602,9 @@ class InputSourceManager:
         if source.kind.spine_database:
             self._read_database(source, filepath)
             return
+        if source.kind.only_read:
+            self._read_nodal(source, filepath)
+            return
         scenarios = (self.read_scenarios_xlsx if source.kind is XLSX else self.read_scenarios_ods)(filepath)
         if scenarios is None:
             source.status = "error"
@@ -610,12 +616,11 @@ class InputSourceManager:
         """Read a source that was ``editing`` at the latest refresh, if its file is free now: whether its status is
         known now.  Does not wait for a file that is still locked, and upgrades nothing (a database that needs it
         becomes ``old``)."""
-        from flextool.update_flextool.frozen import lock_wait, locked_ro
+        from flextool.gui import input_facts
 
         filepath = self.resolve_path(source)
-        with lock_wait(0):
-            if source.kind.spine_database and locked_ro(filepath):
-                return False
+        if not source.kind.workbook and input_facts.locked(filepath, 0):
+            return False
         self.locked.discard(filepath.resolve())
         self._read_source(source)
         return source.status != "editing"
@@ -751,7 +756,7 @@ class InputSourceManager:
         self._remove_leftover_locks(path for _name, path, _external in candidates)
         from flextool.update_flextool.frozen import read_db_version_ro
 
-        self._ask_locks(path for _name, path, _external in candidates)
+        self._ask_locks()
         self._locks_asked = True
         newer_databases: list[NewerDatabase] = []
         for name, path, external in candidates:
@@ -779,7 +784,8 @@ class InputSourceManager:
                     continue
                 if self.migrated_copy_of(path) is not None:
                     continue
-                if self.locked:  # one of them may be its migrated copy: asked at a later refresh
+                if any(p.resolve() in self.locked for p in self._registered_sqlite_paths()):
+                    # One of them may be its migrated copy: asked at a later refresh.
                     continue
                 frozen_to_migrate.append(FrozenMigration(
                     source_name=name, path=path, label=info.label,
@@ -1018,6 +1024,34 @@ class InputSourceManager:
             else:
                 source.status, source.other_version = other
         self._apply_frozen_status(source, filepath)
+
+    def _read_nodal(self, source: InputSourceInfo, filepath: Path) -> None:
+        """Set the status, the data version and the scenarios of a nodal-db source, from one read through the loader, whose
+        own sentence says what is wrong with a file that does not run (``InputSourceInfo.reason``)."""
+        from flextool._errors import FlexToolConfigError, InputVersionError
+        from flextool.gui import input_facts
+
+        source.scenarios, source.reason = [], ""
+        if not is_nodal_file(filepath):
+            source.status, source.reason = "error", f"{filepath.name} is not a nodal-db file, or it is damaged."
+            return
+        try:
+            source.scenarios = list(input_facts.scenarios(filepath))
+            source.data_version = input_facts.data_version(filepath)
+            source.reason = input_facts.refused_defaults(filepath)
+            source.status = "ok" if source.scenarios else "empty"
+        except input_facts.DatabaseBusy as exc:
+            logger.info("%s", exc)
+            self.locked.add(filepath.resolve())
+            source.status = "editing"
+        except InputVersionError as exc:
+            source.status = {"older": "old", "newer": "newer"}.get(exc.state, "error")
+            source.data_version = source.other_version = exc.found
+            source.reason = str(exc)
+        except Exception as exc:  # noqa: BLE001 - no file may stop the window
+            logger.warning("Failed to read the nodal-db file %s: %s", filepath, exc,
+                           exc_info=not isinstance(exc, FlexToolConfigError))
+            source.status, source.reason = "error", str(exc)
 
     def mark_as_editing(self, filepath: Path) -> None:
         """Mark the source file *filepath* (:meth:`resolve_path`) as being edited (store its mtime).

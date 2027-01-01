@@ -22,6 +22,7 @@ from flextool.gui.main_window._helpers import (
     _is_ghost_iid,
     logger,
 )
+from flextool.source_kinds import EXPERIMENTAL, NOT_FOR_NODAL
 
 
 def _folders(count: int) -> str:
@@ -70,6 +71,15 @@ def other_version_tip(source: InputSourceInfo) -> str:
     found = (f"is at FlexTool data version {source.other_version}; this FlexTool needs version {FLEXTOOL_DB_VERSION}"
              if source.other_version != FLEXTOOL_DB_VERSION else "has an older SpineDB schema than this FlexTool needs")
     return f"{source.name} {found}. It was not upgraded, so its scenarios are not listed. Press Refresh to upgrade it."
+
+
+def nodal_tip(source: InputSourceInfo) -> str:
+    """The tooltip line of every nodal-db source that is not open elsewhere: why it does not run, or its data version, and
+    what the user has to know of such files."""
+    if source.reason:
+        return f"{source.reason}\n{EXPERIMENTAL}"
+    version = f", FlexTool data version {source.data_version}" if source.data_version is not None else ""
+    return f"{source.kind.title}{version}. {EXPERIMENTAL}"
 
 
 def editing_tip(source: InputSourceInfo) -> str:
@@ -144,9 +154,10 @@ class SourceTreeMixin:
             return
 
         menu = self._styled_popup_menu(self)
-        menu.add_command(label="Edit", command=self._on_edit_source)
-        menu.add_command(label="Convert", command=self._on_convert_source)
         live = self._source_for_iid(item) if item else None
+        only_read = live is not None and live.kind.only_read
+        menu.add_command(label="Edit", command=self._on_edit_source, state="disabled" if only_read else "normal")
+        menu.add_command(label="Convert", command=self._on_convert_source)
         if live is not None and updatable_workbook(live):
             menu.add_command(label="Update to current version\u2026",
                              command=lambda s=live: self._on_update_workbook(s))
@@ -174,6 +185,11 @@ class SourceTreeMixin:
                         label="Unfreeze database",
                         command=lambda s=source: self._on_unfreeze_source(s),
                     )
+        if only_read:
+            menu.add_separator()
+            for action in ("Upgrade", "Database extensions\u2026", "Freeze database\u2026"):
+                menu.add_command(label=action, state="disabled")
+            menu.add_command(label=f"({NOT_FOR_NODAL})", state="disabled")
         menu.add_separator()
         menu.add_command(label="Delete", command=self._on_delete_source)
         menu.add_separator()
@@ -464,6 +480,8 @@ class SourceTreeMixin:
             )
         elif status_char == STATUS_EMPTY:
             tip_lines.append("No scenarios found in this file.")
+        elif live is not None and live.kind.only_read and status_char != STATUS_EDITING:
+            pass  # (nodal_tip says it)
         elif live is not None and live.status in ("old", "newer") and status_char != STATUS_EDITING:
             tip_lines.append(other_version_tip(live))
         elif status_char == STATUS_ERR:
@@ -477,7 +495,9 @@ class SourceTreeMixin:
             tip_lines.append(editing_tip(live))
         if live is not None and live.frozen_note:
             tip_lines.append(live.frozen_note)
-        if live is not None and live.version_mark:
+        if live is not None and live.kind.only_read and status_char != STATUS_EDITING:
+            tip_lines.append(nodal_tip(live))
+        elif live is not None and live.version_mark:
             tip_lines.append(old_workbook_tip(live))
         if live is not None and live.external_rel_path:
             tip_lines.append(
@@ -509,10 +529,13 @@ class SourceTreeMixin:
         """Enable or disable Edit, Convert, Delete based on Treeview selection (not checkboxes)."""
         selected = self._get_selected_sources()
 
-        # ── Edit: exactly one selected, not in editing state ──
+        only_read = len(selected) == 1 and selected[0][0].kind.only_read
+        self._edit_tip.text = f"{NOT_FOR_NODAL}." if only_read else ""
+
+        # ── Edit: exactly one selected, not in editing state, of a kind that FlexTool has an editor for ──
         if len(selected) == 1:
-            _name, status = selected[0]
-            if status == STATUS_EDITING:
+            _source, status = selected[0]
+            if status == STATUS_EDITING or only_read:
                 self.edit_source_btn.configure(state="disabled")
             else:
                 self.edit_source_btn.configure(state="normal")

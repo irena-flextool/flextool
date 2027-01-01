@@ -9,7 +9,8 @@ A read that fails is not kept, and its error goes to the caller: ``FlexToolConfi
 refuse too (:func:`other_version` says whether it is at another version), :class:`DatabaseBusy` for one that another
 program has locked, else what the database library raises for a file that is no Spine database.
 
-The probes of the data version and of the frozen marker are not here: they read with sqlite3, before an upgrade too.
+The probes of the data version and of the frozen marker of a Spine database are not here: they read with sqlite3, before
+an upgrade too.
 """
 
 from __future__ import annotations
@@ -76,6 +77,7 @@ class PlotNames(NamedTuple):
 class _Names(NamedTuple):
     """What a database has beside entities and values."""
 
+    version: int
     scenarios: tuple[str, ...]
     alternatives: tuple[str, ...]
     #: Which of the location parameters it defines.
@@ -150,6 +152,14 @@ def changed_defaults(path: Path) -> list[DefaultDifference]:
         raise
 
 
+def refused_defaults(path: Path) -> str:
+    """What a run of a nodal-db file whose defaults are not FlexTool's stops with; ``""`` for one that runs."""
+    from flextool.update_flextool.shipped_defaults import differences_message
+
+    found = _names(path).changed_defaults
+    return differences_message(list(found)) if found else ""
+
+
 def scenario_solves(path: Path, scenario: str) -> tuple[SolveInfo, ...]:
     """The solves that *scenario* runs, in their order.  As a run, this refuses a database whose shipped defaults were
     changed."""
@@ -172,6 +182,24 @@ def plot_names(path: Path) -> PlotNames | None:
     except Exception as exc:  # whatever is wrong with the file, the window goes on
         logger.warning("The names in %s are not read for the plot colors: %s", path, exc)
         return None
+
+
+def data_version(path: Path) -> int:
+    """The FlexTool data version, of a database that a run can read."""
+    return _names(path).version
+
+
+def locked(path: Path, wait: float) -> bool:
+    """Whether another program still has the input database *path* locked after *wait* seconds (not kept)."""
+    from flextool.source_kinds import is_nodal_file
+    from flextool.update_flextool.frozen import lock_wait, locked_ro
+
+    if is_nodal_file(path):
+        from flextool.input_data.nodal import in_use
+
+        return in_use(path, wait)
+    with lock_wait(wait):
+        return locked_ro(path)
 
 
 def other_version(path: Path) -> tuple[str, int] | None:
@@ -198,7 +226,7 @@ def _names(path: Path) -> _Names:
         from flextool.update_flextool.shipped_defaults import input_differences
 
         data = load_input(p, alternatives="all", parameters="names", classes=[], lock_timeout=LOCK_TIMEOUT_S)
-        return _Names(tuple(data.whole.scenarios), tuple(data.alternatives),
+        return _Names(data.whole.details.version, tuple(data.whole.scenarios), tuple(data.alternatives),
                       frozenset(name for name in LATITUDE + LONGITUDE if ("node", name) in data.definitions),
                       tuple(input_differences(data)))
 

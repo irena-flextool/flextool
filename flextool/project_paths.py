@@ -28,7 +28,7 @@ import shutil
 from collections.abc import Iterable
 from pathlib import Path, PurePath
 
-from flextool.source_kinds import SourceKind, kind_of
+from flextool.source_kinds import SourceKind, kind_of_file
 
 logger = logging.getLogger(__name__)
 
@@ -176,12 +176,6 @@ def is_listed(path: PurePath) -> bool:
     return not is_test_copy(path) or (active() and is_copy(path))
 
 
-def is_used(path: PurePath) -> bool:
-    """Whether this build reads the project database *path* (input source or its conversion): while the mode is on
-    only its own copies, otherwise everything but test copies."""
-    return is_copy(path) if active() else not is_test_copy(path)
-
-
 def copy_path(original: Path) -> Path:
     return original.with_name(f"{original.stem}.{TEST_BUILD_TAG}{original.suffix}")
 
@@ -199,7 +193,7 @@ def _schema_stale(path: Path) -> bool:
     ``.sqlite`` at the current data version whose entity classes, definitions or list members differ from this
     FlexTool's schema with core and the database's installed extensions (``db_migration.head.schema_differs_ro``).  Read read-only; ``False`` when it cannot be
     read."""
-    if not kind_of(path).upgraded:
+    if not kind_of_file(path).upgraded:
         return False
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_migration.head import schema_differs_ro

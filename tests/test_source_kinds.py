@@ -32,7 +32,7 @@ CAN = {
     ODS: {"listed", "workbook", "converted_to_run", "converts_to", "editor"},
     SQLITE: {"listed", "spine_database", "converts_to", "upgraded", "frozen", "extended", "editor"},
     XLSM: {"workbook"},
-    NODAL: {"only_read"},
+    NODAL: {"listed", "converts_to", "only_read"},
     SERVER: set(),
     OTHER: set(),
 }
@@ -59,13 +59,13 @@ def test_a_workbook_becomes_a_database_and_a_database_a_workbook():
 
 def test_the_filters_of_the_file_dialogs():
     assert source_kinds.source_filetypes() == [
-        ("FlexTool inputs", "*.xlsx *.ods *.sqlite"), ("Excel files", "*.xlsx *.ods"),
-        ("SQLite databases", "*.sqlite"), ("All files", "*")]
+        ("FlexTool inputs", "*.xlsx *.ods *.sqlite *.duckdb"), ("Excel files", "*.xlsx *.ods"),
+        ("SQLite databases", "*.sqlite"), ("nodal-db files", "*.duckdb"), ("All files", "*")]
     assert source_kinds.patterns([XLSM, XLSX]) == "*.xlsm *.xlsx"
 
 
 def test_the_suffixes_in_a_sentence():
-    assert source_kinds.suffixes_text(source_kinds.listed_kinds()) == ".xlsx, .ods and .sqlite"
+    assert source_kinds.suffixes_text(source_kinds.listed_kinds()) == ".xlsx, .ods, .sqlite and .duckdb"
     assert source_kinds.suffixes_text([SQLITE]) == ".sqlite"
 
 

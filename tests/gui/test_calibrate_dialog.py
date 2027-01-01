@@ -23,6 +23,7 @@ from flextool.gui import input_facts
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
+from flextool.source_kinds import NOT_FOR_NODAL
 
 from tests.db_utils import new_db
 
@@ -328,6 +329,19 @@ def test_launch_reveals_execution_window(tk_root, tmp_path: Path, monkeypatch):
         assert [(job.add_to_scenario, job.new_scenario) for job in rp_jobs] == [(True, None)]
         dialog._on_run()
         assert revealed["n"] == 2
+    finally:
+        dialog.destroy()
+
+
+def test_dialog_disabled_for_a_scenario_of_a_nodal_db_file(tk_root, tmp_path: Path):
+    """Its solves are not read either: no address of a Spine database is asked for."""
+    dialog = CalibrateDialog(
+        tk_root, scenarios=[types.SimpleNamespace(name=SCENARIO, is_xlsx=False, only_read=True, source_number=1)],
+        project_path=tmp_path, settings=ProjectSettings(), execution_mgr=None, python_exe=sys.executable,
+        resolve_db_url=lambda _sc: pytest.fail("the file is not written to"), save_settings=lambda: None)
+    try:
+        assert str(dialog._rp_button.cget("state")) == str(dialog._run_button.cget("state")) == "disabled"
+        assert NOT_FOR_NODAL in dialog._reason_var.get() and SCENARIO in dialog._reason_var.get()
     finally:
         dialog.destroy()
 

@@ -68,6 +68,7 @@ from flextool.gui.calibrate_jobs import (
 from flextool.gui.dialogs._modal_base import retire_on_destroy
 from flextool.gui import input_facts
 from flextool.gui.hover_tooltip import attach_tooltip
+from flextool.source_kinds import NOT_FOR_NODAL
 from flextool.sqlite_url import sqlite_file_path
 from flextool.representative_periods.scenario_stack import dedup_alternative_name
 
@@ -217,6 +218,12 @@ _TIPS = {
 }
 
 
+def _not_written_to(scenario: Any) -> bool:
+    """Whether these tools cannot write into the input of *scenario*: a workbook's conversion, which each run makes again, or
+    a nodal-db file."""
+    return getattr(scenario, "is_xlsx", False) or getattr(scenario, "only_read", False)
+
+
 def _rp_target(rp_mode: str, scenario_name: str, alt: str) -> dict[str, Any]:
     """Where the RP alternative *alt* goes for the chosen disposition, as
     ``RpJobSpec`` and ``build_rp_command`` take it: into the scenario
@@ -236,7 +243,7 @@ class CalibrateDialog(tk.Toplevel):
         so it opens on the parent's monitor) but NOT modal.
     scenarios:
         The scenarios to operate on. Each must expose a ``name`` attribute and
-        an ``is_xlsx`` attribute (``bool``; xlsx-backed scenarios are excluded
+        an ``is_xlsx`` and an ``only_read`` attribute (``bool``; xlsx-backed and nodal-db scenarios are excluded
         from running — see the module docstring).
     project_path:
         Project root; passed to the launchers, which derive per-scenario work /
@@ -389,7 +396,7 @@ class CalibrateDialog(tk.Toplevel):
         self._unread_solves = {}
         busy: dict[str, str] = {}  # by database: another program has it locked, which is waited for once
         for sc in self._scenarios:
-            if getattr(sc, "is_xlsx", False):
+            if _not_written_to(sc):
                 continue
             name = self._scenario_name(sc)
             db_url = self._resolve_db_url(sc)
@@ -447,9 +454,9 @@ class CalibrateDialog(tk.Toplevel):
         return getattr(scenario, "name", str(scenario))
 
     def _runnable_scenarios(self) -> list[Any]:
-        """Non-xlsx scenarios whose solves were read — the ones RP / calibrate may write into."""
+        """The scenarios whose solves were read and whose input RP / calibrate may write into."""
         return [
-            sc for sc in self._scenarios if not getattr(sc, "is_xlsx", False)
+            sc for sc in self._scenarios if not _not_written_to(sc)
             and (self._resolve_db_url(sc), self._scenario_name(sc)) not in self._unread_solves
         ]
 
@@ -1039,7 +1046,8 @@ class CalibrateDialog(tk.Toplevel):
         """Set the disabled reason and the button states.
 
         Both action buttons are disabled when there are no scenarios or ANY
-        scenario is xlsx-backed (its DB writes would be discarded). A scenario
+        scenario is xlsx-backed (its DB writes would be discarded) or comes from a
+        nodal-db file (FlexTool does not write to one). A scenario
         whose solves could not be read (its runs would stop) is left out and
         named; the buttons stay enabled, as a press reads its solves again. The
         per-action in-flight guard disables only the just-clicked button.
@@ -1049,6 +1057,7 @@ class CalibrateDialog(tk.Toplevel):
             for sc in self._scenarios
             if getattr(sc, "is_xlsx", False)
         ]
+        only_read = [self._scenario_name(sc) for sc in self._scenarios if getattr(sc, "only_read", False)]
         if not self._scenarios:
             reason = "No scenarios selected — nothing to calibrate."
         elif xlsx:
@@ -1057,6 +1066,11 @@ class CalibrateDialog(tk.Toplevel):
                 f"{', '.join(xlsx)} regenerate their database on each run, "
                 "which would discard the representative-period / calibration "
                 "writes. Convert them to a Spine database first."
+            )
+        elif only_read:
+            reason = (
+                f"Disabled: scenario(s) {', '.join(only_read)} are in a nodal-db file, and these tools write their "
+                f"result to the input database. {NOT_FOR_NODAL}."
             )
         else:
             reason = ""

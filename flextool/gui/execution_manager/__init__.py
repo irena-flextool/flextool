@@ -30,6 +30,7 @@ from flextool.run_record import (
     now_iso,
     read_status_file,
 )
+from flextool.run_input import input_address
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.execution_manager._helpers import logger
 from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobType
@@ -311,7 +312,7 @@ class ExecutionManager(_JobCommands):
                     logger.warning("Scenario %s is not run: its name %s.", describe_name(scenario.name), reason)
                     continue
                 source_path = scenario.source_path
-                input_db_url = sqlite_url_string(
+                input_db_url = input_address(
                     project_paths.run_database(self.project_path, source_path, scenario.kind))
 
                 output_subdir = format_subdir(scenario.source_number, scenario.name)

@@ -263,17 +263,26 @@ class ExecutionMixin:
         """
         from flextool.gui.db_version_check import get_target_flextool_version
         from flextool.gui import input_facts
-        from flextool.update_flextool.frozen import lock_wait, locked_ro, read_db_version_ro, schema_outdated_ro
+        from flextool.update_flextool.frozen import read_db_version_ro, schema_outdated_ro
 
         if self.input_source_mgr is None:
             return {}
         target = get_target_flextool_version()
         stale: dict[Path, str] = {}
-        for path in dict.fromkeys(s.source_path for s in scenarios if s.kind.upgraded):
-            with lock_wait(input_facts.PROBE_WAIT_S):
-                if locked_ro(path):
+        for path in dict.fromkeys(s.source_path for s in scenarios if s.kind.only_read):
+            try:  # (read again if it changed since the last refresh)
+                if input_facts.locked(path, input_facts.PROBE_WAIT_S):
                     stale[path] = _LOCKED
-                    continue
+                else:
+                    input_facts.scenarios(path)
+            except input_facts.DatabaseBusy:
+                stale[path] = _LOCKED
+            except Exception as exc:  # noqa: BLE001 - whatever is wrong with the file, its scenarios do not run
+                stale[path] = str(exc)
+        for path in dict.fromkeys(s.source_path for s in scenarios if s.kind.upgraded):
+            if input_facts.locked(path, input_facts.PROBE_WAIT_S):
+                stale[path] = _LOCKED
+                continue
             version = read_db_version_ro(path)
             if version is None:
                 stale[path] = "could not read the FlexTool version"
@@ -306,7 +315,8 @@ class ExecutionMixin:
         locked = [path for path in sorted(still) if still[path] == _LOCKED]
         newer = {path for path in still if path not in locked
                  and (version := read_db_version_ro(path)) is not None and version > target}
-        older = [path for path in sorted(still) if path not in newer and path not in locked]
+        only_read = {s.source_path for s in scenarios if s.kind.only_read and s.source_path in still} - set(locked)
+        older = [path for path in sorted(still) if path not in newer | only_read and path not in locked]
         text: list[str] = []
         if locked:
             text += ["Another program is writing their input sources:",
@@ -316,6 +326,8 @@ class ExecutionMixin:
             text += ["Their input sources are not up to date and were not upgraded:",
                      message_box.name_list([f"{path.name} ({still[path]})" for path in older]),
                      "Upgrade them (for a frozen one: upgrade a copy), then run again."]
+        if only_read:
+            text += ["These nodal-db files cannot be run:", "\n\n".join(still[path] for path in sorted(only_read))]
         if newer:
             # The docs: running a source newer than FlexTool asks you to update FlexTool.
             text += ["These input sources were made by a newer FlexTool:",
@@ -391,8 +403,8 @@ class ExecutionMixin:
             # As ExecutionManager.add_jobs
             return sqlite_url_string(project_paths.run_database(project_path, scenario.source_path, scenario.kind))
 
-        # The dialog reads only ``name``, ``is_xlsx`` and ``source_number`` (the
-        # calibration's result folder ``<name>_<source_number>``) off each
+        # The dialog reads only ``name``, ``is_xlsx``, ``only_read`` and ``source_number``
+        # (the calibration's result folder ``<name>_<source_number>``) off each
         # scenario, and ``resolve_db_url`` reads ``source_path`` and
         # ``kind``; wrap each ScenarioInfo so it exposes exactly those.
         scenarios = [
@@ -401,6 +413,7 @@ class ExecutionMixin:
                 is_xlsx=info.kind.converted_to_run,
                 source_path=info.source_path,
                 kind=info.kind,
+                only_read=info.kind.only_read,
                 source_number=info.source_number,
             )
             for info in checked
