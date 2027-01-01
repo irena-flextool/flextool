@@ -298,7 +298,7 @@ What both share is in `_request.py` (options, the wording of errors, the longest
 value wins). `nodal.py` takes tables from the reading functions of the package `nodal_db` and knows nothing of how the file is stored: the package
 refuses a file of another version of its format, and `nodal.py` one of another FlexTool data version. Such a file is not upgraded but
 made again. While `nodal.py` has the file open, nothing in FlexTool may open it in another way, not even to copy it: on Linux that
-ends the lock that keeps other programs from writing. Before the load, `run_input.RunInput` says what the input of a run is; a command that writes to its
+ends the lock that keeps other programs from writing. The reads of one file in different threads take turns there. Before the load, `run_input.RunInput` says what the input of a run is; a command that writes to its
 input database calls `run_input.refuse_nodal_file`.
 
 Spine Toolbox gives a tool the address of a Spine DB server (`http://127.0.0.1:50123`)
