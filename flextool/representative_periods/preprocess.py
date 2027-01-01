@@ -202,7 +202,7 @@ def _build_clustering_matrix(
         profiles: Profile time series (name -> [(key, value), ...]).
         inflows: Inflow time series (name -> [(key, value), ...]).
         timestep_keys: Ordered list of timestep keys from the timeline.
-        period_length: Number of timesteps per period.
+        period_length: Number of timesteps per period, at most those of the timeline.
 
     Returns:
         Tuple of (C, n_base_periods) where C has shape
@@ -211,12 +211,6 @@ def _build_clustering_matrix(
     n_total = len(timestep_keys)
     n_base_periods = n_total // period_length
     n_dropped = n_total - n_base_periods * period_length
-
-    if n_base_periods == 0:
-        raise ValueError(
-            f"Timeline has {n_total} timesteps but period_length is {period_length}. "
-            f"Need at least {period_length} timesteps."
-        )
 
     if n_dropped > 0:
         print(f"Warning: Dropping {n_dropped} timesteps from end of timeline")
@@ -539,6 +533,11 @@ def preprocess_representative_periods(
     # 2. Determine timeline and solves
     # ------------------------------------------------------------------
     timeline_name, timestep_keys = _read_timeline(data)
+    if period_length > len(timestep_keys):
+        raise FlexToolConfigError(
+            f"A representative period of {period_length} time steps is longer than the timeline '{timeline_name}', which has "
+            f"{len(timestep_keys)}.  Give a period length of at most {len(timestep_keys)} time steps, or a scenario with a longer "
+            f"timeline.  No periods were selected.")
     key_type = _written_key_type(data, timeline_name)
 
     # Read solve period_timeset mappings so we can update them

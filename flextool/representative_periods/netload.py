@@ -244,15 +244,15 @@ def build_netload_matrix(
 
     Period geometry copies ``preprocess._build_clustering_matrix``: drop the
     tail so ``n_base_periods = len(timestep_keys) // period_length`` whole
-    periods remain (a positive drop prints a warning; ``n_base_periods == 0``
-    raises).
+    periods remain (a positive drop prints a warning).
 
     Args:
         inputs: The net-load inputs (aggregation units, demand, VRE, profiles).
         caps: Per-VRE-unit capacity (from :func:`build_group_capacities`); a unit
             absent from the map is treated as 0 capacity.
         timestep_keys: Ordered timestep keys defining the horizon.
-        period_length: Timesteps per aligned base period.
+        period_length: Timesteps per aligned base period, at most those of the
+            horizon.
 
     Returns:
         ``(C, n_base_periods, agg_unit_names)`` where ``C`` has shape
@@ -260,19 +260,13 @@ def build_netload_matrix(
         sorted list of aggregation-unit names (block order along ``C``'s rows).
 
     Raises:
-        ValueError: If ``n_base_periods == 0``, or if there are no aggregation
-            units at all (mirrors ``_build_clustering_matrix``'s "no valid time
-            series" guard).
+        ValueError: If there are no aggregation units at all (mirrors
+            ``_build_clustering_matrix``'s "no valid time series" guard).
     """
     n_total = len(timestep_keys)
     n_base_periods = n_total // period_length
     n_dropped = n_total - n_base_periods * period_length
 
-    if n_base_periods == 0:
-        raise ValueError(
-            f"Timeline has {n_total} timesteps but period_length is "
-            f"{period_length}. Need at least {period_length} timesteps."
-        )
     if n_dropped > 0:
         print(f"Warning: Dropping {n_dropped} timesteps from end of timeline")
 

@@ -19,6 +19,7 @@ writer and read it back.
 from __future__ import annotations
 
 import sqlite3
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -51,6 +52,7 @@ from flextool.input_writer import (
     write_input,
 )
 from flextool.run_record import RUN_STOP_FILE_ENV
+from flextool.representative_periods import preprocess
 from flextool.scenario_solves import read_scenario_solves
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -813,6 +815,31 @@ def test_every_ending_after_a_solve_saves_the_iterations(tmp_path, monkeypatch, 
                           "window": "(stopped by the test)"}[ending] in lines[0]
     assert lines[1] == f"What the 1 iteration(s) so far gave (representative periods, capacities) is in {saved}."
     assert "0,capacity,wind,5.0" in saved.read_text(encoding="utf-8") and _stack(url, "base") == ["base", "nl"]
+
+
+@pytest.mark.parametrize("command", ["iteration", "selection"])
+def test_a_period_longer_than_the_timeline_gives_a_message(tmp_path, monkeypatch, capsys, command):
+    """The timeline has 8 time steps; a period of all 8 is accepted."""
+    url = _build_iter_db(tmp_path / "long.sqlite")
+    before = database_rows(tmp_path / "long.sqlite")
+    _count_solves(monkeypatch)
+
+    def select(length: int) -> int:
+        if command == "iteration":
+            return _main(url, tmp_path, "--period-length", str(length), n_rp=1)
+        monkeypatch.setattr(sys, "argv", ["preprocess", url, "base", "1", str(length)])
+        try:
+            preprocess.main()
+        except SystemExit as ended:
+            return ended.code
+        return 0
+
+    assert select(9) == 1
+    assert capsys.readouterr().err == ("net-load iteration failed: " if command == "iteration" else "Error: ") + (
+        "A representative period of 9 time steps is longer than the timeline 'main', which has 8.  Give a period length of at most 8 "
+        "time steps, or a scenario with a longer timeline.  No periods were selected.\n")
+    assert database_rows(tmp_path / "long.sqlite") == before
+    assert select(8) == 0
 
 
 def test_periods_that_a_null_hides_give_a_message(tmp_path, monkeypatch, capsys):
