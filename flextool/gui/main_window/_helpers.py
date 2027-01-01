@@ -46,6 +46,7 @@ _STOP_AND_CLOSE = (("Stop and close", "stop"), ("Cancel", None))
 #: Spine Toolbox (the Spine DB Editor), updating FlexTool and the Excel interface.
 _DOCS_TOOLBOX = "install_toolbox.md"
 _DOCS_UPDATING = "install_gui.md#updating-flextool"
+_DOCS_ADDONS = "install_gui.md#add-ons"
 _DOCS_EXCEL = "excel_interface.md"
 _DOCS_OLD_WORKBOOK = "flextool_gui_interface.md#excel-sources-of-an-older-version"
 #: The answers of the "Spine Toolbox is not installed" questions.

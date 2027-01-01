@@ -77,10 +77,10 @@ def _reinstall_if_needed():
             f"'pip install --upgrade {flag}{repo_root}' manually."
         )
     if is_editable:
-        _keep_bundle_relocatable()
+        keep_bundle_relocatable()
 
 
-def _keep_bundle_relocatable():
+def keep_bundle_relocatable():
     """In the Windows Toolbox bundle, point the editable install to the clone by a relative path again.
 
     ``pip install -e`` writes the clone's absolute path; the bundle must keep

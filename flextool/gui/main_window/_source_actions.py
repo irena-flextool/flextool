@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from flextool import project_paths
+from flextool._child_python import command_line
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import save_project_settings
 from flextool.gui.db_version_check import check_and_upgrade_database
@@ -674,14 +675,17 @@ class SourceActionsMixin:
 
         *editor* opens the first sentence ("The Spine DB Editor, which edits …").
         """
-        from flextool.update_flextool import install_info
+        from flextool.update_flextool import addons
+
+        todo, command = addons.toolbox_missing()
+        # Without a command the add-on cannot be installed here (the bundle): nothing to open Update FlexTool for.
+        buttons = _INSTALL_TOOLBOX if command else _INSTALL_TOOLBOX[1:]
         return message_box.ask(
-            self, title,
+            self, title if command else "Open the database in Spine Toolbox",
             f"{editor}, is part of Spine Toolbox, and Spine Toolbox is not installed in FlexTool's Python "
             "environment.",
-            "Install it with the Install Spine Toolbox button in Update FlexTool…, or by hand with:",
-            install_info.manual_toolbox_command(),
-            buttons=_INSTALL_TOOLBOX, default="update", docs=_DOCS_TOOLBOX,
+            todo, *([command] if command else []),
+            buttons=buttons, default=buttons[0][1], docs=_DOCS_TOOLBOX,
         )
 
     def _check_db_editor_launch(self, proc, source_name: str, db_path: Path) -> None:
@@ -717,13 +721,15 @@ class SourceActionsMixin:
             if self.execution_window is not None:
                 self.execution_window.select_job(job.job_id)
 
-        from flextool.update_flextool import install_info
+        from flextool.update_flextool import addons
+
         if message_box.ask(
             self, "Repair Spine Toolbox to open the database",
             f"The Spine DB Editor did not start, so '{source_name}' did not open. Spine Toolbox is probably "
             "missing or only partly installed; the Execution window shows the error.",
-            "Install it again with Update FlexTool…, or by hand with:",
-            install_info.manual_toolbox_command(),
+            "In Update FlexTool… remove Spine Toolbox (clear its box, Apply) and then install it again. By hand, this "
+            "command brings the packages that are missing:",
+            command_line(addons.install_command(addons.addon("toolbox"))),
             buttons=(("Open Update FlexTool", "update"), ("Cancel", None)), docs=_DOCS_TOOLBOX,
         ) == "update":
             self._on_update_flextool()

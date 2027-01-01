@@ -140,7 +140,7 @@ def _window_git_step(clone: Path, monkeypatch) -> subprocess.CompletedProcess:
     from flextool.update_flextool import install_info
 
     monkeypatch.setattr(install_info, "git_checkout_root", lambda: clone)
-    steps, cwd = install_info.upgrade_steps(include_toolbox=False)
+    steps, cwd = install_info.upgrade_steps()
     assert cwd == clone and steps[0][-2:] == ["--pull-checkout", str(clone)]
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(su.__file__).resolve().parents[2]),
                                                          os.environ.get("PYTHONPATH", "")])}

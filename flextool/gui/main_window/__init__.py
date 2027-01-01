@@ -98,6 +98,7 @@ class MainWindow(
 
         # Last known "is a newer version available?" result (None = unknown).
         self._update_available: bool | None = None
+        self._newest_addons: dict[str, str] = {}   # what the Update dialog's Check found on PyPI
 
         # ── DPI scaling — must come before any widget/font access ─
         from flextool.gui.platform_utils import (

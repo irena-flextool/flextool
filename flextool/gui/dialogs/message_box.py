@@ -3,7 +3,7 @@
 * :func:`tell` — something happened (a result, a validation note, an error); one [Close] button.
 * :func:`ask` — a question answered by action-named buttons ("Delete", "Replace it", "Stop and close"), never
   Yes/No; returns the chosen answer, ``None`` for the cancel answer, Escape and the window button.
-* :func:`ask_with_option` — a question with a check box above the buttons (off at first); returns the answer and
+* :func:`ask_with_option` — a question with a check box above the buttons (off unless asked); returns the answer and
   whether the box was ticked.
 * :func:`name_list` — a list of names for a paragraph, capped at 12 lines + "and N more".
 * :func:`all_names` — every name, for a destructive or in-place question (what is deleted or changed is never
@@ -78,11 +78,12 @@ def widget_name(answer: str | None) -> str:
 class MessageBox(ModalBase):
     """The box itself; :func:`tell` and :func:`ask` build it and wait for it.  :attr:`answer` is the answer given
     (``None`` until one is, and for the cancel answer); :attr:`answer_buttons` maps each answer to its button.  *option*
-    is the text of a check box, off at first; :attr:`option_on` tells whether it was ticked when a button was pressed."""
+    is the text of a check box, off at first unless *option_set*; :attr:`option_on` tells whether it was ticked when a
+    button was pressed."""
 
     def __init__(self, parent: tk.Misc, title: str, paragraphs: Sequence[str],
                  buttons: Sequence[tuple[str, str | None]], *, default: str | None = None, kind: str = "info",
-                 docs: str | None = None, option: str | None = None) -> None:
+                 docs: str | None = None, option: str | None = None, option_set: bool = False) -> None:
         names = [widget_name(answer) for _label, answer in buttons]
         if not buttons or len(set(names)) != len(names) or "docs" in names:
             raise ValueError(f"message box buttons need distinct answers other than 'docs': {names}")
@@ -101,7 +102,7 @@ class MessageBox(ModalBase):
         self.option_on = False
         self.option_var: tk.BooleanVar | None = None
         if option is not None:
-            self.option_var = tk.BooleanVar(self, value=False)
+            self.option_var = tk.BooleanVar(self, value=option_set)
             ttk.Checkbutton(self.body, name="option", text=option, variable=self.option_var).pack(
                 anchor="w", pady=(self.lh // 2, 0))
         row = ttk.Frame(self.body, name="buttons")
@@ -210,7 +211,10 @@ def ask(parent: tk.Misc | None, title: str, *paragraphs: str, buttons: Sequence[
 
 
 def ask_with_option(parent: tk.Misc | None, title: str, *paragraphs: str, option: str,
-                    buttons: Sequence[tuple[str, str | None]], docs: str | None = None) -> tuple[str | None, bool]:
-    """:func:`ask` with a check box *option*, off at first.  Returns the answer and whether the box was ticked."""
-    box = MessageBox(_parent_or_root(parent), title, paragraphs, buttons, kind="question", docs=docs, option=option)
+                    buttons: Sequence[tuple[str, str | None]], docs: str | None = None,
+                    option_set: bool = False) -> tuple[str | None, bool]:
+    """:func:`ask` with a check box *option*, off at first unless *option_set*.  Returns the answer and whether the box
+    was ticked."""
+    box = MessageBox(_parent_or_root(parent), title, paragraphs, buttons, kind="question", docs=docs, option=option,
+                     option_set=option_set)
     return box.wait(), box.option_on
