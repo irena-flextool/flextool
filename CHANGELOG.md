@@ -72,7 +72,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **A run that waits for its input says so**: when another program has the input database locked, for example while it writes a large change, the log says after half a minute which file the run waits for and for how long
   at most (half an hour, as before).  Ctrl+C now ends the wait within about a second; it had no effect until the database was free.  If the file is still in use at the end, the run stops with a message that names it, in place of a
   Python error.  The same holds for the database of the output settings, and for the upgrade by `--migrate` and `flextool-migrate-database`.
-- **Experimental: FlexTool runs the scenarios of a nodal-db file** ([nodal-db](https://github.com/nodal-tools/nodal-db), a DuckDB database): `pip install "flextool[nodal]"`, then `flextool-run model.duckdb --scenario-name S`.
+- **Experimental: FlexTool runs the scenarios of a nodal-db file** ([nodal-db](https://github.com/nodal-tools/nodal-db), a DuckDB database): `pip install "flextool[nodal]"`, then `flextool-run model.duckdb --scenario-name S`, or add the file to a project in the FlexTool window.
   FlexTool only reads such files and does not upgrade them, and the program that makes them from a FlexTool database is not part of FlexTool yet, so keep the Spine database.  See `docs/how_to/nodal_db.md`.
 
 ### Fixes

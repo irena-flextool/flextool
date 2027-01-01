@@ -76,7 +76,7 @@ Dismissals are kept per user in `gui_messages.json` in FlexTool's user settings 
 
 ## Input sources
 
-The **Input sources** panel lists every `.sqlite` and `.xlsx` file in the project's `input_sources/` directory plus any registered external references. Each input source contributes one or more scenarios. A backup is not listed: a file with `.bak` just before its extension, such as `model.20261222_121535.bak.sqlite` or the copy an update keeps, `model.v68.bak.xlsx`.
+The **Input sources** panel lists every `.sqlite` and `.xlsx` file in the project's `input_sources/` directory plus any registered external references. It also takes [nodal-db files](how_to/nodal_db.md) (`.duckdb`, experimental). Each input source contributes one or more scenarios. A backup is not listed: a file with `.bak` just before its extension, such as `model.20261222_121535.bak.sqlite` or the copy an update keeps, `model.v68.bak.xlsx`.
 
 | Action | Effect |
 | --- | --- |
