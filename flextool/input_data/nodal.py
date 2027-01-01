@@ -1,0 +1,761 @@
+"""Read a nodal-db file (a DuckDB database) into an :class:`~flextool.input_data._data.InputData`.
+
+The file is opened once, read-only, and closed before :func:`load_input` returns or raises: an open connection keeps
+nodal-editor from saving. It is read with the ``duckdb`` package alone, which only this module imports, through the views
+that nodal-db puts into every file (its read surface: the ``*_current`` views and those named here).
+
+These views are SQL that comes with the file, and a file can come from anybody: :data:`_LOCKED` keeps them from the
+files of the computer, the network and DuckDB's extensions, and nothing that is read from a file goes into the text of
+a query.
+
+An axis, the keys of one level of a map, is stored once for all the values that share it, and a series as one list of
+numbers. They are read in that form: a row for each number, as nodal-db's own macros give them, takes many times as long.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import time
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from itertools import groupby
+from pathlib import Path
+from typing import Any, Literal, NamedTuple
+
+from flextool import run_record
+from flextool._errors import FlexToolConfigError, InputInUseError, InputVersionError
+from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder, scalar_type
+from flextool.input_data._data import (
+    ArrayValue,
+    ByName,
+    InputData,
+    MapValue,
+    ParameterGroup,
+    ParameterKey,
+    SourceDetails,
+    UnreadValue,
+)
+from flextool.input_data._request import (
+    Wanted,
+    check_alternatives,
+    empty_scenario,
+    no_such_scenario,
+    unreadable_value,
+    wanted_of,
+)
+from flextool.input_data._scenario_rules import winners
+from flextool.update_flextool.shipped_schema import shipped_schema
+
+#: The nodal-db schema that this module reads. Another one can have other views, or the same with another meaning.
+SCHEMA_VERSION = "13"
+TEMPLATE = "flextool"
+#: How many seconds a file that another program uses is waited for when the caller does not say: as long as for a Spine
+#: database.
+_LONGEST_WAIT = 1800.0
+_PAUSE = 0.05
+#: How many lists of numbers, and how many other rows, are in memory at a time.
+_LISTS_AT_A_TIME = 16
+_ROWS_AT_A_TIME = 10_000
+
+#: The settings of the connection. The SQL of the file reaches no file, network or extension and cannot change a setting;
+#: without a ``temp_directory`` DuckDB makes no folder beside the file. ``debug_enable_caching_operators`` is a fault of
+#: DuckDB 2.0 that nodal-db works around in the same way (its ``docs/dev/engine_rules.md``).
+_LOCKED = {
+    "enable_external_access": "false",
+    "autoload_known_extensions": "false",
+    "autoinstall_known_extensions": "false",
+    "allow_community_extensions": "false",
+    "allow_persistent_secrets": "false",
+    "temp_directory": "",
+    "debug_enable_caching_operators": "false",
+    "lock_configuration": "true",
+}
+#: What DuckDB says of a file that another program has open, on Linux and macOS, on Windows, and in this process.
+_IN_USE = ("Could not set lock", "being used by another process", "different configuration than existing connections")
+
+#: The levels of FlexTool's own parameters whose keys are numbers: nodal-db has no such kind of key, so they are texts in
+#: the file (``NUMBER_DIMS`` of nodal-db-flextool, which writes them).
+_NUMBER_LEVELS = frozenset({"delay_hours", "load"})
+#: The form in which FlexTool has the keys of each kind of axis.
+_KEY_TYPES = {"label": "str", "time_pattern": "str", "datetime": "date_time", "period": "date_time",
+              "integer": "float", "float": "float"}
+#: The name of a level for which the file has none, as of a Spine map without an index name.
+_NO_NAME = "x"
+_PAYLOAD = "value_kind, v_float, v_int, v_bool, v_str, v_datetime, v_dur_months, v_dur_micros"
+_AXES = "axis1_id, axis2_id, axis3_id, axis4_id"
+
+
+def is_nodal_file(path: str | os.PathLike[str]) -> bool:
+    """Whether the file *path* is a DuckDB database, by its content. One that Windows lets nobody read while a program
+    writes to it is told by its suffix."""
+    try:
+        with open(path, "rb") as file:
+            return file.read(12)[8:] == b"DUCK"
+    except PermissionError:
+        return Path(path).suffix.lower() == ".duckdb"
+    except (OSError, ValueError):
+        return False
+
+
+def load_input(
+    path: str | os.PathLike[str],
+    scenario: str | None = None,
+    *,
+    alternatives: Literal["scenario", "all"] = "scenario",
+    parameters: Iterable[str | ParameterKey] | Literal["names"] | None = None,
+    classes: Iterable[str] | None = None,
+    lock_timeout: float | None = None,
+    refuse_changed_defaults: bool = False,
+    for_run: bool = False,
+    logger: logging.Logger | None = None,
+) -> InputData:
+    """The input in the nodal-db file *path*: the options, the result and the errors of
+    :func:`flextool.input_data.spine.load_input`.
+
+    *for_run* and *logger* change nothing here: a nodal-db file is not migrated. A file that is still in use after
+    *lock_timeout* seconds is an :class:`~flextool._errors.InputInUseError`."""
+    check_alternatives(alternatives, scenario)
+    if alternatives == "scenario" and scenario is None:
+        raise FlexToolConfigError("No scenario to read: name one.")
+    wanted = wanted_of(parameters, classes)
+    with _open(Path(path), _LONGEST_WAIT if lock_timeout is None else lock_timeout) as connection:
+        reader = _Reader(connection, scenario, wanted, _check_version(connection, Path(path)))
+        return reader.read(check_defaults=scenario is not None or refuse_changed_defaults)
+
+
+# -- the file ------------------------------------------------------------------------------------------------
+
+
+def _duckdb(path: Path) -> Any:
+    """The ``duckdb`` package, an optional one."""
+    install = 'Install it with:  pip install "flextool[nodal]"'
+    try:
+        import duckdb
+    except ImportError as exc:
+        why = "is not installed" if isinstance(exc, ModuleNotFoundError) and exc.name == "duckdb" else f"does not load ({exc})"
+        raise FlexToolConfigError(
+            f"{path.name} is a nodal-db file. FlexTool reads it with the Python package duckdb, which {why}. {install}"
+        ) from exc
+    if int(duckdb.__version__.split(".")[0]) < 2:
+        raise FlexToolConfigError(
+            f"{path.name} is a nodal-db file. FlexTool reads it with the Python package duckdb, version 2 or newer; "
+            f"version {duckdb.__version__} is installed. {install}"
+        )
+    return duckdb
+
+
+@contextmanager
+def _open(path: Path, wait: float) -> Iterator[Any]:
+    """A connection to the file, which is waited for *wait* seconds and closed at the end."""
+    duckdb = _duckdb(path)
+    try:
+        connection = _connect(duckdb, path, wait)
+        try:
+            yield connection
+        finally:
+            connection.close()
+    except duckdb.OutOfMemoryException as exc:
+        raise FlexToolConfigError(f"There is not enough memory to read {path}. DuckDB says: {_first_line(exc)}") from exc
+    except duckdb.Error as exc:
+        raise _not_readable(path, exc) from exc
+
+
+def _connect(duckdb: Any, path: Path, wait: float) -> Any:
+    begun = time.monotonic()
+    while True:
+        try:
+            return duckdb.connect(str(path), read_only=True, config=_LOCKED)
+        except duckdb.Error as exc:
+            if not any(said in str(exc) for said in _IN_USE):
+                raise
+            left = begun + wait - time.monotonic()
+            if left <= 0:
+                raise InputInUseError(path.name, wait) from exc
+            time.sleep(min(_PAUSE, left))
+
+
+def _first_line(exc: Exception) -> str:
+    return str(exc).strip().split("\n")[0]
+
+
+def _not_readable(path: Path, exc: Exception) -> FlexToolConfigError:
+    """What to say of a file that DuckDB does not read."""
+    said = _first_line(exc)
+    if "version number" in said:
+        return FlexToolConfigError(
+            f"{path} was written by another version of DuckDB than the installed Python package duckdb reads. Update the "
+            f'package:  pip install --upgrade "flextool[nodal]"\nDuckDB says: {said}'
+        )
+    return FlexToolConfigError(
+        f"{path} could not be read: the file is damaged or not complete. Use a copy of it, or convert the Spine database "
+        f"again.\nDuckDB says: {said}"
+    )
+
+
+def _check_version(connection: Any, path: Path) -> int:
+    """The FlexTool data version of the file, which must be this FlexTool's, in a schema of nodal-db that this module
+    knows (:class:`InputVersionError` if not). nodal-db itself does not refuse to read another schema."""
+    import duckdb
+
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.data_version import newer_version_message
+
+    again = "A nodal-db file cannot be upgraded yet: convert the Spine database again."
+    try:
+        said = dict(connection.execute(
+            "select key, value from database_property_current where key in ('schema_version', 'template_name', 'template_version')"
+        ).fetchall())
+    except (duckdb.CatalogException, duckdb.BinderException):
+        said = {}
+    schema, template, version = (said.get(key) for key in ("schema_version", "template_name", "template_version"))
+    if schema is None:
+        raise InputVersionError(f"{path} is a DuckDB database, but not a nodal-db file.", "no_version")
+    if schema != SCHEMA_VERSION:
+        newer = _whole(schema) is not None and int(schema) > int(SCHEMA_VERSION)
+        raise InputVersionError(
+            f"{path} has version {schema} of nodal-db's schema; this FlexTool reads version {SCHEMA_VERSION}. "
+            + ("Update FlexTool, or convert the Spine database again with the version of nodal-db that belongs to this FlexTool."
+               if newer else again),
+            "schema",
+        )
+    if template != TEMPLATE:
+        what = "no template" if template is None else f"the template '{template}'"
+        raise InputVersionError(
+            f"{path} is a nodal-db file, but not a FlexTool database: it has {what}, not '{TEMPLATE}'.", "no_version"
+        )
+    found = _whole(version)
+    if found is None:
+        raise InputVersionError(
+            f"The FlexTool data version of {path} is not readable: {version!r} is no whole number. {again}", "unreadable"
+        )
+    run_record.active().note_input(db_version=found)
+    if found > FLEXTOOL_DB_VERSION:
+        raise InputVersionError(newer_version_message(found), "newer", found)
+    if found < FLEXTOOL_DB_VERSION:
+        raise InputVersionError(
+            f"The input database is at FlexTool data version {found}; this FlexTool needs version {FLEXTOOL_DB_VERSION}. {again}",
+            "older", found,
+        )
+    return found
+
+
+def _whole(text: str | None) -> int | None:
+    return int(text) if text is not None and text.isascii() and text.isdigit() else None
+
+
+# -- reading -------------------------------------------------------------------------------------------------
+
+
+class _Head(NamedTuple):
+    """Where a stored value belongs, in ids of the file."""
+
+    definition: int
+    entity: int
+    alternative: int
+
+
+class _Axis(NamedTuple):
+    """The keys of one level of a map in their order, and the place of each in the stored numbers (``None``: the same)."""
+
+    kind: str
+    keys: list
+    places: list[int] | None
+    order: dict[int, int]
+
+
+class _Reader:
+    """One load of the open file, which is at the data *version*."""
+
+    def __init__(self, connection: Any, scenario: str | None, wanted: Wanted, version: int) -> None:
+        self._connection = connection
+        self._scenario = scenario
+        self._wanted = wanted
+        self._version = version
+
+    def _rows(self, query: str, *values: Any) -> list[tuple]:
+        return self._connection.execute(query, values).fetchall()
+
+    def _some_rows(self, size: int, query: str, *values: Any) -> Iterator[tuple]:
+        """The rows, *size* in memory at a time. No other query may run meanwhile."""
+        found = self._connection.execute(query, values)
+        while rows := found.fetchmany(size):
+            yield from rows
+
+    def read(self, *, check_defaults: bool) -> InputData:
+        self._alternatives = dict(self._rows("select id, name from alternative_current order by id"))
+        rank = self._read_scenarios()
+        self._read_definitions()
+        if check_defaults:
+            self._check_defaults()
+        if rank is not None and not rank:
+            raise empty_scenario()
+        read_classes = self._wanted.classes_to_read(self._dimensions)
+        self._read_keys = self._wanted.among(
+            set(self._definitions.values()) | set(shipped_schema().parameters), read_classes
+        )
+        self._classes_read = None if read_classes is None else sorted(read_classes & set(self._dimensions))
+        metadata = self._read_metadata()
+        self._builder = InputBuilder(
+            list(self._alternatives.values()),
+            self._scenarios,
+            self._scenario,
+            metadata=dict(metadata),
+            read=self._read_keys,
+            read_classes=read_classes,
+        )
+        self._add_definitions(self._builder)
+        active = self._read_entities()
+        if rank is None:
+            self._builder.add_details(self._read_details(metadata))
+        if not self._wanted.names_only and self._classes_read != []:
+            self._read_values(rank, active)
+        return self._builder.build()
+
+    def _read_scenarios(self) -> dict[int, int] | None:
+        """The rank of each alternative (by id) of the scenario; ``None`` for a load of all alternatives."""
+        names = dict(self._rows("select id, name from scenario_current order by id"))
+        ranks: dict[int, dict[int, int]] = {scenario: {} for scenario in names}
+        for scenario, alternative, rank in self._rows(
+            "select scenario_id, alternative_id, rank from scenario_alternative_current order by scenario_id, rank"
+        ):
+            if scenario in names and alternative in self._alternatives:
+                ranks[scenario][alternative] = rank
+        self._scenarios = {names[s]: [self._alternatives[a] for a in ranked] for s, ranked in ranks.items()}
+        if self._scenario is None:
+            return None
+        if self._scenario not in self._scenarios:  # (the macros of nodal-db ignore case, and know no error)
+            raise no_such_scenario(self._scenario)
+        return next(ranks[s] for s, name in names.items() if name == self._scenario)
+
+    def _read_metadata(self) -> list[tuple[str, str]]:
+        """The metadata, with FlexTool's own markers, which nodal-db keeps as properties ``flextool:<name>``."""
+        markers = self._rows("select key, value from database_property_current where starts_with(key, 'flextool:') order by key")
+        return self._rows("select name, value from metadata_pair_current order by id") + [
+            (key.replace(":", "_", 1), value) for key, value in markers
+        ]
+
+    # -- classes and definitions
+
+    def _read_definitions(self) -> None:
+        self._classes = self._rows("select id, name, active_by_default, description from entity_class_current order by id")
+        names = {row[0]: row[1] for row in self._classes}
+        self._dimensions: dict[str, list[str]] = {name: [] for name in names.values()}
+        for cls, dimension in self._rows(
+            "select entity_class_id, dimension_class_id from entity_class_dimension_current order by entity_class_id, position"
+        ):
+            self._dimensions[names[cls]].append(names[dimension])
+        self._definition_rows = self._rows(
+            "select id, entity_class_id, name, description, parameter_value_list_id from parameter_definition_current order by id"
+        )
+        self._definitions: dict[int, ParameterKey] = {row[0]: (names[row[1]], row[2]) for row in self._definition_rows}
+        self._lists = dict(self._rows("select id, name from parameter_value_list_current order by id"))
+        self._list_rows = self._rows(
+            f"select parameter_value_list_id, {_PAYLOAD} from list_value_current order by parameter_value_list_id, ordinal"
+        )
+        self._defaults = {
+            row[0]: row[1:] for row in self._rows(f"select parameter_definition_id, {_PAYLOAD} from parameter_default_rows")
+        }
+
+    def _add_definitions(self, builder: InputBuilder) -> None:
+        for _, name, active, description in self._classes:
+            builder.add_class(name, self._dimensions[name], active_by_default=bool(active), description=description)
+        members: dict[str, list] = {name: [] for name in self._lists.values()}
+        for of_list, *payload in self._list_rows:
+            name = self._lists[of_list]
+            members[name].append(self._own(payload, lambda exc, name=name: (
+                f"A member of the value list '{name}' could not be read: {exc}"))[0])
+        for name, values in members.items():
+            builder.add_value_list(name, values)
+        for id_, _, name, description, value_list in self._definition_rows:
+            cls = self._definitions[id_][0]
+            default, type_ = self._own(self._defaults.get(id_, ("cleared",)), lambda exc, cls=cls, name=name: (
+                f"The default value of parameter '{name}' of class '{cls}' could not be read: {exc}"))
+            builder.add_definition(
+                cls, name, default, type_, value_list=self._lists.get(value_list), description=description
+            )
+
+    def _own(self, payload: Sequence, message: Callable[[Exception], str]) -> tuple[Any, str | None]:
+        """The value and type of a default or of a member of a value list. A whole number stays one for a run, as from
+        a Spine database."""
+        try:
+            value, type_ = _scalar(payload)
+        except ValueError as exc:
+            if self._scenario is not None:
+                raise FlexToolConfigError(message(exc)) from exc
+            return UnreadValue(b"", message(exc)), payload[0]
+        return (float(value) if type(value) is int and self._scenario is None else value), type_
+
+    def _check_defaults(self) -> None:
+        """Refuse a file whose defaults or ``active_by_default`` flags are not FlexTool's, as
+        :func:`~flextool.input_data._database_checks.check_defaults` does."""
+        from flextool.update_flextool.shipped_defaults import differences_message, input_differences, not_flextools_lists
+
+        builder = InputBuilder([], {})
+        self._add_definitions(builder)
+        found = input_differences(builder.build())
+        if found and not (self._scenario is None and not_flextools_lists(found)):
+            raise FlexToolConfigError(differences_message(found))
+
+    # -- entities
+
+    def _read_entities(self) -> set[int]:
+        """Add the entities; the ids of the active ones."""
+        self._entities: dict[int, tuple[str, ByName]] = {}
+        if self._classes_read == []:
+            return set()
+        of_classes, classes = self._of_classes("class")
+        names = self._rows(
+            f"select entity_id, class, entity, element_names from entity_byname {of_classes} order by entity_id", *classes
+        )
+        # (the scenario's own rule is nodal-db's: one entity can require another there)
+        active = None if self._scenario is None else {
+            id_ for (id_,) in self._rows("select entity_id from entity_activation_in(?) where active", self._scenario)
+        }
+        for id_, cls, name, elements in names:
+            self._entities[id_] = cls, tuple(elements) or (name,)
+            self._builder.add_entity(*self._entities[id_], active=active is None or id_ in active)
+        return set(self._entities) if active is None else active
+
+    def _of_classes(self, column: str) -> tuple[str, list]:
+        """The condition, and its value, for the rows whose class (name in *column*) is read."""
+        return ("", []) if self._classes_read is None else (f"where {column} in (select unnest(?))", [self._classes_read])
+
+    def _read_details(self, metadata: list[tuple[str, str]]) -> SourceDetails:
+        """What only a load of every alternative takes from the file."""
+        descriptions: dict[str, dict[ByName, str]] = defaultdict(dict)
+        names: dict[str, dict[ByName, str]] = defaultdict(dict)
+        activity: dict[str, dict[ByName, dict[str, bool]]] = defaultdict(dict)
+        if self._entities:
+            for id_, name, text in self._rows("select id, name, description from entity_current order by id"):
+                if id_ in self._entities:
+                    cls, byname = self._entities[id_]
+                    if self._dimensions[cls]:
+                        names[cls][byname] = name
+                    if text:
+                        descriptions[cls][byname] = text
+            for id_, alternative, active in self._rows(
+                "select entity_id, alternative_id, active from entity_alternative_current order by entity_id, alternative_id"
+            ):
+                if id_ in self._entities and alternative in self._alternatives:
+                    cls, byname = self._entities[id_]
+                    activity[cls].setdefault(byname, {})[self._alternatives[alternative]] = active
+        groups, group_of = self._read_groups()
+        return SourceDetails(
+            self._version,
+            metadata,
+            dict(self._rows("select name, description from alternative_current order by id")),
+            dict(self._rows("select name, description from scenario_current order by id")),
+            dict(descriptions),
+            dict(names),
+            dict(activity),
+            self._read_types(),
+            groups,
+            group_of,
+        )
+
+    def _read_types(self) -> dict[ParameterKey, tuple[str, ...]]:
+        found: dict[ParameterKey, set[tuple[str, int]]] = defaultdict(set)
+        for definition, kind, rank, of_array in self._rows(
+            "select t.parameter_definition_id, t.value_kind, t.rank, bool_or(d.kind = 'integer') "
+            "from parameter_type_current t left join parameter_type_dimension_current d on d.parameter_type_id = t.id "
+            "group by all order by 1"
+        ):
+            if definition in self._definitions:
+                type_ = {"string": "str", "int": "float"}.get(kind, kind) if not rank else "array" if of_array and rank == 1 else "map"
+                found[self._definitions[definition]].add((type_, rank))
+        return {
+            key: tuple(f"{rank}d_map" if type_ == "map" else type_ for type_, rank in sorted(types))
+            for key, types in found.items()
+        }
+
+    def _read_groups(self) -> tuple[dict[str, ParameterGroup], dict[ParameterKey, str]]:
+        """The parameter groups, which nodal-db keeps for the programs that show a file, in one property."""
+        rows = self._rows("select value from database_property_current where key = 'presentation'")
+        try:
+            shown = json.loads(rows[0][0]) if rows else {}
+            groups = {g["name"]: ParameterGroup(g["order"], g["color"]) for g in shown.get("parameter_groups", ())}
+            member_of = dict(shown.get("parameter_group_membership", {}))
+        except (ValueError, KeyError, TypeError, AttributeError):  # (they only order what is shown)
+            return {}, {}
+        named = ((key, member_of.get(".".join(key))) for key in self._definitions.values())
+        return groups, {key: group for key, group in named if group in groups}
+
+    # -- values
+
+    def _read_values(self, rank: dict[int, int] | None, active: set[int]) -> None:
+        """Choose the values without reading the series and maps, then read those: the scenario's, and the facts of the
+        whole database."""
+        definitions = [id_ for id_, (cls, _) in self._definitions.items()
+                       if self._classes_read is None or cls in self._classes_read]
+        scalars = {_Head(*row[:3]): row[3:] for row in self._of_definitions("value_scalar_current", _PAYLOAD, definitions)}
+        maps = {_Head(*row) for row in self._of_definitions("value_long_current", None, definitions)}
+        lists = {_Head(*row[:3]): row[3] for row in self._of_definitions("value_array_current", "array_id", definitions)}
+        heads: dict[int, list[_Head]] = defaultdict(list)
+        for head in sorted(scalars.keys() | maps | lists.keys()):
+            if head.entity in self._entities and head.alternative in self._alternatives:
+                heads[head.definition].append(head)
+                self._builder.note_stored(
+                    *self._place(head), null=head in scalars and scalars[head][0] == "cleared"
+                )
+        self._whole = {id_ for id_, key in self._definitions.items() if key in WHOLE_PARAMETERS}
+        self._chosen: set[_Head] = set()
+        for definition, of_parameter in heads.items():
+            if self._read_keys is None or self._definitions[definition] in self._read_keys:
+                self._chosen.update(of_parameter if rank is None else winners(of_parameter, rank, active))
+        to_read = [head for of_parameter in heads.values() for head in of_parameter
+                   if head in self._chosen or head.definition in self._whole]
+        for head in to_read:
+            if head in scalars:
+                self._add(head, scalars[head][0], lambda payload=scalars[head]: _scalar(payload))
+        self._read_names_of_levels()
+        self._read_maps([head for head in to_read if head in maps])
+        self._read_lists([lists[head] for head in to_read if head in lists])
+
+    def _of_definitions(self, view: str, columns: str | None, definitions: list[int]) -> Iterator[tuple]:
+        place = "parameter_definition_id, entity_id, alternative_id"
+        what = f"distinct {place}" if columns is None else f"{place}, {columns}"
+        return self._some_rows(
+            _ROWS_AT_A_TIME, f"select {what} from {view} where parameter_definition_id in (select unnest(?))", definitions
+        )
+
+    def _place(self, head: _Head) -> tuple[str, str, ByName, str]:
+        return *self._definitions[head.definition], self._entities[head.entity][1], self._alternatives[head.alternative]
+
+    def _add(self, head: _Head, type_: str, read: Callable[[], tuple[Any, str | None]]) -> None:
+        """Add the value that *read* gives; *type_* is for the message of one that cannot be read."""
+        cls, parameter, byname, alternative = self._place(head)
+        value: Any = None
+        found: str | None = None
+        problem: Exception | None = None
+        try:
+            value, found = read()
+        except ValueError as exc:
+            problem = unreadable_value((cls, parameter), byname, alternative, type_, exc)
+            problem.__cause__ = exc
+        if head.definition in self._whole:  # (it may belong to another scenario: only a value of this one stops the run)
+            whole = (value, found) if problem is None else (UnreadValue(b""), type_)
+            self._builder.add_whole_value(cls, parameter, byname, alternative, *whole)
+        if head not in self._chosen:
+            return
+        stored = b""
+        if problem is None:
+            try:
+                self._builder.add_value(cls, parameter, byname, alternative, value, found)
+                return
+            except FlexToolConfigError as twice:  # (a key that stands twice)
+                problem, stored = twice, _as_stored(value)
+        if self._scenario is not None:
+            raise problem
+        self._builder.add_value(cls, parameter, byname, alternative, UnreadValue(stored, str(problem)), found or type_)
+
+    def _read_names_of_levels(self) -> None:
+        """The names of the levels of each declared type, by its id, and by parameter and depth for a value that does not
+        say which type it has."""
+        self._names: dict[int | tuple[int, int], list[str]] = defaultdict(list)
+        definition_of: dict[int, int] = {}
+        for type_, definition, name in self._rows(
+            "select d.parameter_type_id, t.parameter_definition_id, d.dimension_name from parameter_type_dimension_current d "
+            "join parameter_type_current t on t.id = d.parameter_type_id order by d.parameter_type_id, d.position"
+        ):
+            self._names[type_].append(name)
+            definition_of[type_] = definition
+        for type_, definition in definition_of.items():
+            self._names.setdefault((definition, len(self._names[type_])), self._names[type_])
+
+    def _levels(self, definition: int, type_: int | None, axes: Sequence[int]) -> list[tuple[str, str, list]]:
+        """The name, key type and keys of each level of a map on the *axes*."""
+        names = self._names.get(type_, ())
+        if len(names) != len(axes):
+            names = self._names.get((definition, len(axes)), [_NO_NAME] * len(axes))
+        levels = []
+        for name, id_ in zip(names, axes, strict=True):
+            axis = self._axis(id_)
+            key_type, keys = _KEY_TYPES[axis.kind], axis.keys
+            if name in _NUMBER_LEVELS and key_type == "str" and self._definitions[definition] in shipped_schema().parameters:
+                key_type, keys = "float", [float(key) for key in keys]
+            levels.append((name, key_type, keys))
+        return levels
+
+    def _axis(self, id_: int) -> _Axis:
+        axis = self._axes.get(id_)
+        if axis is None or axis.kind not in _KEY_TYPES:
+            raise ValueError("its keys are missing" if axis is None else f"keys of the kind '{axis.kind}'")
+        return axis
+
+    def _read_axes(self, rows: list[tuple]) -> None:
+        """The keys of the axes that *rows* name."""
+        self._axes: dict[int, _Axis] = {}
+        ids = sorted({id_ for row in rows for id_ in row if id_ is not None})
+        if not ids:
+            return
+        positions = self._some_rows(
+            _ROWS_AT_A_TIME,
+            "select axis_id, kind, pos, ordinal, label, ts, num, coord from axis_position "
+            "where axis_id in (select unnest(?)) order by axis_id, ordinal", ids,
+        )
+        for (id_, kind), of_axis in groupby(positions, key=lambda row: row[:2]):
+            keys, places = [], []
+            for _, _, place, _, label, stamp, number, coordinate in of_axis:
+                keys.append(label if label is not None else stamp.isoformat() if stamp is not None
+                            else float(number if number is not None else coordinate))
+                places.append(place)
+            order = {place: at for at, place in enumerate(places)}
+            self._axes[id_] = _Axis(kind, keys, None if places == list(range(len(places))) else places, order)
+
+    def _read_maps(self, heads: list[_Head]) -> None:
+        """Add the values that are stored with a row for each of their entries: those with texts or with gaps."""
+        if not heads:
+            return
+        chosen = ("from value_long_current v join (select unnest(?) as d, unnest(?) as e, unnest(?) as a) w "
+                  "on v.parameter_definition_id = w.d and v.entity_id = w.e and v.alternative_id = w.a")
+        ids = [list(column) for column in zip(*heads, strict=True)]
+        self._read_axes(self._rows(f"select distinct {_AXES} {chosen}", *ids))
+        rows = self._some_rows(
+            _ROWS_AT_A_TIME,
+            f"select d, e, a, parameter_type_id, {_AXES}, i1_pos, i2_pos, i3_pos, i4_pos, {_PAYLOAD} {chosen} order by d, e, a", *ids,
+        )
+        for place, of_value in groupby(rows, key=lambda row: row[:3]):
+            entries = [row[3:] for row in of_value]
+            head = _Head(*place)
+            self._add(head, "map", lambda head=head, entries=entries: self._map_of_entries(head.definition, entries))
+
+    def _map_of_entries(self, definition: int, entries: list[tuple]) -> tuple[Any, str]:
+        paths, plain = [], True
+        for (type_, axes), alike in groupby(entries, key=lambda row: (row[0], row[1:5])):
+            used = [id_ for id_ in axes if id_ is not None]
+            levels = self._levels(definition, type_, used)
+            orders = [self._axis(id_).order for id_ in used]
+            for row in alike:
+                try:
+                    at = tuple(order[position] for order, position in zip(orders, row[5:9], strict=False))
+                except KeyError:
+                    raise ValueError("an entry has no key") from None
+                leaf, kind = _scalar(row[9:])
+                if isinstance(leaf, UnreadValue):  # (a date or a duration)
+                    leaf, plain = {"type": kind, **json.loads(leaf.stored)}, False
+                paths.append((at, levels, leaf))
+        paths.sort(key=lambda path: path[0])
+        array = self._is_array([axis for axis in entries[0][1:5] if axis is not None])
+        return _finished(_nested(paths, 0), plain=plain, array=array)
+
+    def _is_array(self, axes: list[int]) -> bool:
+        return self._axis(axes[-1]).kind == "integer"
+
+    def _read_lists(self, ids: list[int]) -> None:
+        """Add the values that are stored as one list of numbers over all their keys."""
+        if not ids:
+            return
+        chosen = "from value_array_current where array_id in (select unnest(?))"
+        self._read_axes(self._rows(f"select distinct {_AXES} {chosen}", ids))
+        for definition, entity, alternative, type_, *axes, numbers, whole_numbers in self._some_rows(
+            _LISTS_AT_A_TIME,
+            f'select parameter_definition_id, entity_id, alternative_id, parameter_type_id, {_AXES}, "values", values_int {chosen}', ids,
+        ):
+            used = [id_ for id_ in axes if id_ is not None]
+            leaves = whole_numbers if numbers is None else numbers
+            self._add(_Head(definition, entity, alternative), "map",
+                      lambda definition=definition, type_=type_, used=used, leaves=leaves: (
+                          self._map_of_list(definition, type_, used, leaves)))
+
+    def _map_of_list(self, definition: int, type_: int | None, axes: list[int], leaves: list) -> tuple[Any, str]:
+        levels = self._levels(definition, type_, axes)
+        if math.prod(len(keys) for _, _, keys in levels) != len(leaves):
+            raise ValueError("it does not have one number for each of its keys")
+        places = [self._axis(id_).places for id_ in axes]
+
+        def under(depth: int, first: int, length: int) -> MapValue:
+            name, key_type, keys = levels[depth]
+            step = length // len(keys)
+            starts = range(len(keys)) if places[depth] is None else places[depth]
+            if depth < len(levels) - 1:
+                return MapValue(name, key_type, keys, [under(depth + 1, first + step * at, step) for at in starts])
+            part = leaves if length == len(leaves) else leaves[first : first + length]
+            return MapValue(name, key_type, keys, part if places[depth] is None else [part[at] for at in starts])
+
+        return _finished(under(0, 0, len(leaves)), plain=True, array=self._is_array(axes))
+
+
+# -- the stored forms ----------------------------------------------------------------------------------------
+
+
+def _scalar(payload: Sequence) -> tuple[Any, str | None]:
+    """The value and type of one stored number, text or boolean; a date or duration, which no parameter takes, in the
+    form in which a Spine database has it. ``ValueError`` for anything else."""
+    kind, *columns = payload
+    if kind == "cleared":
+        return None, None
+    at = {"float": 0, "int": 1, "bool": 2, "string": 3, "date_time": 4}.get(kind)
+    if at is not None and columns[at] is not None:
+        value = columns[at]
+        return (value, scalar_type(value)) if at < 4 else (_kept(value.isoformat()), kind)
+    if kind == "duration":
+        return _kept(_duration(columns[5] or 0, columns[6] or 0)), kind
+    raise ValueError(f"a value of the kind '{kind}'" if at is None else f"the {kind} is missing")
+
+
+def _kept(text: str) -> UnreadValue:
+    return UnreadValue(json.dumps({"data": text}).encode())
+
+
+def _duration(months: int, microseconds: int) -> str:
+    """A duration as Spine writes it, in its largest whole unit: ``1Y``, ``3M``, ``2D``, ``90m``."""
+    if months and not microseconds:
+        return f"{months // 12}Y" if months % 12 == 0 else f"{months}M"
+    for unit, seconds in (("D", 86400), ("h", 3600), ("m", 60), ("s", 1)):
+        if not months and microseconds % (seconds * 1_000_000) == 0:
+            return f"{microseconds // (seconds * 1_000_000)}{unit}"
+    raise ValueError(f"a duration of {months} months and {microseconds} microseconds")
+
+
+def _nested(paths: list[tuple], depth: int) -> MapValue:
+    """The map of its leaves, each ``(the place of its key at each level, the levels, the leaf)``, in the order of the
+    places."""
+    name, key_type, keys = max((levels for _, levels, _ in paths), key=len)[depth]
+    found: list[tuple[Any, Any]] = []
+    for place, group in groupby(paths, key=lambda path: path[0][depth]):
+        below = list(group)
+        ends = [path for path in below if len(path[0]) == depth + 1]
+        if ends and len(ends) < len(below):
+            raise ValueError(f"the key '{keys[place]}' has both a value and keys below it")
+        found += [(keys[place], leaf) for _, _, leaf in ends] or [(keys[place], _nested(below, depth + 1))]
+    return MapValue(name, key_type, [key for key, _ in found], [leaf for _, leaf in found])
+
+
+def _finished(value: MapValue, *, plain: bool, array: bool) -> tuple[Any, str]:
+    """The value and type of a map that was read. *array*: its last level is the numbering of an array. One that holds
+    an array below a key, or (not *plain*) a date or a duration, is kept unread, as from a Spine database."""
+    if not array:
+        return (value if plain else UnreadValue(_as_stored(value))), "map"
+    whole = _with_arrays(value)
+    if isinstance(whole, ArrayValue):
+        return (whole if plain else UnreadValue(_as_stored(whole))), "array"
+    return UnreadValue(_as_stored(whole)), "map"
+
+
+def _with_arrays(value: MapValue) -> MapValue | ArrayValue:
+    if value.values and isinstance(value.values[0], MapValue):
+        return MapValue(value.index_name, value.key_type, value.indexes, [_with_arrays(leaf) for leaf in value.values])
+    first = value.values[0]
+    type_ = first["type"] if isinstance(first, dict) else scalar_type(first)
+    return ArrayValue("i", type_, value.values)
+
+
+def _as_stored(value: MapValue | ArrayValue) -> bytes:
+    """A map or array in the form in which a Spine database has it, for the tools that show what is kept unread."""
+
+    def node(value: Any) -> Any:
+        if isinstance(value, ArrayValue):
+            return {"type": "array", "value_type": value.value_type,
+                    "data": [leaf["data"] if isinstance(leaf, dict) else leaf for leaf in value.values]}
+        if isinstance(value, MapValue):
+            return {"type": "map", "index_type": value.key_type, "index_name": value.index_name,
+                    "data": [[key, node(leaf)] for key, leaf in zip(value.indexes, value.values, strict=True)]}
+        return value
+
+    whole = node(value)
+    del whole["type"]  # (the type of a whole value stands beside it)
+    return json.dumps(whole).encode()

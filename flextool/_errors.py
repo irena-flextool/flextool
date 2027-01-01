@@ -10,6 +10,14 @@ class FlexToolConfigError(FlexToolError):
     """Raised for configuration / input data errors."""
 
 
+class InputInUseError(FlexToolConfigError):
+    """The input *name* that another program was still using after *wait* seconds."""
+
+    def __init__(self, name: str, wait: float) -> None:
+        super().__init__(
+            f"{name} is in use by another program (waited {wait:g} s): close it, or let it finish, and run the step again.")
+
+
 class InputVersionError(FlexToolConfigError):
     """An input database that is not at this FlexTool's data version or Spine schema. *state* says how, for a program
     that words the refusal itself: ``older`` and ``newer`` (with the data version *found*), ``schema`` (another Spine

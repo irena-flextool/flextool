@@ -28,6 +28,7 @@ from pathlib import Path, PurePath
 from typing import Callable
 from urllib.parse import quote
 from flextool._child_python import quoted_for
+from flextool._errors import InputInUseError
 from flextool.sqlite_url import sqlite_url_string
 from flextool.update_flextool.left_journal import is_left_behind, journal_of, take_back
 
@@ -190,10 +191,11 @@ def locked_ro(path: str | Path) -> bool:
 
 
 def is_locked(exc: BaseException) -> bool:
-    """Whether *exc*, or an error that it came from, is SQLite's of a database that another program has locked."""
+    """Whether *exc*, or an error that it came from, is that of a database that another program has locked: SQLite's, or the
+    input loader's for a nodal-db file."""
     seen: BaseException | None = exc
     while seen is not None:
-        if "database is locked" in str(seen):
+        if isinstance(seen, InputInUseError) or "database is locked" in str(seen):
             return True
         seen = seen.__cause__ or seen.__context__
     return False

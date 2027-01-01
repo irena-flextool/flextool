@@ -12,9 +12,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from flextool._errors import FlexToolConfigError
-from flextool.input_data._data import InputData
-from flextool.input_data.spine import load_input
+from flextool._errors import FlexToolConfigError, InputInUseError
+from flextool.input_data import InputData, load_input
 from flextool.sqlite_url import sqlite_file_path
 from flextool.update_flextool.db_handle import shown_url
 from flextool.update_flextool.frozen import is_locked
@@ -49,7 +48,7 @@ class Wait:
 
 def in_use(name: str, wait: float) -> str:
     """The message for the database *name* that was still locked after *wait* seconds."""
-    return f"{name} is in use by another program (waited {wait:g} s): close it, or let it finish, and run the step again."
+    return str(InputInUseError(name, wait))
 
 
 class Waiting:

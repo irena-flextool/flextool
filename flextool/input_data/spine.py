@@ -17,7 +17,7 @@ import logging
 import os
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from itertools import groupby
 from operator import itemgetter
 from typing import Any, Literal, NamedTuple
@@ -41,6 +41,14 @@ from flextool.input_data._data import (
     ParameterKey,
     SourceDetails,
     UnreadValue,
+)
+from flextool.input_data._request import (
+    Wanted,
+    check_alternatives,
+    empty_scenario,
+    no_such_scenario,
+    unreadable_value,
+    wanted_of,
 )
 from flextool.input_data._scenario_rules import active_entities, winners
 from flextool.input_data._time_series_maps import _as_map_json
@@ -100,16 +108,12 @@ def load_input(
     Raises ``FlexToolConfigError`` for a database that is not at this FlexTool's version and, when a scenario is read,
     for one whose parameter defaults are not FlexTool's (both before any value is read), for an unknown scenario, one without alternatives, a value that cannot be read and a key that stands twice in one map. A load of every
     alternative keeps such a value as an :class:`~flextool.input_data._data.UnreadValue` with the message."""
-    if alternatives not in ("scenario", "all"):
-        raise ValueError(f"alternatives must be 'scenario' or 'all', not {alternatives!r}")
-    if alternatives == "all":
-        if scenario is not None:
-            raise ValueError("a load of all alternatives takes no scenario")
+    check_alternatives(alternatives, scenario)
     if isinstance(source, str):
         source = database_url(source)
     if alternatives == "scenario" and scenario is None:
         scenario = _scenario_of(url_filters(source))
-    wanted = _wanted(parameters, classes)
+    wanted = wanted_of(parameters, classes)
     try:
         with open_read_only(source, lock_timeout) as (db, instructions):
             version = _database_checks.check_version(db, logger or _logger, for_run=for_run)
@@ -121,7 +125,7 @@ def load_input(
     except SpineDBVersionError as exc:
         raise _database_checks.schema_refusal(os.fspath(source), exc, for_run=for_run) from None
     if alternatives == "scenario" and not data.alternatives:
-        raise FlexToolConfigError("No alternatives in the scenario, i.e. empty scenario.")
+        raise empty_scenario()
     return data
 
 
@@ -130,58 +134,6 @@ def _scenario_of(filters: list[dict]) -> str:
     if len(names) != 1:
         raise FlexToolConfigError("No scenario to read: name one, or use a database URL with one scenario filter.")
     return names[0]
-
-
-def _wanted(
-    parameters: Iterable[str | ParameterKey] | Literal["names"] | None, classes: Iterable[str] | None = None
-) -> _Wanted:
-    if isinstance(classes, str):
-        raise ValueError(f"classes must be None or a list, not {classes!r}")
-    entities_of = None if classes is None else frozenset(classes)
-    if parameters is None:
-        return _Wanted(entities_of=entities_of)
-    if parameters == "names":
-        return _Wanted(frozenset(), frozenset(), entities_of)
-    if isinstance(parameters, str):
-        raise ValueError(f"parameters must be None, 'names' or a list, not {parameters!r}")
-    listed = list(parameters)
-    return _Wanted(
-        frozenset(p for p in listed if isinstance(p, str)),
-        frozenset(tuple(p) for p in listed if not isinstance(p, str)),
-        entities_of,
-    )
-
-
-@dataclass(frozen=True)
-class _Wanted:
-    """The classes and parameters whose values are read (both ``None``: all), and the classes whose entities are
-    (``None``: all)."""
-
-    classes: frozenset[str] | None = None
-    parameters: frozenset[ParameterKey] | None = None
-    entities_of: frozenset[str] | None = None
-
-    @property
-    def all(self) -> bool:
-        return self.classes is None
-
-    @property
-    def names_only(self) -> bool:
-        return not self.all and not self.classes and not self.parameters
-
-    def among(self, known: set[ParameterKey], read_classes: frozenset[str] | None) -> frozenset[ParameterKey] | None:
-        """The wanted ones of the *known* parameters; ``None`` for all. A name that is not known, or whose class is not
-        one of the *read_classes*, is an error of the caller."""
-        if self.all:
-            return None if read_classes is None else frozenset(key for key in known if key[0] in read_classes)
-        if read_classes is not None:
-            unread = sorted((self.classes | {cls for cls, _ in self.parameters}) - read_classes)
-            if unread:
-                raise ValueError(f"values of classes whose entities are not read: {', '.join(unread)}")
-        missing = [*sorted(self.classes - {cls for cls, _ in known}), *map(".".join, sorted(self.parameters - known))]
-        if missing:
-            raise ValueError(f"no such class or parameter: {', '.join(missing)}")
-        return frozenset(key for key in known if key[0] in self.classes or key in self.parameters)
 
 
 class _Head(NamedTuple):
@@ -199,7 +151,7 @@ class _Reader:
     """One load of the open database *db*, which is at the data *version*."""
 
     def __init__(
-        self, db, scenario: str | None, wanted: _Wanted, instructions: dict[int, list[dict]], version: int
+        self, db, scenario: str | None, wanted: Wanted, instructions: dict[int, list[dict]], version: int
     ) -> None:
         self._db = db
         self._scenario = scenario
@@ -247,7 +199,7 @@ class _Reader:
         if self._scenario is None:
             return None
         if self._scenario not in self._scenarios:
-            raise FlexToolConfigError(f"The input database has no scenario '{self._scenario}'.")
+            raise no_such_scenario(self._scenario)
         return next(ranks[s] for s, name in names.items() if name == self._scenario)
 
     def _read_definitions(self) -> None:
@@ -278,22 +230,13 @@ class _Reader:
         """The classes whose entities are read, with the classes that they are made of; ``None`` for all. Their ids in
         the database are kept for its queries."""
         self._entity_classes: list[int] | None = None
-        wanted = self._wanted.entities_of
-        if wanted is None:
-            return None
-        shipped = shipped_schema().classes
         ids = {cls.name: id_ for id_, cls in self._classes.items()}
-        if missing := sorted(wanted - set(ids) - set(shipped)):
-            raise ValueError(f"no such class: {', '.join(missing)}")
-        found: set[int] = set()
-        to_add = [ids[name] for name in wanted if name in ids]
-        while to_add:
-            id_ = to_add.pop()
-            if id_ not in found:
-                found.add(id_)
-                to_add += self._dimensions[id_]
-        self._entity_classes = sorted(found)
-        return wanted | {self._classes[id_].name for id_ in found}
+        names = self._wanted.classes_to_read(
+            {name: [self._classes[dimension].name for dimension in self._dimensions[id_]] for name, id_ in ids.items()}
+        )
+        if names is not None:
+            self._entity_classes = sorted(ids[name] for name in names if name in ids)
+        return names
 
     def _of_read_classes(self, column) -> list:
         """The conditions of a query for the rows whose class (id in *column*) is read."""
@@ -481,15 +424,8 @@ class _Reader:
             except FlexToolConfigError as exc:  # (a key that stands twice)
                 self._keep_unread(key, byname, alternative, stored, stored_type, exc)
             except _DECODE_ERRORS as exc:
-                error = FlexToolConfigError(
-                    "Input data found in a parameter could not be read."
-                    f"\nEntity class: {key[0]}"
-                    f"\nEntity: {','.join(byname)}"
-                    f"\nAlternative: {alternative}"
-                    f"\nParameter: {key[1]}"
-                    f"\nParameter type: {stored_type}"
-                    f"\nReason: {_spine_error(stored, stored_type) or exc}"
-                )
+                reason = _spine_error(stored, stored_type) or exc
+                error = unreadable_value(key, byname, alternative, stored_type, reason)
                 error.__cause__ = exc
                 self._keep_unread(key, byname, alternative, stored, stored_type, error)
 
