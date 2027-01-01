@@ -174,6 +174,14 @@ def test_results_divided_back_to_the_storage_unit(tmp_path_factory, name, pair, 
         assert (kg / f"{table}.parquet").exists(), table
 
 
+def _without_integers(period) -> SimpleNamespace:
+    """The result tables of a solve without integers that ``investment_duals`` reads: no line in whole units, and no entity whose own operation has integers."""
+    import pandas as pd
+
+    empty = pd.DataFrame(index=period).rename_axis("entity", axis=1)
+    return SimpleNamespace(dual_wholeInvest=empty, own_integers=empty)
+
+
 def test_investment_dual_per_storage_unit(monkeypatch) -> None:
     """The investment dual of a built-in storage's state node (per MWh of the node's unit) is reported per kg:
     times c = 0.25 (2 CUR per MWh of capacity is 0.5 CUR per kg); a storage without a conversion keeps it."""
@@ -191,7 +199,7 @@ def test_investment_dual_per_storage_unit(monkeypatch) -> None:
         storage_state_node=pd.MultiIndex.from_tuples([("R", "R|state"), ("P", "P|state")], names=["storage", "node"]),
         storage_flow=pd.MultiIndex.from_tuples([("R", "R|flow"), ("P", "P|flow")], names=["storage", "process"]),
         storage_conversion={"R": C4})
-    tables = output_frames(out_ancillary.investment_duals, None, s, SimpleNamespace(dual_wholeInvest=pd.DataFrame(index=period).rename_axis("entity", axis=1)), None)
+    tables = output_frames(out_ancillary.investment_duals, None, s, _without_integers(period), None)
     duals = tables["dual_invest_effective_storage_d_e"]
     assert float(duals["R"].iloc[0]) == pytest.approx(2.0 * C4)
     assert float(duals["P"].iloc[0]) == pytest.approx(2.0)
@@ -219,7 +227,7 @@ def test_investment_dual_of_a_tied_storage_counts_its_flow(monkeypatch) -> None:
                                                       "P|flow": 22.5}).rename_axis("entity"))
     monkeypatch.setattr(out_ancillary, "_synthesize_invest_dual", lambda v, par, s: table(pd.DataFrame(
         values, index=period).rename_axis("entity", axis=1)))
-    tables = output_frames(out_ancillary.investment_duals, par, s, SimpleNamespace(dual_wholeInvest=pd.DataFrame(index=period).rename_axis("entity", axis=1)), None)
+    tables = output_frames(out_ancillary.investment_duals, par, s, _without_integers(period), None)
     duals = tables["dual_invest_effective_storage_d_e"]
     assert float(duals["R"].iloc[0]) == pytest.approx(-1.9)
     assert float(duals["P"].iloc[0]) == pytest.approx(-1.0)
