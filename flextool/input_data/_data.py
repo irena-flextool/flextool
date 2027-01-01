@@ -551,14 +551,14 @@ class MapView(MapValue):
         return None if self._branch.path or self._names else (self._table, self._row)
 
     def with_values(self, values: list) -> MapValue:
-        """The map with other *values*, one per key: numbers, or maps with the keys of the branches that stand there.
+        """The map with other *values*, one per key: numbers, nulls, or maps with the keys of the branches that stand there.
         A whole map stays a view: its numbers are in a new table of one row, its keys are the same :class:`KeyList`."""
         if self._branch.path:
             return MapValue(self.index_name, self.key_type, self.indexes, values)
         table, row, here = self._table, self._row, slice(self._row, self._row + 1)
         leaves = list(_leaves_of(values))
-        empty = np.array([isinstance(leaf, MapValue) for leaf in leaves], dtype=bool)
-        numbers = np.array([float("nan") if isinstance(leaf, MapValue) else leaf for leaf in leaves], np.float64)
+        kinds = np.array([NULL if leaf is None else EMPTY if isinstance(leaf, MapValue) else NUMBER for leaf in leaves], np.uint8)
+        numbers = np.array([leaf if kind == NUMBER else float("nan") for leaf, kind in zip(leaves, kinds)], np.float64)
         if len(numbers) != self._keys.height:
             raise ValueError(f"{len(numbers)} values for a map of {self._keys.height}")
         made = ValueTable(
@@ -572,7 +572,7 @@ class MapView(MapValue):
             np.zeros(1, np.int64),
             [table.types[row]],
             numbers,
-            np.where(empty, EMPTY, NUMBER).astype(np.uint8) if empty.any() else None,
+            kinds if (kinds != NUMBER).any() else None,
             from_series=frozenset({0}) if row in table.from_series else frozenset(),
         )
         return MapView(made, 0, self._keys, self._branch, self._names)

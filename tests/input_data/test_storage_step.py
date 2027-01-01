@@ -10,6 +10,7 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._storage_step import with_storages
+from flextool.engine.input._storage_view import fee_to_state_unit
 from flextool.input_data import (
     TIME_SERIES,
     ClassInfo,
@@ -111,6 +112,20 @@ def test_a_unit_conversion_makes_new_numbers_under_the_same_keys(in_kg):
     assert np.shares_memory(loss, in_kg.values("storage", "self_discharge_loss").numbers)
     # The view works out the values that no storage parameter holds: they are in no alternative.
     assert [(v.value, v.alternative) for v in data.values("connection", "transfer_method")] == [("regular", None)]
+
+
+def test_a_null_inside_a_map_stays_a_null_in_the_unit_of_the_node():
+    """As without a conversion, where the map is under the node as it is: in the inflow (x 0.5), in a price (/ 0.5), in the
+    efficiency (a square root in each direction) and in the fee of a profile (/ 0.5)."""
+    storage = {"storage_method": "round_trip_combined_limit", "unit_of_measure": "kg", "unit_conversion": 0.5, "unit_size_energy": 100.0,
+               "unit_size_flow": 8.0, "inflow": _time(4.0, None, -6.0), "penalty_up": _time(10.0, None), "efficiency": _time(0.81, None)}
+    data, _view = with_storages(_input({"tank": storage}, [("tank", "x")], {"x": {}}))
+    assert _rows(data, "node", "inflow") == {"tank|state": _time(2.0, None, -3.0)}
+    assert _rows(data, "node", "penalty_up") == {"tank|state": _time(20.0, None)}
+    assert _rows(data, "connection", "efficiency") == {"tank|flow": _time(0.9, None)}
+    plain, _view = with_storages(_input({"tank": {**storage, "unit_conversion": 1.0}}, [("tank", "x")], {"x": {}}))
+    assert _rows(plain, "node", "inflow") == {"tank|state": _time(4.0, None, -6.0)}
+    assert fee_to_state_unit(_time(3.0, None), 0.5) == _time(6.0, None)
 
 
 def test_the_values_of_the_internal_parts_keep_where_they_come_from():

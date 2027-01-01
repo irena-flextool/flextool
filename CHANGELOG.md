@@ -67,6 +67,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
     the scenario again.
   - *Now* the next iteration for the scenario removes what a stopped one left, before it reads the solves, and says so.  An alternative that 4.9.0 left cannot be told from one of your own with certainty: the iteration then stops, names it
     and says what to do.  Until the next iteration a run of the scenario still solves only the investment, so start the iteration again, or remove the alternative, after a forced stop.
+- **A null inside a time series of a storage with a `unit_conversion`** stopped the run with a Python error (`float() argument must be ... not 'NoneType'`), for example in the `inflow` of a hydrogen tank in tonnes.  It is now treated
+  as in a storage without a conversion: no inflow in that time step.  The same holds for the storage's prices, its efficiency and the fees of its profiles.
 - **Representative periods from the calibration window that did not get into the scenario**: when another program held the database for more than 30 seconds at the end, the job was shown as succeeded, and a calibration after it ran without
   the periods.  The periods and their place in the scenario are now written together or not at all, and the job fails when they are not.  A calibration that you start while such a job is not finished waits for it, and does not run when it
   fails.  On the command line, `python -m flextool.representative_periods.preprocess` has the new options `--add-to-scenario` and `--new-scenario NAME` for the same.
