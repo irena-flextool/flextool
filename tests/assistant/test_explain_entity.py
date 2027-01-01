@@ -616,6 +616,17 @@ def test_a_negative_investment_value_hints_only_where_nothing_was_invested() -> 
                    "more capacity not paying off (or a minimum investment forcing more than pays off)."]
 
 
+def test_the_value_of_a_line_in_whole_units_is_read_by_its_sign_built_or_not() -> None:
+    """A whole line is not at the size where more is worth 0: neither sign tells of a limit for certain, nor of an artefact where it is built (p1)."""
+    capacity = {**_CAPACITY, "rows": [["p1", 0.0, 100.0, None, 0.0, 100.0], ["p2", 0.0, 0.0, None, 0.0, 100.0], ["p3", 0.0, 0.0, None, 0.0, 100.0]]}
+    value = {"table": "dual_invest_effective_connection_d_e", "rows": [["p1", -2.0], ["p2", 3.0], ["p3", None]]}
+    inputs = {"invest_method": "invest_no_limit", "capacity_integrality_method": "integer"}
+    positive, negative = _entity.hints(inputs, {"capacity": capacity, "investment_value": value}, [])
+    assert positive.startswith("The investment value is positive in p2 (") and "not by a whole unit, or with an upper limit" in positive
+    assert negative.startswith("The investment value is negative in p1 (") and "a smaller size than the chosen one being enough" in negative
+    assert all(hint.endswith("the value is not expected to be 0.") for hint in (positive, negative))
+
+
 @pytest.mark.parametrize("max_chars", [1000, 600])
 def test_the_final_steps_shrink_until_the_result_fits(explain_project: Path, max_chars: int) -> None:
     from flextool.assistant.unit_wording import SESSION_NOTES, STORED_VALUES

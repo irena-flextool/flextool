@@ -34,7 +34,7 @@ INPUT_COLUMNS = ["parameter", "value", "unit", "from_alternative"]
 #: The advice of a result call_tool still has to cut (a max_chars below the last cut step's text).
 FIT_HINT = "ask with a larger max_chars"
 #: The input parameters the hints read (the scenario's value, or the default).
-HINT_PARAMETERS = ("invest_method", *_notes.LIMIT_USERS)
+HINT_PARAMETERS = ("invest_method", "capacity_integrality_method", *_notes.LIMIT_USERS)
 
 
 # ---------------------------------------------------------------------------------------------------------
