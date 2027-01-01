@@ -566,6 +566,7 @@ _MAY_OPEN_A_DATABASE = {
     "flextool/input_data/spine.py": "the input loader",
     "flextool/input_data/_time_series_maps.py": "the input loader",
     "flextool/input_data/_database_checks.py": "the input loader",
+    "flextool/input_data/nodal.py": "the input loader of nodal-db files",
     "flextool/input_writer/spine.py": "the writer of input data",
     "flextool/update_flextool/": "the migration and the other tools that change a database; the probes of the data version, the "
                                  "frozen marker and the extensions; the check of the migration history (W-0490, until 5.0.0)",
@@ -604,7 +605,7 @@ _MAY_WRITE_A_DATABASE = {
 #: What only adds items to an open mapping needs no rule.
 _DB_WRITERS = frozenset({"commit_session", "purge_items", "import_data", "purge_url"})
 #: Packages for databases, and FlexTool's own modules that read values from one.
-_DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "flextool.scenario_solves")
+_DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "duckdb", "flextool.scenario_solves")
 #: Functions that open a database or read an open one.
 _DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only", "create_engine",
                          "_connect_ro", "db_data_version", "stored_data_version", "read_data_version_ro", "export_data",
@@ -666,7 +667,15 @@ def _refused_uses(file: str, text: str) -> list[str]:
         return _database_uses(text)
     if _in(file, _ASSISTANT):
         return _database_uses(text, methods=False)
-    return _database_uses(text, modules=("sqlite3",), methods=False)
+    return _database_uses(text, modules=("sqlite3", "duckdb"), methods=False)
+
+
+def test_duckdb_is_imported_only_by_the_loader_of_nodal_db_files():
+    """It is an optional package, and the loader opens a file so that its own SQL reaches nothing else."""
+    importing = [path.relative_to(ROOT).as_posix() for path in _tracked_python("flextool")
+                 if any(use.endswith(": duckdb") for use in
+                        _database_uses(path.read_text(encoding="utf-8"), modules=("duckdb",), methods=False))]
+    assert importing == ["flextool/input_data/nodal.py"]
 
 
 def test_an_input_database_is_read_only_in_the_loader():
@@ -743,7 +752,7 @@ def test_the_input_is_loaded_in_one_place():
     loads = {path.relative_to(ROOT).as_posix(): _loads(path.read_text(encoding="utf-8"))
              for path in _tracked_python(*_RUN_CODE, _ASSISTANT)}
     assert {file: count for file, count in loads.items() if count} == {
-            **dict.fromkeys(_LOADS_THE_INPUT, 1), "flextool/input_data/__init__.py": 2}, (     # (load_input and load_when_free)
+            **dict.fromkeys(_LOADS_THE_INPUT, 1), "flextool/input_data/__init__.py": 3}, (     # (load_input, for two formats, and load_when_free)
         "load_input reads the whole database again: a function of a run takes the InputData that the run has.  Only the files of "
         "_LOADS_THE_INPUT call it, once each.")
 

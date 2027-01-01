@@ -24,7 +24,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, TypeVar
 
 from flextool import run_record
 from flextool._errors import FlexToolConfigError, InputInUseError, InputVersionError
@@ -57,13 +57,17 @@ TEMPLATE = "flextool"
 #: database.
 _LONGEST_WAIT = 1800.0
 _PAUSE = 0.05
-#: How many lists of numbers, and how many other rows, are in memory at a time.
-_LISTS_AT_A_TIME = 16
-_ROWS_AT_A_TIME = 10_000
+#: DuckDB holds the whole answer to a query, so the series and maps are asked for in parts: how many numbers (an hourly year
+#: has 8760) and how many entries of other maps are in one, and how many values or axes at most.
+_NUMBERS_AT_A_TIME = 150_000
+_ENTRIES_AT_A_TIME = 50_000
+_IDS_PER_QUERY = 1000
+_AXES_PER_QUERY = 50
 
 #: The settings of the connection. The SQL of the file reaches no file, network or extension and cannot change a setting;
 #: without a ``temp_directory`` DuckDB makes no folder beside the file. ``debug_enable_caching_operators`` is a fault of
-#: DuckDB 2.0 that nodal-db works around in the same way (its ``docs/dev/engine_rules.md``).
+#: DuckDB 2.0 that nodal-db works around in the same way (its ``docs/dev/engine_rules.md``). More threads make these queries
+#: no faster and take more memory.
 _LOCKED = {
     "enable_external_access": "false",
     "autoload_known_extensions": "false",
@@ -72,6 +76,7 @@ _LOCKED = {
     "allow_persistent_secrets": "false",
     "temp_directory": "",
     "debug_enable_caching_operators": "false",
+    "threads": "1",
     "lock_configuration": "true",
 }
 #: What DuckDB says of a file that another program has open, on Linux and macOS, on Windows, and in this process.
@@ -85,6 +90,7 @@ _KEY_TYPES = {"label": "str", "time_pattern": "str", "datetime": "date_time", "p
               "integer": "float", "float": "float"}
 #: The name of a level for which the file has none, as of a Spine map without an index name.
 _NO_NAME = "x"
+_T = TypeVar("_T")
 _PAYLOAD = "value_kind, v_float, v_int, v_bool, v_str, v_datetime, v_dur_months, v_dur_micros"
 _AXES = "axis1_id, axis2_id, axis3_id, axis4_id"
 
@@ -278,12 +284,6 @@ class _Reader:
 
     def _rows(self, query: str, *values: Any) -> list[tuple]:
         return self._connection.execute(query, values).fetchall()
-
-    def _some_rows(self, size: int, query: str, *values: Any) -> Iterator[tuple]:
-        """The rows, *size* in memory at a time. No other query may run meanwhile."""
-        found = self._connection.execute(query, values)
-        while rows := found.fetchmany(size):
-            yield from rows
 
     def read(self, *, check_defaults: bool) -> InputData:
         self._alternatives = dict(self._rows("select id, name from alternative_current order by id"))
@@ -491,11 +491,13 @@ class _Reader:
         whole database."""
         definitions = [id_ for id_, (cls, _) in self._definitions.items()
                        if self._classes_read is None or cls in self._classes_read]
-        scalars = {_Head(*row[:3]): row[3:] for row in self._of_definitions("value_scalar_current", _PAYLOAD, definitions)}
-        maps = {_Head(*row) for row in self._of_definitions("value_long_current", None, definitions)}
-        lists = {_Head(*row[:3]): row[3] for row in self._of_definitions("value_array_current", "array_id", definitions)}
+        place, of_these = "parameter_definition_id, entity_id, alternative_id", "where parameter_definition_id in (select unnest(?))"
+        scalars, maps, lists = ({_Head(*row[:3]): row[3:] for row in self._rows(query, definitions)} for query in (
+            f"select {place}, {_PAYLOAD} from value_scalar_current {of_these}",
+            f"select {place}, count(*) from value_long_current {of_these} group by all",
+            f"select {place}, array_id, parameter_type_id, {_AXES} from value_array_current {of_these}"))
         heads: dict[int, list[_Head]] = defaultdict(list)
-        for head in sorted(scalars.keys() | maps | lists.keys()):
+        for head in sorted(scalars.keys() | maps.keys() | lists.keys()):
             if head.entity in self._entities and head.alternative in self._alternatives:
                 heads[head.definition].append(head)
                 self._builder.note_stored(
@@ -511,16 +513,10 @@ class _Reader:
         for head in to_read:
             if head in scalars:
                 self._add(head, scalars[head][0], lambda payload=scalars[head]: _scalar(payload))
+        self._axes: dict[int, _Axis] = {}
         self._read_names_of_levels()
-        self._read_maps([head for head in to_read if head in maps])
-        self._read_lists([lists[head] for head in to_read if head in lists])
-
-    def _of_definitions(self, view: str, columns: str | None, definitions: list[int]) -> Iterator[tuple]:
-        place = "parameter_definition_id, entity_id, alternative_id"
-        what = f"distinct {place}" if columns is None else f"{place}, {columns}"
-        return self._some_rows(
-            _ROWS_AT_A_TIME, f"select {what} from {view} where parameter_definition_id in (select unnest(?))", definitions
-        )
+        self._read_maps({head: maps[head][0] for head in to_read if head in maps})
+        self._read_lists({head: lists[head] for head in to_read if head in lists})
 
     def _place(self, head: _Head) -> tuple[str, str, ByName, str]:
         return *self._definitions[head.definition], self._entities[head.entity][1], self._alternatives[head.alternative]
@@ -586,17 +582,12 @@ class _Reader:
             raise ValueError("its keys are missing" if axis is None else f"keys of the kind '{axis.kind}'")
         return axis
 
-    def _read_axes(self, rows: list[tuple]) -> None:
-        """The keys of the axes that *rows* name."""
-        self._axes: dict[int, _Axis] = {}
-        ids = sorted({id_ for row in rows for id_ in row if id_ is not None})
-        if not ids:
-            return
-        positions = self._some_rows(
-            _ROWS_AT_A_TIME,
+    def _read_axes(self, named: set[int | None]) -> None:
+        """Read the keys of the axes *named* that are not read yet."""
+        ids = sorted(id_ for id_ in named if id_ is not None and id_ not in self._axes)
+        positions = (row for some in _in_parts(ids, lambda _: 1, _AXES_PER_QUERY) for row in self._rows(
             "select axis_id, kind, pos, ordinal, label, ts, num, coord from axis_position "
-            "where axis_id in (select unnest(?)) order by axis_id, ordinal", ids,
-        )
+            "where axis_id in (select unnest(?)) order by axis_id, ordinal", some))
         for (id_, kind), of_axis in groupby(positions, key=lambda row: row[:2]):
             keys, places = [], []
             for _, _, place, _, label, stamp, number, coordinate in of_axis:
@@ -606,22 +597,19 @@ class _Reader:
             order = {place: at for at, place in enumerate(places)}
             self._axes[id_] = _Axis(kind, keys, None if places == list(range(len(places))) else places, order)
 
-    def _read_maps(self, heads: list[_Head]) -> None:
-        """Add the values that are stored with a row for each of their entries: those with texts or with gaps."""
-        if not heads:
-            return
+    def _read_maps(self, sizes: dict[_Head, int]) -> None:
+        """Add the values that are stored with a row for each of their entries, those with texts or with gaps; *sizes* says
+        how many each has."""
         chosen = ("from value_long_current v join (select unnest(?) as d, unnest(?) as e, unnest(?) as a) w "
                   "on v.parameter_definition_id = w.d and v.entity_id = w.e and v.alternative_id = w.a")
-        ids = [list(column) for column in zip(*heads, strict=True)]
-        self._read_axes(self._rows(f"select distinct {_AXES} {chosen}", *ids))
-        rows = self._some_rows(
-            _ROWS_AT_A_TIME,
-            f"select d, e, a, parameter_type_id, {_AXES}, i1_pos, i2_pos, i3_pos, i4_pos, {_PAYLOAD} {chosen} order by d, e, a", *ids,
-        )
-        for place, of_value in groupby(rows, key=lambda row: row[:3]):
-            entries = [row[3:] for row in of_value]
-            head = _Head(*place)
-            self._add(head, "map", lambda head=head, entries=entries: self._map_of_entries(head.definition, entries))
+        for some in _in_parts(sizes, sizes.__getitem__, _ENTRIES_AT_A_TIME):
+            rows = self._rows(f"select d, e, a, parameter_type_id, {_AXES}, i1_pos, i2_pos, i3_pos, i4_pos, {_PAYLOAD} {chosen} "
+                              "order by d, e, a", *(list(ids) for ids in zip(*some, strict=True)))
+            self._read_axes({id_ for row in rows for id_ in row[4:8]})
+            for place, of_value in groupby(rows, key=lambda row: row[:3]):
+                entries = [row[3:] for row in of_value]
+                head = _Head(*place)
+                self._add(head, "map", lambda head=head, entries=entries: self._map_of_entries(head.definition, entries))
 
     def _map_of_entries(self, definition: int, entries: list[tuple]) -> tuple[Any, str]:
         paths, plain = [], True
@@ -645,21 +633,25 @@ class _Reader:
     def _is_array(self, axes: list[int]) -> bool:
         return self._axis(axes[-1]).kind == "integer"
 
-    def _read_lists(self, ids: list[int]) -> None:
-        """Add the values that are stored as one list of numbers over all their keys."""
-        if not ids:
-            return
-        chosen = "from value_array_current where array_id in (select unnest(?))"
-        self._read_axes(self._rows(f"select distinct {_AXES} {chosen}", ids))
-        for definition, entity, alternative, type_, *axes, numbers, whole_numbers in self._some_rows(
-            _LISTS_AT_A_TIME,
-            f'select parameter_definition_id, entity_id, alternative_id, parameter_type_id, {_AXES}, "values", values_int {chosen}', ids,
-        ):
-            used = [id_ for id_ in axes if id_ is not None]
-            leaves = whole_numbers if numbers is None else numbers
-            self._add(_Head(definition, entity, alternative), "map",
-                      lambda definition=definition, type_=type_, used=used, leaves=leaves: (
-                          self._map_of_list(definition, type_, used, leaves)))
+    def _read_lists(self, stored: dict[_Head, tuple]) -> None:
+        """Add the values that are stored as one list of numbers over all their keys; *stored* has the id, the type and the
+        axes of each."""
+        self._read_axes({id_ for _, _, *axes in stored.values() for id_ in axes})
+
+        def size(head: _Head) -> int:
+            return math.prod(len(self._axes[id_].keys) for id_ in stored[head][2:] if id_ in self._axes)
+
+        for some in _in_parts(stored, size, _NUMBERS_AT_A_TIME):
+            numbers = {row[0]: row[1:] for row in self._rows(
+                'select array_id, "values", values_int from value_array_current where array_id in (select unnest(?))',
+                [stored[head][0] for head in some])}
+            for head in some:
+                array, type_, *axes = stored[head]
+                used = [id_ for id_ in axes if id_ is not None]
+                floats, whole_numbers = numbers.pop(array)
+                leaves = whole_numbers if floats is None else floats
+                self._add(head, "map", lambda head=head, type_=type_, used=used, leaves=leaves: (
+                    self._map_of_list(head.definition, type_, used, leaves)))
 
     def _map_of_list(self, definition: int, type_: int | None, axes: list[int], leaves: list) -> tuple[Any, str]:
         levels = self._levels(definition, type_, axes)
@@ -677,6 +669,22 @@ class _Reader:
             return MapValue(name, key_type, keys, part if places[depth] is None else [part[at] for at in starts])
 
         return _finished(under(0, 0, len(leaves)), plain=True, array=self._is_array(axes))
+
+
+def _in_parts(items: Iterable[_T], size: Callable[[_T], int], most: int) -> Iterator[list[_T]]:
+    """The *items* in their order, in parts that together are not larger than *most*, but for a larger one alone, and have at
+    most :data:`_IDS_PER_QUERY` items."""
+    part: list[_T] = []
+    held = 0
+    for item in items:
+        of_item = size(item)
+        if part and (held + of_item > most or len(part) == _IDS_PER_QUERY):
+            yield part
+            part, held = [], 0
+        part.append(item)
+        held += of_item
+    if part:
+        yield part
 
 
 # -- the stored forms ----------------------------------------------------------------------------------------

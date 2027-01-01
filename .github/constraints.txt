@@ -9,3 +9,5 @@ pandas==3.1.2
 # numpy 2.5 needs Python 3.12; the 3.11 job tests the newest 2.4.
 numpy==2.5.5; python_version >= "3.12"
 numpy==2.4.6; python_version < "3.12"
+# The nodal extra: reads nodal-db files.
+duckdb==2.0.1

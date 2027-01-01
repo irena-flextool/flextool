@@ -1,0 +1,332 @@
+"""``load_input`` of a nodal-db file gives what it gives for the Spine database that the file was made from, and says what is
+wrong with a file in the same words.  The file is stored (``nodal_files/make_case.py`` makes it): ``nodal_db``, which writes
+such files, is not in CI."""
+
+from __future__ import annotations
+
+import lzma
+import subprocess
+import sys
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from flextool import run_record
+from flextool._errors import FlexToolConfigError, InputInUseError, InputVersionError
+from flextool.input_data import ArrayValue, InputData, MapValue, UnreadValue, load_input, load_when_free, nodal
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
+from tests.db_utils import new_db
+from tests.input_data.nodal_files.case import rows
+
+duckdb = pytest.importorskip("duckdb", minversion="2.0")
+STORED = Path(__file__).parent / "nodal_files" / "case.duckdb.xz"
+
+
+@pytest.fixture(scope="module")
+def unpacked() -> bytes:
+    return lzma.decompress(STORED.read_bytes())
+
+
+@pytest.fixture
+def file(tmp_path, unpacked) -> Path:
+    (tmp_path / "case.duckdb").write_bytes(unpacked)
+    return tmp_path / "case.duckdb"
+
+
+@pytest.fixture(scope="module")
+def pair(tmp_path_factory, unpacked) -> tuple[str, Path]:
+    """The Spine database and the nodal-db file with the same contents; the tests only read them."""
+    folder = tmp_path_factory.mktemp("pair")
+    (folder / "case.duckdb").write_bytes(unpacked)
+    return new_db(folder / "case.sqlite", **rows()), folder / "case.duckdb"
+
+
+def change(file: Path, *statements: str) -> Path:
+    connection = duckdb.connect(str(file))
+    try:
+        for statement in statements:
+            connection.execute(statement)
+    finally:
+        connection.close()
+    return file
+
+
+def contents(value: object) -> object:
+    """A value as plain data with the types of its keys; without the names of the levels, which a nodal-db file has from
+    FlexTool's template."""
+    if isinstance(value, MapValue):
+        return value.key_type, [(key, contents(leaf)) for key, leaf in zip(value.indexes, value.values, strict=True)]
+    return (value.value_type, list(value.values)) if isinstance(value, ArrayValue) else value
+
+
+def asked(read: Callable[[], object]) -> object:
+    """What *read* gives, or the message that it was not read."""
+    try:
+        return read()
+    except KeyError as not_read:
+        return str(not_read)
+
+
+def everything(data: InputData) -> dict:
+    whole = data.whole
+    return {
+        "scenario": (data.scenario, data.alternatives),
+        "scenarios": dict(whole.scenarios),
+        "classes": {c.name: (c.dimensions, c.active_by_default, c.description or None) for c in data.classes.values()},
+        "value lists": dict(data.value_lists),
+        "definitions": {key: (type(d.default), d.default, d.default_type, d.value_list, d.description or None)
+                        for key, d in data.definitions.items()},
+        "entities": {name: asked(lambda name=name: list(data.entities(name))) for name in data.classes},
+        "values": {key: asked(lambda key=key: [(v.entity, v.alternative, v.type, v.origin, contents(v.value))
+                                               for v in data.values(*key).stored()]) for key in data.definitions},
+        "whole values": {key: [(v.entity, v.alternative, v.type, contents(v.value)) for v in table.stored()]
+                         for key, table in whole.values.items()},
+        "profiles": asked(lambda: {k: sorted(v) for k, v in whole.profile_alternatives.items()}),
+        "storages": asked(lambda: {k: sorted(v) for k, v in whole.storage_alternatives.items()}),
+        "metadata": dict(whole.metadata),
+        "details": whole.details and {
+            name: getattr(whole.details, name) for name in
+            ("version", "alternative_descriptions", "scenario_descriptions", "entity_descriptions", "entity_names", "activity")},
+    }
+
+
+FEW = [("node", "inflow"), "solve"]
+
+
+@pytest.mark.parametrize("arguments", [
+    {"scenario": "up"}, {"scenario": "down"}, {"scenario": "low_only"}, {"alternatives": "all"},
+    {"scenario": "up", "parameters": FEW}, {"alternatives": "all", "parameters": FEW},
+    {"scenario": "up", "parameters": "names"}, {"alternatives": "all", "parameters": "names"},
+    {"scenario": "up", "classes": ["farm__sleeper", "node"]}, {"alternatives": "all", "classes": ["farm__sleeper", "node"]},
+    {"alternatives": "all", "parameters": "names", "classes": []},
+], ids=str)
+def test_the_input_is_that_of_the_spine_database(pair, arguments):
+    spine, stored = (everything(load_input(source, **arguments)) for source in pair)
+    for part, expected in spine.items():
+        assert stored[part] == expected, part
+
+
+def test_the_values_by_hand(pair):
+    data = load_input(pair[1], "up")
+    got = {key: {v.entity: v.value for v in data.values(*key).stored()} for key in
+           (("farm", "plain"), ("node", "inflow"), ("unit", "delay"), ("farm", "three"), ("farm", "load_named"), ("solve", "realized_periods"))}
+    assert got["farm", "plain"] == {("b farm",): None}  # (the null of the higher alternative; the other farm is not active)
+    assert got["node", "inflow"] == {("west",): -7.0, ("east",): -5.0}
+    delay = got["unit", "delay"]["plant",]
+    assert (delay.index_name, delay.key_type, delay.indexes, delay.values) == ("delay_hours", "float", [0.5, 2.0], [0.25, 0.75])
+    three = got["farm", "three"]["b farm",]
+    assert three.indexes == ["z", "a"] and three.values[1].indexes == ["p2", "p1"] and three.values[1].values[0].values == [5.0, 6.0]
+    assert got["farm", "load_named"]["b farm",].key_type == "str"  # (a level named "load" of a parameter that is not FlexTool's)
+    assert list(got["solve", "realized_periods"]["main",].values) == ["p2", "p1"]
+    # s1 is switched off in the higher alternative, which says nothing of s2.
+    assert list(data.entities("farm__sleeper")) == [("b farm", "s2")]
+
+
+def test_the_run_record_gets_the_data_version(pair, monkeypatch):
+    noted = {}
+    monkeypatch.setattr(run_record, "active", lambda: type("Record", (), {"note_input": lambda self, **facts: noted.update(facts)})())
+    load_input(pair[1], "up", parameters="names")
+    assert noted == {"db_version": FLEXTOOL_DB_VERSION}
+
+
+# -- what is refused, with the words of the Spine loader where it refuses the same
+
+
+@pytest.mark.parametrize("arguments", [
+    {"scenario": "no_such"}, {"scenario": "UP"}, {"scenario": "empty"}, {"scenario": "up", "parameters": ["no_such"]},
+    {"scenario": "up", "classes": ["no_such"]}, {"scenario": "up", "alternatives": "all"}, {"scenario": "up", "alternatives": "one"},
+    {"alternatives": "all", "parameters": ["unit"], "classes": ["node"]}], ids=str)
+def test_what_cannot_be_read_is_refused_in_the_same_words(pair, arguments):
+    said = []
+    for source in pair:
+        with pytest.raises((FlexToolConfigError, ValueError)) as error:
+            load_input(source, **arguments)
+        said.append((type(error.value), str(error.value)))
+    assert said[0] == said[1]
+
+
+def test_a_changed_default_is_refused_before_a_value_is_read(tmp_path, file):
+    change(file, "update definition_value_scalar set v_float = 0.5 where valid_to_commit is null and parameter_definition_id in "
+                 "(select d.id from parameter_definition_current d join entity_class_current c on c.id = d.entity_class_id "
+                 "where c.name = 'unit' and d.name = 'efficiency')",
+           "drop view value_scalar_current")
+    with pytest.raises(FlexToolConfigError, match=r"(?s)1 default that differs from FlexTool's:\n  unit\.efficiency: 0\.5 \(FlexTool: 1\)") as error:
+        load_input(file, "up")
+    assert "flextool-reset-defaults" not in str(error.value)  # (that command changes Spine databases)
+    with pytest.raises(FlexToolConfigError, match="1 default that differs"):
+        load_input(file, alternatives="all", refuse_changed_defaults=True)
+    assert load_input(file, alternatives="all", parameters="names").definitions["unit", "efficiency"].default == 0.5
+
+
+def _of(parameter: str) -> str:
+    return f"parameter_definition_id in (select id from parameter_definition_current where name = '{parameter}')"
+
+
+UNREADABLE = {
+    "another kind of value": (f"update value_scalar set value_kind = 'colour' where {_of('plain')} and value_kind = 'float'",
+                              "plain", "a value of the kind 'colour'"),
+    "a missing value": (f"update value_scalar set v_float = null where {_of('plain')} and value_kind = 'float'", "plain", "the float is missing"),
+    "a text for a number key": (f"update axis_label set label = 'soon' where label = '0.5' and axis_id in "
+                                f"(select axis1_id from value_array where {_of('delay')})", "delay", "could not convert string to float: 'soon'"),
+    "too few numbers": (f'update value_array set "values" = [1.0] where {_of("dated")}', "dated", "it does not have one number for each of its keys"),
+}
+
+
+@pytest.mark.parametrize("case", UNREADABLE)
+def test_an_unreadable_value_stops_a_run_and_not_a_load_of_everything(file, case):
+    statement, parameter, reason = UNREADABLE[case]
+    change(file, statement)
+    with pytest.raises(FlexToolConfigError) as error:
+        load_input(file, "low_only")
+    cls, entity = ("unit", "plant") if parameter == "delay" else ("farm", "b farm")
+    lines = str(error.value).split("\n")
+    assert lines[:5] == ["Input data found in a parameter could not be read.", f"Entity class: {cls}", f"Entity: {entity}",
+                         "Alternative: low", f"Parameter: {parameter}"]
+    assert lines[-1] == f"Reason: {reason}"
+    kept = {v.alternative: v.value for v in load_input(file, alternatives="all").values(cls, parameter).stored() if v.entity == (entity,)}["low"]
+    assert isinstance(kept, UnreadValue) and kept.problem == str(error.value)
+
+
+def test_a_key_that_stands_twice(file):
+    change(file, f"update axis_label set label = 'p2' where label = 'p1' and axis_id in (select axis1_id from value_long where {_of('period_timeset')})")
+    with pytest.raises(FlexToolConfigError, match=r"(?s)^The key 'p2' stands twice in a map .*\nEntity: main\nAlternative: low\nParameter: period_timeset$"):
+        load_input(file, "low_only")
+    kept = {v.alternative: v.value for v in load_input(file, alternatives="all").values("solve", "period_timeset").stored()}
+    assert kept["low"].problem.startswith("The key 'p2' stands twice in a map") and kept["high"].indexes == ["p3"]
+
+
+PROPERTY = "update database_property set value = '{}' where key = '{}'"
+
+
+@pytest.mark.parametrize("value, key, state, says", [
+    ("90", "template_version", "older", r"is at FlexTool data version 90; this FlexTool needs version \d+\. .* convert the Spine database again\."),
+    ("9999", "template_version", "newer", r"is at FlexTool data version 9999, newer than this FlexTool .* Update FlexTool"),
+    ("new", "template_version", "unreadable", "'new' is no whole number"),
+    ("other", "template_name", "no_version", "not a FlexTool database: it has the template 'other', not 'flextool'"),
+    ("12", "schema_version", "schema", "has version 12 of nodal-db's schema; this FlexTool reads version 13.* convert the Spine database again"),
+    ("14", "schema_version", "schema", "has version 14 of nodal-db's schema; this FlexTool reads version 13. Update FlexTool")])
+def test_another_version_stops_before_a_value_is_read(file, value, key, state, says):
+    change(file, PROPERTY.format(value, key), "drop view value_scalar_current")
+    with pytest.raises(InputVersionError, match=says) as error:
+        load_input(file, "up")
+    assert error.value.state == state
+
+
+def test_another_duckdb_database_is_named(tmp_path):
+    change(tmp_path / "other.duckdb", "create table a as select 1 as b")
+    with pytest.raises(InputVersionError, match="other.duckdb is a DuckDB database, but not a nodal-db file"):
+        load_input(tmp_path / "other.duckdb", "up")
+
+
+@pytest.mark.parametrize("length", [5000, 1_000_000])
+def test_a_damaged_file_is_named(file, unpacked, length):
+    file.write_bytes(unpacked[:length])
+    with pytest.raises(FlexToolConfigError, match=r"case\.duckdb could not be read: the file is damaged or not complete"):
+        load_input(file, "up")
+
+
+def test_a_file_of_a_newer_duckdb_is_named(file, monkeypatch):
+    def connect(*_, **__):  # (the version is under a checksum of the file, so a file cannot be changed to have another)
+        raise duckdb.IOException("IO Error: Trying to read a database file with version number 1200, but we can only read others")
+
+    monkeypatch.setattr(duckdb, "connect", connect)
+    with pytest.raises(FlexToolConfigError, match=r'was written by another version of DuckDB .*pip install --upgrade "flextool\[nodal\]"'):
+        load_input(file, "up")
+
+
+def test_the_file_is_known_by_its_content(tmp_path, file, pair):
+    file.rename(tmp_path / "model.sqlite")
+    assert load_input(tmp_path / "model.sqlite", "up").scenario == "up"
+    (tmp_path / "spine.duckdb").write_bytes(Path(pair[1]).with_suffix(".sqlite").read_bytes())
+    assert load_input(tmp_path / "spine.duckdb", "up").scenario == "up"
+
+
+def test_without_duckdb_the_extra_is_named(file, monkeypatch):
+    monkeypatch.setitem(sys.modules, "duckdb", None)
+    with pytest.raises(FlexToolConfigError, match=r'case\.duckdb is a nodal-db file\. .*pip install "flextool\[nodal\]"'):
+        load_input(file, "up")
+
+
+def test_an_old_duckdb_is_named(file, monkeypatch):
+    monkeypatch.setattr(duckdb, "__version__", "1.4.4")
+    with pytest.raises(FlexToolConfigError, match=r"version 2 or newer; version 1\.4\.4 is installed.*flextool\[nodal\]"):
+        load_input(file, "up")
+
+
+# -- the file belongs to others too
+
+_WRITER = ("import duckdb, sys\nconnection = duckdb.connect(sys.argv[1])\nprint('open', flush=True)\nsys.stdin.readline()\n"
+           "connection.close()\n")
+
+
+@pytest.fixture
+def writer(file):
+    """Another program that has the file open to write, until its input ends."""
+    with subprocess.Popen([sys.executable, "-c", _WRITER, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                          encoding="utf-8") as other:
+        assert other.stdout.readline() == "open\n"
+        yield other
+
+
+def test_a_file_in_use_is_named(file, writer):
+    with pytest.raises(InputInUseError, match=r"^case\.duckdb is in use by another program \(waited 0\.1 s\)"):
+        load_input(file, "up", lock_timeout=0.1)
+    with pytest.raises(FlexToolConfigError, match=r"^case\.duckdb is in use by another program \(waited 0\.3 s\): close it, or let it finish"):
+        load_when_free(file, "up", wait=0.3)
+
+
+def test_a_file_that_becomes_free_is_read(file, writer):
+    release = threading.Timer(0.5, writer.stdin.close)
+    release.start()
+    assert load_when_free(file, "up", wait=60.0).scenario == "up"
+    release.join()
+
+
+def test_the_file_is_free_after_a_load_and_after_an_error(file):
+    load_input(file, "up")
+    with pytest.raises(FlexToolConfigError):
+        load_input(file, "no_such")
+    change(file, "create table written as select 1 as a")  # (this process could not open it in another way beside an open connection)
+    file.rename(file.with_name("moved.duckdb"))
+
+
+def test_several_loads_at_a_time(file):
+    found = []
+    threads = [threading.Thread(target=lambda: found.append(load_input(file, "up").scenario)) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert found == ["up"] * 4
+
+
+# -- the SQL that comes with the file
+
+
+@pytest.mark.parametrize("does", ["select content from read_text('{secret}')", "select file from glob('{folder}/*')"])
+def test_the_sql_of_a_file_reaches_no_other_file(file, tmp_path, does):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("SECRET-123", encoding="utf-8")
+    does = does.format(secret=secret.as_posix(), folder=tmp_path.as_posix())
+    change(file, f"create or replace view alternative_current as select 1 as id, ({does} limit 1) as name")
+    with pytest.raises(FlexToolConfigError, match="disabled by configuration") as error:
+        load_input(file, "up")
+    assert "SECRET-123" not in str(error.value)
+
+
+def test_names_with_quotes_are_only_names(file):
+    name = "x' or 1=1; drop table entity; --"
+    change(file, f"update scenario set name = '{name.replace(chr(39), 2 * chr(39))}' where name = 'up'")
+    assert load_input(file, name).alternatives == ("low", "high")
+
+
+def test_a_load_changes_nothing_in_the_folder(file, unpacked):
+    load_input(file, alternatives="all")
+    assert file.read_bytes() == unpacked and [path.name for path in file.parent.iterdir()] == ["case.duckdb"]
+
+
+def test_the_connection_is_locked(file):
+    with nodal._open(file, 0) as connection, pytest.raises(duckdb.Error, match="configuration has been locked"):
+        connection.execute("set enable_external_access = true")
