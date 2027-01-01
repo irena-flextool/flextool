@@ -33,6 +33,7 @@ from flextool.update_flextool.shipped_schema import shipped_schema
 
 if TYPE_CHECKING:
     from flextool.input_data._data import Definition, InputData
+    from flextool.input_data._request import Purpose
 
 #: The data version is stored in this definition's default.
 VERSION_DEFINITION = ("model", "version")
@@ -217,14 +218,15 @@ def difference_line(difference: DefaultDifference) -> str:
 
 
 def differences_message(found: list[DefaultDifference], overwritten: Collection[str] = (),
-                        path: str | Path | None = None) -> str:
+                        path: str | Path | None = None, purpose: Purpose = "run") -> str:
     """The message for a database with the differences *found*: at most :data:`MESSAGE_LINES` of them, and what to do.
 
     *overwritten*: the parameters (``class.parameter``) among them that an old Spine library probably changed
     (``value_list_history.overwritten_defaults``).  Their values must not go to the entities: the repair tool puts them
     right, and the general advice is for the other differences only.  *path*: the database file; with it, and nothing
     *overwritten*, the message ends with the command that resets the defaults.  When that command cannot help
-    (:func:`not_flextools_lists`), the message says so and names what works."""
+    (:func:`not_flextools_lists`), the message says so and names what works.  *purpose*: what the database was to be used
+    for; an export has a reason of its own, and its message has the command of the repair tool too."""
     lines = [f"  {difference_line(d)}" for d in found[:MESSAGE_LINES]]
     if len(found) > MESSAGE_LINES:
         lines.append(f"  and {len(found) - MESSAGE_LINES} more")
@@ -233,17 +235,22 @@ def differences_message(found: list[DefaultDifference], overwritten: Collection[
     # Only empty ones: nobody chose them, and there is no value to give.
     advice = ("give the value to the entities that should have it and set the default back to FlexTool's." if changed
               else "set the defaults to FlexTool's." if others else "")
-    refusal = "FlexTool does not run such a database"
-    if changed:
+    refusal = f"FlexTool does not {purpose} such a database"
+    if purpose == "export":
+        what = ["A workbook does not carry changed defaults, so the imported model would give other results."]
+    elif changed:
         what = [f"{refusal}: a changed default would count for some entities and not for others."]
     else:
         what = [f"{refusal}."]
     if not overwritten and (lists := not_flextools_lists(found)):
         return "\n".join([_first_line(found), *lines, *what, lists, _what_works(path)])
     if overwritten:
+        repair = "flextool-repair-value-list"
         what.append(f"An old fault in a Spine library has probably changed {listed(overwritten)} to cumulative_limits "
-                    "(warning W-0490). Do not give this value to the entities. The command flextool-repair-value-list "
-                    "writes a repaired copy of the database.")
+                    "(warning W-0490). Do not give this value to the entities. "
+                    + (f"This command writes a repaired copy of the database, to export instead:  {repair} {quoted_for(path)}"
+                       if purpose == "export" and path is not None else
+                       f"The command {repair} writes a repaired copy of the database."))
         if advice:
             what.append(f"For the others, in the repaired copy: {advice}")
     elif changed:

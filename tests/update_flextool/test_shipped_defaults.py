@@ -81,7 +81,7 @@ def _shown_path(url: str) -> str:
 
 def _check(url: str) -> None:
     with open_database_mapping(url) as db:
-        check_defaults(db)
+        check_defaults(db, purpose="run")
 
 
 def _message(url: str) -> str:
@@ -442,7 +442,7 @@ def test_a_calibration_stops_with_the_message(tests_db, tmp_path, capsys) -> Non
                       "--output-location", str(tmp_path / "out")]) == 1
     err = capsys.readouterr().err
     assert err.endswith("calibration failed: The input database has 1 default that differs from FlexTool's:\n"
-                        "  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY + REMEDY
+                        "  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY.replace("run", "use") + REMEDY
                         + BOTH.replace("DB", _shown_path(tests_db)) + "\n")
 
 
@@ -466,7 +466,7 @@ def test_a_run_checks_once_not_per_solve(tmp_path, monkeypatch, scenario, solves
 
     calls = []
     original = _database_checks.check_defaults
-    monkeypatch.setattr(_database_checks, "check_defaults", lambda db: (calls.append(1), original(db)))
+    monkeypatch.setattr(_database_checks, "check_defaults", lambda db, **said: (calls.append(1), original(db, **said)))
     steps = run_chain_from_db(new_db(tmp_path / "d.sqlite", FIXTURES / "tests.json"), scenario,
                               work_folder=tmp_path / "work")
     assert len(steps) == solves

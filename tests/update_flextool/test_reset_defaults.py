@@ -348,7 +348,7 @@ def test_the_lp_before_and_after(tmp_path, monkeypatch, key, default, honoured) 
                 _put(db, key[0], byname, key[1], chain[0][1], default)
         db.commit_session("by hand")
     with monkeypatch.context() as off:
-        off.setattr(_database_checks, "check_defaults", lambda db: None)
+        off.setattr(_database_checks, "check_defaults", lambda db, **_: None)
         before = lps(url, "before")
     outcome = reset_database(path)
     assert outcome.staged.can_change
@@ -505,7 +505,7 @@ def test_the_lp_of_a_map_with_gaps_and_the_report(tmp_path, monkeypatch, key, de
         return list(run_chain_from_db(url, "multi_year", work_folder=tmp_path / work, keep_solutions=True).values())
 
     with monkeypatch.context() as off:
-        off.setattr(_database_checks, "check_defaults", lambda db: None)
+        off.setattr(_database_checks, "check_defaults", lambda db, **_: None)
         before = lps("before")
     (reset,) = reset_database(path).staged.resets
     assert reset.can_change and reset.written == ()

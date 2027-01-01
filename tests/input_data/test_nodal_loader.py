@@ -146,8 +146,30 @@ def test_a_changed_default_is_refused_before_a_value_is_read(tmp_path, file):
         load_input(file, "up")
     assert "flextool-reset-defaults" not in str(error.value)  # (that command changes Spine databases)
     with pytest.raises(FlexToolConfigError, match="1 default that differs"):
-        load_input(file, alternatives="all", refuse_changed_defaults=True)
+        load_input(file, alternatives="all", purpose="export")
     assert load_input(file, alternatives="all", parameters="names").definitions["unit", "efficiency"].default == 0.5
+
+
+def test_an_export_that_is_refused_says_so(file):
+    """A nodal-db file is made again, not upgraded; ``flextool-reset-defaults`` does not take one."""
+    from flextool.export_to_tabular.db_reader import read_database
+
+    change(file, "update definition_value_scalar set v_float = 0.5 where valid_to_commit is null and parameter_definition_id in "
+                 "(select d.id from parameter_definition_current d join entity_class_current c on c.id = d.entity_class_id "
+                 "where c.name = 'unit' and d.name = 'efficiency')")
+    with pytest.raises(FlexToolConfigError) as error:
+        read_database(str(file))
+    assert str(error.value) == (
+        f"{file} was not exported. The input database has 1 default that differs from FlexTool's:\n"
+        "  unit.efficiency: 0.5 (FlexTool: 1)\n"
+        "A workbook does not carry changed defaults, so the imported model would give other results.\n"
+        "To put it right, give the value to the entities that should have it and set the default back to FlexTool's.")
+    change(file, PROPERTY.format("90", "template_version"))
+    with pytest.raises(FlexToolConfigError) as error:
+        read_database(str(file))
+    assert str(error.value) == (
+        f"{file} was not exported. The input database is at FlexTool data version 90; this FlexTool needs version "
+        f"{FLEXTOOL_DB_VERSION}. A nodal-db file cannot be upgraded yet: convert the Spine database again.")
 
 
 def _of(parameter: str) -> str:

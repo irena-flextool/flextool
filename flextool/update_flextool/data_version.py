@@ -18,6 +18,10 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from flextool.input_data._request import Purpose
 
 
 class DataVersionError(ValueError):
@@ -50,15 +54,15 @@ _TIME_CLASS, _LATER_TIME_CLASS = "timeblockSet", "timeset"
 LATER_DEFINITIONS = (("group", "share_loss_of_load"), ("group", "output_aggregate_flows"), ("solve", "stochastic_branches"))
 
 
-def newer_version_message(found: float, subject: str = "The input database") -> str:
+def newer_version_message(found: float, subject: str = "The input database", purpose: Purpose = "run") -> str:
     """The sentence for a database at data version *found*, newer than this FlexTool (the run error, the window's
-    box, the migration's refusal)."""
+    box, the migration's refusal); *purpose*: what it was to be used for."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
     shown = int(found) if float(found).is_integer() else found
     return (
         f"{subject} is at FlexTool data version {shown}, newer than this FlexTool (version {FLEXTOOL_DB_VERSION}). "
-        "Update FlexTool (flextool-update, or pip install --upgrade flextool) to run it."
+        f"Update FlexTool (flextool-update, or pip install --upgrade flextool) to {purpose} it."
     )
 
 

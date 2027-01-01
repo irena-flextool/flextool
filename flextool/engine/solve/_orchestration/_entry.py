@@ -554,7 +554,7 @@ def _run_chain_from_db(
     _t_read_input_start = time.perf_counter()
     # The scenario's input, read once: a database of another version, a value that cannot be read or a key that
     # stands twice in one map stops the run here, before the input checks.  One that another program is using is waited for.
-    input_data = load_when_free(db_url, scenario_name, wait=LONGEST_WAIT, for_run=True, logger=logger)
+    input_data = load_when_free(db_url, scenario_name, wait=LONGEST_WAIT, purpose="run", logger=logger)
     # Behaviour-change notices fire only for an upgraded database's markers; each entity once per run.
     _behaviour_changes.use_markers(_behaviour_changes.markers_of(input_data.whole.metadata))
     _memrec.checkpoint("input_data_loaded", logger, user_label="Input data read")

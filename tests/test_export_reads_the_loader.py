@@ -3,7 +3,9 @@ that it refuses: the command ends with the message, and a workbook that is there
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import openpyxl
@@ -18,14 +20,17 @@ from spinedb_api import (
     to_database,
 )
 
+from flextool._child_python import quoted_for
 from flextool._errors import FlexToolConfigError
 from flextool.cli import cmd_export_to_tabular
 from flextool.export_to_tabular.db_reader import UnexportableValueError, read_database
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.input_data import ArrayValue, MapValue
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import new_db, plain, round_trip, stored_values
+from tests.update_flextool._value_list_cases import make_hit
 
 NODES = [("node", "west"), ("node", "east")]
 
@@ -211,27 +216,88 @@ def _with_default(url: str, cls: str, name: str, value) -> str:
     return url
 
 
+#: The database as the user names it (the commands run in its folder), and as the commands of a message do.
+AS_GIVEN = "sqlite:///source.sqlite"
+
+
+def _whole_path(folder: Path) -> str:
+    return quoted_for(folder / "source.sqlite")
+
+
 def test_an_older_database_is_to_be_upgraded_first(tmp_path, monkeypatch) -> None:
-    url = _with_default(_database(tmp_path), "model", "version", 81.0)
-    message = _refused_by_the_command(url, tmp_path, monkeypatch)
-    assert "is at FlexTool data version 81" in message and "flextool-migrate-database" in message
+    _with_default(_database(tmp_path), "model", "version", 81.0)
+    monkeypatch.chdir(tmp_path)
+    assert _refused_by_the_command(AS_GIVEN, tmp_path, monkeypatch) == (
+        "source.sqlite was not exported. The input database is at FlexTool data version 81; this FlexTool needs version "
+        f"{FLEXTOOL_DB_VERSION}. FlexTool does not export a database that has not been migrated.\n"
+        f"Migrate it first:  flextool-migrate-database {_whole_path(tmp_path)}\n"
+        "A frozen database is not migrated in place: add --copy-to NEW.sqlite to migrate a copy and export that.\n"
+        "(In the FlexTool window, Refresh migrates the input sources.)")
 
 
-def test_changed_defaults_are_refused_as_by_a_run(tmp_path, monkeypatch) -> None:
-    """The workbook would not carry them: an import gives FlexTool's defaults."""
-    url = _with_default(_database(tmp_path), "unit", "efficiency", 0.9)
-    message = _refused_by_the_command(url, tmp_path, monkeypatch)
-    assert "unit.efficiency: 0.9 (FlexTool: 1)" in message and "flextool-reset-defaults" in message
+def test_a_newer_database_needs_a_newer_flextool(tmp_path, monkeypatch) -> None:
+    _with_default(_database(tmp_path), "model", "version", 9999.0)
+    monkeypatch.chdir(tmp_path)
+    assert _refused_by_the_command(AS_GIVEN, tmp_path, monkeypatch) == (
+        "source.sqlite was not exported. The input database is at FlexTool data version 9999, newer than this FlexTool "
+        f"(version {FLEXTOOL_DB_VERSION}). Update FlexTool (flextool-update, or pip install --upgrade flextool) to export it.")
+
+
+def test_an_older_spine_schema_is_refused_for_the_export(tmp_path, monkeypatch) -> None:
+    _database(tmp_path)
+    with closing(sqlite3.connect(tmp_path / "source.sqlite")) as con:
+        con.execute("UPDATE alembic_version SET version_num = '989fccf80441'")
+        con.commit()
+    monkeypatch.chdir(tmp_path)
+    assert _refused_by_the_command(AS_GIVEN, tmp_path, monkeypatch) == (
+        "source.sqlite was not exported. The SpineDB schema of the input database is older than this FlexTool's spinedb_api, "
+        "and FlexTool does not upgrade it when it reads it.\n"
+        f"Migrate it first:  flextool-migrate-database {quoted_for('source.sqlite')}\n"
+        "A frozen database is not migrated in place: add --copy-to NEW.sqlite to migrate a copy and export that.\n"
+        "(In the FlexTool window, Refresh migrates the input sources.)")
+
+
+def test_changed_defaults_are_refused_because_the_workbook_does_not_carry_them(tmp_path, monkeypatch) -> None:
+    _with_default(_database(tmp_path), "unit", "efficiency", 0.9)
+    monkeypatch.chdir(tmp_path)
+    assert _refused_by_the_command(AS_GIVEN, tmp_path, monkeypatch) == (
+        "source.sqlite was not exported. The input database has 1 default that differs from FlexTool's:\n"
+        "  unit.efficiency: 0.9 (FlexTool: 1)\n"
+        "A workbook does not carry changed defaults, so the imported model would give other results.\n"
+        "To put it right, give the value to the entities that should have it and set the default back to FlexTool's.\n"
+        f"This command does both:  flextool-reset-defaults {_whole_path(tmp_path)}")
+
+
+def test_the_defaults_of_the_old_spine_fault_are_refused_with_the_repair_command(schema_db_url, tmp_path, monkeypatch) -> None:
+    case = make_hit(tmp_path, schema_db_url, name="source.sqlite")
+    monkeypatch.chdir(case.path.parent)
+    assert _refused_by_the_command(AS_GIVEN, tmp_path, monkeypatch) == (
+        "source.sqlite was not exported. The input database has 3 defaults that differ from FlexTool's:\n"
+        "  connection.invest_method: cumulative_limits (FlexTool: not_allowed)\n"
+        "  storage.invest_method: cumulative_limits (FlexTool: not_allowed)\n"
+        "  unit.invest_method: cumulative_limits (FlexTool: not_allowed)\n"
+        "A workbook does not carry changed defaults, so the imported model would give other results.\n"
+        "An old fault in a Spine library has probably changed connection.invest_method, storage.invest_method and "
+        "unit.invest_method to cumulative_limits (warning W-0490). Do not give this value to the entities. This command "
+        f"writes a repaired copy of the database, to export instead:  flextool-repair-value-list {quoted_for(case.path)}")
 
 
 def test_an_address_with_a_scenario_filter_is_refused(tmp_path, monkeypatch) -> None:
+    from spinedb_api.filters.renamer import entity_class_renamer_config
     from spinedb_api.filters.scenario_filter import scenario_filter_config
     from spinedb_api.filters.tools import append_filter_config
 
     url = append_filter_config(_database(tmp_path), scenario_filter_config("s"))
-    assert "Export without the filter." in _refused_by_the_command(url, tmp_path, monkeypatch)
-    with pytest.raises(FlexToolConfigError):
+    monkeypatch.chdir(tmp_path)
+    why = (" was not exported. Its address has a scenario or alternative filter, and a workbook holds the whole "
+           "database.\nExport it without the filter")
+    assert _refused_by_the_command(f"{AS_GIVEN}?spinedbfilter=cfg%3Ascenario%3As", tmp_path, monkeypatch) == (
+        f"source.sqlite{why}:  flextool-export-to-tabular {quoted_for(AS_GIVEN)} MODEL.xlsx")
+    # The command would lose the renamer.
+    url = append_filter_config(url, entity_class_renamer_config(node="bus"))
+    with pytest.raises(FlexToolConfigError) as refused:
         read_database(url)
+    assert str(refused.value) == f"{tmp_path / 'source.sqlite'}{why}."
 
 
 def test_a_database_that_is_not_there(tmp_path, monkeypatch) -> None:

@@ -10,9 +10,11 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
 
+from flextool._child_python import quoted_for
 from flextool._errors import FlexToolConfigError
 from flextool.input_data import ArrayValue, InputData, MapValue, SourceDetails, UnreadValue, load_input
-from flextool.update_flextool.db_handle import chooses_values, url_filters
+from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
+from flextool.update_flextool.db_handle import chooses_values, shown_url, url_filters
 
 
 class UnexportableValueError(ValueError):
@@ -145,6 +147,20 @@ def value_type(value: Any) -> str | None:
     return "float" if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def _refuse_filters(db_url: str) -> None:
+    """Refuse an address with a scenario or alternative filter; the message has the command without it, where no other
+    filter of the address (a renamer, say) would be lost."""
+    filters = url_filters(db_url)
+    if not chooses_values(filters):
+        return
+    path = sqlite_file_path(db_url)
+    whole = "."
+    if path is not None and all(chooses_values([one]) for one in filters):
+        whole = f":  flextool-export-to-tabular {quoted_for(sqlite_url_string(path.as_posix()))} MODEL.xlsx"
+    raise FlexToolConfigError("Its address has a scenario or alternative filter, and a workbook holds the whole database.\n"
+                              f"Export it without the filter{whole}")
+
+
 def read_database(db_url: str) -> DatabaseContents:
     """The contents of a FlexTool Spine DB: one load of every alternative (:func:`flextool.input_data.load_input`).
 
@@ -154,15 +170,16 @@ def read_database(db_url: str) -> DatabaseContents:
     A Spine time series is the time map that FlexTool reads; one that repeats or ignores the year has no sheet form (no
     FlexTool parameter takes it): it is left out, and one warning line names such values.
 
-    Raises ``FlexToolConfigError`` for a database that is not at this FlexTool's data version, for one whose parameter
-    defaults were changed, and for an address with a scenario or alternative filter (a workbook holds the whole
-    database); :class:`UnexportableValueError` for a value that cannot be read.
+    Raises ``FlexToolConfigError``, which names the database as *db_url* does, for a database that is not at this
+    FlexTool's data version, for one whose parameter defaults were changed, and for an address with a scenario or
+    alternative filter (a workbook holds the whole database); :class:`UnexportableValueError` for a value that cannot be read.
     """
-    if chooses_values(url_filters(db_url)):
-        raise FlexToolConfigError(
-            "The address of the database has a scenario or alternative filter, and a workbook holds the whole database. "
-            "Export without the filter.")
-    data = load_input(db_url, alternatives="all", refuse_changed_defaults=True)
+    try:
+        _refuse_filters(db_url)
+        data = load_input(db_url, alternatives="all", purpose="export")
+    except FlexToolConfigError as exc:
+        name = sqlite_file_path(db_url) or shown_url(db_url).partition("?")[0]
+        raise FlexToolConfigError(f"{name} was not exported. {exc}") from exc
     details = data.whole.details
     classes = [cls for cls in data.classes.values() if cls.installed]
     problems: list[str] = []

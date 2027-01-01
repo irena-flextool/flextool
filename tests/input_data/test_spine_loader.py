@@ -120,7 +120,7 @@ def test_an_inactive_entity_and_its_relationships_are_left_out(tmp_path):
 
 @pytest.mark.parametrize("default, expected", [(True, [("west",)]), (False, [])])
 def test_an_entity_no_alternative_speaks_of_has_the_activity_of_its_class(tmp_path, monkeypatch, default, expected):
-    monkeypatch.setattr(_database_checks, "check_defaults", lambda db: None)  # (one of the two is not FlexTool's)
+    monkeypatch.setattr(_database_checks, "check_defaults", lambda db, **_: None)  # (one of the two is not FlexTool's)
     url = database(tmp_path, entities=[["node", "west"]])
     change(url, f"UPDATE entity_class SET active_by_default = {int(default)} WHERE name = 'node'")
     data = load_input(url, "s")

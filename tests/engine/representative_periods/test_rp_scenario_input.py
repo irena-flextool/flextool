@@ -84,6 +84,7 @@ def test_the_commands_refuse_what_a_run_refuses(tmp_path, monkeypatch, capsys, c
     if statement == _OLDER:
         assert "Migrate it first:  flextool-migrate-database" in err
         assert "flextool-run" not in err            # (the --migrate of a run does not help here)
+        assert "FlexTool does not use a database that has not been migrated." in err and "a copy and use that." in err
     with open_database_mapping(url) as db:
         assert [a["name"] for a in db.find_alternatives()] == ["base"]
 

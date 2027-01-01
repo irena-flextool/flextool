@@ -119,12 +119,12 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   assistant tools", also for the other values of the entity.
 - **Excel export of a damaged value**: a value that cannot be read stopped the export with a Python error that did not say where it was.  The message now names the entity, the parameter and the alternative.
 - **The workbook export takes only a database that this FlexTool can run**: `flextool-export-to-tabular`, and the conversion to Excel in the window, now refuse a database at an older data version and one whose
-  parameter defaults were changed.  A workbook does not carry changed defaults, so the imported model gave other results without a message.  The message says what to do: upgrade the database
+  parameter defaults were changed.  A workbook does not carry changed defaults, so the imported model gave other results without a message.  The message names the file and says what to do: upgrade the database
   (`flextool-migrate-database`) or set the defaults back (`flextool-reset-defaults`).  A database whose own list of allowed values lacks FlexTool's default is still exported: that is the way to repair it.
   The command also refuses an address with a scenario or alternative filter; it exported that scenario only.
 - **Conversion of a database to Excel in the window**: when you chose to replace a workbook of the same name and the conversion failed, the old workbook was gone.  It now stays until the new one is complete;
   the same holds for a database that a converted workbook replaces.
-- **Representative periods of a database that cannot be run**: a database that needs an upgrade, or whose parameter defaults were changed, now always stops the two commands with the message of a run.  With `--solves` or
+- **Representative periods of a database that cannot be run**: a database that needs an upgrade, or whose parameter defaults were changed, now always stops the two commands with a message.  With `--solves` or
   `--invest-solves` the selection went on.  A Spine time series that repeats is refused too; until now it was left out without a message.
 - **Net-load iteration of an address with a scenario filter**, as Spine Toolbox gives it: the command wrote the selection and then stopped with a Python error.  It now stops before it writes, with a message.
 - **A file that is no Spine database** (missing, empty, damaged or of another program): the two commands for representative periods and `flextool-export-to-tabular` now give a message with the path of the file.  Some of these files gave

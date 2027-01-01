@@ -44,6 +44,7 @@ from flextool.input_data._data import (
 )
 from flextool.input_data._request import (
     LONGEST_WAIT,
+    Purpose,
     Wanted,
     check_alternatives,
     empty_scenario,
@@ -108,15 +109,14 @@ def load_input(
     parameters: Iterable[str | ParameterKey] | Literal["names"] | None = None,
     classes: Iterable[str] | None = None,
     lock_timeout: float | None = None,
-    refuse_changed_defaults: bool = False,
-    for_run: bool = False,
+    purpose: Purpose = "use",
     logger: logging.Logger | None = None,
     time_limit: float | None = None,
 ) -> InputData:
     """The input in the nodal-db file *path*: the options, the result and the errors of
     :func:`flextool.input_data.spine.load_input`.
 
-    *for_run* and *logger* change nothing here: a nodal-db file is not migrated. A file that is still in use after
+    *logger* changes nothing here: a nodal-db file is not migrated. A file that is still in use after
     *lock_timeout* seconds is an :class:`~flextool._errors.InputInUseError`. *time_limit* is how many
     seconds the reading may take after that (``None``: any): the file brings its own SQL, which need not end. One that takes
     longer is an :class:`~flextool._errors.InputTooSlowError`."""
@@ -128,8 +128,8 @@ def load_input(
     with _open(path, LONGEST_WAIT if lock_timeout is None else lock_timeout) as connection:
 
         def read() -> InputData:
-            reader = _Reader(connection, path, scenario, wanted, _check_version(connection, path))
-            return reader.read(check_defaults=scenario is not None or refuse_changed_defaults)
+            reader = _Reader(connection, path, scenario, wanted, _check_version(connection, path, purpose))
+            return reader.read(defaults_for=purpose if scenario is not None or purpose == "export" else None)
 
         return _in_time(connection, path, time_limit, read)
 
@@ -252,7 +252,7 @@ def _not_readable(path: Path, exc: Exception) -> FlexToolConfigError:
     )
 
 
-def _check_version(connection: Any, path: Path) -> int:
+def _check_version(connection: Any, path: Path, purpose: Purpose) -> int:
     """The FlexTool data version of the file, which must be this FlexTool's, in a schema of nodal-db that this module
     knows (:class:`InputVersionError` if not). nodal-db itself does not refuse to read another schema."""
     import duckdb
@@ -290,7 +290,7 @@ def _check_version(connection: Any, path: Path) -> int:
         )
     run_record.active().note_input(db_version=found)
     if found > FLEXTOOL_DB_VERSION:
-        raise InputVersionError(newer_version_message(found), "newer", found)
+        raise InputVersionError(newer_version_message(found, purpose=purpose), "newer", found)
     if found < FLEXTOOL_DB_VERSION:
         raise InputVersionError(
             f"The input database is at FlexTool data version {found}; this FlexTool needs version {FLEXTOOL_DB_VERSION}. {again}",
@@ -343,12 +343,12 @@ class _Reader:
             f"{self._path} is not in order: {what}. Another program left the file like this. Repair it there, or convert the "
             "Spine database again.")
 
-    def read(self, *, check_defaults: bool) -> InputData:
+    def read(self, *, defaults_for: Purpose | None) -> InputData:
         self._alternatives = dict(self._rows("select id, name from alternative_current order by id"))
         rank = self._read_scenarios()
         self._read_definitions()
-        if check_defaults:
-            self._check_defaults()
+        if defaults_for is not None:
+            self._check_defaults(defaults_for)
         if rank is not None and not rank:
             raise empty_scenario()
         read_classes = self._wanted.classes_to_read(self._dimensions)
@@ -461,7 +461,7 @@ class _Reader:
             return UnreadValue(b"", message(exc)), payload[0]
         return (float(value) if type(value) is int and self._scenario is None else value), type_
 
-    def _check_defaults(self) -> None:
+    def _check_defaults(self, purpose: Purpose) -> None:
         """Refuse a file whose defaults or ``active_by_default`` flags are not FlexTool's, as
         :func:`~flextool.input_data._database_checks.check_defaults` does."""
         from flextool.update_flextool.shipped_defaults import differences_message, input_differences, not_flextools_lists
@@ -470,7 +470,7 @@ class _Reader:
         self._add_definitions(builder)
         found = input_differences(builder.build())
         if found and not (self._scenario is None and not_flextools_lists(found)):
-            raise FlexToolConfigError(differences_message(found))
+            raise FlexToolConfigError(differences_message(found, purpose=purpose))
 
     # -- entities
 
