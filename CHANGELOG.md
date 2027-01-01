@@ -76,6 +76,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   FlexTool only reads such files and does not upgrade them, and the program that makes them from a FlexTool database is not part of FlexTool yet, so keep the Spine database.  See `docs/how_to/nodal_db.md`.
 
 ### Fixes
+- **A `NaN` in the input stops the run**, with the entity, the parameter, the alternative and the key of the value.  Until now most such models ended as solved, with every result zero.  As for a value that cannot be read, this
+  holds only for values that the scenario uses, and for FlexTool's own parameters.  Infinite numbers are still allowed.  The export to Excel names a `NaN` too instead of writing it, as the import refuses it.
 - **Net-load iteration with settings that you had used before: it solved with the representative periods of other settings.**  This concerns the command `python -m flextool.representative_periods.netload_iterate`, also in 4.9.0.
   - *When*: you ran it for a scenario, then with another `--n-rp`, `--period-length` or `--alternative-name` for the same scenario, and then with the first settings again.  The log named the right periods, but the investment
     solves, the capacities, the convergence and the cost were those of the second run's periods, and later runs of the scenario used them too.  The same happened when an alternative of your own above that of the iteration set

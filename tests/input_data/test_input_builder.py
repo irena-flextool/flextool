@@ -353,3 +353,30 @@ def test_an_input_is_made_without_spinedb_api():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", check=True)
     assert done.stdout.split() == ["False"]
+
+
+NAN = float("nan")
+
+
+@pytest.mark.parametrize("value, type_, key", [
+    (NAN, "float", None),
+    (periods(("p1", 1.0), ("p2", NAN)), "map", "p2"),
+    (MapValue("period", "str", ["p1"], [MapValue("time", "str", ["t1", "t2"], ["text", NAN])]), "map", "p1, t2"),
+    (ArrayValue("i", "float", [1.0, NAN]), "array", "entry 2")])
+def test_a_nan_is_refused_with_its_place(value, type_, key):
+    b = builder()
+    with pytest.raises(FlexToolConfigError) as error:
+        b.add_value("node", "inflow", ("west",), "low", value, type_)
+    assert str(error.value) == (
+        "A value of the input data is NaN (not a number), so FlexTool cannot calculate with it. Give a number, or remove the value."
+        "\nEntity class: node\nEntity: west\nAlternative: low\nParameter: inflow" + (f"\nKey: {key}" if key else ""))
+
+
+def test_infinite_numbers_and_a_nan_that_nothing_is_calculated_with_are_kept():
+    b = builder()
+    both = periods(("p1", float("inf")), ("p2", float("-inf")))  # (their sum is a NaN)
+    b.add_value("node", "inflow", ("west",), "low", both, "map")
+    b.add_value("node", "my_own", ("west",), "low", NAN, "float")
+    data = b.build()
+    assert [v.value.values for v in data.values("node", "inflow").stored()] == [both.values]
+    assert str([v.value for v in data.values("node", "my_own").stored()]) == "[nan]"

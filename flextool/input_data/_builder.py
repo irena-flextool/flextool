@@ -1,7 +1,7 @@
 """What a loader writes to: :class:`InputBuilder` makes the :class:`~flextool.input_data._data.InputData`.
 
 The rules that hold for every input format are here: how values are stored and which of them share a key list, their
-order, the error of a key that stands twice in one map, what is kept of the whole database, and the shipped classes
+order, the errors of a key that stands twice in one map and of a NaN, what is kept of the whole database, and the shipped classes
 and definitions that the source lacks.
 
 A loader (or a test) adds the classes and entities first, in the source's order, then the values, each as the object
@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from array import array
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -67,6 +68,10 @@ _NUMBER_TYPES = frozenset({float, int})
 
 class RepeatedKeyError(ValueError):
     """A key stands twice in one map."""
+
+
+class NotANumberError(ValueError):
+    """A value is NaN, or has one at the key that the error names."""
 
 
 class _KeyLists:
@@ -160,6 +165,16 @@ def _first_repeated(keys: Sequence) -> str | None:
     return next(str(key) for key in keys if key in seen or seen.add(key))
 
 
+def _first_nan(leaves: list) -> int | None:
+    """The place of the first NaN among the *leaves*."""
+    try:
+        if not math.isnan(sum(leaves)):  # (the common case of a long series; infinite numbers can give a NaN too)
+            return None
+    except (TypeError, OverflowError):  # texts and nulls, or a whole number that no float can hold
+        pass
+    return next((at for at, leaf in enumerate(leaves) if isinstance(leaf, float) and math.isnan(leaf)), None)
+
+
 def _digest(columns: Iterable[list]) -> bytes:
     """A digest of lists of keys: the lists themselves would hold every key as a Python text."""
     out = hashlib.blake2b(digest_size=16)
@@ -183,9 +198,10 @@ def _key_column(depth: int, keys: list, levels: Iterable[KeyLevel]) -> pl.Series
 class _Collector:
     """The values of one parameter as they come."""
 
-    def __init__(self, key_lists: _KeyLists, *, may_repeat: bool = False) -> None:
+    def __init__(self, key_lists: _KeyLists, *, may_repeat: bool = False, may_be_nan: Callable[[], bool] = lambda: True) -> None:
         self._key_lists = key_lists
         self._may_repeat = may_repeat
+        self._may_be_nan = may_be_nan
         self._entity, self._alternative, self._key_list, self._start = array("i"), array("i"), array("i"), array("q")
         self._types: list[str | None] = []
         self._numbers = array("d")
@@ -206,11 +222,15 @@ class _Collector:
                 self._problems[len(self._types)] = value.problem
         elif isinstance(value, MapValue):
             position, leaves = self._key_lists.of_map(value, may_repeat=self._may_repeat)
+            keys = self._key_lists.lists[position].keys
+            self._refuse_nan(leaves, lambda at: ", ".join(str(key) for key in keys.row(at) if key is not None))
             self._add_leaves(leaves)
         elif isinstance(value, ArrayValue):
+            self._refuse_nan(value.values, lambda at: f"entry {at + 1}")
             self._add_leaves(value.values)
             position = self._key_lists.of_array(KeyLevel(value.index_name, value.value_type), len(value.values))
         else:
+            self._refuse_nan([value], lambda _: "")
             self._add_leaves([value], scalar=True)
             position = 0
         if origin == TIME_SERIES:
@@ -220,6 +240,10 @@ class _Collector:
         self._key_list.append(position)
         self._start.append(start)
         self._types.append(type_)
+
+    def _refuse_nan(self, leaves: list, key_of: Callable[[int], str]) -> None:
+        if (at := _first_nan(leaves)) is not None and not self._may_be_nan():
+            raise NotANumberError(key_of(at))
 
     def _add_leaves(self, leaves: list, *, scalar: bool = False) -> None:
         first = len(self._numbers)
@@ -362,12 +386,19 @@ class InputBuilder:
         origin: str | None = None,
     ) -> None:
         """Add the *value* of an active entity; *type_* is its stored type, *origin* ``TIME_SERIES`` for a map made of
-        one. Raises ``FlexToolConfigError`` for a key that stands twice in one map; a loader of the whole source then
+        one. Raises ``FlexToolConfigError`` for a key that stands twice in one map, and for a NaN in a parameter of FlexTool (of
+        the user's own parameters nothing is calculated); a loader of the whole source then
         adds an ``UnreadValue`` with that message instead."""
         try:
             self._add(self._values, (entity_class, parameter), byname, alternative, value, type_, origin)
         except RepeatedKeyError as twice:
-            raise _repeated_key_error(entity_class, byname, alternative, parameter, str(twice)) from None
+            raise _refused(
+                f"The key '{twice}' stands twice in a map of the input data, so FlexTool cannot tell which value to use. Remove one of the two.",
+                entity_class, byname, alternative, parameter) from None
+        except NotANumberError as nan:
+            raise _refused(
+                "A value of the input data is NaN (not a number), so FlexTool cannot calculate with it. Give a number, or remove the value.",
+                entity_class, byname, alternative, parameter, str(nan)) from None
 
     def add_whole_value(
         self,
@@ -420,7 +451,8 @@ class InputBuilder:
     ) -> None:
         collector = to.get(key)
         if collector is None:
-            collector = to[key] = _Collector(self._key_lists, may_repeat=to is self._whole_values)
+            whole = to is self._whole_values
+            collector = to[key] = _Collector(self._key_lists, may_repeat=whole, may_be_nan=lambda: whole or not _is_flextools(key))
         collector.add(self._entities[key[0]][byname], self._alternative_position[alternative], value, type_, origin)
 
     def build(self) -> InputData:
@@ -486,6 +518,12 @@ class InputBuilder:
                 )
 
 
+def _is_flextools(key: ParameterKey) -> bool:
+    from flextool.update_flextool.shipped_schema import shipped_schema
+
+    return key in shipped_schema().parameters
+
+
 def _given(descriptions: Mapping[Any, str | None]) -> dict[Any, str]:
     return {name: text for name, text in descriptions.items() if text}
 
@@ -497,11 +535,12 @@ def scalar_type(value: Any) -> str | None:
     )
 
 
-def _repeated_key_error(entity_class: str, byname: ByName, alternative: str, parameter: str, key: str) -> Exception:
+def _refused(what: str, entity_class: str, byname: ByName, alternative: str, parameter: str, key: str = "") -> Exception:
     return FlexToolConfigError(
-        f"The key '{key}' stands twice in a map of the input data, so FlexTool cannot tell which value to use. Remove one of the two."
-        f"\nEntity class: {entity_class}"
+        what
+        + f"\nEntity class: {entity_class}"
         f"\nEntity: {','.join(byname)}"
         f"\nAlternative: {alternative}"
         f"\nParameter: {parameter}"
+        + (f"\nKey: {key}" if key else "")
     )

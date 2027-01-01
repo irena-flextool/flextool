@@ -421,7 +421,7 @@ class _Reader:
                 stored, stored_type = _transformed(stored, stored_type, instructions)
                 value, type_, origin = stored_value(stored, stored_type, self._series_stamps)
                 self._builder.add_value(*key, byname, alternative, value, type_, origin)
-            except FlexToolConfigError as exc:  # (a key that stands twice)
+            except FlexToolConfigError as exc:  # (a key that stands twice, or a NaN)
                 self._keep_unread(key, byname, alternative, stored, stored_type, exc)
             except _DECODE_ERRORS as exc:
                 reason = _spine_error(stored, stored_type) or exc

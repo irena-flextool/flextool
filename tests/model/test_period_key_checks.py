@@ -254,10 +254,8 @@ def test_period_named_only_by_a_solve_period_list_is_fine(tmp_path_factory, para
 def test_nan_step_duration_is_an_error(tmp_path_factory) -> None:
     steps = [[f"t{i:04d}", float("nan") if i == 5 else 1.0] for i in range(1, 73)]
     msg = _error(tmp_path_factory, "b8_nan", [["timeline", "y2020", "timestep_duration", _map(steps)]])
-    assert msg == (
-        "timeline 'y2020' (timeset '2day' of solve 'y2020_2day_dispatch') timestep_duration = nan (alternative "
-        "'b8_nan', at t0005): a time step must last more than 0 hours (a step of 0 h or less weighs its flows, "
-        "costs and balances by 0 or less).")
+    assert msg == ("A value of the input data is NaN (not a number), so FlexTool cannot calculate with it. Give a number, or remove the value."
+            "\nEntity class: timeline\nEntity: y2020\nAlternative: b8_nan\nParameter: timestep_duration\nKey: t0005")
 
 
 # ---------------------------------------------------------------------------
