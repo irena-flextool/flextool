@@ -18,7 +18,7 @@ import logging
 import subprocess
 import sys
 
-from flextool.cli._console import run_tool
+from flextool.cli._console import run_step, run_tool
 from flextool._child_python import child_env, python_module_argv
 from flextool.process_inputs.refused_items import SKIP_REFUSED, SKIP_REFUSED_HELP
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
@@ -151,12 +151,12 @@ def main():
         if args.skip_refused:
             cmd.append(SKIP_REFUSED)
 
-        result = subprocess.run(cmd, env=child_env())
-        if result.returncode != 0:
+        returncode = run_step(cmd, child_env())
+        if returncode != 0:
             print("\n" + "="*70)
-            print("ERROR: Input preparation failed with return code", result.returncode)
+            print("ERROR: Input preparation failed with return code", returncode)
             print("="*70)
-            sys.exit(result.returncode)
+            sys.exit(returncode)
 
         print(f"\n{'='*70}")
         print("PHASE 1: COMPLETED SUCCESSFULLY")

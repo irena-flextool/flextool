@@ -125,7 +125,7 @@ def test_the_command_exits_with_the_list(exported, template_db, tmp_path, monkey
     assert re.search(TYPO_LINE, capsys.readouterr().err)
 
 
-def test_the_workbook_import_leaves_the_target_unchanged(exported, tmp_path, monkeypatch):
+def test_the_workbook_import_leaves_the_target_unchanged(exported, tmp_path, monkeypatch, capsys):
     from flextool.cli import cmd_read_tabular_input
 
     typo = _renamed_header(exported, tmp_path / "typo.xlsx")
@@ -136,7 +136,8 @@ def test_the_workbook_import_leaves_the_target_unchanged(exported, tmp_path, mon
                                       "--tabular-file-path", str(typo)])
     with pytest.raises(SystemExit) as exited:
         cmd_read_tabular_input.main()
-    assert "was not changed" in str(exited.value.code)
+    assert exited.value.code == 3
+    assert capsys.readouterr().err == "target.sqlite was not changed.\n"
     assert target.read_bytes() == before
 
 

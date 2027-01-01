@@ -6,6 +6,8 @@ self-describing workbook of any version, a FlexTool 3.x specification workbook a
 all read.  Spine Toolbox's "Read input spreadsheet" step and ``flextool-execute-workflow --tabular-file-path``
 run this.  With ``--migration-follows`` the caller has prepared the database (the v25 base) and migrates it after:
 only the 3.x specification reader runs (the window's conversion).
+
+The exit status is 3 when the database refused items of the workbook and nothing was written, and 1 after another error.
 """
 import argparse
 import os
@@ -14,8 +16,10 @@ from pathlib import Path
 
 from spinedb_api import SpineDBAPIError
 
+from flextool._errors import FlexToolConfigError
+from flextool.cli._console import run_tool
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
-from flextool.process_inputs.refused_items import SKIP_REFUSED, SKIP_REFUSED_HELP
+from flextool.process_inputs.refused_items import EXIT_REFUSED, SKIP_REFUSED, SKIP_REFUSED_HELP
 from flextool.process_inputs.write_to_input_db import write_to_flextool_input_db
 
 
@@ -66,7 +70,7 @@ def main():
             sys.exit(str(exc))
         return
 
-    from flextool.process_inputs.workbook_import import import_workbook
+    from flextool.process_inputs.workbook_import import RefusedItems, import_workbook
 
     try:
         target = _target_path(args.target_db_url)
@@ -78,10 +82,18 @@ def main():
     source = args.tabular_file_path or args.csv_directory_path
     try:
         import_workbook(source, target, csv=args.csv_directory_path is not None, skip_refused=args.skip_refused)
-    except (RuntimeError, FileNotFoundError) as exc:     # a failed step, a frozen or busy target
+    except RefusedItems as exc:
+        print(exc, file=sys.stderr)
+        sys.exit(EXIT_REFUSED)
+    except (RuntimeError, FileNotFoundError, FlexToolConfigError) as exc:       # a failed step, a frozen or busy target
         sys.exit(str(exc))
     print(f"{target.name} now holds the data of {Path(source).name} at the current FlexTool data version.")
 
 
+def cli() -> None:
+    """Console script: :func:`main` through :func:`flextool.cli._console.run_tool` (control characters escaped)."""
+    run_tool(main)
+
+
 if __name__ == '__main__':
-    main()
+    cli()

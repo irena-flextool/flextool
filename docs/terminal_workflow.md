@@ -423,8 +423,8 @@ one: it reads a self-describing workbook of any version, a FlexTool 3.x specific
 CSV files) and a FlexTool 2.x `.xlsm`, builds the database from the matching template, migrates it to the current
 data version and only then puts it in place of the target (a missing target is created; after a failed step the
 target is unchanged; a frozen target is refused).  When the database refuses
-items of a self-describing workbook, the command lists them and asks in a terminal whether to write the rest; elsewhere it exits with an
-error, unless `--skip-refused` is given.  In FlexTool 3.x and 2.x inputs a value that cannot be imported is a failed step.  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
+items of a self-describing workbook, the command lists them and asks in a terminal whether to write the rest; elsewhere it exits with
+status 3, unless `--skip-refused` is given.  In FlexTool 3.x and 2.x inputs a value that cannot be imported is a failed step.  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
 --tabular-file-path` run it.
 
 ```bash

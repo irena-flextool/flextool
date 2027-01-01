@@ -322,7 +322,8 @@ and writes them in one commit or not at all: all are checked first, by the rules
 stored one as a whole. `spine.py` is the only module there that knows Spine; it writes new values by id without
 the checks of spinedb-api, so whatever that would refuse has to be found in `_checks.py`. The workbook import gives each
 change its cell (`where`), asks the user about the refused ones (`process_inputs/refused_items.py`) and gives the changes
-again, `without` what was refused. A database that another
+again, `without` what was refused. A command asks with `cli/_console.ask` and never with `input`, in which polars keeps Ctrl+C from
+being heard; a command that runs another one that may ask uses `run_step` there. A database that another
 program is using is waited for 30 s, or as long as the tool says (the calibration: 10 minutes, as its solves may
 have taken hours). These tools read with `load_when_free`, which is `load_input` with the waiting time and the
 messages of the writer. All waiting is in `input_data/_when_free.py`, in turns of a second, as Python hears Ctrl+C

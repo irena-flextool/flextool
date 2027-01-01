@@ -3,6 +3,8 @@
 Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 
 ### Behaviour changes
+- **The import of a workbook into a frozen database is refused** by `flextool-read-self-describing-tabular-input`, as by the other commands.  Until now it replaced the data.  Use another file, or unfreeze it first
+  (`flextool-freeze FILE --unfreeze`).
 - **A stray key in a time series stops the run**: a key such as `time`, `period`, the index name or the period above it, among keys that are valid time steps or as the only key, is now an
   input error, like any other key that is no time step.  Until now its value was left out without a message, so a model that ran can stop.  The message names
   the entity, the parameter, the alternative and the key: remove the key, or rename it to the time step that it stands for.
@@ -15,9 +17,10 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **The AI assistant reads only a database at this FlexTool's data version**: for an older or newer one it says which version the file has and what to do (upgrade the database, or update FlexTool).  Until now it showed the
   values and scenarios that it found, some under old parameter names.  It still reads a database whose parameter defaults were changed, and says that a run refuses it and why.
 - **The import of a workbook asks before it leaves anything out** (`flextool-read-self-describing-tabular-input`): when the database refuses some items, for example a parameter that it does not have, nothing is written until you
-  answer.  The command lists the refused items with their sheets and cells and asks whether to write the rest; the default is to write nothing.  Until now it wrote the rest and then listed what was missing.  Where it cannot ask, as in
-  Spine Toolbox or a script, it writes nothing and ends with exit status 3; add `--skip-refused` to write the rest.  `flextool-read-tabular-input` and `flextool-execute-workflow` do the same, and in the window a dialog asks.
-  Refused are now also a `NaN`, a value of a type that the parameter does not take, a key that stands twice in a map, numbers and texts mixed as the keys of `delay` or a part-load curve, and `(null)` in an array.  They were written,
+  answer.  The command lists the refused items with their sheets and cells and asks whether to write the rest; the default is to write nothing, and Ctrl+C does that too.  Until now it wrote the rest and then listed what was missing.
+  Where it cannot ask, as in Spine Toolbox or a script, it writes nothing and ends with exit status 3; add `--skip-refused` to write the rest.  `flextool-read-tabular-input` and `flextool-execute-workflow` do the same, and in the window
+  a dialog asks.  What needs a refused item, such as the values of a refused entity, is listed too.  A long list is shortened in a terminal, and the whole one is in the file `<workbook>.refused.txt`.
+  Refused are now also a constant that a sheet gives two different values (the first counted, without a message), a `NaN`, a value of a type that the parameter does not take, a key that stands twice in a map, numbers and texts mixed as the keys of `delay` or a part-load curve, and `(null)` in an array.  They were written,
   and a run stopped later at a wrong type or a doubled key.  Of a key that stood twice in a map of several levels, the import took one value without a message.
 - **Representative periods: the net load counts a storage's inflow in the unit of its node.**  Affected are models with a built-in storage that has both an `inflow` and a `unit_conversion` other than 1, for example a hydrogen tank in
   tonnes on a node in MWh.  The model converted the inflow, but the selection of representative periods added the tonnes to the MWh, for hydrogen a demand 33 times too small.
@@ -67,6 +70,11 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
     the scenario again.
   - *Now* the next iteration for the scenario removes what a stopped one left, before it reads the solves, and says so.  An alternative that 4.9.0 left cannot be told from one of your own with certainty: the iteration then stops, names it
     and says what to do.  Until the next iteration a run of the scenario still solves only the investment, so start the iteration again, or remove the alternative, after a forced stop.
+- **`flextool-read-self-describing-tabular-input`**: a database that another program uses is named after 30 seconds (it waited half an hour without a word), and one that does not exist or cannot be read gives a message and no Python error.
+  The import of a FlexTool 2.x workbook into an existing database names a busy one too.
+  With `--no-purge` the log names a scenario whose alternatives stay in another order than in the workbook.
+- **Spine Toolbox, *Read input spreadsheet***: a workbook that cannot be imported ended the Basic Console ("Kernel died").  The step now fails with its message, and the console goes on.
+- **Ctrl+C at a question in a terminal** did nothing until Enter, in `flextool-trust-workspace`, in `flextool-repair-value-list` and in the chat of the AI assistant.  It now ends the question at once.
 - **A null inside a time series of a storage with a `unit_conversion`** stopped the run with a Python error (`float() argument must be ... not 'NoneType'`), for example in the `inflow` of a hydrogen tank in tonnes.  It is now treated
   as in a storage without a conversion: no inflow in that time step.  The same holds for the storage's prices, its efficiency and the fees of its profiles.
 - **Representative periods from the calibration window that did not get into the scenario**: when another program held the database for more than 30 seconds at the end, the job was shown as succeeded, and a calibration after it ran without

@@ -25,11 +25,12 @@ from __future__ import annotations
 
 import os
 import sqlite3
-import subprocess
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from flextool.cli._console import run_step
+from flextool.input_writer import WAIT_S
 from flextool.process_inputs import CURRENT_FLEXTOOL_DB_VERSION, ExcelFormat, ExcelFormatInfo, detect_excel_format
 from flextool.process_inputs.refused_items import EXIT_REFUSED, SKIP_REFUSED
 from flextool.update_flextool.extensions import extension_names
@@ -53,17 +54,29 @@ class OldExportWorkbook(UnknownWorkbook):
 
 
 class FrozenTarget(RuntimeError):
-    """The database an import would replace is frozen."""
+    """The database an import would replace is frozen, or it cannot be read whether it is."""
+
+
+class RefusedItems(RuntimeError):
+    """The import wrote nothing because the database refuses some items of the workbook; it has listed them."""
 
 
 def refuse_frozen_target(target: Path, source: str) -> None:
     """Raise :class:`FrozenTarget` when *target* is a frozen database: an import (of *source*, named in the
-    message) replaces the whole file."""
-    from flextool.update_flextool.frozen import read_frozen
+    message) replaces its data.  A file that stays in use for half a minute is a ``FlexToolConfigError``."""
+    from flextool.input_data._when_free import when_free
+    from flextool.update_flextool.frozen import FrozenCheckError, FrozenInfo, lock_wait, read_frozen
+
+    def marker(seconds: float) -> FrozenInfo | None:
+        with lock_wait(seconds):
+            return read_frozen(target)
 
     if not target.is_file():
         return
-    frozen = read_frozen(target)
+    try:
+        frozen = when_free(target, WAIT_S, marker)
+    except FrozenCheckError as exc:
+        raise FrozenTarget(f"{target.name} could not be read ({exc.reason}).  It was not changed.") from exc
     if frozen is not None:
         raise FrozenTarget(
             f"{target.name} is frozen ({frozen.describe()}): FlexTool does not replace the data of a frozen "
@@ -74,14 +87,23 @@ def refuse_frozen_target(target: Path, source: str) -> None:
 def refuse_other_version(source: Path | str, info: ExcelFormatInfo, db_url: str) -> None:
     """Raise :class:`WorkbookVersionError` when the workbook *source* (its format *info*) and the database *db_url* that it
     would be written into as it is are at different data versions: a parameter can have another name in one of them, and
-    an entity without a value another default.  A workbook without a readable version passes."""
-    from flextool.update_flextool.data_version import db_data_version
-    from flextool.update_flextool.db_handle import open_database_mapping
+    an entity without a value another default.  A workbook without a readable version passes.  A database that cannot be opened,
+    or stays in use for half a minute, is a ``FlexToolConfigError``."""
+    from spinedb_api.filters.tools import clear_filter_configs
+
+    from flextool.input_data._when_free import when_free
+    from flextool.update_flextool.data_version import stored_data_version
+    from flextool.update_flextool.db_handle import open_read_only
 
     if info.version is None:
         return
-    with open_database_mapping(db_url, create=False) as db:
-        version = db_data_version(db, db_url)
+    database = clear_filter_configs(db_url)
+
+    def read(seconds: float) -> int:
+        with open_read_only(database, seconds) as (db, _instructions):
+            return stored_data_version(db, db_url)
+
+    version = when_free(database, WAIT_S, read)
     if info.version == version:
         return
     if info.version < version:
@@ -228,7 +250,8 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
     always read; such a workbook may lack its ``version`` sheet).  A FlexTool workbook whose data version cannot be
     read or is newer than this FlexTool's is refused, and so is a workbook of the old-format export.  When the
     database refuses items of a self-describing workbook, the import asks in a terminal whether to write the rest;
-    *skip_refused* writes it without asking (:mod:`~flextool.process_inputs.refused_items`).  Raises ``RuntimeError`` naming the step that failed (a :class:`FrozenTarget` for a frozen target)."""
+    *skip_refused* writes it without asking (:mod:`~flextool.process_inputs.refused_items`).  Raises ``RuntimeError`` naming the step that failed
+    (a :class:`FrozenTarget` for a frozen target, :class:`RefusedItems` for a workbook with refused items)."""
     from flextool._child_python import child_env, python_module_argv
     from flextool.sqlite_url import sqlite_url_string
     from flextool.update_flextool.db_migration import migrate_database
@@ -252,11 +275,11 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
     try:
         prepare_import_database(plan, work)
         argv = python_module_argv(plan.module, *plan.import_args(source, sqlite_url_string(work), csv=csv, skip_refused=skip_refused))
-        done = subprocess.run(argv, env=child_env(), check=False)
-        if done.returncode == EXIT_REFUSED and plan.module == _SELF_DESCRIBING:     # (it has listed them)
-            raise RuntimeError(f"{target.name} was not changed.")
-        if done.returncode != 0:
-            raise RuntimeError(f"The import of {Path(source).name} failed (exit code {done.returncode}); "
+        returncode = run_step(argv, child_env())
+        if returncode == EXIT_REFUSED and plan.module == _SELF_DESCRIBING:
+            raise RefusedItems(f"{target.name} was not changed.")
+        if returncode != 0:
+            raise RuntimeError(f"The import of {Path(source).name} failed (exit code {returncode}); "
                                f"{target.name} was not changed.")
         if plan.migrate_after:
             migrate_database(str(work), keep_copy=False)

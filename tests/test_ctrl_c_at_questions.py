@@ -4,6 +4,7 @@ Importing polars lets the system go on with a read that Ctrl+C interrupted, so t
 (``flextool/cli/_console.py``, ``let_ctrl_c_end_a_read``); a test that only replaces ``isatty`` cannot see that."""
 from __future__ import annotations
 
+import ast
 import os
 import select
 import signal
@@ -13,7 +14,11 @@ from pathlib import Path
 
 import pytest
 
+import flextool
 from flextool._child_python import child_env
+from flextool.process_inputs.refused_items import EXIT_REFUSED
+from tests.db_utils import new_db
+from tests.process_inputs.test_refused_items import ODD, workbook
 
 pty = pytest.importorskip("pty", reason="no pseudo-terminals on Windows")
 
@@ -48,6 +53,25 @@ def ctrl_c_at(question: str, argv: list[str], folder: Path) -> tuple[int, str]:
         os.close(terminal)
 
 
+@pytest.mark.parametrize("command", ["direct", "any workbook", "workflow"])
+def test_the_import_writes_nothing(tmp_path, command):
+    target = tmp_path / "db.sqlite"
+    new_db(target, entities=[("node", "old")])
+    book, before, url = workbook(tmp_path / "odd.xlsx", ODD), target.read_bytes(), f"sqlite:///{target}"
+    there = sorted(path.name for path in tmp_path.iterdir())
+    argv = {"direct": ["flextool.cli.cmd_read_self_describing_tabular_input", str(book), url],
+            "any workbook": ["flextool.cli.cmd_read_tabular_input", url, "--tabular-file-path", str(book)],
+            "workflow": ["flextool.cli.cmd_execute_flextool_workflow", url, f"sqlite:///{tmp_path / 'info.sqlite'}", "s",
+                         "--tabular-file-path", str(book)]}[command]
+    status, shown = ctrl_c_at("[y/N]", ["-m", *argv], tmp_path)
+    after = shown[shown.index("[y/N]"):]
+    assert status == EXIT_REFUSED
+    assert "Nothing was written." in after
+    assert "Traceback" not in shown
+    assert target.read_bytes() == before
+    assert sorted(path.name for path in tmp_path.iterdir() if path.name != "info.sqlite") == there
+
+
 def test_nothing_is_trusted(tmp_path):
     folder = tmp_path / "project"
     folder.mkdir()
@@ -69,3 +93,18 @@ def test_the_chat_hears_it(tmp_path, read):
     status, shown = ctrl_c_at("say: ", ["-c", code], tmp_path)
     assert status == 0
     assert "heard" in shown
+
+
+#: The check of the processor asks before polars is imported, by its own rule with the standard library only.
+_MAY_CALL_INPUT = {"cli/_console.py", "env_check.py"}
+
+
+def test_every_question_is_asked_through_the_helper():
+    root, found = Path(flextool.__file__).parent, set()
+    for path in root.rglob("*.py"):
+        nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+        uses = [node.ctx for node in nodes if isinstance(node, ast.Name) and node.id == "input"]
+        own = any(isinstance(node, ast.arg) and node.arg == "input" for node in nodes)
+        if uses and not own and all(isinstance(use, ast.Load) for use in uses):     # (else it is a variable of that name)
+            found.add(path.relative_to(root).as_posix())
+    assert found <= _MAY_CALL_INPUT
