@@ -292,10 +292,13 @@ def _input_startup_class(url: str, scenario: str, unit: str) -> str | None:
 
 @pytest.fixture
 def any_version(monkeypatch) -> None:
-    """The engine's reader takes a database at the version before the step too: the tests ask what it reads there."""
+    """The engine's reader takes a database at the version before the step too: the tests ask what it reads there.  The
+    stand-in gives the stored version, as the check does, and takes whatever other arguments the loader passes."""
     from flextool.input_data import _database_checks
+    from flextool.update_flextool.data_version import stored_data_version
 
-    monkeypatch.setattr(_database_checks, "check_version", lambda db, logger: None)
+    monkeypatch.setattr(_database_checks, "check_version",
+                        lambda db, *_args, **_kwargs: stored_data_version(db, "The test database"))
 
 
 @pytest.mark.nightly_heavy

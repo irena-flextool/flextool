@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from spinedb_api import to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
@@ -145,10 +146,13 @@ def test_rerun_commits_nothing(migrated, part, monkeypatch) -> None:
 
 
 def test_a_class_the_database_lacks_gets_no_definition() -> None:
-    """The part adds a definition only on a class the database has (a database without ``node``)."""
+    """The part adds a definition only on a class the database has (a database at version 81 without ``node``)."""
     with open_database_mapping("sqlite://", create=True) as db:
         for cls in ("unit", "connection", "model"):
-            db.add_item("entity_class", name=cls)
+            db.add_entity_class(name=cls)
+        version, version_type = to_database(81.0)
+        db.add_parameter_definition(entity_class_name="model", name="version", default_value=version,
+                                    default_type=version_type)
         v82._v82_definitions_part(db)
         names = {(d["entity_class_name"], d["name"]) for d in db.get_items("parameter_definition")}
     assert {k for k in SIX if k[0] != "node"} <= names
