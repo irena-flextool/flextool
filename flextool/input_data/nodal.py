@@ -40,6 +40,7 @@ from flextool.input_data._data import (
     UnreadValue,
 )
 from flextool.input_data._request import (
+    LONGEST_WAIT,
     Wanted,
     check_alternatives,
     empty_scenario,
@@ -53,9 +54,7 @@ from flextool.update_flextool.shipped_schema import shipped_schema
 #: The nodal-db schema that this module reads. Another one can have other views, or the same with another meaning.
 SCHEMA_VERSION = "13"
 TEMPLATE = "flextool"
-#: How many seconds a file that another program uses is waited for when the caller does not say: as long as for a Spine
-#: database.
-_LONGEST_WAIT = 1800.0
+#: The pause, in seconds, between two looks at a file that another program uses.
 _PAUSE = 0.05
 #: DuckDB holds the whole answer to a query, so the series and maps are asked for in parts: how many numbers (an hourly year
 #: has 8760) and how many entries of other maps are in one, and how many values or axes at most.
@@ -116,7 +115,7 @@ def load_input(
     if alternatives == "scenario" and scenario is None:
         raise FlexToolConfigError("No scenario to read: name one.")
     wanted = wanted_of(parameters, classes)
-    with _open(Path(path), _LONGEST_WAIT if lock_timeout is None else lock_timeout) as connection:
+    with _open(Path(path), LONGEST_WAIT if lock_timeout is None else lock_timeout) as connection:
         reader = _Reader(connection, scenario, wanted, _check_version(connection, Path(path)))
         return reader.read(check_defaults=scenario is not None or refuse_changed_defaults)
 

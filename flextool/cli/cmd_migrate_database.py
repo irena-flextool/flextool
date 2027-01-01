@@ -12,6 +12,7 @@ import sys
 
 from spinedb_api import SpineDBAPIError
 
+from flextool._errors import InputInUseError
 from flextool._file_lock import FileLockError
 from flextool.run_input import refuse_nodal_file
 from flextool.update_flextool.data_version import DataVersionError
@@ -79,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     except FrozenDatabaseError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_FROZEN
-    except FileLockError as exc:
+    except (FileLockError, InputInUseError) as exc:
         print(f"The database was not migrated: {exc}", file=sys.stderr)
         return 1
     except (MigrationBackupError, MigrationRestoreError) as exc:

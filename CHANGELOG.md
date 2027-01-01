@@ -69,6 +69,9 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   - *A MATPOWER case that does not fit* (`flextool-read-matpower`): the message names the bus, the branch or the generator, for example a branch to a bus that is not in the file, or a number that is `NaN`, which was imported until
     now; for a fault in a row itself also the matrix and the row (see Fixes).  On Windows the target can be open in another program, such as Spine Toolbox: the import then writes the case into it.  It stopped with a Python error.
 - **The AI assistant needs a third of the memory for a large input database**: about 100 MiB instead of 300 for 1000 hourly series.
+- **A run that waits for its input says so**: when another program has the input database locked, for example while it writes a large change, the log says after half a minute which file the run waits for and for how long
+  at most (half an hour, as before).  Ctrl+C now ends the wait within about a second; it had no effect until the database was free.  If the file is still in use at the end, the run stops with a message that names it, in place of a
+  Python error.  The same holds for the database of the output settings, and for the upgrade by `--migrate` and `flextool-migrate-database`.
 
 ### Fixes
 - **Net-load iteration with settings that you had used before: it solved with the representative periods of other settings.**  This concerns the command `python -m flextool.representative_periods.netload_iterate`, also in 4.9.0.

@@ -11,6 +11,9 @@ from flextool._errors import FlexToolConfigError
 from flextool.input_data._data import ByName, ParameterKey
 from flextool.update_flextool.shipped_schema import shipped_schema
 
+#: How many seconds a run waits for its input, which another program is using, and a load that is told no time: spinedb-api's own.
+LONGEST_WAIT = 1800.0
+
 
 def check_alternatives(alternatives: str, scenario: str | None) -> None:
     """Refuse (``ValueError``) what the two options of ``load_input`` cannot be together."""

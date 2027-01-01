@@ -103,7 +103,7 @@ def load_when_free(source: str | os.PathLike[str], scenario: str | None, wait: f
 
 def when_free(source: str | os.PathLike[str], wait: float | Wait, attempt: Callable[[float], _T]) -> _T:
     """What *attempt* returns, which reads the database *source* (:meth:`Waiting.turns`).  One that stays locked for the whole *wait*
-    is a ``FlexToolConfigError`` that names it."""
+    is an ``InputInUseError`` that names it."""
     path = sqlite_file_path(source)
     waiting = Waiting(str(path or shown_url(str(source))), wait)
     try:
@@ -111,4 +111,4 @@ def when_free(source: str | os.PathLike[str], wait: float | Wait, attempt: Calla
     except Exception as exc:
         if isinstance(exc, WaitStopped) or not is_locked(exc):
             raise
-        raise FlexToolConfigError(in_use(path.name if path else shown_url(str(source)), waiting.seconds)) from exc
+        raise InputInUseError(path.name if path else shown_url(str(source)), waiting.seconds) from exc

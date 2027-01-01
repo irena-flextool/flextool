@@ -1,6 +1,7 @@
 """:func:`migrate_database`: the frozen guard, the read-only checks and the walk over the steps."""
 import contextlib
 import logging
+import sqlite3
 from typing import Callable
 
 from spinedb_api import import_data, to_database
@@ -157,7 +158,8 @@ def migrate_database(
     the suffix), ``ValueError`` for an *up_to* above :data:`FLEXTOOL_DB_VERSION`, and
     :class:`~flextool.update_flextool.data_version.DataVersionError` for a database whose data version cannot be
     read or is newer than this FlexTool's (:class:`~flextool.update_flextool.data_version.NewerDataVersionError`;
-    a local file is then not locked, copied or opened).  The file is unchanged in each case.
+    a local file is then not locked, copied or opened), and :class:`~flextool._errors.InputInUseError` for a local file that
+    another program uses for half an hour.  The file is unchanged in each case.
     """
     from pathlib import Path
 
@@ -219,6 +221,8 @@ def migrate_database(
             proceed, frozen = _frozen_check(database_path, allow_frozen)
             if proceed is False:
                 return
+        if local:
+            _wait_until_free(path)
         from flextool.update_flextool.migration_backup import restored_on_failure
 
         with restored_on_failure(path, keep_copy=keep_copy) if backup and local else contextlib.nullcontext():
@@ -234,6 +238,23 @@ def migrate_database(
             else:
                 logging.debug("%s is not a local file; list defaults not checked", database_path)
             _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback, cancel_check)
+
+
+def _wait_until_free(path) -> None:
+    """Wait until no other program reads or writes the file *path*, with the words and the time of a run that waits for its
+    input.  The steps below would wait as long for the lock of their commit, without a word."""
+    from flextool.input_data._request import LONGEST_WAIT
+    from flextool.input_data._when_free import when_free
+
+    def attempt(seconds: float) -> None:
+        with contextlib.closing(sqlite3.connect(path, timeout=seconds, isolation_level=None)) as connection:
+            connection.execute("BEGIN EXCLUSIVE")
+            connection.execute("ROLLBACK")
+
+    try:
+        when_free(path, LONGEST_WAIT, attempt)
+    except sqlite3.Error as exc:        # no lock: a file that cannot be written or is damaged, which the migration itself tells
+        logging.debug("%s cannot be locked: %s", path, exc)
 
 
 def _current_version_ro(path, up_to: int | None) -> int | None:

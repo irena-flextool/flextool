@@ -23,6 +23,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from flextool._errors import InputInUseError
 from flextool._file_lock import FileLockError, exclusive_file_lock
 from flextool.source_kinds import is_nodal_file
 from flextool.sqlite_url import sqlite_url_string
@@ -125,8 +126,8 @@ def migrate_before_run(database: str) -> int | None:
 def migrate_or_report(database: str) -> int:
     """:func:`migrate_before_run` for a command line (``flextool-run --migrate``, the workflow runner): ``0`` when
     the database is current now; otherwise the one-line message on the standard error and the exit code,
-    :data:`EXIT_FROZEN` for a frozen database, ``1`` when it was not migrated (the lock could not be taken, or a
-    pre-migration copy of an earlier migration is still there) or a failed migration could not be put back."""
+    :data:`EXIT_FROZEN` for a frozen database, ``1`` when it was not migrated (the lock could not be taken, another
+    program went on using the file, or a pre-migration copy of an earlier migration is still there) or a failed migration could not be put back."""
     import sys
 
     from flextool.update_flextool.frozen import FrozenDatabaseError
@@ -137,7 +138,7 @@ def migrate_or_report(database: str) -> int:
     except FrozenDatabaseError as exc:
         print(str(exc), file=sys.stderr, flush=True)
         return EXIT_FROZEN
-    except FileLockError as exc:
+    except (FileLockError, InputInUseError) as exc:
         print(f"The input database was not migrated: {exc}", file=sys.stderr, flush=True)
         return 1
     except (MigrationBackupError, MigrationRestoreError) as exc:
