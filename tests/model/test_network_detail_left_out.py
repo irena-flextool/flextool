@@ -26,6 +26,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from flextool.engine.solve._solver_dispatch import integer_variables
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._reduce_detail import apply_reduce_detail, summary_line
 from flextool.engine.solve._orchestration._n_1_rounds import _has_integers, n_1_rounds
@@ -68,7 +69,7 @@ def _step(tmp_path_factory, model: tuple[list, list]):
 
 
 def _integers(step) -> set[str]:
-    return {name for name, var in step.solution._vars.items() if var.integer and var.frame.height}
+    return {name for name in integer_variables(step.solution) if step.solution._vars[name].frame.height}
 
 
 @pytest.mark.parametrize("network, unit", [        # on a pull request each network level once and each unit level twice

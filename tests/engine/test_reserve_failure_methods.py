@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import pytest
 
+from flextool.engine.solve._solver_dispatch import integer_variables
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._failure import _hours
 from flextool.engine.model._reserve import reserve_shortfall_scale
@@ -90,7 +91,7 @@ def test_what_the_methods_add_to_the_problem(tmp_path_factory) -> None:
     solved, _folder = _run(tmp_path_factory, "lfm", _cases(), 4, [["solve", SOLVE, "solver_mip_gap", b64(0.0)]])
     (step,) = solved.values()
     found = {name: set(utf8(step.solution._vars[name].frame.select("p"))["p"]) for name in ("v_full_unit_fails", "v_any_subunit_online")}
-    assert all(step.solution._vars[name].integer for name in found)
+    assert set(found) <= integer_variables(step.solution)
     kinds = ("plain", "away", "own")
     assert found["v_full_unit_fails"] == {f"plant_{kind}{METHODS.index(EXACT)}{startup[:2]}" for kind in kinds for startup in STARTUPS}
     assert found["v_any_subunit_online"] == {f"plant_{kind}{METHODS.index(ONLINE)}in" for kind in kinds}
@@ -125,7 +126,7 @@ def test_without_integers_a_full_subunit_always_fails(tmp_path_factory, level) -
     cases = {f"m{METHODS.index(m)}": _plant([0.0, 90.0], m, "integer") for m in (ONLINE, EXACT, SHARE)}
     solved, _folder = _run(tmp_path_factory, f"lfm_{level}", cases, 2, [["solve", SOLVE, "reduce_unit_detail_method", b64(level)]])
     (step,) = solved.values()
-    assert not any(v.integer for v in step.solution._vars.values())
+    assert not integer_variables(step.solution)
     assert {c: _report(step, c, "shortfall") for c in cases} == {"m3": _near(100.0, 100.0), "m4": _near(100.0, 100.0), "m1": _near(0.0, 30.0)}
 
 

@@ -87,10 +87,10 @@ def test_offline_unit_holds_no_up_reserve(tmp_path_factory, method, kind) -> Non
     on_mw, out_mw = {"linear": (100.0, 50.0), "integer": (500.0, 250.0)}[kind]
     assert on.to_list() == pytest.approx([on_mw] * on.len(), abs=1e-4)
     assert out.to_list() == pytest.approx([out_mw] * out.len(), abs=1e-4)
-    assert up.to_list() == pytest.approx([50.0] * up.len(), abs=1e-4)
+    # At least the requirement and at most what is online and not used: 50 to 50 (linear), 50 to 250 (binary), where more than the requirement costs nothing.
+    assert up.min() >= 50.0 - 1e-4 and up.max() <= on_mw - out_mw + 1e-4
     assert ((on - out - up).filter(met) >= -1e-6).all()
     assert (on.filter(up > TOL) > 0.0).all()
-    assert up.filter(met).min() == pytest.approx(50.0, abs=1e-4)
 
     terms = row_terms(build(step.flex_data), f"maxFlow_online_{kind}")
     plant_rows = {r: t for r, t in terms.items() if r.startswith(f"maxFlow_online_{kind}[{PLANT},{COAL},west,")}

@@ -24,6 +24,7 @@ import numpy as np
 import polars as pl
 import pytest
 
+from flextool.engine.solve._solver_dispatch import integer_variables
 from flextool.engine.output._coarse_flows import var_is_integer
 from flextool.engine.preprocess.flex_data import round_whole_unit_events, snap_carried_online
 from tests.db_utils import b64
@@ -110,7 +111,7 @@ def _add_noise(sol, problem) -> None:
             frame = frame.filter(pl.col(frame.columns[0]).cast(pl.Utf8).is_in(list(UNITS)))
         ids = frame["col_id"].to_numpy()
         sign = np.where(np.arange(ids.shape[0]) % 2 == 0, 1.0, -1.0)
-        if var.integer or (name in _EVENTS and name.endswith("_integer") and integer_online):
+        if name in integer_variables(sol) or (name in _EVENTS and name.endswith("_integer") and integer_online):
             x[ids] += 3e-8 * sign
         else:
             at_zero = x[ids] == 0.0

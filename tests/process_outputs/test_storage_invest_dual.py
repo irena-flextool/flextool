@@ -79,9 +79,24 @@ def test_unbuilt_tied_storage_value_is_the_objective_change(tmp_path_factory) ->
     assert dual == pytest.approx((obj0 - obj1) / 1000.0, rel=1e-3)
 
 
-def test_a_tied_storage_has_no_value_in_a_solve_with_integers(tmp_path_factory) -> None:
-    """The unbuilt storage again, with integer start-ups of ``cheap``: its value is not known, neither that of its state nor that of the flow tied to it."""
+@pytest.mark.parametrize("second_solve", [True, False], ids=["with_prices", "without_prices"])
+def test_a_tied_storage_in_a_solve_with_integers(tmp_path_factory, monkeypatch, second_solve) -> None:
+    """The unbuilt storage again, with integer start-ups of ``cheap``.  Its value is nearly all investment cost (1e7 CUR/kWh), which the units online do not change: that of the linear solve.
+    Where the solve with the integers fixed fails it is not known, neither that of its state nor that of the flow tied to it."""
+    from flextool.engine.solve._orchestration import _fixed_integers
+
+    def fails(_sol):
+        raise RuntimeError("no solution")
+
+    if not second_solve:
+        monkeypatch.setattr(_fixed_integers, "_solve", fails)
+        monkeypatch.setitem(globals(), "_RUNS", RunCache())        # the other case has the same input
     entities, values = _storage("round_trip", invest_cost_energy=1e7, invest_max_period=1000.0)
     integers = [["unit", "cheap", "startup_method", b64("integer")], ["unit", "cheap", "min_load", b64(0.0005)]]
-    _, dual = _solve(tmp_path_factory, "unbuilt_mip", (entities, values + integers), outputs=True)
-    assert math.isnan(dual)
+    _, dual = _solve(tmp_path_factory, f"unbuilt_mip_{second_solve}", (entities, values + integers), outputs=True)
+    if not second_solve:
+        assert math.isnan(dual)
+        return
+    obj0, _ = _solve(tmp_path_factory, "unbuilt", _storage("round_trip", invest_cost_energy=1e7, invest_max_period=1000.0))
+    obj1, _ = _solve(tmp_path_factory, "forced", _storage("round_trip", invest_cost_energy=1e7, invest_max_period=1000.0, invest_min_period=1.0))
+    assert dual == pytest.approx((obj0 - obj1) / 1000.0, rel=1e-3)
