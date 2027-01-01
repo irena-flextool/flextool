@@ -15,8 +15,8 @@ class InputTooSlowError(FlexToolConfigError):
 
 
 class InputInUseError(FlexToolConfigError):
-    """The input *name* that another program was still using after *wait* seconds; *by_flextool*: that this program itself was
-    reading, in another place, as a nodal-db file is read by one reader at a time."""
+    """The input *name* that another program was still using after *wait* seconds; *by_flextool*: that another thread of this
+    program was reading, as a nodal-db file is read by one at a time."""
 
     def __init__(self, name: str, wait: float, *, by_flextool: bool = False) -> None:
         super().__init__(

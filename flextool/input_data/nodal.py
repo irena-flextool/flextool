@@ -7,7 +7,8 @@ data version and defaults, its value lists and the forms of its values, and the 
 
 The file is open from :func:`_open` to the end of its block, and no longer: nobody can write to it meanwhile. **Nothing in FlexTool
 opens the file in another way in the block**, not even to look at its first bytes: on Linux, closing it there would end the
-lock of the whole program. (``source_kinds.is_nodal_file`` remembers what it found for that reason.)
+lock of the whole program. (``source_kinds.is_nodal_file`` remembers what it found for that reason.) For the same reason the
+reads of one file in this program wait for each other, all of them in :func:`_turn`.
 """
 
 from __future__ import annotations
@@ -16,9 +17,12 @@ import json
 import logging
 import math
 import os
+import threading
+import time
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
@@ -62,6 +66,8 @@ _KEY_TYPES = {"label": ("str", "texts"), "time_pattern": ("str", "texts"), "date
               "period": ("date_time", "times"), "integer": ("float", "whole_numbers"), "float": ("float", "numbers")}
 #: The name of a level for which the file has none, as of a Spine map without an index name.
 _NO_NAME = "x"
+#: In how long parts a read waits for another one of this program: on Windows, Ctrl+C has an effect only between them.
+_PART_OF_WAIT = 0.2
 _HEAD = ("parameter_id", "entity_id", "alternative_id")
 _PAYLOAD = ("value_kind", "v_float", "v_int", "v_bool", "v_str", "v_datetime", "v_dur_months", "v_dur_micros")
 
@@ -81,8 +87,8 @@ def load_input(
     """The input in the nodal-db file *path*: the options, the result and the errors of
     :func:`flextool.input_data.spine.load_input`.
 
-    *logger* changes nothing here: a nodal-db file is not migrated. A file that is still in use after
-    *lock_timeout* seconds is an :class:`~flextool._errors.InputInUseError`. *time_limit* is how many
+    *logger* changes nothing here: a nodal-db file is not migrated. A file that another program, or another thread of this
+    one, is still using after *lock_timeout* seconds is an :class:`~flextool._errors.InputInUseError`. *time_limit* is how many
     seconds the reading may take after that (``None``: any). One that takes longer is an
     :class:`~flextool._errors.InputTooSlowError`."""
     check_alternatives(alternatives, scenario)
@@ -117,6 +123,68 @@ def _nodal_db(path: Path) -> Any:
     return nodal_db
 
 
+@dataclass(eq=False)
+class _Turns:
+    """The reads of one file in this program, of which one goes on at a time."""
+
+    lock: threading.Lock
+    #: How many reads wait or go on.
+    reads: int = 0
+    #: The thread that reads now, and its reader.
+    thread: int | None = None
+    reader: Any = None
+
+
+#: By the identity of the file (:func:`_identity`), as long as somebody reads it.
+_turns: dict[Hashable, _Turns] = {}
+_turns_lock = threading.Lock()
+
+
+def _identity(file: Path) -> Hashable:
+    """The same for every path of a file."""
+    try:
+        stat = file.stat()
+    except OSError:
+        return file
+    return stat.st_dev, stat.st_ino
+
+
+@contextmanager
+def _turn(path: Path, file: Path, wait: float) -> Iterator[_Turns]:
+    """Wait at most *wait* seconds until no other thread of this program reads the *file* of the user's *path*, and keep them away to
+    the end of the block. The thread that reads it already goes on at once: waiting for itself would not end."""
+    key = _identity(file)
+    with _turns_lock:
+        turns = _turns.setdefault(key, _Turns(threading.Lock()))
+        turns.reads += 1
+    try:
+        if turns.thread == threading.get_ident():
+            yield turns
+            return
+        ends = time.monotonic() + wait
+        while not turns.lock.acquire(timeout=min(max(ends - time.monotonic(), 0.0), _PART_OF_WAIT)):
+            if time.monotonic() >= ends:
+                raise InputInUseError(path.name, wait, by_flextool=True)
+        turns.thread = threading.get_ident()
+        try:
+            yield turns
+        finally:
+            turns.thread = turns.reader = None
+            turns.lock.release()
+    finally:
+        with _turns_lock:
+            turns.reads -= 1
+            if not turns.reads:
+                del _turns[key]
+
+
+def being_read(path: Path) -> bool:
+    """Whether a thread of this program is reading the nodal-db file *path* now, or waits to read it."""
+    key = _identity(path.resolve())
+    with _turns_lock:
+        return key in _turns
+
+
 def in_use(path: Path, wait: float) -> bool:
     """Whether another program still has the nodal-db file *path* open for writing after *wait* seconds.  ``False`` for one
     that this program is reading, and for one that cannot be opened for another reason, which :func:`load_input` tells."""
@@ -133,15 +201,25 @@ def in_use(path: Path, wait: float) -> bool:
 def _open(path: Path, wait: float, time_limit: float | None = None) -> Iterator[Any]:
     """A reader of the file, which is waited for *wait* seconds and closed at the end. What nodal-db finds wrong comes out as an
     error in FlexTool's words, with the *path* of the user: the file is opened by its own one, as nodal-db looks for the second
-    file (``source_kinds.wal_of``) beside the name that it gets, and DuckDB beside the file behind a link."""
+    file (``source_kinds.wal_of``) beside the name that it gets, and DuckDB beside the file behind a link.
+
+    Within a read of the file in the same thread this is the reader of that one, with its time limit."""
     nodal_db = _nodal_db(path)
+    file = path.resolve()
+    begun = time.monotonic()
     try:
-        with nodal_db.open(str(path.resolve())).reader(wait=wait, time_limit=time_limit) as reader:
-            yield reader
+        with _turn(path, file, wait) as turns:
+            if turns.reader is not None:
+                yield turns.reader
+                return
+            left = max(wait - (time.monotonic() - begun), 0.0)
+            with nodal_db.open(str(file)).reader(wait=left, time_limit=time_limit) as reader:
+                turns.reader = reader
+                yield reader
     except nodal_db.Busy as exc:
         raise InputInUseError(path.name, wait, by_flextool=exc.holder == "this_program") from exc
     except nodal_db.TimeLimit as exc:
-        raise InputTooSlowError(f"{path} was not read within {time_limit:g} seconds, so the reading was stopped.") from exc
+        raise InputTooSlowError(f"{path} was not read within {exc.limit:g} seconds, so the reading was stopped.") from exc
     except nodal_db.SchemaMismatch as exc:
         raise InputVersionError(
             f"{path} has version {exc.found} of nodal-db's schema; this FlexTool reads version {exc.expected}. "

@@ -3,8 +3,11 @@ the tests alone: it makes the files that no write of nodal-db leaves, and holds 
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -39,6 +42,28 @@ def change(file: Path, *statements: str) -> Path:
     finally:
         connection.close()
     return file
+
+
+@contextlib.contextmanager
+def read_by_flextool(file: Path) -> Iterator[None]:
+    """Another thread of this program reads the file until the end of the block."""
+    from flextool.input_data import nodal
+
+    reads, ends = threading.Event(), threading.Event()
+
+    def read() -> None:
+        with nodal._open(file, 0):
+            reads.set()
+            ends.wait(60)
+
+    thread = threading.Thread(target=read)
+    thread.start()
+    try:
+        assert reads.wait(10)
+        yield
+    finally:
+        ends.set()
+        thread.join()
 
 
 def stopped_writer(file: Path) -> Path:

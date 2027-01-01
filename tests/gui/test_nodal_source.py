@@ -30,13 +30,14 @@ from flextool.gui.dialogs.calibrate_dialog import _not_written_to
 from flextool.gui.dialogs.plot_settings_picker._discovery import _PickerDiscovery
 from flextool.gui.dialogs.source_properties_dialog import source_properties
 from flextool.gui.input_sources import InputSourceManager
+from flextool.gui.main_window._source_tree import editing_tip
 from flextool.gui.settings_io import save_project_settings
 from flextool.input_data import nodal
 from flextool.source_kinds import EXPERIMENTAL, NODAL, NOT_FOR_NODAL, SQLITE, kind_of_file
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
 from tests.gui.window_kit import boxes, column, enabled, make_project, point_at, right_click
-from tests.input_data._nodal import PROPERTY, WRITER, change, needs_nodal_db, stopped_writer
+from tests.input_data._nodal import PROPERTY, WRITER, change, needs_nodal_db, read_by_flextool, stopped_writer
 from tests.input_data.nodal_files.case import rows
 
 needs_nodal_db()
@@ -143,6 +144,30 @@ def test_an_open_file_is_read_when_it_is_free(project, file):
         assert not manager.read_again(source)
     assert manager.read_again(source)
     assert (source.status, source.scenarios) == ("ok", SCENARIOS)
+
+
+def test_a_file_that_flextool_reads_elsewhere_is_not_said_to_be_open_in_another_program(project, file, tmp_path, monkeypatch):
+    """The AI assistant reads it, say, for longer than each of the others waits."""
+    from flextool.assistant.errors import ToolError
+    from flextool.assistant.inputs import _db
+
+    monkeypatch.setattr(_db, "SQLITE_TIMEOUT_S", 0.2)
+    save_project_settings(project, ProjectSettings())
+    manager = _manager(project)
+    with read_by_flextool(file):
+        (source,) = manager.refresh()
+        assert (source.status, source.scenarios, manager.locked) == ("editing", [], set())
+        assert editing_tip(source) == ("FlexTool is still reading case.duckdb for something else. Its scenarios are listed when that "
+                                       "is done; their ticks are kept.")
+        begun = time.monotonic()
+        assert not manager.read_again(source) and time.monotonic() - begun < 0.5  # (the window does not wait at each look)
+        with pytest.raises(input_facts.DatabaseBusy, match=r"^FlexTool is still reading case\.duckdb for something else\. Try again"):
+            input_facts.scenarios(file)
+        with pytest.raises(project_package.PackageError, match=r"^FlexTool is still reading case\.duckdb for something else\. Export"):
+            project_package.export_project(project, tmp_path / "p.zip")
+        with pytest.raises(ToolError, match=r'^FlexTool is still reading the input database "case\.duckdb" for something else\.'):
+            _db.load_uncached(file)
+    assert manager.read_again(source) and (source.status, source.scenarios, source.reason) == ("ok", SCENARIOS, "")
 
 
 def test_a_link_to_a_file_elsewhere(project, file, tmp_path):
@@ -322,6 +347,15 @@ def test_an_open_file_in_the_window(project, file, open_window):
     window._check_lock_files()
     assert window.input_sources_tree.set(NODAL_KEY, "status") == "✓"
     assert sorted(column(window.available_tree, "scenario_name")) == sorted(SCENARIOS)
+
+
+@pytest.mark.gui
+def test_a_run_is_not_refused_because_flextool_reads_the_file(project, file, open_window):
+    window = open_window("P")
+    scenarios = window.input_source_mgr.get_all_scenarios()
+    os.utime(file)  # (so that what the window knows of it is read again)
+    with read_by_flextool(file):
+        assert window._sqlite_sources_not_current(scenarios) == {}
 
 
 @pytest.mark.gui

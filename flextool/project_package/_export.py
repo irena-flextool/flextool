@@ -170,6 +170,8 @@ def _nodal_version(path: Path) -> int | None:
     try:
         details = load_input(path, alternatives="all", parameters="names", classes=[], lock_timeout=1.0).whole.details
     except InputInUseError as exc:
+        if exc.by_flextool:
+            raise PackageError(f"FlexTool is still reading {path.name} for something else. Export again in a moment.") from exc
         raise PackageError(f"{path.name} is open in another program. Close it there, and export again.") from exc
     except InputVersionError as exc:
         return exc.found

@@ -16,12 +16,12 @@ import pytest
 
 from flextool import run_record
 from flextool._errors import FlexToolConfigError, InputInUseError, InputVersionError
-from flextool.input_data import ArrayValue, InputData, MapValue, UnreadValue, load_input, load_when_free, nodal
+from flextool.input_data import ArrayValue, InputData, MapValue, UnreadValue, _when_free, load_input, load_when_free, nodal
 from flextool.run_input import RunInput
 from flextool.source_kinds import NODAL, file_state, is_nodal_file, kind_of_file, wal_of
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
-from tests.input_data._nodal import PROPERTY, WRITER, change, needs_nodal_db, stopped_writer
+from tests.input_data._nodal import PROPERTY, WRITER, change, needs_nodal_db, read_by_flextool, stopped_writer
 from tests.input_data.nodal_files.case import rows
 
 nodal_db = needs_nodal_db()
@@ -380,12 +380,56 @@ def test_a_file_that_is_being_read_stays_locked_while_this_program_looks_at_it(f
     assert subprocess.run(writes, check=False).returncode == 0
 
 
+STILL_READING = r"^FlexTool is still reading {} for something else \(waited {} s\): run the step again in a moment\.$"
+
+
 def test_a_second_read_in_this_program_waits_its_turn_and_says_who_has_the_file(file):
-    with nodal._open(file, 0):
-        with pytest.raises(InputInUseError, match=r"^FlexTool is still reading case\.duckdb for something else \(waited 0\.1 s\)"):
+    with read_by_flextool(file):
+        with pytest.raises(InputInUseError, match=STILL_READING.format("case.duckdb", "0.1")):
             load_input(file, "up", lock_timeout=0.1)
-        with pytest.raises(InputInUseError, match=r"^FlexTool is still reading case\.duckdb for something else \(waited 0\.3 s\)"):
+        with pytest.raises(InputInUseError, match=STILL_READING.format("case.duckdb", "0.3")):
             load_when_free(file, "up", wait=0.3)
+        assert not nodal.in_use(file, 0)
+
+
+def test_a_second_read_goes_on_when_the_first_has_ended(file):
+    found = []
+    with read_by_flextool(file):
+        second = threading.Thread(target=lambda: found.append(load_input(file, "up", lock_timeout=30.0).scenario))
+        second.start()
+        second.join(1.0)
+        assert second.is_alive() and not found
+    second.join()
+    assert found == ["up"]
+
+
+def test_the_wait_for_a_read_of_this_program_can_be_stopped_and_names_no_other_program(file, monkeypatch, caplog):
+    monkeypatch.setattr(_when_free, "SAY_AFTER", 0.2)
+    asked_to_stop = iter([None, "the window closes"])
+    with read_by_flextool(file), pytest.raises(_when_free.WaitStopped) as stopped:
+        load_when_free(file, "up", wait=_when_free.Wait(60.0, lambda: next(asked_to_stop)))
+    assert str(stopped.value) == (f"the wait for {file}, which FlexTool is still reading for something else, was stopped "
+                                  "(the window closes)")
+    assert caplog.messages == [f"Waiting for {file}: FlexTool is still reading it for something else (at most 60 s)."]
+
+
+def test_a_read_within_a_read_does_not_wait_for_itself(file):
+    with nodal._open(file, 0) as reader:
+        assert load_input(file, "up", lock_timeout=5.0).scenario == "up"
+        with nodal._open(file, 0) as again:
+            assert again is reader
+        assert len(reader.structure().scenarios)  # (the end of the second one has not closed it)
+    change(file, "create table free_again(a integer)")
+
+
+def test_a_program_ends_while_a_read_waits_for_another(file):
+    """As the window does, which leaves its reading threads behind when it closes."""
+    code = ("import sys, threading, time\nfrom pathlib import Path\nfrom flextool.input_data import load_input, nodal\nreads = threading.Event()\n"
+            "def read():\n    with nodal._open(Path(sys.argv[1]), 0):\n        reads.set()\n        time.sleep(600)\n"
+            "threading.Thread(target=read, daemon=True).start()\nreads.wait()\n"
+            "threading.Thread(target=load_input, args=(sys.argv[1], 'up'), daemon=True).start()\ntime.sleep(1)\nprint('closed', flush=True)\n")
+    done = subprocess.run([sys.executable, "-c", code, str(file)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    assert (done.returncode, done.stdout) == (0, "closed\n"), done.stderr
 
 
 # -- other names of the file
@@ -433,6 +477,13 @@ def test_the_changes_beside_the_file_behind_a_link_are_read(link):
     wal = stopped_writer(link.resolve())
     assert wal_of(link).samefile(wal) and file_state(link) != before
     assert "plan_b" in load_input(link, alternatives="all", parameters="names").whole.scenarios
+
+
+def test_reads_by_two_names_of_a_file_wait_for_each_other(link):
+    os.link(link.resolve(), link.resolve().with_name("hard.duckdb"))
+    for other in (link.resolve(), link.resolve().with_name("hard.duckdb")):
+        with read_by_flextool(link), pytest.raises(InputInUseError, match=STILL_READING.format(other.name, "0.1")):
+            load_input(other, "up", lock_timeout=0.1)
 
 
 # -- the package that reads the files
