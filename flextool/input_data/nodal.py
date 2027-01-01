@@ -19,7 +19,6 @@ import os
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from importlib import metadata
 from itertools import groupby
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
@@ -104,11 +103,16 @@ def _nodal_db(path: Path) -> Any:
     reads = f"{path.name} is a nodal-db file. FlexTool reads it with the Python package nodal-db,"
     try:
         import nodal_db
-    except ImportError as exc:
+    except Exception as exc:  # (a broken package can raise any error)
         why = "is not installed" if isinstance(exc, ModuleNotFoundError) and exc.name == "nodal_db" else f"does not load ({exc})"
         raise FlexToolConfigError(f"{reads} which {why}. {install}") from exc
-    if not hasattr(nodal_db.Database, "reader"):
-        raise FlexToolConfigError(f"{reads} version 0.2 or newer; version {metadata.version('nodal-db')} is installed. {install}")
+    database = getattr(nodal_db, "Database", None)
+    if database is None:  # (Python also imports a folder that a removal has left)
+        raise FlexToolConfigError(f"{reads} which is not complete here: a part of it is missing. {install}")
+    if not hasattr(database, "reader"):
+        version = getattr(nodal_db, "__version__", None)
+        found = "an older version" if version is None else f"version {version}"
+        raise FlexToolConfigError(f"{reads} version 0.2 or newer; {found} is installed. {install}")
     return nodal_db
 
 
@@ -272,6 +276,12 @@ class _Load:
             return f"{of} has two values for '{','.join(byname)}' in the alternative '{alternative}'"
         if exc.what == "missing_class" and name.startswith("#"):
             return f"the class of {'an entity' if self._parameters else 'the parameter'} '{entity}' is not in the file"
+        if exc.what == "missing_owner":  # (without a key: of the activity of an entity; its class is known when the entity is)
+            of, _, alternative = exc.names[0].rpartition(" / ")
+            if of.startswith("#"):
+                return f"the activity of an entity in the alternative '{alternative}' belongs to no entity of the file ({of})"
+            cls, _, entity = of.partition(".")
+            return f"the activity of the entity '{entity}' of the class '{cls}' belongs to no alternative of the file ({alternative})"
         return {
             "missing_alternative": f"the scenario '{owner}' has an alternative that is not in the file",
             "missing_class": f"a dimension of the class '{owner}' is no class of the file",
@@ -283,6 +293,7 @@ class _Load:
 
     def _read(self, defaults_for: Purpose | None) -> InputData:
         self._model = model = self._reader.structure()
+        self._refuse_class_sets()
         self._alternatives = dict(_rows(model.alternatives, "id", "name"))
         scenarios = {name: [self._alternatives[id_] for id_ in ids] for name, ids in _rows(model.scenarios, "name", "alternative_ids")}
         if self._scenario is not None and self._scenario not in scenarios:  # (nodal-db ignores case)
@@ -321,6 +332,15 @@ class _Load:
         if not self._wanted.names_only and entities is not None:
             self._read_values()
         return self._builder.build()
+
+    def _refuse_class_sets(self) -> None:
+        """Refuse a class with a dimension that is a set of classes: nodal-db has such, and FlexTool and Spine do not."""
+        for cls, dimensions, are_sets in _rows(self._model.classes, "name", "dimensions", "dimension_is_set"):
+            if any(are_sets or ()):
+                at = are_sets.index(True)
+                raise FlexToolConfigError(
+                    f"FlexTool cannot read {self._path}: dimension {at + 1} of the class '{cls}' is a set of classes ('{dimensions[at]}'), "
+                    "which FlexTool does not have. Give the class a dimension that is one class, or convert the Spine database again.")
 
     # -- definitions
 

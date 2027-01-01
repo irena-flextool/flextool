@@ -88,6 +88,31 @@ def test_a_file_in_which_something_is_missing_is_refused(file, missing):
         assert said.startswith(f"{file} is not in order: ") and says in said and "convert the Spine database again" in said
 
 
+_ACTIVE = "update entity_alternative set {} where entity_id = " + _ID.format("entity", "s1")
+
+
+@pytest.mark.parametrize("change_to, says", [
+    ("entity_id = 987654", "the activity of an entity in the alternative 'low' belongs to no entity of the file (#987654)"),
+    ("alternative_id = 987654", "the activity of the entity 's1' of the class 'sleeper' belongs to no alternative of the file (#987654)")],
+    ids=["the entity", "the alternative"])
+def test_what_is_missing_for_an_activity_is_named(file, change_to, says):
+    change(file, _ACTIVE.format(change_to) + " and alternative_id = " + _ID.format("alternative", "low"))
+    assert _refused(file, None) == (f"{file} is not in order: {says}. Another program left the file like this. Repair it there, or "
+                                    "convert the Spine database again.")
+    load_input(file, "plan")  # (a run reads what is active, and not these rows)
+
+
+@pytest.mark.parametrize("scenario", ["plan", None])
+def test_a_class_with_a_set_of_classes_as_a_dimension_is_refused(file, scenario):
+    """FlexTool's template has none; nodal-db lets a class have one."""
+    change(file, "insert into class_set (id, name, valid_from_commit) values (987654, 'things', 1)",
+           f"update entity_class_dimension set dimension_class_id = null, dimension_class_set_id = 987654 where position = 2 "
+           f"and entity_class_id = {_ID.format('entity_class', 'unit__outputNode')}")
+    assert _refused(file, scenario) == (
+        f"FlexTool cannot read {file}: dimension 2 of the class 'unit__outputNode' is a set of classes ('things'), which FlexTool does not "
+        "have. Give the class a dimension that is one class, or convert the Spine database again.")
+
+
 # -- NaN
 
 

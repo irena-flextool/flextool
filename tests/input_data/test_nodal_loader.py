@@ -385,3 +385,39 @@ def test_a_second_read_in_this_program_waits_its_turn_and_says_who_has_the_file(
             load_input(file, "up", lock_timeout=0.1)
         with pytest.raises(InputInUseError, match=r"^FlexTool is still reading case\.duckdb for something else \(waited 0\.3 s\)"):
             load_when_free(file, "up", wait=0.3)
+
+
+# -- the package that reads the files
+
+
+INSTALL = 'Install it with:  pip install "flextool[nodal]"'
+
+
+def _said_without(file: Path) -> str:
+    with pytest.raises(FlexToolConfigError) as error:
+        load_input(file, "up")
+    return str(error.value)
+
+
+@pytest.mark.parametrize("package, says", [
+    (None, "which is not installed."),
+    (SimpleNamespace(__path__=["nodal_db"]), "which is not complete here: a part of it is missing."),
+    (SimpleNamespace(Database=object, open=open, __version__="0.0.9"), "version 0.2 or newer; version 0.0.9 is installed."),
+    (SimpleNamespace(Database=object), "version 0.2 or newer; an older version is installed.")],
+    ids=["missing", "a folder that was left", "old", "old without its version"])
+def test_a_package_that_cannot_read_the_file_is_named_with_the_command(file, monkeypatch, package, says):
+    monkeypatch.setitem(sys.modules, "nodal_db", package)
+    assert _said_without(file) == (
+        f"case.duckdb is a nodal-db file. FlexTool reads it with the Python package nodal-db, {says} {INSTALL}")
+
+
+@pytest.mark.parametrize("content, why", [
+    ("from .nodal_db import *\n", "No module named 'nodal_db.nodal_db'"), ("raise OSError('no such library')\n", "no such library")])
+def test_a_package_that_does_not_load_is_named_with_the_command(file, tmp_path, monkeypatch, content, why):
+    (tmp_path / "site" / "nodal_db").mkdir(parents=True)
+    (tmp_path / "site" / "nodal_db" / "__init__.py").write_text(content, encoding="utf-8")
+    monkeypatch.syspath_prepend(tmp_path / "site")
+    for name in [name for name in sys.modules if name.partition(".")[0] == "nodal_db"]:
+        monkeypatch.delitem(sys.modules, name)
+    assert _said_without(file) == (
+        f"case.duckdb is a nodal-db file. FlexTool reads it with the Python package nodal-db, which does not load ({why}). {INSTALL}")
