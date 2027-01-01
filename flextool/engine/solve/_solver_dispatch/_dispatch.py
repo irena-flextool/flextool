@@ -35,6 +35,13 @@ def problem_is_mip(vars_map: Mapping[str, Any] | None) -> bool:
     return False
 
 
+def integer_variables(sol: Any) -> frozenset[str]:
+    """The names of the integer variables of the problem that *sol* solves: also where it is the solution of the LP with the integers fixed
+    (``_orchestration._fixed_integers``), in which they are continuous."""
+    flagged = (name for name, var in (getattr(sol, "_vars", None) or {}).items() if getattr(var, "integer", False))
+    return frozenset(getattr(sol, "fixed_integers", None) or ()).union(flagged)
+
+
 # ---------------------------------------------------------------------------
 # Single-solve dispatch
 # ---------------------------------------------------------------------------

@@ -33,7 +33,7 @@ Modules
 * ``_run_checks`` — the checks of a run before its first solve (:func:`check_run_solver_options`,
   :func:`check_run_solver_wrappers`, :func:`warn_solver_precommands`), :func:`untrusted_option_file_problems`
   and :func:`reset_run_warnings`.
-* ``_dispatch`` — :func:`run_one_solve`, :func:`problem_is_mip` and :func:`probe_solver_licenses`.
+* ``_dispatch`` — :func:`run_one_solve`, :func:`problem_is_mip`, :func:`integer_variables` and :func:`probe_solver_licenses`.
 
 The package re-exports the public names and the private names that modules outside it import.  A name a test
 patches is patched on the submodule whose code reads it (``_WATCHDOG_GRACE_S`` and ``_warned_thread_overrides`` on
@@ -97,6 +97,7 @@ from flextool.engine.solve._solver_dispatch._run_checks import (
 )
 from flextool.engine.solve._solver_dispatch._dispatch import (
     probe_solver_licenses,
+    integer_variables,
     problem_is_mip,
     run_one_solve,
 )
@@ -108,6 +109,7 @@ __all__ = [
     "commercial_option_key",
     "commercial_time_limit",
     "commercial_watchdog_seconds",
+    "integer_variables",
     "problem_is_mip",
     "resolve_commercial_options",
     "_parse_highs_opt_file",

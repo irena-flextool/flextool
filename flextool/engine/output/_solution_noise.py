@@ -167,18 +167,21 @@ def solve_method(sol: Any, problem: Any) -> tuple[str, bool, float, int, float]:
 
 def _column_arrays(sol: Any, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``(lower, upper, integer)`` per column, bounds in the LP's own space (Layer 2 applied, as the Var bounds
-    are after ``autoscale._layer2``); a column of no family is free and continuous."""
+    are after ``autoscale._layer2``); a column of no family is free and continuous.  Integer is also one that was fixed for the prices."""
+    from flextool.engine.solve._solver_dispatch import integer_variables
+
+    whole = integer_variables(sol)
     lower = np.full(n, -np.inf)
     upper = np.full(n, np.inf)
     integer = np.zeros(n, dtype=bool)
-    for var in getattr(sol, "_vars", {}).values():
+    for name, var in getattr(sol, "_vars", {}).items():
         frame = var.frame
         if frame.height == 0:
             continue
         ids = frame["col_id"].to_numpy()
         lower[ids] = var.col_lower()
         upper[ids] = var.col_upper()
-        if var.integer:
+        if name in whole:
             integer[ids] = True
     return lower, upper, integer
 
@@ -186,11 +189,13 @@ def _column_arrays(sol: Any, n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray
 def _whole_decisions(sol: Any, x: np.ndarray) -> None:
     """In place on *x*: the whole number of each capacity decision in whole units, and of the sums of them."""
     from flextool.engine.model._whole_units import FAMILIES
+    from flextool.engine.solve._solver_dispatch import integer_variables
 
+    integers = integer_variables(sol)
     variables = getattr(sol, "_vars", None) or {}
     for decision, (integer_family, _row) in FAMILIES.items():
         whole = variables.get(integer_family)
-        if whole is None or not whole.integer or decision not in variables:
+        if whole is None or integer_family not in integers or decision not in variables:
             continue
         keys = list(whole.dims)
         pairs = variables[decision].frame.select(*keys, "col_id").join(
@@ -241,11 +246,14 @@ def snapped_values(sol: Any, problem: Any) -> tuple[np.ndarray, NoiseFloors] | N
         x[whole] = nearest[whole]
     _whole_decisions(sol, x)
     x += 0.0  # -0.0 → 0.0
+    from flextool.engine.solve._solver_dispatch import integer_variables
+
+    integers = integer_variables(sol)
     family: dict[str, float] = {}
     for name, var in getattr(sol, "_vars", {}).items():
         if var.frame.height == 0:
             continue
-        family[name] = integrality if var.integer else float(threshold[int(var.frame["col_id"][0])])
+        family[name] = integrality if name in integers else float(threshold[int(var.frame["col_id"][0])])
     floors = NoiseFloors(interior=interior, tolerance=tolerance, bound_scale=bound_scale, k=k,
                          integrality=integrality, family=family, snapped=int(np.count_nonzero(x != before)))
     return x, floors
