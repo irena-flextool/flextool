@@ -52,6 +52,8 @@ def investment_duals(par, s, v, r, debug):
     def of(entities: pl.DataFrame) -> ResultTable:
         return combined.where(columns=pl.col("entity").is_in(entities.to_series().to_list()))
 
+    combined = _without_lines_that_may_not_pay(combined, v, r)
+
     # Only a storage's state node is invested in among the nodes: its value is reported under the storage.
     units, connections, storages = of(s.process_unit), of(s.process_connection), of(s.node_state)
     results = [(table, f'dual_invest_effective_{kind}_d_e') for kind, table in (("unit", units), ("connection", connections)) if table.columns.height]
@@ -60,6 +62,27 @@ def investment_duals(par, s, v, r, debug):
         # Per unit of the storage's capacity (a built-in storage's state node is in its node's unit).
         results.append((to_storage_unit(storages, s, inverse=True), 'dual_invest_effective_storage_d_e'))
     return results
+
+
+def _without_lines_that_may_not_pay(combined: ResultTable, v, r) -> ResultTable:
+    """*combined* with an empty cell where a line in whole units has no capacity in the period, none is decided in it, and its value is not negative.
+
+    A negative value is certain: no size of the line pays.  A positive one says only that the best size is not below 0, and it can be far too high: nothing
+    else may fix the price at an end of a line that is not there, and the power flow is not that of the network with the line."""
+    if v.dual_wholeInvest.is_empty:
+        return combined
+
+    def cells(table: ResultTable) -> pl.DataFrame:
+        return table.with_levels(entity=pl.nth(0)).stacked("entity").factors().drop_nulls("value").select("period", "entity", "value")
+
+    there = pl.concat([cells(r.entity_all_capacity), cells(r.invest_with_fan)]).filter(pl.col("value") > 0.0)
+    keys = ["period", "entity"]
+    absent = (cells(v.dual_wholeInvest).join(there, on=keys, how="anti")
+              .join(cells(combined).filter(pl.col("value") < 0.0), on=keys, how="anti"))
+    for place, entity in enumerate(combined.columns["entity"]):
+        periods = absent.filter(pl.col("entity") == entity)["period"]
+        combined = combined.emptied(combined.rows["period"].is_in(periods.to_list()), [place])
+    return combined
 
 
 def _with_tied_flows(nodes: ResultTable, combined: ResultTable, par, s) -> ResultTable:
@@ -116,8 +139,9 @@ def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
     A period whose investments a solve without duals decides (integer variables, :mod:`._no_duals`) is empty; a period-less dual of such a solve
     counts as 0, as that of a solve that lacks the limit.
 
-    The cell of an investment that is decided in whole units (``dual_wholeInvest`` has a value) is empty: its value is in the dual of the row that makes it
-    whole, not in those above.
+    - (e) decided in whole units — the dual of the row ``wholeInvest_p`` that makes the investment its whole number (``dual_wholeInvest``), which the
+      prices are found with: what one more unit changes, its cost included, but for what the solver puts on the limits above.  Per
+      v_invest unit, as (a).  Here the value is not 0 at the best plan, and either sign is possible.
 
     SOLVE-ONLY BROADCAST (``drop_levels.py``): ``dual_maxInvest_total``,
     ``dual_minInvest_total``, and their group counterparts
@@ -202,6 +226,10 @@ def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
         if not dual.is_empty:
             add(_per_unit_size(long(dual), sizes))
 
+    # In whole units: the dual of the row that fixes the investment, per v_invest unit.  Empty cells: investments of any size, and solves without duals.
+    if not v.dual_wholeInvest.is_empty:
+        add(_per_unit_size(v.dual_wholeInvest.stacked("entity").factors().drop_nulls("value"), sizes))
+
     if not parts:
         return ResultTable.of_matrix(pl.DataFrame(schema={"period": pl.String}), pl.DataFrame(schema={"entity": pl.String}), [])
     # Negated (see above) and over 1000: the objective is per MW (units and connections) and MWh (storage nodes), the input
@@ -213,10 +241,6 @@ def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
     order = orders[0] if all(o == orders[0] for o in orders) else sorted(set().union(*orders))
     combined = ResultTable.from_long(together, rows=["period"], columns=["entity"], all_columns=pl.DataFrame({"entity": order}),
                                      name="effective investment dual").filled(0.0)
-    if not v.dual_wholeInvest.is_empty:
-        whole = v.dual_wholeInvest.stacked("entity").factors().drop_nulls("value")
-        for i, entity in enumerate(combined.columns["entity"]):
-            combined = combined.emptied(combined.rows["period"].is_in(whole.filter(pl.col("entity") == entity)["period"].to_list()), [i])
     return combined.emptied(combined.rows["period"].is_in(list(unknown)))
 
 

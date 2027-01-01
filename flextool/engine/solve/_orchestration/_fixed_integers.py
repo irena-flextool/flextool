@@ -6,8 +6,9 @@ integer solution, which is a solution of this LP too, within the tolerances of t
 * **The same model**: no LP is built again and there is never a second one in memory.  It must run before the solution is unscaled, which writes unscaled values into the model, and the
   model is of no use for another problem after it.
 * **A clean start**: the basis that the search leaves behind keeps presolve out, and is far from the optimum of this LP.
-* **The rows of a line in service** (:data:`FREED`) have only fixed columns where the capacity of the line is decided in whole units, so they say nothing here.  They are made free: one
-  place, the dual of ``wholeInvest_p``, then has the value of more capacity of the line.  Those of a line of any size stay: they still limit it.
+* **The rows of capacity decisions that have only fixed columns** (:data:`FREED`), because their lines are decided in whole units, say nothing here.  They are made free, so that the solver cannot
+  put a part of the value of more capacity on them: one place, the dual of ``wholeInvest_p``, has it.  ``invest_marginal`` counts the dual of some of them in another period (a limit on the capacity
+  in service), of others not at all (a line in service, the retirement of what was built).  Rows with other columns stay: they still limit those.
 * **The time limit** of the user holds once more.  HiGHS counts the time of all runs of a model together."""
 from __future__ import annotations
 
@@ -17,8 +18,8 @@ import time
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 import numpy as np
-import polars as pl
 
+from flextool.engine.model._period_rows import INVEST, PERIOD_ROW_KINDS
 from flextool.engine.model._whole_units import FAMILIES
 from flextool.engine.solve._solver_dispatch import problem_is_mip
 from flextool.engine.solve._solver_outcome import snapshot_highs_outcome
@@ -28,8 +29,10 @@ if TYPE_CHECKING:
 
     from flextool.engine.solve._acceptance import Acceptance
 
-#: The rows of a line ``p`` that hold only columns that are fixed here when its capacity is decided in whole units.
-FREED = ("line_in_service_min", "line_in_service_max")
+#: The sums of decisions of a family of :data:`FAMILIES`, each with the row that defines it.
+SUMS = {"v_divest_built_p": ("v_divested_built_p", "divestedBuilt_p"), "v_extend_p": ("v_extended_p", "extendedCapacity_p")}
+#: The rows of capacity decisions, but for those that give a decision or a sum its fixed value.
+FREED = frozenset(name for name, kind in PERIOD_ROW_KINDS.items() if kind == INVEST) - {row for _family, row in (*FAMILIES.values(), *SUMS.values())}
 
 
 class FixedSolve(NamedTuple):
@@ -79,9 +82,9 @@ def _solve(sol: "Solution") -> "Solution":
     ids, values = ids[order], values[order].astype(np.float64)
     _done(h.changeColsIntegrality(len(ids), ids, np.full(len(ids), highspy.HighsVarType.kContinuous)), "the integer columns")
     _done(h.changeColsBounds(len(ids), ids, values, values), "the bounds of the integer columns")
-    rows = _freed_rows(sol)
+    rows = _freed_rows(sol, ids)
     if len(rows):
-        _done(h.changeRowsBounds(len(rows), rows, np.full(len(rows), -infinity), np.full(len(rows), infinity)), "the rows of the lines in service")
+        _done(h.changeRowsBounds(len(rows), rows, np.full(len(rows), -infinity), np.full(len(rows), infinity)), "the rows that say nothing")
     # For the search: an LP would end at them without an optimum.
     _done(h.setOptionValue("objective_bound", infinity), "objective_bound")
     _done(h.setOptionValue("objective_target", -infinity), "objective_target")
@@ -110,11 +113,24 @@ def _continuous(v: Any) -> Any:
     return v
 
 
-def _freed_rows(sol: "Solution") -> np.ndarray:
-    lines = {str(p) for whole, _row in FAMILIES.values() if whole in sol._vars for p in sol._vars[whole].frame["p"].cast(pl.String).unique()}
-    parts = [first + np.flatnonzero(over["p"].cast(pl.String).is_in(list(lines)).to_numpy())
-             for name, (first, over) in (sol._cstr_rows or {}).items() if name in FREED and lines]
-    return np.concatenate(parts).astype(np.int32) if parts else np.empty(0, dtype=np.int32)
+def _freed_rows(sol: "Solution", integers: np.ndarray) -> np.ndarray:
+    """The rows of :data:`FREED` in which every column is one of *integers*, a decision that a row makes equal to one of them, or a sum of such decisions."""
+    whole = []
+    for decision, (family, _row) in FAMILIES.items():
+        if family in sol._vars:
+            units = sol._vars[family].frame
+            whole.append((sol._vars[decision].frame, units.drop("col_id")))
+            if decision in SUMS and SUMS[decision][0] in sol._vars:
+                whole.append((sol._vars[SUMS[decision][0]].frame, units.select("p").unique()))      # every decision of such a line is in whole units
+    parts = [np.arange(first, first + over.height) for name, (first, over) in (sol._cstr_rows or {}).items() if name in FREED and over.height] if whole else []
+    if not parts:
+        return np.empty(0, dtype=np.int32)
+    rows = np.concatenate(parts).astype(np.int32)
+    fixed = [integers, *(columns.join(lines, on=lines.columns, how="semi")["col_id"].to_numpy() for columns, lines in whole)]
+    status, starts, columns, _values = sol.highs.getRowsEntries(len(rows), rows)
+    _done(status, "the rows that say nothing")
+    row_of = np.repeat(np.arange(len(rows)), np.diff(np.append(starts, len(columns))))
+    return np.delete(rows, row_of[~np.isin(columns, np.concatenate(fixed))])
 
 
 def _done(status: Any, what: str) -> None:

@@ -35,7 +35,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   costs are not in it.
   - The results are those of the second solve: the same integers, and a cost that is no higher, within the tolerances of the solver.
   - Such a solve also hands its storage prices to the solves below it (`storage_nested_method` *fix_price*), and lines in whole units are no longer refused there.
-  - `invest_marginal` of a line that is decided in whole units is still empty.
+  - `invest_marginal` of a line that is decided in whole units is the value of one more kW beside the chosen units, less its cost.  It is not 0 at the best plan: a positive value means that a larger line would be
+    better if it could have any size, a negative one that a smaller one would.  For a line that is not built a negative value is shown (it pays at no size), and a positive one is left empty, because it proves nothing.
   - When the second solve fails, the results are those of the integer solve without prices, as before, and warning W-0670 says so.  `time_limit` holds for each of the two solves.
 - **The export to Excel reads the database faster**: 6 seconds instead of 11 for 1000 hourly series, with a quarter less memory.  The workbook is the same.
 - **Calibrate investments and the network view open faster**: the solve list and the network are read without the rest of the database, once until the file changes.

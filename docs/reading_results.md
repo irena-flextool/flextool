@@ -47,7 +47,7 @@ See [Costs](results.md#costs) and [Discounting between milestone years](advanced
 ### 4. What capacity is there?
 
 - `unit_capacity__d` and `connection_capacity__d` [MW], `storage_capacity__d` [MWh, storage energy; empty when the model has no storage]: the *existing* capacity, the capacity *invested* (coming online in the period), *divested* and the *total* in service.
-- `unit_invest_marginal__d`, `connection_invest_marginal__d` and `storage_invest_marginal__d` *(when used: with an investment)*: the value of one more kW of capacity (CUR/kW; CUR/kWh for a storage), in the units of `invest_cost`. Negative for a technology the model does not build: it does not pay off. In the results database the same value is the parameter `invest_marginal` of the unit, connection or storage.
+- `unit_invest_marginal__d`, `connection_invest_marginal__d` and `storage_invest_marginal__d` *(when used: with an investment)*: the value of one more kW of capacity (CUR/kW; CUR/kWh for a storage), in the units of `invest_cost`. Negative for a technology the model does not build: it does not pay off. A connection in whole units has a value other than 0 also where it is built ([Results](results.md#capacity-and-investment-results)). In the results database the same value is the parameter `invest_marginal` of the unit, connection or storage.
 
 See [Capacity and investment results](results.md#capacity-and-investment-results).
 

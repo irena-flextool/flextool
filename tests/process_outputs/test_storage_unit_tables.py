@@ -191,7 +191,7 @@ def test_investment_dual_per_storage_unit(monkeypatch) -> None:
         storage_state_node=pd.MultiIndex.from_tuples([("R", "R|state"), ("P", "P|state")], names=["storage", "node"]),
         storage_flow=pd.MultiIndex.from_tuples([("R", "R|flow"), ("P", "P|flow")], names=["storage", "process"]),
         storage_conversion={"R": C4})
-    tables = output_frames(out_ancillary.investment_duals, None, s, None, None)
+    tables = output_frames(out_ancillary.investment_duals, None, s, SimpleNamespace(dual_wholeInvest=pd.DataFrame(index=period).rename_axis("entity", axis=1)), None)
     duals = tables["dual_invest_effective_storage_d_e"]
     assert float(duals["R"].iloc[0]) == pytest.approx(2.0 * C4)
     assert float(duals["P"].iloc[0]) == pytest.approx(2.0)
@@ -219,7 +219,7 @@ def test_investment_dual_of_a_tied_storage_counts_its_flow(monkeypatch) -> None:
                                                       "P|flow": 22.5}).rename_axis("entity"))
     monkeypatch.setattr(out_ancillary, "_synthesize_invest_dual", lambda v, par, s: table(pd.DataFrame(
         values, index=period).rename_axis("entity", axis=1)))
-    tables = output_frames(out_ancillary.investment_duals, par, s, None, None)
+    tables = output_frames(out_ancillary.investment_duals, par, s, SimpleNamespace(dual_wholeInvest=pd.DataFrame(index=period).rename_axis("entity", axis=1)), None)
     duals = tables["dual_invest_effective_storage_d_e"]
     assert float(duals["R"].iloc[0]) == pytest.approx(-1.9)
     assert float(duals["P"].iloc[0]) == pytest.approx(-1.0)

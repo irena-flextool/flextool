@@ -23,8 +23,6 @@ from flextool.run_record import set_log_only_sink
 from tests._support.result_files import result_files
 from tests.engine._unit_db import b64, make_db, write_run_outputs
 from tests.model._n_1_db import SOLVE, dc_model
-from tests.model.test_whole_units import CAN_BUILD
-from tests.model.test_whole_units import _model as _link_model
 
 pytestmark = pytest.mark.solver
 
@@ -111,7 +109,7 @@ def test_a_search_that_a_limit_stops_has_prices(tmp_path_factory, monkeypatch, s
 @pytest.mark.parametrize("how", ["iteration_limit", "raises"])
 def test_a_second_solve_that_fails_leaves_the_integer_result(tmp_path_factory, monkeypatch, coded_log, caplog, solves, how) -> None:
     if how == "raises":
-        monkeypatch.setattr(_fixed_integers, "_freed_rows", lambda sol: 1 / 0)
+        monkeypatch.setattr(_fixed_integers, "_freed_rows", lambda *_: 1 / 0)
     else:
         real = _fixed_integers._solve
 
@@ -166,18 +164,3 @@ def test_the_co2_price(tmp_path_factory) -> None:
     limit = {**CO2, "values": [(*value[:3], 0.9 * HALF if value[2] == "co2_max_annual" else value[3]) for value in CO2["values"]]}
     folder, _, _ = _outputs(tmp_path_factory, a={}, b={}, model=limit, integer=True)
     assert _cells(folder, "co2_price_annual_d_g", "g") == pytest.approx([90.0], rel=1e-6)
-
-
-def test_a_whole_line_has_no_marginal_value_yet_and_a_linear_one_has(tmp_path_factory) -> None:
-    """A link of 50 MW units from A (20 CUR/MWh) to B (50), 130 MW at B, 1000 CUR an hour and unit: 3 or 2 units are built.  The value of more of it is in the dual of the row that makes it whole,
-    which the table does not read: the cell is empty, never 0.  Of any size the link is built until it is worth 0."""
-    found = {}
-    for integer in (True, False):
-        work, out = tmp_path_factory.mktemp("w"), tmp_path_factory.mktemp("out")
-        with result_files(True):
-            step = _run(tmp_path_factory, _link_model(CAN_BUILD, 130.0, integer=integer), work)
-        folder = write_run_outputs({step.solve_name: step}, work, "s", out)
-        table = pl.read_parquet(folder / "dual_invest_effective_connection_d_e.parquet")
-        found[integer] = table.select(c for c in table.columns if "'link'" in c).to_series().to_list()
-        assert _duals_valid(step.solution)
-    assert found == {True: [None], False: [pytest.approx(0.0, abs=1e-6)]}
