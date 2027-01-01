@@ -179,7 +179,7 @@ def second_solve(h: object, highspy: object, exit_code: int, request: Path, firs
 
     Comes last: every file of the integer solve is complete.  *request*: what the parent wants
     (``_orchestration._fixed_integers.for_the_child``).  *first_end* says so to the parent, with the *exit_code* of the
-    integer solve, whether a second one follows and the time: from then on its result stands, whatever happens to this
+    integer solve, whether a second one follows, why not where its values are not whole numbers, and the time: from then on its result stands, whatever happens to this
     process.  *solution* and *diagnostics* are as those of the first solve.  *end* is written last, with what went wrong or
     nothing: without it this process did not get to the end.  Never raises."""
     try:
@@ -187,19 +187,23 @@ def second_solve(h: object, highspy: object, exit_code: int, request: Path, firs
         optimal = h.getModelStatus() == highspy.HighsModelStatus.kOptimal
         values = h.getSolution()
         follows = bool(values.value_valid) and (optimal or not wanted["only_after_optimal"])
-        first_end.write_text(json.dumps({"exit_code": exit_code, "second_solve": follows, "time": time.time()}), encoding="utf-8")
+        why_not = ""
+        if follows:
+            import numpy as np
+
+            from flextool._highs_fixed_integers import solve_with_integers_fixed, why_not_whole
+
+            integers = np.array(wanted["integers"], dtype=np.int32)
+            at = np.asarray(values.col_value, dtype=np.float64)[integers]
+            why_not = why_not_whole(h, at)
+            follows = not why_not
+        del values
+        first_end.write_text(json.dumps({"exit_code": exit_code, "second_solve": follows, "why_not": why_not, "time": time.time()}), encoding="utf-8")
         if not follows:
             return
         problem = ""
         try:
-            import numpy as np
-
-            from flextool._highs_fixed_integers import solve_with_integers_fixed
-
             print(wanted["line"], flush=True)
-            integers = np.array(wanted["integers"], dtype=np.int32)
-            at = np.asarray(values.col_value, dtype=np.float64)[integers]
-            del values
             solve_with_integers_fixed(h, integers, at, np.array(wanted["also_fixed"], dtype=np.int32), np.array(wanted["rows"], dtype=np.int32))
             if h.writeSolution(str(solution), 0) == highspy.HighsStatus.kError:
                 raise RuntimeError("HiGHS failed to write the solution")

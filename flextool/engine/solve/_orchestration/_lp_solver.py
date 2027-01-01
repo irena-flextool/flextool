@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 from flextool.engine.solve._solver_dispatch import FlexToolSolveOutcomeError, integer_variables, problem_is_mip
 from flextool.engine.solve._subprocess_solve import SolveOutcomeError, _SolHighsShim
-from flextool.engine.solve._orchestration._fixed_integers import can_solve_again, for_the_child, solve_with_fixed_integers, solved_in_child
+from flextool.engine.solve._orchestration._fixed_integers import can_solve_again, for_the_child, solve_with_fixed_integers, solved_in_child, why_not_again
 from flextool.engine.solve._orchestration._highs_options import (
     _baseline_highs_options,
     _basis_cache_active,
@@ -373,7 +373,7 @@ class LpSolver:
         try:
             before_run = _objective_options.before_highs_runs(pb, scaling.recheck) if s.solver.name == "highs" else None
             sol = (self._warm_problem.solve(pre_run_check=before_run) if s.reuse
-                   else self._solve_once(pb, s, commercial, before_run, second=second, keep_basis=not (relaxed or fixed or first)))
+                   else self._solve_once(pb, s, commercial, before_run, second=second, keep_basis=not (relaxed or problem_is_mip(pb._vars))))
         except (SolveOutcomeError, FlexToolSolveOutcomeError) as exc:
             if not (relaxed or fixed or first):
                 raise
@@ -397,7 +397,7 @@ class LpSolver:
         bound, prices_seconds, solved_again = None, 0.0, False
         if s.solver.name == "highs" and not relaxed and (sol.optimal or not first) and can_solve_again(sol):
             acceptance = judge(sol)
-            if acceptance.accepted:
+            if acceptance.accepted and not why_not_again(sol):
                 solved_again = True
                 bound = _cost_bound(sol, highs_options, s.objective_scale)
                 in_child = solved_in_child(sol)
@@ -630,7 +630,8 @@ class LpSolver:
     def _solve_once(self, pb: "Problem", s: SolveSettings, commercial: "list | None",
                     before_run: "Callable[..., Any] | None", *, second: "Callable[..., dict] | None", keep_basis: bool):
         """The solution of an LP that nothing reuses: HiGHS in this process or, with --save-memory, in a child; a commercial
-        program.  *second*: what the child needs to solve a problem with integers again (:func:`for_the_child`).  *keep_basis* False: neither takes nor leaves a basis for ``--warm-start``, which goes by names."""
+        program.  *second*: what the child needs to solve a problem with integers again (:func:`for_the_child`).  *keep_basis* False: neither takes nor leaves a basis for ``--warm-start``, which goes by names:
+        a problem with integers has those of its relaxation, and its basis is that of a node of the search."""
         from flextool.engine.solve._solver_dispatch import run_one_solve
 
         paths, run_options = self.run_state.paths, self.run_options

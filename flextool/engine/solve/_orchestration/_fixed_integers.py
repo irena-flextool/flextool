@@ -1,7 +1,9 @@
 """The prices of a problem with integers: once HiGHS has solved it, every integer is fixed at its value and the problem that is left, an LP, is solved in the same HiGHS model.
 
 Its solution is the result.  A price in it is the cost of one more MWh with the units online and the whole lines as they are; their start-up cost is not in it.  It costs no more than the
-integer solution, which is a solution of this LP too, within the tolerances of the solver.  Its flows can be others.
+integer solution, which is a solution of this LP too, within the tolerances of the solver.  Its flows can be others.  A second solution that costs more is not used.
+
+* **Only after a solution in whole numbers** (:func:`why_not_again`): a user can have HiGHS solve the relaxation (``solve_relaxation``), and that result stays as it is, without prices.
 
 * **The same model**: no LP is built again and there is never a second one in memory.  It must run before the solution is unscaled, which writes unscaled values into the model, and the
   model is of no use for another problem after it.
@@ -20,9 +22,10 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, NamedTuple
 
 import numpy as np
 
-from flextool._highs_fixed_integers import solve_with_integers_fixed
+from flextool._highs_fixed_integers import solve_with_integers_fixed, why_not_whole
 from flextool.engine.model._period_rows import INVEST, PERIOD_ROW_KINDS
 from flextool.engine.model._whole_units import FAMILIES
+from flextool.engine.solve._objective_options import HIGHS_ABSOLUTE_GAP
 from flextool.engine.solve._solver_dispatch import problem_is_mip
 from flextool.engine.solve._solver_outcome import snapshot_highs_outcome
 
@@ -36,6 +39,10 @@ if TYPE_CHECKING:
 SUMS = {"v_divest_built_p": ("v_divested_built_p", "divestedBuilt_p"), "v_extend_p": ("v_extended_p", "extendedCapacity_p")}
 #: The rows of capacity decisions, but for those that give a decision or a sum its fixed value.
 FREED = frozenset(name for name, kind in PERIOD_ROW_KINDS.items() if kind == INVEST) - {row for _family, row in (*FAMILIES.values(), *SUMS.values())}
+
+
+#: The second solution may cost this much more, as a share of the cost: rounding moves each integer by up to 1e-6, and what that takes away can be replaced by something a few times dearer.
+DEARER = 1e-5
 
 
 class FixedSolve(NamedTuple):
@@ -59,6 +66,24 @@ def can_solve_again(sol: "Solution") -> bool:
     return problem_is_mip(sol._vars) and (solved_in_child(sol) or hasattr(getattr(sol, "highs", None), "changeColsBounds"))
 
 
+def why_not_again(sol: "Solution") -> str:
+    """Why the accepted solution *sol* of a problem with integers (:func:`can_solve_again`) is not solved again: its integers are not whole numbers, and with them rounded it would be another plan.  Empty
+    where it is.  Noted in the solution, for the log of the results (``process_outputs._no_duals``)."""
+    if solved_in_child(sol):
+        why = sol.second_solve.why_not
+    else:
+        why = why_not_whole(sol.highs, sol.col_value[_columns_and_rows(sol._vars, {})[0]])
+    if why:
+        sol.second_solve, sol.why_no_prices = None, why
+    return why
+
+
+def _dearer(fixed: "Solution", sol: "Solution") -> str:
+    """What is wrong where *fixed* costs more than *sol*, beyond the tolerances."""
+    cost, before = fixed.obj - fixed.obj_offset, sol.obj - sol.obj_offset
+    return f"it costs {cost:.9g} and the integer solution {before:.9g}" if cost - before > DEARER * abs(before) + HIGHS_ABSOLUTE_GAP else ""
+
+
 def solve_with_fixed_integers(sol: "Solution", judge: "Callable[[Solution], Acceptance]") -> FixedSolve:
     """Solve the LP that is left of the accepted integer solution *sol*, not yet unscaled; *judge* is the rule for an LP.  Of a solve in the process of ``--save-memory`` that LP is solved already:
     its solution is judged here.  *sol* stays what it was, but for the model behind it (``Solution.highs``): what is read from that later is noted here first.  Whatever goes wrong is told, never raised."""
@@ -75,6 +100,8 @@ def solve_with_fixed_integers(sol: "Solution", judge: "Callable[[Solution], Acce
         problem, status = "" if acceptance.accepted else acceptance.message, acceptance.model_status or "no status"
         if not problem and not fixed.highs.getSolution().dual_valid:
             problem = status = "no valid duals"
+        if not problem and (problem := _dearer(fixed, sol)):
+            status = "it costs more than the integer solution"
     except Exception as failed:  # noqa: BLE001 — the integer solution stands, whatever happens here
         fixed, acceptance, problem, status = None, None, f"{type(failed).__name__}: {failed}", "an error of the solver"
     return FixedSolve(None if problem else fixed, acceptance, problem, status, time.perf_counter() - begun + (0.0 if child is None else child.seconds))
@@ -142,4 +169,4 @@ def _columns_and_rows(variables: "Mapping[str, Any]", cstr_rows: "Mapping[str, t
             np.concatenate([nothing, *parts]).astype(np.int32))
 
 
-__all__ = ["FREED", "FixedSolve", "can_solve_again", "for_the_child", "solve_with_fixed_integers", "solved_in_child"]
+__all__ = ["FREED", "FixedSolve", "can_solve_again", "for_the_child", "solve_with_fixed_integers", "solved_in_child", "why_not_again"]

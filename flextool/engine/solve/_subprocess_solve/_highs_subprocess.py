@@ -523,6 +523,8 @@ class SecondSolve(NamedTuple):
     status: str = ""
     #: With the reading of its solution.
     seconds: float = 0.0
+    #: Why there is none: the solution of the problem itself has values that are not whole numbers.
+    why_not: str = ""
 
 
 class _SecondSolveFiles(NamedTuple):
@@ -549,6 +551,8 @@ class _SecondSolveFiles(NamedTuple):
         nothing = "the HiGHS process wrote nothing of it"
         if first is None:
             return SecondSolve(None, nothing, nothing)
+        if first["why_not"]:
+            return SecondSolve(None, why_not=first["why_not"])
         if not first["second_solve"]:
             return None
         seconds, begun = max(time.time() - first["time"], 0.0), time.perf_counter()
