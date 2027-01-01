@@ -32,6 +32,7 @@ import pytest
 from flextool.engine import run_chain_from_db
 from flextool.engine.solve._orchestration import _fixed_integers
 from tests._support.result_files import result_files
+from tests.db_utils import storage_rows
 from tests.engine._unit_db import b64, make_db, write_run_outputs
 from tests.model._n_1_db import SOLVE, by_index
 from tests.model.test_lines_in_service import AB, AC, CB, NEW, RELAXED
@@ -170,7 +171,7 @@ def test_a_line_that_comes_later_is_not_there_yet(tmp_path_factory) -> None:
 
 def test_the_other_investments_of_the_solve_keep_their_values(tmp_path_factory) -> None:
     """Beside the whole link of X = 2700, which is full, so that A has 20 and B 50 CUR/MWh, per MW and hour: a line of any size for 35 saves 30: -5.  A unit at B with 40 CUR/MWh for 15 saves 10: -5; for 4,
-    at most 10 MW: +6.  A storage for 2 per MWh has the same price in all hours: -2.  One CUR per MW and hour is 43.8 CUR/kW."""
+    at most 10 MW: +6.  A storage for 2 per MWh, behind a connection of 100 MW without losses, has the same price in all hours: -2.  One CUR per MW and hour is 43.8 CUR/kW."""
     def cost(per_hour: float) -> dict:
         return {"fixed_cost": per_hour * 8.76, "invest_cost": 0.0, "discount_rate": 0.0, "lifetime_technical": 40.0}
 
@@ -182,8 +183,13 @@ def test_the_other_investments_of_the_solve_keep_their_values(tmp_path_factory) 
                    *(["unit", unit, name, b64(value)] for name, value in given.items())]
     entities += [["connection", "any", None], ["connection__node__node", ["any", "A", "B"], None]]
     values += [["connection", "any", name, b64(value)] for name, value in {**cost(35.0), "invest_method": "invest_no_limit"}.items()]
+    stored = storage_rows("bat", unit_size_energy=100.0, pack=b64, described=True, invest_method="invest_no_limit", fixed_cost_energy=2.0 * 8.76, invest_cost_energy=0.0, discount_rate=0.0,
+                          lifetime_technical=40.0, storage_start_end_method="fix_start", storage_state_start=0.0)
+    entities += [["node", "bat", None], *stored[0], ["connection", "both_ways", None], ["connection__node__node", ["both_ways", "B", "bat"], None]]
+    values += [["node", "bat", "node_type", b64("balance")], *stored[1], ["connection", "both_ways", "existing", b64(100.0)]]
     folder = _outputs(tmp_path_factory, (entities, values))
     assert _value(folder) == [pytest.approx(300.0 * PER_KW, rel=1e-6)]
+    assert _value(folder, "bat", "storage") == [pytest.approx(-2.0 * 43.8, rel=1e-6)]
     assert _value(folder, "any") == [pytest.approx(-5.0 * 43.8, rel=1e-6)]
     assert _value(folder, "dear", "unit") == [pytest.approx(-5.0 * 43.8, rel=1e-6)]
     assert _value(folder, "limited", "unit") == [pytest.approx(6.0 * 43.8, rel=1e-6)]
