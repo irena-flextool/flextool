@@ -72,7 +72,7 @@ def main() -> None:
             refuse_other_version(args.xlsx_path, info, args.target_db_url)
         except WorkbookVersionError as exc:
             sys.exit(str(exc))
-    question = RestQuestion(skip_refused=args.skip_refused)
+    question = RestQuestion(args.xlsx_path, skip_refused=args.skip_refused)
     try:
         sheets = read_self_describing_excel(args.xlsx_path, skip_sheets={"navigate", "version"})
         total_records = sum(len(s.records) for s in sheets)

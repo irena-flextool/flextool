@@ -28,6 +28,7 @@ from flextool.input_writer import (
     AddAlternative,
     AddEntity,
     AddToScenario,
+    CannotWrite,
     InputWriteError,
     PutBack,
     RemoveAll,
@@ -905,11 +906,118 @@ def test_the_rest_goes_without_what_needs_a_refused_change(tmp_path):
     assert [str(refusal) for refusal in error.refused] == [
         "node 'west', parameter 'penalty_up' (alternative 'base'): a number is not a number (NaN) (there)",
         "unit 'west': the name is taken by node 'west', and the classes of the superclass 'place' share their names (here)"]
-    assert error.rest == (1, 0, 0, 0, 3)
+    assert error.rest[:5] == (1, 0, 0, 0, 0)
+    assert [str(refusal) for refusal in error.rest.left_out] == [
+        "unit__outputNode 'west, west': needs unit 'west'", "unit 'west' (alternative 'base'): needs unit 'west'",
+        "unit__outputNode 'west, west', parameter 'other_operational_cost' (alternative 'base'): needs unit__outputNode 'west, west'"]
     with pytest.raises(InputWriteError):                # one that was not accepted
         write_input(db, changes, "rest", without=error.refused[:1])
     assert write_input(db, changes, "rest", without=error.refused).changed == 1
     assert database_rows(db)["values"] == {("node", WEST, "inflow", "base"): ("float", b"2.0")}
+
+
+#: One change of each kind that can be refused, and its fault; the database has the node west, base, a superclass place and no
+#: extension.
+UNFIT = {
+    "class": (AddEntity("nod", ("new",)), "there is no class 'nod'"),
+    "class of a value": (SetValue("nod", WEST, "inflow", "base", 1.0), "there is no class 'nod'"),
+    "class of an activity": (SetActivity("nod", WEST, "base", True), "there is no class 'nod'"),
+    "class of an extension": (AddEntity("reserve", ("new",)), "belongs to the extension Reserves (reserves)"),
+    "superclass": (AddEntity("place", ("new",)), "does not write to a superclass"),
+    "parameter": (SetValue("node", WEST, "penalty_upp", "base", 1.0), "node has no parameter 'penalty_upp'"),
+    "parameter of an extension": (SetValue("timeset", ("rp",), "representative_period_weights", "base", time_map(t1=1.0)),
+                                  "belongs to the extension Complex solves"),
+    "alternative": (SetValue("node", WEST, "penalty_up", "bas", 1.0), "there is no alternative 'bas'"),
+    "alternative of an activity": (SetActivity("node", WEST, "bas", True), "there is no alternative 'bas'"),
+    "entity": (SetValue("node", ("wes",), "penalty_up", "base", 1.0), "there is no node 'wes'"),
+    "element": (AddEntity("unit__outputNode", ("plant", "wes")), "there is no node 'wes'"),
+    "number of names": (AddEntity("unit__outputNode", ("plant",)), "has 2 names"),
+    "empty name": (AddEntity("node", ("",)), "a name is empty"),
+    "empty alternative": (AddAlternative(""), "a name is empty"),
+    "list member": (SetValue("node", WEST, "node_type", "base", "ballance"), "'ballance' is not in the list of node_type"),
+    "type": (SetValue("node", WEST, "penalty_up", "base", "much"), "parameter 'penalty_up'"),
+    "no number": (SetValue("node", WEST, "penalty_up", "base", float("nan"), where="D5"), "a number is not a number (NaN)"),
+    "no change": (CannotWrite("a row", "names nothing"), "names nothing"),
+    "scenario": (SetScenario("odd", ["base", "bas"]), "there is no alternative 'bas'"),
+    "place in a scenario": (AddToScenario("none", "base"), "there is no scenario 'none'"),
+    "removal": (RemoveValues("nod", "base"), "there is no class 'nod'"),
+}
+#: Changes that fit, of the classes of the others and of another one.
+FIT = [AddAlternative("more", "a description"), AddEntity("node", ("east",)), AddEntity("unit", ("plant",)), AddEntity("timeset", ("rp",)),
+       AddEntity("unit__outputNode", ("plant", "east")), SetActivity("node", ("east",), "base", True), SetValue("node", WEST, "inflow", "base", 2.0),
+       SetValue("unit", ("plant",), "existing", "more", 3.0), SetScenario("good", ["base", "more"])]
+
+
+@pytest.mark.parametrize("kind", [*UNFIT, "all"])
+def test_the_rest_is_written_whatever_is_refused(tmp_path, kind):
+    """What fits is written as if the rest had never been given: 2 values; east, plant, rp and the link; more; good; the activity."""
+    clean, db = tmp_path / "clean.sqlite", tmp_path / "db.sqlite"
+    for path in (clean, db):
+        initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(path), extensions=(), verbose=False)
+        with open_database_mapping(path) as mapping:
+            mapping.add_entity_class(name="place")
+            mapping.add_superclass_subclass(superclass_name="place", subclass_name="connection")
+            mapping.commit_session("own superclass")
+        write_input(path, [AddAlternative("base"), AddEntity("node", WEST)], "before")
+    write_input(clean, FIT, "the good ones")
+    # Two kinds are values of the same parameter, which one write cannot set twice: "all" has them in alternatives of their own.
+    unfit = [(AddAlternative(f"a{at}"), SetValue(change.cls, change.byname, change.parameter, f"a{at}", change.value, change.where))
+             if isinstance(change, SetValue) and change.alternative == "base" else (change,)
+             for at, (change, _fault) in enumerate(UNFIT.values())] if kind == "all" else [(UNFIT[kind][0],)]
+    changes = [change for group in unfit for change in group] + FIT
+    error = refused(db, *changes)
+    faults = [fault for _change, fault in UNFIT.values()] if kind == "all" else [UNFIT[kind][1]]
+    assert len(error.refused) == len(faults)
+    assert all(any(fault in problem for problem in error.problems) for fault in faults)
+    more = sum(len(group) - 1 for group in unfit)
+    assert error.rest == (2, 4, 1 + more, 1, 1, ())
+    write_input(db, changes, "the rest", without=error.refused)
+    got, wanted = database_rows(db), database_rows(clean)
+    assert [name for name in got["alternatives"] if not name.startswith("a")] == list(wanted["alternatives"])
+    assert {key: rows for key, rows in got.items() if key != "alternatives"} == {
+        key: rows for key, rows in wanted.items() if key != "alternatives"}
+
+
+def test_what_needs_a_refused_alternative_or_scenario_goes_with_it(db):
+    """An alternative without a name: its value, its activity and its scenario, and the place in that scenario."""
+    write_input(db, [AddAlternative("base")], "before")
+    error = refused(db, AddAlternative(""), west("inflow", 1.0, ""), SetActivity("node", WEST, "", True), SetScenario("s", ["base", ""]),
+                    AddToScenario("s", "base", on_top=True), west("inflow", 2.0))
+    assert [str(refusal) for refusal in error.rest.left_out] == [
+        "node 'west' (alternative ''): needs the alternative ''", "node 'west', parameter 'inflow' (alternative ''): needs the alternative ''",
+        "scenario 's': needs the alternative ''", "scenario 's': needs the scenario 's'"]
+    assert error.rest[:5] == (1, 0, 0, 0, 0)
+
+
+def test_the_rest_counts_what_the_database_has_as_changes_of_it(tmp_path):
+    """There are west, base with a text and the scenario s.  New: east, a and t.  Changed: the text of west, and s, which gets a."""
+    db = tmp_path / "there.sqlite"
+    new_db(db, entities=[("node", "west")], alternatives=[("base", "a text")], scenarios=["s"], scenario_alternatives=[("s", "base")],
+           parameter_values=[("node", "west", "inflow", 1.0, "base")])
+    error = refused(db, CannotWrite("a row", "a fault"), AddEntity("node", WEST, "new"), AddEntity("node", ("east",)), AddAlternative("a"),
+                    AddAlternative("base", "a text"), SetScenario("s", ["base", "a"]), SetScenario("t", ["base"]), west("inflow", 2.0),
+                    west("penalty_up", 2.0), keep_existing=True)
+    assert error.rest == (1, 1, 1, 1, 2, ())
+
+
+@pytest.mark.parametrize(("there", "given", "order"), [
+    ([("a", 1), ("b", 2)], ["base", "b", "a"], None),               # base would come where a is: refused
+    ([("base", 1), ("a", 2), ("b", 3)], ["base", "b", "a"], True),
+    ([("base", 1), ("a", 2), ("b", 3)], ["base", "b"], False),      # base below b in both
+    ([("b", 5)], ["b", "a"], True),                                 # a comes at rank 2, below b
+], ids=["refused", "turned", "fewer", "new one below"])
+def test_a_scenario_that_keeps_another_order_is_named(tmp_path, there, given, order):
+    db = tmp_path / "order.sqlite"
+    new_db(db, alternatives=["base", "a", "b"], scenarios=["s"])
+    with open_database_mapping(db) as mapping:
+        for name, rank in there:
+            mapping.add_scenario_alternative(scenario_name="s", alternative_name=name, rank=rank)
+        mapping.commit_session("ranks")
+    if order is None:
+        assert "as alternative 1 of the scenario" in refused(db, SetScenario("s", given), keep_existing=True).problems[0]
+        return
+    assert write_input(db, [SetScenario("s", given)], "scenario", keep_existing=True).kept == (
+        ("the scenario 's' with another order of alternatives",) if order else ())
 
 
 def test_what_the_database_has_is_kept_and_named(tmp_path):

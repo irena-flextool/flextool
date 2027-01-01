@@ -77,7 +77,8 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
     A :class:`Wait` also says when to stop waiting: :class:`WaitStopped`.  Ctrl+C is heard within about a second.
 
     With *keep_existing* a value or an activity that the database has stays, and so do the alternatives of a scenario: those of a
-    :class:`SetScenario` come beside them, at the ranks of its list.  ``Written.kept`` names the values and activities.
+    :class:`SetScenario` come beside them, at the ranks of its list.  ``Written.kept`` names the values and activities, and a
+    scenario whose alternatives are in another order than in the list.
 
     *without* are the refusals of an earlier call with the same changes (``InputWriteError.refused``): the changes that do not fit for
     just these reasons are left out, with those that need one of them, and the rest is written.

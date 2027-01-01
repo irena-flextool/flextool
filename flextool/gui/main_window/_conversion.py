@@ -62,6 +62,23 @@ def export_flag_args(flags: Iterable[str]) -> list[str]:
     return [f"--{flag.replace('_', '-')}" for flag in flags]
 
 
+#: How many lines of the list of refused items the dialog shows, and how many characters of a line (one fault can have many cells).
+_MOST_REFUSED = 200
+_LONGEST_REFUSED = 400
+
+
+def _refused_for_dialog(lines: list[str]) -> list[str]:
+    """The *lines* of the import's list as the dialog shows them, shortened where there is too much for it."""
+    half = _LONGEST_REFUSED // 2
+    short = [line.strip().removeprefix("- ") for line in lines[:_MOST_REFUSED]]
+    short = [line if len(line) <= _LONGEST_REFUSED else f"{line[:half]} ... {line[-half:]}" for line in short]
+    if len(lines) > _MOST_REFUSED:
+        short.append(f"... and {len(lines) - _MOST_REFUSED} more lines")
+    if len(lines) > _MOST_REFUSED or any(" ... " in line for line in short):
+        short.append("The log of the job has the whole list.")
+    return short
+
+
 def import_asking(window, mgr, job, cmd: list[str], source_name: str, cwd: Path) -> int:
     """Run the import *cmd* of the workbook *source_name* as a step of *job*, in the job's thread; its exit code.  When the
     database refuses some of its items, the import has written nothing: the user is asked whether to write the rest,
@@ -86,11 +103,10 @@ def _ask_about_refused(window, source_name: str, refused: list[str], answer: que
     answer into *answer*, for which the job waits."""
     wanted = False
     try:
-        items = [line.strip().removeprefix("- ") for line in refused if line.startswith("  - ")]
+        _first, *items, rest = refused              # (the items left out with the refused ones have a line above them)
         wanted = message_box.ask(
-            window, "Write the rest of the workbook?",
-            f"The database refuses some items of '{source_name}':", message_box.all_names(items),
-            "\n".join(line for line in refused[1:] if not line.startswith("  - ")),
+            window, "Write the rest of the workbook?", f"The database refuses some items of '{source_name}':",
+            message_box.all_names(_refused_for_dialog(items)), rest,
             "Until you answer, nothing is written.  With Cancel nothing is written at all: correct the workbook and try again.",
             buttons=(("Write the rest", "rest"), ("Cancel", None)), kind="danger", docs=_DOCS_EXCEL,
         ) == "rest"

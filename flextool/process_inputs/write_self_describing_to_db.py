@@ -659,7 +659,8 @@ def sheet_values(sheet: SheetData) -> dict[tuple[str, tuple[str, ...], str, str]
 def workbook_changes(sheets: Iterable[SheetData]) -> Iterator[Change]:
     """The changes that write the *sheets*, each with its cell.  An item that several rows or sheets give comes once, as the
     first gives it: a parameter that is a constant or a map by period stands on two sheets, and workbooks of older versions
-    have its constant on both."""
+    have its constant on both.  A value that stands twice on one sheet, and not the same, is refused, like a key that stands twice
+    in a map."""
     sheets = list(sheets)
     seen: set[tuple] = set()
 
@@ -707,18 +708,33 @@ def workbook_changes(sheets: Iterable[SheetData]) -> Iterator[Change]:
                     yield SetActivity(cls, byname, alternative, bool(rec["value"]), where)
                 else:
                     yield CannotWrite(f"the activity of {cls} '{', '.join(byname)}'", _NO_ALTERNATIVE, where)
-        for rec in _of_values(sheet):
+        values = list(_of_values(sheet))
+        others = _other_values(values)
+        for rec in values:
             if not is_new(*_key_of(rec)):
                 continue
             where = Cell(name, *rec["cell"])
             if not rec["alternative"]:
                 yield CannotWrite(_what(rec), _NO_ALTERNATIVE, where)
+            elif other := others.get(_key_of(rec)):
+                yield CannotWrite(_what(rec), f"the sheet gives it another value in cell {Cell(name, *other['cell']).name}", where)
             elif isinstance(rec["value"], _Unusable):
                 yield CannotWrite(_what(rec), rec["value"].fault, where)
             else:
                 yield SetValue(*_key_of(rec), rec["value"], where)
     for sheet in scenarios:
         yield from _scenario_changes(sheet, is_new)
+
+
+def _other_values(values: list[dict[str, Any]]) -> dict[tuple, dict[str, Any]]:
+    """Of the *values* of one sheet, those that it gives twice and not the same: ``{key: the first record that differs}``."""
+    first: dict[tuple, dict[str, Any]] = {}
+    others: dict[tuple, dict[str, Any]] = {}
+    for rec in values:
+        given = first.setdefault(_key_of(rec), rec)
+        if given is not rec and given["value"] != rec["value"]:
+            others.setdefault(_key_of(rec), rec)
+    return others
 
 
 _NO_ALTERNATIVE = "the row names no alternative"
@@ -889,7 +905,7 @@ def write_sheet_data_to_db(
     except InputWriteError as exc:
         if not exc.refused:
             raise
-        refused = InputWriteError(listing(exc), exc.refused, exc.rest)
+        refused = InputWriteError(listing(exc)[0], exc.refused, exc.rest)
         if not write_rest(refused):
             raise refused from None
         written = write(exc.refused)        # (it stops if the database has changed so that more is refused now)

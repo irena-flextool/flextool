@@ -32,14 +32,16 @@ class Refusal(NamedTuple):
 
 
 class Rest(NamedTuple):
-    """What can be written without the changes that do not fit: how many items of each kind, and how many more are left out because
-    they need one that does not fit."""
+    """What can be written without the changes that do not fit: how many values, and how many entities, alternatives and scenarios
+    that the database does not have; how many of its own items change (*others*: an activity, a description, the alternatives of a
+    scenario); and what is left out too, because it needs something that does not fit."""
 
     values: int
     entities: int
     alternatives: int
     scenarios: int
-    left_out: int
+    others: int = 0
+    left_out: tuple[Refusal, ...] = ()
 
 
 class InputWriteError(FlexToolConfigError):

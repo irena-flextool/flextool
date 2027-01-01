@@ -81,7 +81,8 @@ def _write(xlsx: Path, target: Path, *, purge: bool = True) -> None:
 
 
 #: The one line of the misspelled column (the module docstring).
-TYPO_LINE = r"  - sheet 'node_c', cells ([A-Z]+)\d+ to \1\d+: node has no parameter 'penalty_upp' \(did you mean 'penalty_up'\?\) \(11 items\)"
+CELL = r"[A-Z]+\d+(?: to [A-Z]+\d+)?"
+TYPO_LINE = rf"  - sheet 'node_c', cells ({CELL}(?:, {CELL})*): node has no parameter 'penalty_upp' \(did you mean 'penalty_up'\?\) \(11 items\)"
 
 
 def test_a_renamed_parameter_header_fails_the_import_with_one_line_for_the_column(exported, template_db, tmp_path):
@@ -91,7 +92,15 @@ def test_a_renamed_parameter_header_fails_the_import_with_one_line_for_the_colum
     with pytest.raises(InputWriteError) as raised:
         _write(typo, target)
     (line,) = [line for line in str(raised.value).splitlines() if line.startswith("  - ")]
-    assert re.fullmatch(TYPO_LINE, line)
+    found = re.fullmatch(TYPO_LINE, line)
+    assert found
+    named = set()
+    for first, _, last in (cells.partition(" to ") for cells in found[1].split(", ")):
+        column, row = re.fullmatch(r"([A-Z]+)(\d+)", first).groups()
+        named |= {f"{column}{at}" for at in range(int(row), int((last or first).removeprefix(column)) + 1)}
+    sheet = openpyxl.load_workbook(typo)["node_c"]
+    header = next(cell for row in sheet.iter_rows() for cell in row if cell.value == "penalty_upp")
+    assert named == {cell.coordinate for cell in sheet[header.column_letter][header.row:] if cell.value is not None}
     assert str(raised.value).startswith("The database refuses 11 items of the workbook:")
     assert target.read_bytes() == template_db.read_bytes()
 

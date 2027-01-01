@@ -4,8 +4,13 @@ whether the rest is written (:class:`RestQuestion`).  Nothing is written before 
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterator, Sequence
+import tempfile
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import TextIO
 
+from flextool._atomic_write import write_text_atomic
+from flextool.cli._console import ask
 from flextool.input_writer import InputWriteError, Refusal
 from flextool.process_inputs.read_self_describing_excel import Cell
 
@@ -15,24 +20,32 @@ SKIP_REFUSED_HELP = ("When the database refuses some items of the workbook (a pa
                      "the rest. Without it the command asks in a terminal, and elsewhere writes nothing")
 #: The exit status of an import that wrote nothing because the database refused some items.
 EXIT_REFUSED = 3
+#: How many lines of a kind, and how many cells on a line, a terminal shows.
+MOST_LINES = 25
 #: The first and the last line of the list, by which the window finds it in the output of the command.  The last one is not there
 #: when nothing is left to write.
 FIRST_LINE = "The database refuses "
 LAST_LINE = "The rest that can be written: "
 
 
-def listing(error: InputWriteError) -> str:
-    """The refused items of a workbook, one line for all with the same fault on a sheet, and how much the rest is."""
+def listing(error: InputWriteError, most: int | None = None) -> tuple[str, bool]:
+    """The list of the refused items of a workbook, of what is left out with them and of how much the rest is, and whether it is
+    shortened: with *most* it has at most so many lines of each kind, and so many cells on a line.  Without it every item is
+    there, by its cell or its name; those with the same fault on a sheet share a line."""
     refused, rest = error.refused, error.rest
-    lines = [f"{FIRST_LINE}{_number(len(refused), 'item')} of the workbook:", *(f"  - {line}" for line in _lines(refused))]
+    lines, shortened = _lines(refused, most)
+    lines = [f"{FIRST_LINE}{_number(len(refused), 'item')} of the workbook:", *lines]
     if rest is not None:
         if rest.left_out:
-            lines.append(f"Left out with them, because {'it needs' if rest.left_out == 1 else 'they need'} an entity that is refused: "
-                         f"{_number(rest.left_out, 'item')}.")
+            more, also = _lines(rest.left_out, most)
+            lines += [f"Left out with them, because {'it needs' if len(rest.left_out) == 1 else 'they need'} something that is refused: "
+                      f"{_number(len(rest.left_out), 'item')}:", *more]
+            shortened |= also
         if _something_is_left(error):
+            others = f"; and {_number(rest.others, 'change')} of what the database has" if rest.others else ""
             lines.append(f"{LAST_LINE}{_number(rest.values, 'value')}, {_number(rest.entities, 'entity', 'entities')}, "
-                         f"{_number(rest.alternatives, 'alternative')} and {_number(rest.scenarios, 'scenario')}.")
-    return "\n".join(lines)
+                         f"{_number(rest.alternatives, 'alternative')} and {_number(rest.scenarios, 'scenario')}{others}.")
+    return "\n".join(lines), shortened
 
 
 def of_output(lines: Sequence[str]) -> list[str] | None:
@@ -44,31 +57,51 @@ def of_output(lines: Sequence[str]) -> list[str] | None:
 
 
 def _something_is_left(error: InputWriteError) -> bool:
-    return error.rest is not None and any((error.rest.values, error.rest.entities, error.rest.alternatives, error.rest.scenarios))
+    return error.rest is not None and any(error.rest[:5])
 
 
 def _number(count: int, one: str, many: str | None = None) -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
-def _lines(refused: Sequence[Refusal]) -> Iterator[str]:
+def _lines(refused: Sequence[Refusal], most: int | None) -> tuple[list[str], bool]:
+    """A line for the items with the same fault on a sheet, with every cell, and whether *most* shortened them."""
     alike: dict[tuple[str, str], list[Refusal]] = {}
     for refusal in refused:
         alike.setdefault((getattr(refusal.where, "sheet", ""), refusal.fault), []).append(refusal)
+    lines: list[str] = []
+    shortened = False
     for (sheet, fault), refusals in alike.items():
-        first, last = refusals[0].where, refusals[-1].where
-        if len(refusals) == 1 or not isinstance(first, Cell) or not isinstance(last, Cell):
-            yield from (f"{refusal.where}: {refusal.what}: {fault}" if refusal.where else str(refusal) for refusal in refusals)
-        elif all(isinstance(refusal.where, Cell) and refusal.where.column == first.column for refusal in refusals):
-            yield f"sheet '{sheet}', cells {first.name} to {last.name}: {fault} ({len(refusals)} items)"
+        cells = {refusal.where for refusal in refusals if isinstance(refusal.where, Cell)}
+        if len(refusals) == 1 or len(cells) < len(refusals):        # (several of one cell: their names tell them apart)
+            lines += [f"  - {refusal.where}: {refusal.what}: {fault}" if refusal.where else f"  - {refusal}" for refusal in refusals]
+            continue
+        ranges = _ranges(cells)
+        named, left = ", ".join(name for name, _count in ranges[:most]), sum(count for _name, count in ranges[most:]) if most else 0
+        shortened |= left > 0
+        lines.append(f"  - sheet '{sheet}', cells {named}{f' and {left} more' if left else ''}: {fault} ({len(refusals)} items)")
+    if most is not None and len(lines) > most:
+        lines, shortened = [*lines[:most], f"  - ... and {_number(len(lines) - most, 'more line', 'more lines')}"], True
+    return lines, shortened
+
+
+def _ranges(cells: Iterable[Cell]) -> list[tuple[str, int]]:
+    """The *cells* of a sheet, those on rows after each other in a column as one range (``D4 to D6``), each with its number."""
+    runs: list[list[Cell]] = []
+    for cell in sorted(cells, key=lambda cell: (cell.column, cell.row)):
+        if runs and (cell.column, cell.row - 1) == (runs[-1][-1].column, runs[-1][-1].row):
+            runs[-1].append(cell)
         else:
-            yield f"{first} and {len(refusals) - 1} more: {fault}"
+            runs.append([cell])
+    return [(run[0].name if len(run) == 1 else f"{run[0].name} to {run[-1].name}", len(run)) for run in runs]
 
 
 class RestQuestion:
-    """Whether the rest is to be written: yes with *skip_refused*, else the answer of the user in a terminal, else no."""
+    """Whether the rest of the *workbook* is to be written: yes with *skip_refused*, else the answer of the user in a terminal, else
+    no.  A terminal shows a long list shortened, and the whole list goes to a file."""
 
-    def __init__(self, *, skip_refused: bool) -> None:
+    def __init__(self, workbook: Path | str, *, skip_refused: bool) -> None:
+        self._workbook = Path(workbook)
         self._skip_refused = skip_refused
         self._answered: InputWriteError | None = None
 
@@ -76,15 +109,16 @@ class RestQuestion:
         if not _something_is_left(error):
             return False
         if self._skip_refused:
-            print(f"{error}\nThe refused items are left out ({SKIP_REFUSED}).")
+            print(f"{self._shown(error, sys.stdout)}\nThe refused items are left out ({SKIP_REFUSED}).")
             return True
-        if not (sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()):
+        if not (_is_terminal(sys.stdin) and _is_terminal(sys.stdout)):
             return False
         self._answered = error
-        print(error)
+        print(self._shown(error, sys.stdout))
         try:
-            answer = input("Write the rest, without the refused items?  Otherwise nothing is written. [y/N] ")
-        except EOFError:
+            answer = ask("Write the rest, without the refused items?  Otherwise nothing is written. [y/N] ")
+        except (EOFError, KeyboardInterrupt):
+            print()
             answer = ""
         return answer.strip().lower() in ("y", "yes")
 
@@ -93,4 +127,29 @@ class RestQuestion:
         if error is self._answered:
             return "Nothing was written."
         or_the_rest = f", or give {SKIP_REFUSED} to write the rest without them" if _something_is_left(error) else ""
-        return f"{error}\nNothing was written. Correct the workbook and import it again{or_the_rest}."
+        return f"{self._shown(error, sys.stderr)}\nNothing was written. Correct the workbook and import it again{or_the_rest}."
+
+    def _shown(self, error: InputWriteError, stream: TextIO) -> str:
+        """The list for *stream*: the whole one where it goes to a log."""
+        if not _is_terminal(stream):
+            return listing(error)[0]
+        text, shortened = listing(error, MOST_LINES)
+        if not shortened:
+            return text
+        whole = listing(error)[0]
+        file = self._in_a_file(whole)
+        return whole if file is None else f"{text}\nThe whole list is in {file}"
+
+    def _in_a_file(self, text: str) -> Path | None:
+        name = f"{self._workbook.stem}.refused.txt"
+        for folder in (self._workbook.parent, Path(tempfile.gettempdir())):     # (the workbook may be in a read-only folder)
+            try:
+                write_text_atomic(folder / name, text + "\n")
+                return (folder / name).resolve()
+            except OSError:
+                continue
+        return None
+
+
+def _is_terminal(stream: TextIO | None) -> bool:
+    return stream is not None and stream.isatty()

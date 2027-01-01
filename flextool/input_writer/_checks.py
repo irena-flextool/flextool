@@ -139,7 +139,7 @@ class Plan:
 
     def _activity(self, change: SetActivity) -> None:
         _once(self.activity, (change.cls, change.byname, change.alternative), change.active,
-              f"the activity of {_entity_label(change.cls, change.byname)} (alternative '{change.alternative}')")
+              f"the activity of {_activity_label(change.cls, change.byname, change.alternative)}")
         self._stands(("activity", (change.cls, change.byname, change.alternative)), change.where)
 
     def _put_back(self, change: PutBack) -> None:
@@ -176,38 +176,70 @@ class Plan:
         except OverflowError as exc:
             raise ValueError(f"{_label(key)}: {exc}") from exc
 
-    def leave_out(self, places: Iterable[Place], facts: Facts) -> Rest:
-        """Take the changes at *places* out, and those that need one of them: a link of an entity, and its values and activity.  What
-        the plan then holds."""
+    def leave_out(self, places: Iterable[Place], facts: Facts) -> tuple[Refusal, ...]:
+        """Take the changes at *places* out, and those that need one of them, which are returned with what they need: a link of an
+        entity, its values and activity, and what is in an alternative or a scenario."""
         gone: dict[str, set] = {}
         for kind, key in places:
             gone.setdefault(kind, set()).add(key)
         self.cannot.clear()
+        self.removals = [removal for number, removal in enumerate(self.removals) if number not in gone.get("removals", ())]
         for name in gone.get("alternatives", ()):
             del self.alternatives[name]
-        for name in gone.get("scenarios", ()):
-            del self.scenarios[name]
-        refused = gone.get("entities", set())
-        left_out = -len(refused)
+        left_out: list[Refusal] = []
 
-        def lacks(cls: str, byname: ByName) -> bool:
-            return byname not in self.entities.get(cls, ()) and byname not in facts.entities.get(cls, ())
+        def entity(cls: str, byname: ByName) -> str | None:
+            there = byname in self.entities.get(cls, ()) or byname in facts.entities.get(cls, ())
+            return None if there else _entity_label(cls, byname)
 
-        for cls in sorted(self.entities, key=lambda cls: len(facts.dimensions.get(cls, ()))):
+        def alternative(name: str) -> str | None:
+            return None if name in self.alternatives or name in facts.alternatives else f"the alternative '{name}'"
+
+        def take_out(changes: dict, place: Callable[[Any], Place], needs: Callable[[Any], Iterable[str | None]],
+                     what: Callable[[Any], str]) -> None:
+            for key in list(changes):
+                kind, of_kind = place(key)
+                if of_kind in gone.get(kind, ()):
+                    del changes[key]
+                elif lacking := next(filter(None, needs(key)), None):
+                    where = changes[key].where if kind == "values" else self.where.get((kind, of_kind))
+                    left_out.append(Refusal(what(key), f"needs {lacking}", where))
+                    del changes[key]
+
+        for cls in sorted(self.entities, key=lambda cls: len(facts.dimensions.get(cls, ()))):      # a link after what it is made of
             of = facts.dimensions.get(cls, ())
-            for byname in [byname for byname in self.entities[cls] if (cls, byname) in refused
-                           or of and any(lacks(of_, (name,)) for of_, name in zip(of, byname))]:
-                del self.entities[cls][byname]
-                left_out += 1
-        for of_kind, changes in (("activity", self.activity), ("values", self.values)):
-            itself = gone.get(of_kind, set())
-            for key in [key for key in changes if key in itself or refused and lacks(key[0], key[1])]:
-                del changes[key]
-                left_out += key not in itself
-        return self.rest(left_out)
+            take_out(self.entities[cls], lambda byname, cls=cls: ("entities", (cls, byname)),
+                     lambda byname, of=of: (entity(part, (name,)) for part, name in zip(of, byname)),
+                     lambda byname, cls=cls: _entity_label(cls, byname))
+        self.entities = {cls: bynames for cls, bynames in self.entities.items() if bynames}     # (a class may be unknown)
+        take_out(self.activity, lambda key: ("activity", key), lambda key: (entity(*key[:2]), alternative(key[2])),
+                 lambda key: _activity_label(*key))
+        take_out(self.values, lambda key: ("values", key), lambda key: (entity(*key[:2]), alternative(key[3])), _label)
+        take_out(self.scenarios, lambda key: ("scenarios", key), lambda name: map(alternative, self.scenarios[name].alternatives),
+                 lambda name: f"scenario '{name}'")
+        scenarios = {*self.scenarios, *facts.scenarios}
+        take_out(self.appended, lambda key: ("appended", key), lambda change: (
+            None if change.scenario in scenarios else f"the scenario '{change.scenario}'", alternative(change.alternative)),
+            lambda change: f"scenario '{change.scenario}'")
+        return tuple(left_out)
 
-    def rest(self, left_out: int = 0) -> Rest:
-        return Rest(len(self.values), sum(map(len, self.entities.values())), len(self.alternatives), len(self.scenarios), left_out)
+    def rest(self, left_out: tuple[Refusal, ...], facts: Facts, *, keep_existing: bool) -> Rest:
+        """What the plan holds, without what the database has already."""
+        bynames = [(cls, byname, text) for cls, of_class in self.entities.items() for byname, text in of_class.items()]
+        there = {
+            "entities": [((cls, byname), text) for cls, byname, text in bynames if byname in facts.entities.get(cls, ())],
+            "alternatives": [(name, text) for name, text in self.alternatives.items() if name in facts.alternatives],
+            "scenarios": [(name, scenario.description) for name, scenario in self.scenarios.items() if name in facts.scenarios]}
+
+        def other_list(name: str) -> bool:
+            ranks, alternatives = facts.scenarios[name], self.scenarios[name].alternatives
+            return bool(set(alternatives) - set(ranks)) or not keep_existing and sorted(ranks, key=ranks.__getitem__) != list(alternatives)
+
+        others = len(self.activity) + sum(
+            text is not None and not facts.has_description(kind, key, text) or kind == "scenarios" and other_list(key)
+            for kind, items in there.items() for key, text in items)
+        return Rest(len(self.values), len(bynames) - len(there["entities"]), len(self.alternatives) - len(there["alternatives"]),
+                    len(self.scenarios) - len(there["scenarios"]), others, left_out)
 
     def _input_of(self, alternative: str) -> tuple[InputBuilder, dict[str, set[ByName]]]:
         if alternative not in self._inputs:
@@ -242,6 +274,8 @@ class Facts:
     entities: Mapping[str, Collection[ByName]]
     #: ``(class, byname)`` of entities that are there twice.
     doubled: Container[tuple[str, ByName]]
+    #: Whether an item that is there has this description: ``(the mapping of the plan, its key there, the description)``.
+    has_description: Callable[[str, Any, str], bool]
     #: Whether the database is at the data version of this FlexTool: only then its schema is the shipped one.
     current: bool = True
 
@@ -279,13 +313,13 @@ class _Checks:
         for cls, byname, alternative in plan.activity:
             faults = [self._class(cls)] if self._class(cls) else [self._entity(cls, byname), self._alternative(alternative)]
             if any(faults):
-                yield refused("activity", (cls, byname, alternative), f"{_entity_label(cls, byname)} (alternative '{alternative}')",
+                yield refused("activity", (cls, byname, alternative), _activity_label(cls, byname, alternative),
                               "; ".join(filter(None, faults)))
         for key, value in plan.values.items():
             if faults := self._of_value(key, value):
                 yield refused("values", key, _label(key), faults, value.where)
-        for kind, name, faults in self._of_scenarios():
-            yield refused(kind, name, f"scenario '{name}'", "; ".join(faults))
+        for kind, key, name, faults in self._of_scenarios():
+            yield refused(kind, key, f"scenario '{name}'", "; ".join(faults))
 
     def _of_removal(self, removal: RemoveValues) -> str | None:
         """Only a name that FlexTool does not know either: nothing is there of an extension that the database lacks."""
@@ -305,7 +339,7 @@ class _Checks:
             value_fault = self._choice(cls, parameter, value.choice) or self._plan.wrong.get(key)
         return "; ".join(filter(None, (self._entity(cls, byname), parameter_fault, self._alternative(alternative), value_fault)))
 
-    def _of_scenarios(self) -> Iterator[tuple[str, str, list[str]]]:
+    def _of_scenarios(self) -> Iterator[tuple[str, Any, str, list[str]]]:
         plan = self._plan
         for name, scenario in plan.scenarios.items():
             faults = [] if name else ["a name is empty"]
@@ -317,12 +351,13 @@ class _Checks:
             faults += [f"the database has '{at_rank[rank]}' as alternative {rank} of the scenario, where '{alternative}' would come"
                        for rank, alternative in enumerate(scenario.alternatives, 1) if alternative not in there and rank in at_rank]
             if faults:
-                yield "scenarios", name, faults
+                yield "scenarios", name, name, faults
         known = {*self._facts.scenarios, *plan.scenarios}
-        for name, alternative in ((change.scenario, change.alternative) for change in plan.appended):
+        for change in plan.appended:
+            name, alternative = change.scenario, change.alternative
             no_scenario = None if name in known else f"there is no scenario '{name}'{self._similar('scenario', name, known)}"
             if faults := [fault for fault in (no_scenario, self._alternative(alternative)) if fault]:
-                yield "appended", name, faults
+                yield "appended", change, name, faults
 
     # Each of these gives what is wrong with one name, or None.
 
@@ -422,6 +457,10 @@ def _label(key: ValueKey) -> str:
 
 def _entity_label(cls: str, byname: ByName) -> str:
     return f"{cls} '{', '.join(byname)}'"
+
+
+def _activity_label(cls: str, byname: ByName, alternative: str) -> str:
+    return f"{_entity_label(cls, byname)} (alternative '{alternative}')"
 
 
 def _shown(members: Collection[Choice]) -> str:

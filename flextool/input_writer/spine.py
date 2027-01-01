@@ -73,12 +73,16 @@ def write_input(target: str | os.PathLike[str], changes: Iterable[Change], messa
         kept = writer.keep_existing() if keep_existing else ()
         done = Written(0, (), kept)
         if found := problems(plan, writer.facts, keep_existing=keep_existing):
-            rest = plan.leave_out(found, writer.facts)
+            left_out = plan.leave_out(found, writer.facts)
+            rest = plan.rest(left_out, writer.facts, keep_existing=keep_existing)
             refused = list(found.values())
             if not set(refused) <= set(without):
                 raise InputWriteError("\n  - ".join([
                     f"{file.name} was not changed: {len(refused)} of the changes {'does' if len(refused) == 1 else 'do'} not fit it.",
                     *map(str, refused)]), refused, rest)
+        if keep_existing:
+            kept += writer.other_orders()
+            done = Written(0, (), kept)
         changed = writer.apply()
         if changed or added:
             done = Written(changed, tuple(sorted(added)), kept)
@@ -368,7 +372,16 @@ class _Writer:
             dimensions, superclasses | {name for name, of in dimensions.items() if odd.intersection(of)},
             {key: item["parameter_value_list_name"] for key, item in self._definitions.items()}, self._lists,
             superclass_of, self._alternatives, ranks, self._entities,
-            {(cls, byname) for cls, there in self._entities.items() for byname, ids in there.items() if len(ids) > 1}, current)
+            {(cls, byname) for cls, there in self._entities.items() for byname, ids in there.items() if len(ids) > 1},
+            self._has_description, current)
+
+    def _has_description(self, kind: str, key: Any, description: str) -> bool:
+        if kind == "entities":
+            cls, byname = key
+            item = self._db.get_item("entity", id=self._entities[cls][byname][0])
+        else:
+            item = (self._alternatives if kind == "alternatives" else self._scenarios)[key]
+        return item["description"] == description
 
     def keep_existing(self) -> tuple[str, ...]:
         """Take the values and the activities that the database has out of the plan; what they are.  The scenarios keep the
@@ -384,6 +397,17 @@ class _Writer:
                 kept.append(f"the activity of {cls} '{', '.join(byname)}' (alternative '{alternative}')")
         self._beside = plan.scenarios.keys() & self.facts.scenarios.keys()
         return tuple(kept)
+
+    def other_orders(self) -> tuple[str, ...]:
+        """The scenarios of the plan that keep an order of the alternatives in which others count than in the plan's."""
+        found = []
+        for name in self._plan.scenarios:
+            if name in self._beside:
+                alternatives = self._plan.scenarios[name].alternatives
+                ranks = {alternative: rank for rank, alternative in enumerate(alternatives, 1)} | dict(self.facts.scenarios[name])
+                if sorted(alternatives, key=ranks.__getitem__) != list(alternatives):
+                    found.append(f"the scenario '{name}' with another order of alternatives")
+        return tuple(found)
 
     def apply(self) -> int:
         """Make the changes in the session; how many items changed."""

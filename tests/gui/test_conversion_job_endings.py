@@ -16,6 +16,7 @@ finish) and nothing was posted.
 """
 from __future__ import annotations
 
+import queue
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -316,6 +317,23 @@ _REFUSED = ["Reading Excel: book.xlsx", "The database refuses 2 items of the wor
             "The rest that can be written: 3 values, 3 entities, 1 alternative and 0 scenarios.", "Nothing was written."]
 
 
+def test_the_dialog_names_what_goes_with_the_refused_items_and_ends_a_very_long_list(monkeypatch):
+    """The list of the import between its first and its last line, 200 lines at most; the log of the job has the whole one."""
+    boxes = []
+    monkeypatch.setattr(_conversion.message_box, "ask", lambda _window, _title, *paragraphs, **_options: boxes.append(paragraphs))
+    left_out = ["Left out with them, because it needs something that is refused: 1 item:", "  - sheet 'unit_c', cell D4: unit 'west': needs it"]
+    long = [f"  - item {at}" for at in range(250)]
+    for lines in ([*_REFUSED[1:4], *left_out, _REFUSED[4]], [_REFUSED[1], *long, _REFUSED[4]]):
+        _conversion._ask_about_refused(None, "book.xlsx", lines, queue.Queue())
+    (_said, short, rest, _yet), (_said, shortened, _rest, _yet) = boxes
+    assert short.splitlines() == ["sheet 'node_c', cell C6: first", "sheet 'node_c', cell D7: second", left_out[0], left_out[1][4:]]
+    assert rest == _REFUSED[4]
+    assert shortened.splitlines()[199:] == ["item 199", "... and 50 more lines", "The log of the job has the whole list."]
+    cells = "sheet 'x', cells " + ", ".join(f"D{row}" for row in range(4, 2004, 2)) + ": a fault (1000 items)"
+    line, where = _conversion._refused_for_dialog([f"  - {cells}"])
+    assert (line[:21], line[-20:], len(line), where) == ("sheet 'x', cells D4, ", "a fault (1000 items)", 405, "The log of the job has the whole list.")
+
+
 @pytest.mark.parametrize(("lines", "code", "answer", "asked", "ends", "runs"), [
     (_REFUSED, 3, "rest", True, 0, [["import"], ["import", "--skip-refused"]]),
     (_REFUSED, 3, None, True, 3, [["import"]]),
@@ -346,6 +364,7 @@ def test_the_user_is_asked_about_refused_items(monkeypatch, lines, code, answer,
     assert len(boxes) == asked
     if asked:
         (title, (said, items, rest, nothing_yet)), = boxes
+        assert isinstance(items, _conversion.message_box.NameList)          # (the box scrolls a long one)
         assert (title, said) == ("Write the rest of the workbook?", "The database refuses some items of 'book.xlsx':")
         assert items == "sheet 'node_c', cell C6: first\nsheet 'node_c', cell D7: second"
         assert rest.splitlines()[0] == _REFUSED[4]
