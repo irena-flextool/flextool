@@ -74,6 +74,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   Python error.  The same holds for the database of the output settings, and for the upgrade by `--migrate` and `flextool-migrate-database`.
 - **Experimental: FlexTool runs the scenarios of a nodal-db file** ([nodal-db](https://github.com/nodal-tools/nodal-db), a DuckDB database): `pip install "flextool[nodal]"`, then `flextool-run model.duckdb --scenario-name S`, or add the file to a project in the FlexTool window.
   FlexTool only reads such files and does not upgrade them, and the program that makes them from a FlexTool database is not part of FlexTool yet, so keep the Spine database.  See `docs/how_to/nodal_db.md`.
+  Of a file that was changed after it was made, a run refuses what a Spine database does not take, such as a value outside its list of allowed values.
 
 ### Fixes
 - **A `NaN` in the input stops the run**, with the entity, the parameter, the alternative and the key of the value.  Until now most such models ended as solved, with every result zero.  As for a value that cannot be read, this

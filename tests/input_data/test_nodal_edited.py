@@ -1,0 +1,183 @@
+"""A nodal-db file that was changed after the conversion: what a Spine database would refuse when it is written is refused when the
+file is read, and a file that cannot be opened is described as what it is."""
+
+from __future__ import annotations
+
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import closing
+
+import pytest
+
+from flextool._errors import FlexToolConfigError, InputTooSlowError
+from flextool.input_data import UnreadValue, load_input
+from tests.db_utils import new_db
+from tests.input_data._nodal import ENDLESS, change, needs_duckdb, stopped_writer
+from tests.input_data.nodal_files.case import rows
+
+duckdb = needs_duckdb()
+
+
+def _of(cls: str, parameter: str) -> str:
+    return (f"parameter_definition_id in (select d.id from parameter_definition_current d join entity_class_current c "
+            f"on c.id = d.entity_class_id where c.name = '{cls}' and d.name = '{parameter}')")
+
+
+def _refused(file, scenario: str | None = "plan") -> str:
+    with pytest.raises(FlexToolConfigError) as error:
+        load_input(file, scenario) if scenario else load_input(file, alternatives="all")
+    return str(error.value)
+
+
+# -- values outside their list
+
+
+@pytest.mark.parametrize("value", ["nonsense", "Balance", ""])
+def test_a_value_outside_its_list_stops_the_run_and_not_a_load_of_everything(file, value):
+    change(file, f"update value_scalar set v_str = '{value}' where {_of('node', 'node_type')}")
+    said = _refused(file).split("\n")
+    assert said[0] == "Input data found in a parameter could not be read."
+    assert said[1] == "Entity class: node" and said[4:6] == ["Parameter: node_type", "Parameter type: str"]
+    assert said[6].startswith(f"Reason: '{value}' is not in the value list 'node_type' (") and "balance" in said[6]
+    kept = [v.value for v in load_input(file, alternatives="all").values("node", "node_type").stored()]
+    assert kept and all(isinstance(v, UnreadValue) and f"'{value}' is not in the value list" in v.problem for v in kept)
+    assert kept[0].stored.decode() == f'"{value}"'
+
+
+def test_a_value_outside_its_list_in_another_scenario_does_not_stop_this_one(file):
+    change(file, f"update value_scalar set v_str = 'nonsense' where {_of('node', 'node_type')} and alternative_id in "
+                 "(select id from alternative_current where name = 'plan')")
+    load_input(file, "forecasts")
+    assert "'nonsense' is not in the value list" in _refused(file)
+
+
+# -- what is missing, or stands twice
+
+_ID = "(select id from {}_current where name = '{}')"
+_ONE = f"entity_id = (select min(entity_id) from value_scalar where {_of('unit', 'existing')})"
+NOT_WHOLE = {
+    "an alternative of the scenario": ("delete from alternative where name = 'no_handling_cost'",
+                                       "the scenario 'plan' has an alternative that is not in the file"),
+    "an element": ("delete from entity where name = 'city'", "does not have its elements (unit, node)"),
+    "the entity of a value": (f"update value_scalar set entity_id = 987654 where {_of('unit', 'existing')} and {_ONE}",
+                              "a value of the parameter 'unit.existing' belongs to no entity of the file"),
+    "an entity of another class": (f"update value_scalar set entity_id = {_ID.format('entity', 'city')} where {_of('unit', 'existing')} and {_ONE}",
+                                   "a value of the parameter 'unit.existing' belongs to no entity of the file"),
+    "the alternative of a value": (f"update value_scalar set alternative_id = 987654 where {_of('unit', 'existing')}",
+                                   "a value of the parameter 'unit.existing' belongs to no alternative of the file"),
+    "one of two entities": (f"update entity_element set element_entity_id = {_ID.format('entity', 'steam')} where element_entity_id = "
+                            f"{_ID.format('entity', 'park')}", "' twice"),
+    "a value list": ("delete from parameter_value_list where name = 'node_type'",
+                     "the value list of the parameter 'node.node_type' is not in the file"),
+    "a dimension": ("update entity_class_dimension set dimension_class_id = 987654", "is no class of the file"),
+    "the class of a parameter": ("update parameter_definition set entity_class_id = 987654 where name = 'node_type'",
+                                 "the class of the parameter 'node_type' is not in the file"),
+}
+
+
+@pytest.mark.parametrize("missing", NOT_WHOLE)
+def test_a_file_in_which_something_is_missing_is_refused(file, missing):
+    statement, says = NOT_WHOLE[missing]
+    change(file, statement)
+    for scenario in ("plan", None):
+        said = _refused(file, scenario)
+        assert said.startswith(f"{file} is not in order: ") and says in said and "convert the Spine database again" in said
+
+
+# -- NaN
+
+
+def test_a_nan_is_refused_as_in_a_spine_database_and_an_infinite_number_is_not(file, tmp_path):
+    change(file, f"update value_scalar set v_float = 'inf'::double where {_of('unit', 'existing')}")
+    load_input(file, "plan")
+    change(file, f"update value_scalar set v_float = 'nan'::double where {_of('unit', 'existing')}")
+    said = _refused(file)
+    assert said.startswith("A value of the input data is NaN (not a number)") and "\nEntity class: unit\n" in said
+    spine = new_db(tmp_path / "case.sqlite", **rows())
+    with closing(sqlite3.connect(tmp_path / "case.sqlite")) as database, database:
+        database.execute("update parameter_value set value = 'NaN' where parameter_definition_id in (select p.id from parameter_definition p "
+                         "join entity_class c on c.id = p.entity_class_id where c.name = 'unit' and p.name = 'existing')")
+    assert _refused(spine) == said
+    kept = [v.value for v in load_input(file, alternatives="all").values("unit", "existing").stored()]
+    assert all(v.problem.startswith("A value of the input data is NaN") and v.stored == b"NaN" for v in kept)
+
+
+# -- the second file that DuckDB keeps, and names and rights
+
+
+def test_the_changes_of_a_stopped_program_are_read_and_its_files_left_alone(file):
+    wal = stopped_writer(file)
+    before = file.read_bytes(), wal.read_bytes()
+    names = list(load_input(file, alternatives="all", parameters="names").whole.scenarios)
+    assert "plan_b" in names and "plan" not in names
+    assert (file.read_bytes(), wal.read_bytes()) == before
+
+
+def test_the_changes_to_another_version_of_the_file_are_named(file, unpacked, tmp_path):
+    wal = stopped_writer(file)
+    file.write_bytes(unpacked)
+    kept = wal.read_bytes()
+    wal.unlink()
+    change(file, "update scenario set name = 'other' where name = 'up'")  # (a later state of the file)
+    wal.write_bytes(kept)
+    said = _refused(file)
+    assert f"because of the file {wal.name} beside it" in said and f"Move {wal.name} to another folder" in said
+    assert "damaged" not in said
+    wal.rename(tmp_path / "moved")
+    assert "other" in load_input(file, alternatives="all", parameters="names").whole.scenarios
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file permissions")
+def test_a_file_that_may_not_be_read_is_not_called_damaged(file):
+    file.chmod(0)
+    try:
+        said = _refused(file)
+    finally:
+        file.chmod(0o644)
+    assert said.startswith(f"FlexTool may not read {file}: check the permissions") and "damaged" not in said
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no such file names on Windows")
+@pytest.mark.parametrize("name", ["md:x.duckdb", ":memory:"])
+def test_a_name_that_duckdb_takes_for_something_else(file, name, monkeypatch):
+    monkeypatch.chdir(file.parent)
+    file.rename(file.parent / name)
+    assert "plan" in load_input(name, alternatives="all", parameters="names").whole.scenarios
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no such file names on Windows")
+def test_a_question_mark_in_the_name_is_named(file):
+    there = file.rename(file.with_name("ques?tion.duckdb"))
+    assert _refused(there) == f"DuckDB cannot open {there}, as its path has a question mark. Rename the file or its folder."
+
+
+# -- SQL that does not end
+
+
+def test_a_read_that_does_not_end_stops_at_its_time_limit(file):
+    change(file, *ENDLESS)
+    begun = time.monotonic()
+    with pytest.raises(InputTooSlowError, match=r"was not read within 0\.5 seconds, so the reading was stopped"):
+        load_input(file, alternatives="all", parameters="names", time_limit=0.5)
+    assert time.monotonic() - begun < 10
+    change(file, "create table free_again(a integer)")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a signal to a child process is another thing on Windows")
+def test_ctrl_c_ends_a_read_that_does_not_end(file):
+    change(file, *ENDLESS)
+    code = ("import sys\nfrom flextool.input_data import load_input\nprint('reading', flush=True)\ntry:\n    load_input(sys.argv[1], 'plan')\n"
+            "except KeyboardInterrupt:\n    print('stopped', flush=True)\n")
+    process = subprocess.Popen([sys.executable, "-c", code, str(file)], stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    try:
+        assert process.stdout.readline() == "reading\n"
+        time.sleep(2)
+        process.send_signal(signal.SIGINT)
+        assert process.communicate(timeout=15)[0] == "stopped\n"
+    finally:
+        process.kill()
+        process.wait()

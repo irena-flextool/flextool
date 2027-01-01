@@ -109,6 +109,30 @@ def is_nodal_file(path: str | os.PathLike[str]) -> bool:
         return False
 
 
+def wal_of(path: Path) -> Path:
+    """The file beside the nodal-db file *path* in which DuckDB keeps changes until they are put into the file itself: it is there
+    while a program writes, and stays when that program was killed.  Whoever copies, moves or deletes the file thinks of it."""
+    return path.with_name(path.name + ".wal")
+
+
+def unsaved_text(path: Path) -> str:
+    """What is said of a nodal-db file that is to be copied while it has a :func:`wal_of`."""
+    return (f"{path.name} is not complete: {wal_of(path).name}, beside it, has changes that are not in the file itself yet. Close "
+            f"{path.name} in the program that has it open. If none has, a program was stopped while it saved: open the file there "
+            "again and save some change, which puts all of them into the file.")
+
+
+def file_state(path: Path) -> tuple[int, ...]:
+    """What differs when a database file has changed: its modification time and size, and those of its :func:`wal_of`, if any."""
+    stat = path.stat()
+    state = (stat.st_mtime_ns, stat.st_size)
+    try:
+        wal = wal_of(path).stat()
+    except OSError:
+        return state
+    return *state, wal.st_mtime_ns, wal.st_size
+
+
 def only_read_text(path: str | os.PathLike[str]) -> str:
     """What a tool says that writes to an input database and is given the nodal-db file *path*."""
     return (f"{PurePath(path).name} is a nodal-db file. FlexTool runs the scenarios of such a file but cannot change it: "

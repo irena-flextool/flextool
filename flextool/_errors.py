@@ -10,6 +10,10 @@ class FlexToolConfigError(FlexToolError):
     """Raised for configuration / input data errors."""
 
 
+class InputTooSlowError(FlexToolConfigError):
+    """An input file was not read within the time that the caller gives it."""
+
+
 class InputInUseError(FlexToolConfigError):
     """The input *name* that another program was still using after *wait* seconds."""
 

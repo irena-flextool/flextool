@@ -66,9 +66,10 @@ __all__ = [
 ]
 
 
-def load_input(source, scenario: str | None = None, **options: Any) -> InputData:
+def load_input(source, scenario: str | None = None, *, time_limit: float | None = None, **options: Any) -> InputData:
     """:func:`flextool.input_data.spine.load_input`, for a nodal-db file :func:`flextool.input_data.nodal.load_input`, which
-    takes the same options (spinedb-api or duckdb is imported by the call)."""
+    takes the same options (spinedb-api or duckdb is imported by the call). *time_limit* holds for a nodal-db file
+    only, whose own SQL need not end."""
     from flextool.source_kinds import is_nodal_file
     from flextool.sqlite_url import sqlite_file_path
 
@@ -79,7 +80,7 @@ def load_input(source, scenario: str | None = None, **options: Any) -> InputData
 
         if isinstance(source, str):
             scenario = filtered_scenario(source, path.name, scenario, options.get("alternatives", "scenario"))
-        return nodal.load_input(path, scenario, **options)
+        return nodal.load_input(path, scenario, time_limit=time_limit, **options)
     from flextool.input_data import spine
 
     return spine.load_input(source, scenario, **options)
