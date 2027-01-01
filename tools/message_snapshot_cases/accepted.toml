@@ -10,46 +10,7 @@
 # comparison: delete it when the change is in both snapshots.
 
 [[accepted]]
-reason = "an array inside a map is refused by the check of the value types, which names the alternative and the key"
-cases = ["err.array_in_a_map/*", "err.array_in_a_map_of_a_solve/*"]
-removed = ["[log ERROR] Input data found in a parameter not of supported type.",
-           "[error *] Input data found in a parameter not of supported type.", "    | Entity: coal_plant",
-           "    | Parameter: availability", "    | Supported types: ['map']", "    | Parameter type: map",
-           "[error *] solve 'y2020_2day_dispatch': invest_periods has a value of a type that FlexTool does not take."]
-added = ["[error *] Values of a type the parameter does not take:", "    |   * a map holding an array under the key 'p2020'; *"]
-
-[[accepted]]
-reason = "the message names the file as the user does, not by the read-only address that FlexTool opens; its class is InputVersionError, as below"
+reason = "the message names the file as the user does, not by the read-only address that FlexTool opens"
 cases = ["err.newer_spine_schema/*"]
-removed = ["[error *.FlexToolConfigError] The SpineDB schema of the input database is newer * (The database at 'sqlite:///file:*?mode=ro&uri=true' is not the expected version.)"]
+removed = ["[error *.InputVersionError] The SpineDB schema of the input database is newer * (The database at 'sqlite:///file:*?mode=ro&uri=true' is not the expected version.)"]
 added = ["[error *.InputVersionError] The SpineDB schema of the input database is newer * (The database at '*input.sqlite' is not the expected version.)"]
-
-[[accepted]]
-reason = "the refusal of a database of another version has a class of its own, InputVersionError; the text is the same"
-cases = ["err.old_data_version/*", "err.old_data_version_and_bad_input/*"]
-removed = ["[error *.FlexToolConfigError] The input database is at FlexTool data version 90; this FlexTool needs version 91. FlexTool does not run a database that has not been migrated."]
-added = ["[error *.InputVersionError] The input database is at FlexTool data version 90; this FlexTool needs version 91. FlexTool does not run a database that has not been migrated."]
-
-[[accepted]]
-reason = "the refusal of a database of another version has a class of its own, InputVersionError; the text is the same"
-cases = ["err.newer_data_version/*"]
-removed = ["[error *.FlexToolConfigError] The input database is at FlexTool data version 999, newer than this FlexTool (version 91). Update FlexTool (flextool-update, or pip install --upgrade flextool) to run it."]
-added = ["[error *.InputVersionError] The input database is at FlexTool data version 999, newer than this FlexTool (version 91). Update FlexTool (flextool-update, or pip install --upgrade flextool) to run it."]
-
-[[accepted]]
-reason = "the refusal of a database of another version has a class of its own, InputVersionError; the text is the same"
-cases = ["err.no_data_version/*"]
-removed = ["[error *.FlexToolConfigError] The FlexTool data version of The input database cannot be read (model.version is None, not a whole number). Check that it is a FlexTool database; FlexTool does not guess its version."]
-added = ["[error *.InputVersionError] The FlexTool data version of The input database cannot be read (model.version is None, not a whole number). Check that it is a FlexTool database; FlexTool does not guess its version."]
-
-[[accepted]]
-reason = "the refusal of a database of another version has a class of its own, InputVersionError; the text is the same"
-cases = ["err.text_data_version/*"]
-removed = ["[error *.FlexToolConfigError] The FlexTool data version of The input database cannot be read (model.version is 'new', not a whole number). Check that it is a FlexTool database; FlexTool does not guess its version."]
-added = ["[error *.InputVersionError] The FlexTool data version of The input database cannot be read (model.version is 'new', not a whole number). Check that it is a FlexTool database; FlexTool does not guess its version."]
-
-[[accepted]]
-reason = "the refusal of a database of another version has a class of its own, InputVersionError; the text is the same"
-cases = ["err.old_spine_schema/*"]
-removed = ["[error *.FlexToolConfigError] The SpineDB schema of the input database is older than this FlexTool's spinedb_api, and FlexTool does not upgrade it when it runs."]
-added = ["[error *.InputVersionError] The SpineDB schema of the input database is older than this FlexTool's spinedb_api, and FlexTool does not upgrade it when it runs."]
