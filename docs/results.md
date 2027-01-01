@@ -355,6 +355,9 @@ Integer variables are the units online and the start-ups with `startup_method` *
 whole unit cannot change by a little. HiGHS therefore solves it twice: FlexTool fixes every integer at the value that the first solve found, and solves the rest once
 more. The prices and all other results are those of the second solve. Its cost is that of the first one or a little lower.
 
+What a solve hands on, to the next roll or to a nested solve, also comes from the second solve. Where several solutions cost the same, the storage levels handed on can
+therefore be others than those of the first solve, and the solves after it can run other units.
+
 - **A price is the cost of one more MWh with the units online and the whole lines as they are.** It does not say what it would cost to start one more unit or to build
   one more line.
 - **Start-up costs are not in it.** A unit can therefore run at a loss at these prices: what it earns need not cover its start-up, nor its fuel while it waits at its

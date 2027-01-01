@@ -33,8 +33,9 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **Solves with integers have prices** (HiGHS): node, reserve and CO2 prices and the other marginal values are no longer empty after a solve with integer start-ups, connections in whole units, *exclusive_mip* connections or other
   integer variables.  FlexTool fixes the integers at the values that HiGHS found and solves the rest once more.  This usually adds little time, and no memory.  You no longer need to leave the integers out of a solve to get prices.
   - *What a price is*: the cost of one more MWh with the units online and the lines as they are.  Start-up costs are not in it, so a unit can run at a loss at these prices.  See *Prices of a solve with integers* in `docs/results.md`.
-  - *The other results* are those of the second solve too: the same integers, and a cost that is no higher, within the tolerances of the solver.  A second solution that costs more is not used.  Flows can differ where several solutions cost the same.  The reported reserve can be larger than
-    the requirement where the surplus costs nothing.
+  - *The other results* are those of the second solve too.  It keeps the integers of the first, and its cost is no higher, within the tolerances of the solver; a second solution that costs more is not used.
+    Flows, storage levels and which unit holds a reserve can differ where several solutions cost the same, and the reported reserve can be larger than the requirement where the surplus costs nothing.
+    In a rolling model the next roll starts from these levels, so it can start units at other hours than before.
   - *Nested solves*: such a solve also hands its storage prices to the solves below it (`storage_nested_method` *fix_price*), so the results of a model that does this can change.  They can also change with
     *fix_quantity* and *fix_usage*: the solve above can have another storage plan that costs the same, and the solves below follow it, at their own cost.  A solve that decides connections in whole units is no longer
     refused there.
@@ -51,14 +52,15 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   When the solves of a scenario cannot be read, for example because parameter defaults were changed, the calibration window now says why and leaves that scenario out; the others can be calibrated.  It reads the solves again
   when you press one of its buttons, or *Calibrate investments* in the main window, which now also gives the open window the scenarios that are ticked then.
 - **Representative periods are selected faster**: `python -m flextool.representative_periods.preprocess` and `netload_iterate`, also when started from the calibration window, read only what they need of the scenario, and read it
-  once (500 hourly series: 8 seconds instead of 19, and a quarter less memory).  The periods they select are the same, but for the fix below.  A warning about the input is given once, not two to four times.  Both commands take the path of a
+  once (500 hourly series: 8 seconds instead of 19, and a quarter less memory).  The periods they select are the same, but for what Behaviour changes and Fixes name.  A warning about the input is given once, not two to four times.  Both commands take the path of a
   database as well as its address (`sqlite:///...`).
 - **A tool that writes to the input database makes its change whole or not at all.**  When a write fails, for example because of a full disk, the database is as it was, and one message lists everything that does not
   fit it.  Until now a tool that was stopped in the middle could leave a part of the change behind.  This holds for the investment calibration (energy margins), for the tools for
   representative periods, also when they put their alternative into a scenario or make a new scenario with it, for the import of MATPOWER cases, and for the import of
   Excel and ODS workbooks: the old data goes in the same change, while an import that stopped could leave the database empty.  When a new selection cannot be written, the earlier one stays.
-  - *A database that another program is using*: the tool says after 30 seconds which file it waits for.  If the file stays in use, the tool ends with a message that names it, and the database is not changed.  It waited half
-    an hour without a word and then gave a Python error.  A calibration and a net-load iteration wait 10 minutes, as their solves may have taken hours.  The same holds when these tools read the database.
+  - *A database that another program is using*: the tool waits 30 seconds and then ends with a message that names the file, and the database is not changed.  It waited half
+    an hour without a word and then gave a Python error.  A calibration and a net-load iteration wait 10 minutes, as their solves may have taken hours, and say after 30 seconds which file they wait for.
+    The same holds when these tools read the database.
     Ctrl+C now ends the wait within about a second; it had no effect until the database was free.
   - *A calibration that ends early* (a stop, Ctrl+C, a failed solve, a database that it cannot read or write) saves the margins that its solves gave in
     `calibration_reports/<result folder>/margins_not_written.csv` (one row for each node, or for each of its time steps), and then puts the margins of the earlier calibration back.  Until now the new margins were lost.
@@ -66,12 +68,13 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   - *A net-load iteration that ends early* saves the representative periods, the capacities and the full-year costs of the iterations so far in
     `netload_reports/<result folder>/iterations_not_finished.csv` of the output location.  The database keeps the last selection that was written.
   - *These files of an earlier run* get `_previous` in their name when the next run starts, and a run that finishes removes them.
-  - *A MATPOWER case that does not fit* (`flextool-read-matpower`): the message names the bus, the branch or the generator, for example a branch to a bus that is not in the file, or a number that is `NaN`, which was imported until
-    now; for a fault in a row itself also the matrix and the row (see Fixes).  On Windows the target can be open in another program, such as Spine Toolbox: the import then writes the case into it.  It stopped with a Python error.
+  - *A MATPOWER case that does not fit* (`flextool-read-matpower`): the message names the bus, the branch or the generator, for example a branch to a bus that is not in the file.
+    Faults in a row itself are under Fixes.  On Windows the target can be open in another program, such as Spine Toolbox: the import then writes the case into it.  It stopped with a Python error.
 - **The AI assistant needs a third of the memory for a large input database**: about 100 MiB instead of 300 for 1000 hourly series.
 - **A run that waits for its input says so**: when another program has the input database locked, for example while it writes a large change, the log says after half a minute which file the run waits for and for how long
   at most (half an hour, as before).  Ctrl+C now ends the wait within about a second; it had no effect until the database was free.  If the file is still in use at the end, the run stops with a message that names it, in place of a
   Python error.  The same holds for the database of the output settings, and for the upgrade by `--migrate` and `flextool-migrate-database`.
+- **`flextool-time-runs` counts all loading of FlexTool as *start-up***: two parts of it, about 0.7 seconds of each run, were under *untimed*.  `timings.csv` has them in rows named `imports`.
 - **Experimental: FlexTool runs the scenarios of a nodal-db file** ([nodal-db](https://github.com/nodal-tools/nodal-db), a DuckDB database): `pip install "flextool[nodal]"`, then `flextool-run model.duckdb --scenario-name S`, or add the file to a project in the FlexTool window.
   FlexTool only reads such files and does not upgrade them, and the program that makes them from a FlexTool database is not part of FlexTool yet, so keep the Spine database.  See `docs/how_to/nodal_db.md`.
   Of a file that was changed after it was made, a run refuses what a Spine database does not take, such as a value outside its list of allowed values.
@@ -94,8 +97,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
     the scenario again.
   - *Now* the next iteration for the scenario removes what a stopped one left, before it reads the solves, and says so.  An alternative that 4.9.0 left cannot be told from one of your own with certainty: the iteration then stops, names it
     and says what to do.  Until the next iteration a run of the scenario still solves only the investment, so start the iteration again, or remove the alternative, after a forced stop.
-- **`flextool-read-self-describing-tabular-input`**: a database that another program uses is named after 30 seconds (it waited half an hour without a word), and one that does not exist or cannot be read gives a message and no Python error.
-  The import of a FlexTool 2.x workbook into an existing database names a busy one too.
+- **`flextool-read-self-describing-tabular-input`**: a database that does not exist or cannot be read gives a message and no Python error.
+  The import of a FlexTool 2.x workbook into a database that another program uses names that database after 30 seconds too.
   With `--no-purge` the log names a scenario whose alternatives stay in another order than in the workbook.
 - **Spine Toolbox, *Read input spreadsheet***: a workbook that cannot be imported ended the Basic Console ("Kernel died").  The step now fails with its message, and the console goes on.
 - **Ctrl+C at a question in a terminal** did nothing until Enter, in `flextool-trust-workspace`, in `flextool-repair-value-list` and in the chat of the AI assistant.  It now ends the question at once.
@@ -107,14 +110,12 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **Scenarios that share an alternative with representative periods**: a new selection for one scenario changed the periods of the others without a word.  Both commands now give a warning that names them.  The default names are
   the same as before; give each scenario its own with `--alternative-name`.  `preprocess` also warns when the scenario has the alternative but another one hides its periods.
 - **Stop or Ctrl+C while a calibration waited for a database that another program was using**: *Stop* in the FlexTool window ended the calibration after 20 seconds without a message, and the margins of the earlier calibration were gone from
-  the database.  Ctrl+C had no effect until the database was free, and then gave a Python error.  The calibration now ends by itself: it saves the new margins, tries for some seconds to put the earlier ones back, and says what the
-  database holds.
+  the database.  Ctrl+C had no effect until the database was free, and then gave a Python error.  The calibration now ends as Improvements says (*A calibration that ends early*); it tries for some seconds to put the earlier margins back.
 - **Net-load iteration when no investment solve has representative periods to replace**, for example because a null in a higher alternative hides `period_timeset`: the command ended with a Python error.  It now gives a message.
 - **Representative periods longer than the timeline**, for example `--period-length 168` for a timeline of 72 time steps: the net-load iteration ended with a Python error.  Both commands now give a message with the length, the timeline
   and the longest period that is possible.  The same holds for a period length or a number of periods below 1, and for a scenario without a timeline.
 - **Import of a workbook: one sheet says both that an entity is active and that it is not**, in the same alternative: the first row counted, without a message.  The entity's activity is now one of the refused items,
   with both cells, like a constant that is given twice.
-- **A net-load iteration that ended well was marked as failed** when a file of an earlier one (`iterations_not_finished.csv`) was open in Excel.  It now says that the file could not be deleted.
 - **AI assistant and a damaged value**: a value that cannot be read, or a map in which a key stands twice, is now shown as such, with the reason why a run refuses it.  Until now an unreadable one gave "a fault in the
   assistant tools", also for the other values of the entity.
 - **Excel export of a damaged value**: a value that cannot be read stopped the export with a Python error that did not say where it was.  The message now names the entity, the parameter and the alternative.
