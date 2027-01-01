@@ -18,7 +18,7 @@ from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.ui_metrics import fit_to_screen, scaled_px
 from flextool.update_flextool import addons
 from flextool.update_flextool.addons import AddonState, Changes
-from flextool.update_flextool.environment_packages import PlanError
+from flextool.update_flextool.environment_packages import PlanError, leftovers
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +36,8 @@ def row_text(state: AddonState, wanted: bool, update: bool, available: str | Non
             return state.fixed
         if wanted:
             return f"will be installed ({available})" if available else "will be installed"
+        if state.rest:
+            return f"not installed; {state.rest} packages of an unfinished change are left"
         return f"not installed ({available} available)" if available else "not installed"
     text = f"{state.version} installed"
     if state.source:
@@ -77,7 +79,9 @@ class UpdateDialog(tk.Toplevel):
     button re-queries on demand, the add-ons' versions too, and sets the state again.
 
     **Update** and **Apply** both run pip, so both are off while *blockers_fn* (called on a thread every two seconds)
-    names something that must be closed first; the dialog lists it and closes nothing itself.
+    names something that must end or be closed first: ``(jobs of this window, open programs)``.  The dialog lists it and
+    closes nothing itself.  The open programs are found by what the system tells, which can be wrong, so a box goes on in
+    spite of them.
 
     Show it by constructing it and calling ``parent.wait_window(self)``.
     """
@@ -93,7 +97,7 @@ class UpdateDialog(tk.Toplevel):
         update_available: bool | None,
         check_fn: Callable[[], bool | None],
         post_to_main: Callable[..., None],
-        blockers_fn: Callable[[], list[str]],
+        blockers_fn: Callable[[], tuple[list[str], list[str]]],
         newest: dict[str, str] | None = None,
         newest_fn: Callable[[], dict[str, str]] = addons.newest,
         states_fn: Callable[[], list[AddonState]] = addons.states,
@@ -110,7 +114,8 @@ class UpdateDialog(tk.Toplevel):
         self.update_available: bool | None = update_available
         self.newest: dict[str, str] = dict(newest or {})
         self.can_update: bool = False   # set by _render_availability below
-        self._blockers: list[str] = []
+        self._jobs: list[str] = []
+        self._open: list[str] = []
         self._check_fn = check_fn
         self._newest_fn = newest_fn
         self._blockers_fn = blockers_fn
@@ -151,6 +156,12 @@ class UpdateDialog(tk.Toplevel):
 
         self._blocked_label = ttk.Label(body, wraplength=wrap, justify="left", foreground=_BLOCKED_FG)
         self._blocked_label.pack(anchor="w", fill="x")
+        self._go_on = tk.BooleanVar(self, value=False)
+        self._go_on_row = ttk.Frame(body)       # empty and without height while nothing is open
+        self._go_on_row.pack(anchor="w", fill="x")
+        self._go_on_box = ttk.Checkbutton(
+            self._go_on_row, variable=self._go_on, command=self._render_buttons,
+            text="Go on all the same: an open program can stop working, and on Windows the change can fail in the middle")
         ttk.Label(body, text="Progress is shown in the Execution window.", foreground=_NOTE_FG).pack(anchor="w", pady=(4, 0))
 
         btns = ttk.Frame(body)
@@ -206,10 +217,17 @@ class UpdateDialog(tk.Toplevel):
 
     def _render_buttons(self) -> None:
         """Update and Apply: on when there is something to do and nothing must be closed first."""
+        named = [*self._jobs, *self._open]
         self._blocked_label.configure(
-            text="Close these first, then FlexTool can be updated and add-ons changed: " + "; ".join(self._blockers) + "."
-            if self._blockers else "")
-        free = not self._blockers
+            text="Close these first, then FlexTool can be updated and add-ons changed: " + "; ".join(named) + "."
+            if named else "")
+        if self._open and not self._go_on_box.winfo_manager():
+            self._go_on_box.pack(anchor="w")
+        elif not self._open and self._go_on_box.winfo_manager():
+            self._go_on.set(False)
+            self._go_on_box.pack_forget()
+            self._go_on_row.configure(height=1)
+        free = not self._jobs and (not self._open or self._go_on.get())
         self._update_btn.configure(state="normal" if free and self.can_update else "disabled")
         self._apply_btn.configure(state="normal" if free and self.chosen() else "disabled")
 
@@ -258,6 +276,9 @@ class UpdateDialog(tk.Toplevel):
             if addons.newer(row.state, available) and row.wanted.get():
                 row.update_box.configure(text=f"update to {available}")
                 row.update_box.grid()
+            elif row.state.rest and not row.state.fixed and not row.wanted.get():
+                row.update_box.configure(text="remove them")
+                row.update_box.grid()
             else:
                 row.update.set(False)
                 row.update_box.grid_remove()
@@ -270,7 +291,8 @@ class UpdateDialog(tk.Toplevel):
         return Changes(
             add=tuple(key for key, row in open_rows
                       if row.wanted.get() and (row.state.version is None or row.update.get())),
-            remove=tuple(key for key, row in open_rows if row.state.version and not row.wanted.get()))
+            remove=tuple(key for key, row in open_rows
+                         if not row.wanted.get() and (row.state.version or row.update.get())))
 
     def _look_for_blockers(self) -> None:
         """Ask *blockers_fn* on a thread what must be closed; the answer asks for the next look."""
@@ -281,25 +303,31 @@ class UpdateDialog(tk.Toplevel):
                 blockers = self._blockers_fn()
             except Exception:  # noqa: BLE001 - Apply looks again, and so does the job before pip runs
                 logger.warning("The open programs could not be listed", exc_info=True)
-                blockers = []
+                blockers = [], []
             self._post_to_main(self._apply_blockers, blockers)
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _apply_blockers(self, blockers: list[str]) -> None:
+    def _apply_blockers(self, blockers: tuple[list[str], list[str]]) -> None:
         if not self.winfo_exists():
             return
-        if blockers != self._blockers:
-            self._blockers = blockers
-            self._render_buttons()
+        self._set_blockers(blockers)
         if self._poll_id is None:
             self._poll_id = self.after(_BLOCKERS_MS, self._look_for_blockers)
 
     def _free_now(self) -> bool:
         """Look once more for what must be closed, before something is started."""
-        self._blockers = self._blockers_fn()
+        self._set_blockers(self._blockers_fn())
+        return not self._jobs and (not self._open or self._go_on.get())
+
+    def _set_blockers(self, blockers: tuple[list[str], list[str]]) -> None:
+        jobs, programs = blockers
+        if (jobs, programs) == (self._jobs, self._open):
+            return
+        if set(programs) - set(self._open):
+            self._go_on.set(False)          # it was said about the programs that were named then
+        self._jobs, self._open = jobs, programs
         self._render_buttons()
-        return not self._blockers
 
     def _agreed(self, changes: Changes) -> Changes | None:
         """Ask once, with the list of what is installed and removed; the changes as agreed, or ``None``."""
@@ -316,6 +344,11 @@ class UpdateDialog(tk.Toplevel):
                     self, "The add-on cannot be removed", addons.blocked_text(addons.addon(key), plan), kind="error")
                 return None
         text: list[str] = []
+        folders = leftovers() if plans else []
+        if folders:
+            changes = replace(changes, clean_up=True)
+            text.append(addons.leftovers_text(folders) + " They are deleted first, and what FlexTool then misses is installed "
+                        "again.")
         for key in changes.add:
             row = self.rows[key]
             version = f" {self.newest[key]}" if key in self.newest else ""
@@ -326,21 +359,21 @@ class UpdateDialog(tk.Toplevel):
         for key, plan in plans.items():
             title = addons.addon(key).title
             text.append(f"Remove: {title} {plan.package.version} ({format_size(plan.package.size)}). "
-                        f"{addons.addon(key).without}")
+                        f"{addons.addon(key).without}" if plan.package else
+                        f"Remove what an unfinished change of {title} left.")
             if plan.dependents:
                 text.append(f"These need {title} and go with it: "
                             + ", ".join(map(addons.package_text, plan.dependents)))
             along += plan.only_needed_by_it
-            if plan.kept_as_asked:
-                text.append("These stay, because they were installed by name: " + ", ".join(plan.kept_as_asked))
+            text += filter(None, (addons.unsure_text(plan), addons.stay_text(plan)))
         buttons = (("Apply", "apply"), ("Cancel", None))
         title = "Change the add-ons?"
         if not along:
             return changes if message_box.ask(self, title, *text, buttons=buttons) else None
         titles = " and ".join(addons.addon(key).title for key in plans)
         size = format_size(sum(p.size for p in along))
-        text += [f"These packages were needed only by {titles}. FlexTool cannot know whether you use one of them for "
-                 "something of your own: if you do, clear the box below, and they all stay.",
+        text += [addons.NOT_KNOWN, f"These packages were needed only by {titles}. If you use one of them for something of your "
+                 "own, clear the box below, and they all stay:",
                  message_box.all_names(addons.package_text(p) for p in sorted(along, key=lambda p: -p.size))]
         count = "the package" if len(along) == 1 else f"the {len(along)} packages"
         answer, remove_them = message_box.ask_with_option(
@@ -355,7 +388,7 @@ class UpdateDialog(tk.Toplevel):
             return
         changes = self._agreed(self.chosen())
         if changes is not None:
-            self.action, self.changes = "addons", changes
+            self.action, self.changes = "addons", replace(changes, even_if_open=self._go_on.get())
             self._close()
 
     def _on_update(self) -> None:

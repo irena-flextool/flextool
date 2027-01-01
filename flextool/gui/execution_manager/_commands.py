@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from flextool import project_paths
@@ -109,6 +110,16 @@ class _JobCommands:
     """Build a scenario's command line; run the comparison after a batch and the child of an auxiliary job
     (mixin of :class:`ExecutionManager`)."""
 
+    def _wait_for_pip(self, job: ExecutionJob) -> bool:
+        """Wait while an earlier job changes FlexTool's packages; ``False`` when *job* was stopped meanwhile."""
+        if self.pip_running(job.job_id):
+            self.append_stdout(job.job_id, "Waits until FlexTool's Python packages are changed.")
+            while self.pip_running(job.job_id):
+                if job.status is JobStatus.KILLED:
+                    return False
+                time.sleep(0.2)
+        return True
+
     def stream_child(self, job: ExecutionJob, cmd: list[str], *, cwd: Path | str | None,
                      env: dict[str, str] | None = None, on_spawn=None,
                      on_line=None) -> int:
@@ -123,6 +134,8 @@ class _JobCommands:
         while reading kills the child and its tree before it propagates: no child outlives its job.  The caller
         finishes the job.
         """
+        if not self._wait_for_pip(job):
+            return 1
         env = dict(child_env() if env is None else env, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",

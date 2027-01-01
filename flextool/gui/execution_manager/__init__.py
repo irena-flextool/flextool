@@ -33,7 +33,7 @@ from flextool.run_record import (
 from flextool.run_input import input_address
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.execution_manager._helpers import logger
-from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobType
+from flextool.gui.execution_manager._jobs import PIP_JOBS, ExecutionJob, JobStatus, JobType
 from flextool.gui.execution_manager._memory_guard import MemoryWatchdog, _is_solver_warm_marker, scope_command
 from flextool.gui.execution_manager._aux_stop import AUX_RESTORE_GRACE_S, stop_aux_tree
 from flextool.gui.execution_manager._commands import _JobCommands
@@ -587,8 +587,8 @@ class ExecutionManager(_JobCommands):
         """
         self._thread_limited = False
         self._memory_limited = False
-        if self._wind_down:
-            return None
+        if self._wind_down or self._pip_running_locked():
+            return None             # a run that starts while pip changes the packages can find them incomplete
 
         candidate: ExecutionJob | None = None
         forced: ExecutionJob | None = None
@@ -1258,6 +1258,15 @@ class ExecutionManager(_JobCommands):
                 return []
             return list(job.stdout_lines)
 
+    def pip_running(self, before: int | None = None) -> bool:
+        """Whether a job changes FlexTool's Python packages now (with *before*: a job listed before that job id)."""
+        with self._lock:
+            return self._pip_running_locked(before)
+
+    def _pip_running_locked(self, before: int | None = None) -> bool:
+        return any(j.job_type in PIP_JOBS and j.status is JobStatus.RUNNING and (before is None or j.job_id < before)
+                   for j in self._jobs)
+
     def has_pending_or_running(self) -> bool:
         """Check if there are any pending or running jobs (any type)."""
         with self._lock:
@@ -1272,6 +1281,7 @@ class ExecutionManager(_JobCommands):
             running          int  — number of currently running scenario jobs
             max_threads      int  — current ``max_workers`` setting
             pending          int  — number of queued scenario jobs
+            pip_running      bool — pending jobs wait until pip has changed FlexTool's packages
             used_gb          float — system RAM in use (total - available)
             total_gb         float — system RAM total
             thread_limited   bool  — pending jobs are being held by max_workers
@@ -1300,6 +1310,7 @@ class ExecutionManager(_JobCommands):
             "running": running,
             "max_threads": max_threads,
             "pending": pending,
+            "pip_running": self.pip_running(),
             "used_gb": used_gb,
             "total_gb": total_gb,
             "thread_limited": thread_limited,

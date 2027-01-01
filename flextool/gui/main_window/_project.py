@@ -380,6 +380,7 @@ class ProjectMixin:
             result = message_box.ask(
                 self, "Stop the running jobs?",
                 "Jobs of this project are still running or waiting. Switching project stops all of them.",
+                *self._pip_stop_warning(),
                 buttons=_STOP_AND_SWITCH, kind="danger", docs=_DOCS_EXECUTION,
             )
             if result is None:
@@ -593,6 +594,7 @@ class ProjectMixin:
             result = message_box.ask(
                 self, "Stop the running jobs?",
                 "Jobs are still running or waiting. Closing FlexTool stops all of them.",
+                *self._pip_stop_warning(),
                 buttons=_STOP_AND_CLOSE, kind="danger",
             )
             if result is None:

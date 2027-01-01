@@ -392,7 +392,7 @@ class StartupMixin:
                 description="Change FlexTool's add-ons",
                 action_key="change_addons",
                 intro="Changing FlexTool's add-ons…\n",
-                on_finish=lambda success, _output: self._addons_finished(success, changes, before),
+                on_finish=lambda success, output: self._addons_finished(success, changes, before, output),
             )
         elif dlg.action == "update":
             steps, cwd = addons.update_steps()
@@ -407,33 +407,59 @@ class StartupMixin:
                 on_finish=lambda success, _output: self._update_finished(success, code, before),
             )
 
-    def _pip_blockers(self) -> list[str]:
-        """What must end or be closed before pip may change FlexTool's Python environment (on any thread)."""
+    def _pip_blockers(self) -> tuple[list[str], list[str]]:
+        """What must end or be closed before pip may change FlexTool's Python environment (on any thread): the jobs of
+        this window, and the open programs."""
         from flextool.update_flextool import addons
 
         busy = self.execution_mgr is not None and self.execution_mgr.has_pending_or_running()
-        return [*(["the scenarios or other jobs that run or wait in the Execution window"] if busy else []),
-                *addons.open_now()]
+        return ["the scenarios or other jobs that run or wait in the Execution window"] if busy else [], addons.open_now()
 
-    def _addons_finished(self, success: bool, changes: Changes, before: dict[str, str]) -> None:
-        """Say what the add-ons job did, by the installed versions *before* it and now."""
+    def _pip_runs(self) -> bool:
+        """Whether pip changes FlexTool's packages now; then a message says that what was asked must wait."""
+        if self.execution_mgr is None or not self.execution_mgr.pip_running():
+            return False
+        message_box.tell(
+            self, "Wait until FlexTool's packages are changed",
+            "FlexTool's Python packages are being changed now, and a program that starts meanwhile can find them "
+            "incomplete. The Execution window shows the progress. Try again when that job has ended.",
+        )
+        return True
+
+    def _pip_stop_warning(self) -> list[str]:
+        """What stopping the jobs means while pip changes FlexTool's packages (nothing when it does not)."""
+        if self.execution_mgr is None or not self.execution_mgr.pip_running():
+            return []
         from flextool.update_flextool import addons
-        from flextool.update_flextool.environment_packages import canonical, installed_versions
 
+        return ["FlexTool's Python packages are being changed now. If that is stopped, some can be missing, and FlexTool may not "
+                "start. It is better to wait. This command brings them back:", command_line(addons.repair_command())]
+
+    def _addons_finished(self, success: bool, changes: Changes, before: dict[str, str], output: str = "") -> None:
+        """Say what the add-ons job did, by the installed versions *before* it and now; *output* is the job's."""
+        from flextool.update_flextool import addons
+        from flextool.update_flextool.environment_packages import installed_versions, leftovers
+
+        for key in (*changes.add, *changes.remove):
+            addons.settle(addons.addon(key))        # a job that was killed could not do it
         after = installed_versions()
         done, lines = addons.result_lines(changes, before, after)
+        conflicts = addons.others_problems(output)
+        if conflicts:
+            lines += [addons.OTHERS_PROBLEMS, *conflicts]
         if success and done:
             restart = ("Packages that this window uses were changed too: close FlexTool and start it again."
                        if addons.restart_needed(before, after) else "FlexTool does not need a restart.")
             message_box.tell(self, "The add-ons are changed", *lines, restart)
             return
-        failed = [item for item in map(addons.addon, changes.add)
-                  if after.get(canonical(item.distribution)) == before.get(canonical(item.distribution))]
-        command = addons.install_command(failed[0]) if failed else addons.repair_command()
+        folders = leftovers()
+        if folders:
+            lines.append(addons.leftovers_text(folders))
+        command = addons.next_command(changes, before, after)
         message_box.tell(
             self, "The add-ons were not changed as asked", *lines,
             "The Execution window shows why. When the cause is gone, for example when the network is back, try again in "
-            "Update FlexTool…, or by hand. This command also repairs the packages that FlexTool needs:",
+            "Update FlexTool…, or go on by hand with this command:",
             command_line(command), kind="error", docs=_DOCS_ADDONS,
         )
 

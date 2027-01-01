@@ -111,6 +111,8 @@ class ExecutionMixin:
         """Shared logic for adding scenarios to the execution queue."""
         if not self.avail_scenario_mgr or not self.current_project:
             return
+        if self._pip_runs():
+            return
 
         if self._xlsx_converting_sources:
             message_box.tell(

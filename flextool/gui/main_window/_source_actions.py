@@ -617,6 +617,8 @@ class SourceActionsMixin:
             if self.db_editor_mgr.is_editor_running(filepath):
                 self._flash_input_source_open(source.key)
                 return
+            if self._pip_runs():
+                return
             db_url = sqlite_url_string(filepath)
             proc = self.db_editor_mgr.open_database(db_url, filepath)
             if proc is None:

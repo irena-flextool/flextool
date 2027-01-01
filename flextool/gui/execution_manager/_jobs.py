@@ -31,6 +31,10 @@ class JobType(Enum):
     ENV_REPAIR = auto()     # native-library compatibility fix (polars compat runtime, highspy pin)
 
 
+#: The jobs in which pip changes the packages that every FlexTool program runs from: the others wait for them.
+PIP_JOBS = frozenset({JobType.UPDATE, JobType.ENV_REPAIR})
+
+
 @dataclass
 class ExecutionJob:
     """Represents a single job in the execution list.
