@@ -10,12 +10,12 @@ from flextool import project_paths, source_kinds
 from flextool.gui.data_models import InputSourceInfo, ProjectSettings, ScenarioInfo
 from flextool.gui.input_sources import InputSourceManager
 from flextool.project_package import _common
-from flextool.source_kinds import ODS, OTHER, SQLITE, XLSM, XLSX, SourceKind, kind_named, kind_of
+from flextool.source_kinds import NODAL, ODS, OTHER, SERVER, SQLITE, XLSM, XLSX, SourceKind, is_nodal_file, kind_named, kind_of
 
 
 @pytest.mark.parametrize("name, kind", [
     ("a.xlsx", XLSX), ("A.XLSX", XLSX), ("a.ods", ODS), ("a.sqlite", SQLITE), ("dir.xlsx/a.Sqlite", SQLITE),
-    ("a.xlsm", XLSM), ("a.xls", OTHER), ("a.sqlite.bak", OTHER), ("a.txt", OTHER), ("sqlite", OTHER), ("", OTHER)])
+    ("a.duckdb", NODAL), ("a.xlsm", XLSM), ("a.xls", OTHER), ("a.sqlite.bak", OTHER), ("a.txt", OTHER), ("sqlite", OTHER), ("", OTHER)])
 def test_the_suffix_in_any_case_gives_the_kind(name, kind):
     assert kind_of(name) is kind
     assert kind_of(Path(name)) is kind
@@ -32,6 +32,8 @@ CAN = {
     ODS: {"listed", "workbook", "converted_to_run", "converts_to", "editor"},
     SQLITE: {"listed", "spine_database", "converts_to", "upgraded", "frozen", "extended", "editor"},
     XLSM: {"workbook"},
+    NODAL: {"only_read"},
+    SERVER: set(),
     OTHER: set(),
 }
 
@@ -40,6 +42,14 @@ CAN = {
 def test_what_each_kind_can_do(kind):
     words = {"name", "suffixes", "title", "group"}
     assert {field for field, value in vars(kind).items() if value and field not in words} == CAN[kind]
+
+
+def test_a_nodal_db_file_is_told_by_its_content(tmp_path):
+    """Bytes 8 to 11 of a DuckDB file are ``DUCK``; the name says nothing."""
+    for name, content in {"a.sqlite": b"12345678DUCK\x40", "b.duckdb": b"SQLite format 3\0", "c.duckdb": b""}.items():
+        (tmp_path / name).write_bytes(content)
+    assert [is_nodal_file(tmp_path / name) for name in ("a.sqlite", "b.duckdb", "c.duckdb", "gone.duckdb", ".")] == [
+        True, False, False, False, False]
 
 
 def test_a_workbook_becomes_a_database_and_a_database_a_workbook():

@@ -95,18 +95,6 @@ _PAYLOAD = "value_kind, v_float, v_int, v_bool, v_str, v_datetime, v_dur_months,
 _AXES = "axis1_id, axis2_id, axis3_id, axis4_id"
 
 
-def is_nodal_file(path: str | os.PathLike[str]) -> bool:
-    """Whether the file *path* is a DuckDB database, by its content. One that Windows lets nobody read while a program
-    writes to it is told by its suffix."""
-    try:
-        with open(path, "rb") as file:
-            return file.read(12)[8:] == b"DUCK"
-    except PermissionError:
-        return Path(path).suffix.lower() == ".duckdb"
-    except (OSError, ValueError):
-        return False
-
-
 def load_input(
     path: str | os.PathLike[str],
     scenario: str | None = None,

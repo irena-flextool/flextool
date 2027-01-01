@@ -24,6 +24,29 @@ def no_such_scenario(scenario: str) -> FlexToolConfigError:
     return FlexToolConfigError(f"The input database has no scenario '{scenario}'.")
 
 
+def filtered_scenario(source: str, name: str, scenario: str | None, alternatives: str) -> str | None:
+    """The scenario to read from the nodal-db file *name* with the address *source*: *scenario*, else that of a scenario filter
+    of the address (``?spinedbfilter=...``, from Spine Toolbox). Spine applies every other filter, so one is refused here, as is
+    a scenario filter beside a request for something else."""
+    if "?" not in source:
+        return scenario
+    from flextool.update_flextool.db_handle import scenario_names, url_filters
+
+    filters = url_filters(source)
+    if not filters:
+        return scenario
+    names = scenario_names(filters)
+    if len(names) != 1 or len(filters) != 1:
+        raise FlexToolConfigError(
+            f"The address of {name} has filters that FlexTool applies only to a Spine database. {name} is a nodal-db file: its "
+            "address can have one scenario filter and no other.")
+    if alternatives == "all" or scenario not in (None, names[0]):
+        asked = "all its alternatives are" if alternatives == "all" else f"scenario '{scenario}' is"
+        raise FlexToolConfigError(
+            f"The address of {name} has a filter for scenario '{names[0]}', but {asked} to be read: leave the filter out.")
+    return names[0]
+
+
 def empty_scenario() -> FlexToolConfigError:
     return FlexToolConfigError("No alternatives in the scenario, i.e. empty scenario.")
 

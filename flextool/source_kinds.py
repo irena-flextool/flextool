@@ -4,6 +4,7 @@ The one place that decides it for the FlexTool window, the project package and t
 (``tests/test_invariant_guards.py`` refuses a test on a literal suffix there).  A caller asks what the source can do
 (``source.kind.upgraded``), not what its suffix is.  The kind is decided when the sources are listed
 (``InputSourceManager.scan_input_sources``) and goes with them: ``InputSourceInfo.kind``, ``ScenarioInfo.kind``.
+A run has its input as a ``run_input.RunInput``, whose kind is told by the content of the file.
 
 A new kind is a :class:`SourceKind` in :data:`KINDS`: the list of sources, the Add dialog and the project package take
 it from there, and every action that it does not name is off.  What is particular to one format is where it is done:
@@ -12,9 +13,10 @@ reading its scenarios and telling that it is open in another program in ``InputS
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import Literal
 
 
@@ -49,6 +51,9 @@ class SourceKind:
     extended: bool = False
     #: The program that the Edit button opens it in: the Spine DB Editor, or the system's program for the file.
     editor: Literal["database editor", "system"] | None = None
+    #: FlexTool runs its scenarios and never writes to it: no upgrade, and no tool that adds data to its input database
+    #: (:func:`only_read_text` says so).
+    only_read: bool = False
 
 
 XLSX = SourceKind("xlsx", (".xlsx",), "Excel workbook", "Excel files", listed=True, workbook=True,
@@ -58,6 +63,11 @@ ODS = SourceKind("ods", (".ods",), "OpenDocument spreadsheet", "Excel files", li
                  converted_to_run=True, converts_to="database", editor="system")
 SQLITE = SourceKind("sqlite", (".sqlite",), "SQLite database", "SQLite databases", listed=True, spine_database=True,
                     converts_to="workbook", upgraded=True, frozen=True, extended=True, editor="database editor")
+#: A nodal-db file (a DuckDB database), told by its content (:func:`is_nodal_file`). The run command takes one; the window
+#: does not list it.
+NODAL = SourceKind("nodal-db", (".duckdb",), "nodal-db file", "nodal-db files", only_read=True)
+#: A Spine database on a database server: an address, no file.
+SERVER = SourceKind("server", (), "database server")
 #: A FlexTool 2 workbook: the Add dialog recognises it and says how to convert it; it is no input source.
 XLSM = SourceKind("xlsm", (".xlsm",), "Excel workbook with macros", workbook=True)
 #: A file of no kind that FlexTool knows.  It is never listed.  Where one is met all the same it is not converted, so
@@ -65,13 +75,31 @@ XLSM = SourceKind("xlsm", (".xlsm",), "Excel workbook with macros", workbook=Tru
 OTHER = SourceKind("other", (), "unknown")
 
 #: Every kind, in the order in which the user reads them.
-KINDS: tuple[SourceKind, ...] = (XLSX, ODS, SQLITE, XLSM)
+KINDS: tuple[SourceKind, ...] = (XLSX, ODS, SQLITE, NODAL, XLSM)
 
 
 def kind_of(path: PurePath | str) -> SourceKind:
     """The kind of the file *path*, by its suffix in any case; :data:`OTHER` for a file of none of them."""
     suffix = PurePath(path).suffix.lower()
     return next((kind for kind in KINDS if suffix in kind.suffixes), OTHER)
+
+
+def is_nodal_file(path: str | os.PathLike[str]) -> bool:
+    """Whether the file *path* is a DuckDB database, by its content. One that Windows lets nobody read while a program
+    writes to it is told by its suffix."""
+    try:
+        with open(path, "rb") as file:
+            return file.read(12)[8:] == b"DUCK"
+    except PermissionError:
+        return kind_of(Path(path)) is NODAL
+    except (OSError, ValueError):
+        return False
+
+
+def only_read_text(path: str | os.PathLike[str]) -> str:
+    """What a tool says that writes to an input database and is given the nodal-db file *path*."""
+    return (f"{PurePath(path).name} is a nodal-db file. FlexTool runs the scenarios of such a file but cannot change it: "
+            "use the Spine database that it was converted from.")
 
 
 def kind_named(name: str) -> SourceKind:

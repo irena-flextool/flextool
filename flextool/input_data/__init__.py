@@ -69,14 +69,17 @@ __all__ = [
 def load_input(source, scenario: str | None = None, **options: Any) -> InputData:
     """:func:`flextool.input_data.spine.load_input`, for a nodal-db file :func:`flextool.input_data.nodal.load_input`, which
     takes the same options (spinedb-api or duckdb is imported by the call)."""
+    from flextool.source_kinds import is_nodal_file
     from flextool.sqlite_url import sqlite_file_path
 
     path = sqlite_file_path(source) if isinstance(source, (str, os.PathLike)) else None
-    if path is not None:
+    if path is not None and is_nodal_file(path):
         from flextool.input_data import nodal
+        from flextool.input_data._request import filtered_scenario
 
-        if nodal.is_nodal_file(path):
-            return nodal.load_input(path, scenario, **options)
+        if isinstance(source, str):
+            scenario = filtered_scenario(source, path.name, scenario, options.get("alternatives", "scenario"))
+        return nodal.load_input(path, scenario, **options)
     from flextool.input_data import spine
 
     return spine.load_input(source, scenario, **options)

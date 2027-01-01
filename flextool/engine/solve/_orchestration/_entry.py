@@ -19,8 +19,8 @@ from flextool.engine.input._solve_state import (
     PathConfig,
     RunnerState,
 )
-from flextool.sqlite_url import sqlite_url_string
-from flextool.update_flextool.db_handle import database_url, shown_url
+from flextool.run_input import RunInput, input_address
+from flextool.update_flextool.db_handle import shown_url
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -455,20 +455,20 @@ def _run_chain_from_db(
         # follows visually separates from the header block.
         logger.info("Solvers: %s\n", formatted)
 
-    db_url = str(input_db_url)
-    if "://" not in db_url:
-        db_url = sqlite_url_string(db_url)
-    given_url, db_url = db_url, database_url(db_url)  # (Spine Toolbox gives the address of a Spine DB server)
+    given_url = input_address(input_db_url)
+    run_input = RunInput.of(given_url)  # (Spine Toolbox gives the address of a Spine DB server)
+    db_url = run_input.address
 
     from flextool.engine import _behaviour_changes
     _behaviour_changes.start_run()
     # W-0490: a migration history that an old spinedb_api bug may have hit.  It reads the commit table itself: it comes
     # before the first log line of the run, and also when load_input refuses the database (TODO(v5.0.0): remove).
-    try:
-        from flextool.update_flextool.value_list_history import warn_at_run_start
-        warn_at_run_start(db_url)
-    except Exception:  # noqa: BLE001 - a check of the history never stops a run
-        logging.getLogger(__name__).debug("value list history check failed", exc_info=True)
+    if not run_input.kind.only_read:    # (such a file is never migrated)
+        try:
+            from flextool.update_flextool.value_list_history import warn_at_run_start
+            warn_at_run_start(db_url)
+        except Exception:  # noqa: BLE001 - a check of the history never stops a run
+            logging.getLogger(__name__).debug("value list history check failed", exc_info=True)
     _reset_solver_args_echo()
 
     if work_folder is None:

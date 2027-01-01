@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from flextool._file_lock import FileLockError, exclusive_file_lock
+from flextool.source_kinds import is_nodal_file
 from flextool.sqlite_url import sqlite_url_string
 
 #: The exit code of a command that refused a frozen database (``flextool-migrate-database``, ``flextool-run
@@ -97,7 +98,7 @@ def migrate_before_run(database: str) -> int | None:
     A database at the current data version whose SpineDB schema is an older revision is upgraded too.  Returns
     ``None`` when nothing was migrated: the database is current (or newer, which the engine reports), another
     run migrated it while this one waited for the lock, or *database* is not a local sqlite file (the engine reports
-    a missing file or another URL).  Raises :class:`~flextool.update_flextool.frozen.FrozenDatabaseError` for a frozen
+    a missing file, another URL or a nodal-db file of another version).  Raises :class:`~flextool.update_flextool.frozen.FrozenDatabaseError` for a frozen
     database that would have to be migrated, and :class:`~flextool._file_lock.FileLockError` when the lock cannot be
     taken, and :class:`~flextool.update_flextool.migration_backup.MigrationBackupError` when a pre-migration copy of
     an earlier migration is still there.
@@ -105,7 +106,7 @@ def migrate_before_run(database: str) -> int | None:
     from flextool.update_flextool.frozen import FrozenCheckError, frozen_guard, sqlite_path_from
 
     path = sqlite_path_from(database)
-    if path is None or not path.is_file():
+    if path is None or not path.is_file() or is_nodal_file(path):
         return None
     path = path.resolve()
     needed, _version = _needed(path)

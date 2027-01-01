@@ -4,7 +4,6 @@ such files, is not in CI."""
 
 from __future__ import annotations
 
-import lzma
 import subprocess
 import sys
 import threading
@@ -21,18 +20,6 @@ from tests.db_utils import new_db
 from tests.input_data.nodal_files.case import rows
 
 duckdb = pytest.importorskip("duckdb", minversion="2.0")
-STORED = Path(__file__).parent / "nodal_files" / "case.duckdb.xz"
-
-
-@pytest.fixture(scope="module")
-def unpacked() -> bytes:
-    return lzma.decompress(STORED.read_bytes())
-
-
-@pytest.fixture
-def file(tmp_path, unpacked) -> Path:
-    (tmp_path / "case.duckdb").write_bytes(unpacked)
-    return tmp_path / "case.duckdb"
 
 
 @pytest.fixture(scope="module")
@@ -275,6 +262,24 @@ def test_a_file_in_use_is_named(file, writer):
         load_input(file, "up", lock_timeout=0.1)
     with pytest.raises(FlexToolConfigError, match=r"^case\.duckdb is in use by another program \(waited 0\.3 s\): close it, or let it finish"):
         load_when_free(file, "up", wait=0.3)
+
+
+FILTER = "?spinedbfilter=cfg:"
+
+
+@pytest.mark.parametrize("scenario", [None, "up"])
+def test_a_scenario_filter_in_the_address_chooses_the_scenario(file, scenario):
+    assert load_input(f"sqlite:///{file}{FILTER}scenario:up", scenario).scenario == "up"
+
+
+@pytest.mark.parametrize("address, options, says", [
+    (FILTER + "scenario:up", {"scenario": "down"}, r"a filter for scenario 'up', but scenario 'down' is to be read"),
+    (FILTER + "scenario:up", {"alternatives": "all"}, r"a filter for scenario 'up', but all its alternatives are to be read"),
+    (FILTER + "scenario:up&spinedbfilter=cfg:scenario:down", {}, r"can have one scenario filter and no other"),
+    (FILTER + "alternatives:'low'", {"scenario": "up"}, r"can have one scenario filter and no other")])
+def test_what_an_address_cannot_ask_of_a_nodal_db_file_is_refused(file, address, options, says):
+    with pytest.raises(FlexToolConfigError, match=r"^The address of case\.duckdb has .*" + says):
+        load_input(f"sqlite:///{file}{address}", **options)
 
 
 def test_a_file_that_becomes_free_is_read(file, writer):

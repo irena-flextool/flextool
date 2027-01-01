@@ -39,6 +39,7 @@ from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.exc import DatabaseError
 
 from flextool._errors import FlexToolConfigError
+from flextool.source_kinds import is_nodal_file, only_read_text
 from flextool.sqlite_url import (
     SQLITE_PREFIX,
     is_sqlite_url,
@@ -103,7 +104,7 @@ def database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> DatabaseMap
     (``apply_filters=False`` skips them)."""
     target, configs = _split_filter_query(url)
     apply_filters = kwargs.get("apply_filters", True)
-    _refuse_missing_or_empty_sqlite_file(target, create=bool(kwargs.get("create", False)))
+    _refuse_what_cannot_be_opened(target, create=bool(kwargs.get("create", False)))
     try:
         db = DatabaseMapping(target, **kwargs)
     except BaseException as exc:
@@ -157,7 +158,7 @@ def open_read_only(
     target, configs = _split_filter_query(url)
     path = sqlite_file_path(url)
     if path is not None:
-        _refuse_missing_or_empty_sqlite_file(sqlite_url(path), create=False)
+        _refuse_what_cannot_be_opened(sqlite_url(path), create=False)
         target = read_only_sqlite_url_string(path)
     options = {} if lock_timeout is None else {"sqlite_timeout": lock_timeout}
     with named_as_the_user_does(path or shown_url(str(target))), closed_after(_read_only_mapping(target, path, options)) as db:
@@ -205,15 +206,20 @@ def named_as_the_user_does(name: str) -> Iterator[None]:
         raise DatabaseNotOpenedError(f"Could not open '{name}': {what}.") from exc
 
 
-def _refuse_missing_or_empty_sqlite_file(target: str | URL, *, create: bool) -> None:
-    """Raise :class:`DatabaseNotOpenedError` for a SQLite file that does not exist or is empty when *create* is false.
+def _refuse_what_cannot_be_opened(target: str | URL, *, create: bool) -> None:
+    """Raise :class:`DatabaseNotOpenedError` for a nodal-db file, and for a SQLite file that does not exist or is empty
+    when *create* is false.
 
     ``DatabaseMapping`` would write to it before it finds no Spine database there: connecting creates an empty file
     at the path, and the transaction of its revision check turns an empty file into an empty SQLite database."""
-    if create or not isinstance(target, URL) or target.drivername != "sqlite":
+    if not isinstance(target, URL) or target.drivername != "sqlite":
         return
     database = target.database
     if not database or database == ":memory:" or database.startswith("file:"):
+        return
+    if is_nodal_file(database):
+        raise DatabaseNotOpenedError(only_read_text(database))
+    if create:
         return
     if not os.path.exists(database):
         raise DatabaseNotOpenedError(f"Could not open '{database}': the database file does not exist.")
