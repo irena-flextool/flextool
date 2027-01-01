@@ -33,13 +33,18 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **Solves with integers have prices** (HiGHS): node, reserve and CO2 prices and the other marginal values are no longer empty after a solve with integer start-ups, connections in whole units, *exclusive_mip* connections or other
   integer variables.  FlexTool fixes the integers at the values that HiGHS found and solves the rest once more.  This usually adds little time, and no memory.  You no longer need to leave the integers out of a solve to get prices.
   - *What a price is*: the cost of one more MWh with the units online and the lines as they are.  Start-up costs are not in it, so a unit can run at a loss at these prices.  See *Prices of a solve with integers* in `docs/results.md`.
-  - *The other results* are those of the second solve too: the same integers, and a cost that is no higher, within the tolerances of the solver.  Flows can differ where several solutions cost the same.  The reported reserve can be larger than
+  - *The other results* are those of the second solve too: the same integers, and a cost that is no higher, within the tolerances of the solver.  A second solution that costs more is not used.  Flows can differ where several solutions cost the same.  The reported reserve can be larger than
     the requirement where the surplus costs nothing.
-  - *Nested solves*: such a solve also hands its storage prices to the solves below it (`storage_nested_method` *fix_price*), so the results of a model that does this can change.  A solve that decides connections in whole units is no longer
+  - *Nested solves*: such a solve also hands its storage prices to the solves below it (`storage_nested_method` *fix_price*), so the results of a model that does this can change.  They can also change with
+    *fix_quantity* and *fix_usage*: the solve above can have another storage plan that costs the same, and the solves below follow it, at their own cost.  A solve that decides connections in whole units is no longer
     refused there.
+  - *`invest_marginal` stays empty for a unit or connection whose own operation has integers*: integer start-ups, *exclusive_mip*, a storage with *round_trip_exclusive_mip*, `large_failure_method` *exact_subunit*.  The prices hold for the
+    units online as they are, so more capacity would look worthless whatever it is worth.  The other units and connections in the solve have their value.
   - *`invest_marginal` of a connection that is decided in whole units* is the value of one more kW beside the chosen units, less its cost.  It is not 0 at the best plan: a positive value means that a larger line would be
     better if it could have any size, a negative one that a smaller one would.  For a line that is not built a negative value is shown (it pays at no size), and a positive one is left empty, because it proves nothing.
-  - *When there are still no prices*: with a commercial solver, and when the second solve fails.  The results are then those of the integer solve, as before; for a failed second solve warning W-0670 says so.
+  - *When there are still no prices*: with a commercial solver, when the second solve fails, and with the HiGHS option `solve_relaxation`, whose solution is not in whole numbers.  The results are then those of the integer solve, as
+    before; for a failed second solve warning W-0670 says so.
+  - *`--warm-start` with `--save-memory`* no longer uses the basis of a solve with integers, as without `--save-memory`.
   - *The time limit* (`--solver-time-limit`) holds for each of the two solves.
 - **The export to Excel reads the database faster**: 6 seconds instead of 11 for 1000 hourly series, with a quarter less memory.  The workbook is the same.
 - **Calibrate investments and the network view open faster**: the solve list and the network are read without the rest of the database, once until the file changes.

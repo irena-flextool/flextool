@@ -1125,9 +1125,7 @@ model is another problem with the same names (next section).
 `--save-memory` disables the reuse of the LP (note W-0551), not `--warm-start`:
 its child has a basis cache of its own in the same folder (`<fingerprint>.bas`, keyed on the names too,
 with a timing test at the first transfer; `_subprocess_solve/_highs_subprocess.py`).
-That one also serves problems with integers: the basis is written before the
-second solve. Relaxations, first solutions and solves with fixed integers of
-`_repeated_solves` use neither cache.
+Problems with integers and the relaxations of `_repeated_solves` use neither cache.
 
 The `OrchestrationStep.warm_used` boolean reports whether each
 sub-solve re-solved the previous LP or was built cold.
@@ -1155,9 +1153,15 @@ result (`_orchestration/_fixed_integers.py`; the changes to the HiGHS model are 
 - **Kept of the integer solve**: the acceptance, the gap and the cost bound (`SolveOutcome.acceptance`, `.bound`). `SolveOutcome.prices` is
   the verdict on the LP. The variables of the result have no integer flag, so `_duals_valid` and the writers of
   duals need no special case; ask `integer_variables(sol)` which ones were integer, never `Var.integer`.
-- **When it fails**, the integer solution is the result, its duals are empty and W-0670 says why.
+- **When the whole numbers leave no solution**, it runs once more with the values as HiGHS gave them and the row tolerance of the search
+  (`mip_feasibility_tolerance`, 1e-6; an LP has 1e-7): 2.9999994 units can have 3 online.
+- **Not when the values are not whole numbers** (`why_not_whole`: the user's `solve_relaxation`, or values further off than `mip_feasibility_tolerance`).
+  The solution stands without duals, and `Solution.why_no_prices` is the reason in the log.
+- **When it fails**, or costs more than the integer solution by more than `DEARER`, the integer solution is the result, its duals are empty and W-0670 says why.
   It never stops a run.
-- **Afterwards** the HiGHS model is that of the LP: it is not reused for an identical sub-solve, and no basis is taken from it.
+- **`invest_marginal`** is empty for an entity with integers of its own (`_no_duals.OWN_INTEGERS`: `v_online_integer`, `v_exact_forward`, `v_full_unit_fails`): fixed, they
+  limit what more of its capacity could do. A new integer variable of that kind belongs in that list. The solve notes the entities in the report `own_integers`.
+- **Afterwards** the HiGHS model is that of the LP: it is not reused for an identical sub-solve. No solve with integers takes or leaves a basis for `--warm-start`, in process or in the child.
 - **With `--save-memory`** the child does it in its own model (`cmd_solve_mps --second-solve`). The run sends the columns to fix and the rows that
   may be freed (`for_the_child`) and reads a second solution file. The child first completes the files of the integer solve and says so
   (`first_end`): from then on that result stands, also when the child is killed.

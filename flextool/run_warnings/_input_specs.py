@@ -131,7 +131,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     _w("W-0115", "exact_subunit adds {count} yes/no variables to the solve",
        "exact_subunit in a long solve", _GROUPS,
        "The unit has `large_failure_method` *exact_subunit*, which has a yes/no variable for each reserve requirement and time step. It is meant for a few "
-       "time steps or very small systems. In a solve of more than three days it can take very long, and a solve with such variables has no prices.\n\n"
+       "time steps or very small systems. In a solve of more than three days it can take very long.\n\n"
        "**How to fix:** use *full_subunit_when_online* for units with `integer` start-ups and *full_subunit_always* for the others: the cost differs little. "
        "Or solve fewer time steps at a time.",
        severity=NOTE),
@@ -554,7 +554,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "full after an outage, or the nodes must replace the power of a line whose outage splits the network. To leave demand unserved can then be cheaper than an overload: every "
        "protected line pays `penalty_n_1_overload` for its own worst outage, so four lines at 5000 CUR/MWh cost more than one MWh at a `penalty_up` of 10 000. "
        "The rating of a line before any outage can be the reason as well. There is no warning where no line is full after an outage or where power is as scarce in all of the connected network, "
-       "because the energy is then missing for another reason: no node there has a lower price, or, in a solve with integers, which has no prices, no unit, storage or link could give more.\n\n"
+       "because the energy is then missing for another reason: no node there has a lower price, or, in a solve with integers, no unit, storage or link could give more.\n\n"
        "**How to find out:** solve the scenario once with `reduce_network_detail_method` *n_1* in the solve. What is served then was left unserved because of N-1 security. Or lower "
        "`penalty_n_1_overload` below `penalty_up` divided by the number of lines: the demand is served, and the results show the overload instead (W-0411).\n\n"
        "**How to fix:** give the network what it lacks: units or reserve behind the full lines, more line capacity, a `post_outage_rating_ratio` above 1. Nothing, when unserved "

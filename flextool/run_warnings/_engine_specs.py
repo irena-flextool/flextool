@@ -1366,10 +1366,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         body=(
             "The prices of a solve with integer variables come from a second solve, in which every integer is fixed at its value. HiGHS "
             "found no solution of it that can be used, for example because of a time or iteration limit, or because it is infeasible within the "
-            "solver's tolerances, or its process (`--save-memory`) was stopped, for example out of memory. The results are those of the integer solve: they are valid, but prices and other marginal values are "
+            "solver's tolerances, or its process (`--save-memory`) was stopped, for example out of memory. Or its solution costs more than that of the "
+            "integer solve, because the integers were not close enough to whole numbers (a large `mip_feasibility_tolerance`). The results are those of the integer solve: they are valid, but prices and other marginal values are "
             "empty, and no storage price goes to the solves below. The rolls of a rolling solve share one line; the debug log has the "
             "status of each.\n\n"
-            "**How to fix:** if a limit stopped it, raise the limit: the second solve gets `time_limit` once more. Otherwise check the scaling of "
+            "**How to fix:** if a limit stopped it, raise the limit: the second solve gets `time_limit` once more. Leave `mip_feasibility_tolerance` at its default. Otherwise check the scaling of "
             "the model and the `penalty_method` of its nodes, or leave the integers out of the solve (`reduce_unit_detail_method` *integers*)."
         ),
     ),

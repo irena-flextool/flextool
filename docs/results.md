@@ -365,8 +365,11 @@ more. The prices and all other results are those of the second solve. Its cost i
 There are still no prices
 
 - **with a commercial solver**: FlexTool does the second solve only with HiGHS. (Without integers CPLEX gives prices; Gurobi, COPT and Xpress give FlexTool none for any solve.)
-- **when the second solve fails**, for example at a time limit. The results are then those of the first solve. They are valid, and warning W-0670 says that the prices
-  are missing and why.
+- **when the second solve fails**, for example at a time limit, or costs more than the first one. The results are then those of the first solve. They are valid, and warning
+  W-0670 says that the prices are missing and why.
+- **when the first solution is not in whole numbers**, because the HiGHS option `solve_relaxation` is on. That solution is the result, and the run log says why it has no prices.
+
+`invest_marginal` stays empty for a unit, connection or storage whose own operation has integers (see its description under the investment outputs below).
 
 You do not need to leave the integers out to get prices. Leaving them out (`startup_method` *linear*, or for one solve `reduce_unit_detail_method` *integers* and
 `reduce_network_detail_method` *whole_units*, see [Leaving out detail in a solve](reference/entities_and_time.md#leaving-out-detail-in-a-solve)) makes the solve faster.
@@ -549,6 +552,8 @@ For VRE units (units that use an `upper_limit` profile) the model also reports c
     dark (first) to light (last).
 
 - `unit`, `connection`, `storage` entities `invest_marginal` parameter — [CUR/kW, CUR/kWh for storages, as `invest_cost` / `invest_cost_energy`] effective dual of the investment decision, the value of one more unit of capacity less its cost. For an investment of any size (a connection in whole units: see below) zero means the model is at the unconstrained optimum; positive means an active upper bound (per-entity, per-group, period, total or cumulative caps are summed automatically); negative means the entity is not built and is unprofitable to build (the v_invest column's own reduced cost) — this is the ordinary reading for an unbuilt entity, not an artefact; a numerical artefact instead looks like a non-zero value on a *built* (or at-bound) entity, or an inconsistent sign across these regimes, and is worth investigating.
+
+    *It is empty for a unit or connection whose own operation has integers* in the solve that decides the investment: `startup_method` *integer*, a connection with *exclusive_mip*, a storage with *round_trip_exclusive_mip* and a unit with `large_failure_method` *exact_subunit*. The prices hold for the units online and the directions as they are, and with those more capacity could not be used: it would look worthless, whatever it is worth. Empty means not known, not 0. Other units and connections in the same solve have their value. To get one, leave the integers out (`startup_method` *linear*, or `reduce_unit_detail_method` *integers* in the solve). A storage that is connected through a separate *exclusive_mip* connection, or one with integer start-ups, keeps a value, but it holds for the directions and the units online of the plan: where the storage is not built it can be too low.
 
     *A connection in whole units* (`capacity_integrality_method` *integer*) is different: its value is **not 0 at the best plan**, and a non-zero value on a built connection is normal. It tells why the connection has the size it has, and is not a result like a market price. It is what one more kW would save less what it costs, with the other whole units, and the units online where they are integers, as the solve chose them:
 
