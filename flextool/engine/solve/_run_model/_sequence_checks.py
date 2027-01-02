@@ -25,7 +25,7 @@ from flextool.engine.input._solve_accessors import is_investment_solve
 from flextool.engine.preprocess.params._direct._constraints import _process_constraint_coef, constraint_period_total_from_source
 from flextool.engine.preprocess.params._window_limits import FLOW_WINDOW, names_with_value, window_total_constraints
 from flextool.engine.preprocess.params._windows import BALANCE_WINDOW, HOLDING
-from flextool.engine.solve._realized_overlap import HeldAgain, effective_realized_invest_periods
+from flextool.engine.solve._realized_overlap import HeldAgain
 from flextool.engine.solve._run_model._nested_co2 import limited_in
 from flextool.engine.solve._run_model._storage_frames import _SSE_KEY, _node_methods
 from flextool.engine.solve._total_shares import co2_capped_groups, limited_tiers
@@ -131,11 +131,12 @@ def _listed(items: Sequence[str]) -> str:
 
 
 def check_held_again(again: Sequence[HeldAgain], periods_of: Mapping[str, Sequence[str]], solve_cfg,
-                     storages: Sequence[str], provider, source) -> set[tuple[str, str]]:
+                     storages: Sequence[str], provider, source, realized_invest: Mapping[str, Collection[str]]) -> set[tuple[str, str]]:
     """Raise :class:`FlexToolConfigError` for the time of *again* (``_realized_overlap.held_again``) in which a limit per period
     applies; else warn (W-0563) of what one of the *storages* bound over the periods can bring from it into a later period of the
     same solve, and return the pairs ``(later, earlier)`` of that warning.  *periods_of* ``{solve: the periods that it holds, in its
-    order}``; *solve_cfg*: the solve configuration of the run."""
+    order}``; *solve_cfg*: the solve configuration of the run; *realized_invest* ``{solve: the periods whose investments it realizes}``
+    (``_realized_overlap.effective_realized_invest_periods``)."""
     if not again:
         return set()
     place = {one.later: {period: k for k, period in enumerate(periods_of[one.later])} for one in again}
@@ -154,7 +155,7 @@ def check_held_again(again: Sequence[HeldAgain], periods_of: Mapping[str, Sequen
             if only_seen:
                 seen = _listed(only_seen)
                 ways_out.setdefault(f"Where '{one.later}' only looks ahead to {seen}: let it realize {seen} too" + (
-                    f". Or take {seen} out of the realized_periods of '{one.earlier}'{_keep_investments(solve_cfg, one.earlier, only_seen)}; "
+                    f". Or take {seen} out of the realized_periods of '{one.earlier}'{_keep_investments(solve_cfg, one.earlier, only_seen, realized_invest)}; "
                     f"the results have the dispatch of {seen} only if a later solve realizes it."
                     if is_investment_solve(solve_cfg, one.earlier) else
                     f" (the results of the last solve count), or take {seen} out of its period_timeset and its other period parameters."))
@@ -176,16 +177,20 @@ def check_held_again(again: Sequence[HeldAgain], periods_of: Mapping[str, Sequen
     return {(one.later, one.earlier) for one in reached}
 
 
-def _keep_investments(solve_cfg, solve: str, periods: Collection[str]) -> str:
-    """What the message says of ``realized_invest_periods``, for *solve* to realize the investments of *periods* when it no longer lists them in
-    ``realized_periods``, which stand for the array where it is not set."""
-    invests = {period for _of, period in solve_cfg.invest_periods.get(solve, [])}
+def _keep_investments(solve_cfg, solve: str, periods: Collection[str], realized_invest: Mapping[str, Collection[str]]) -> str:
+    """What the message says of ``realized_invest_periods``, for the investments of *periods* to stay realized, once, when *solve* no longer
+    lists them in ``realized_periods``, which stand for the array where it is not set.  *realized_invest*: as :func:`check_held_again` has it."""
+    elsewhere = {period for other, of in realized_invest.items() if other != solve and is_investment_solve(solve_cfg, other)
+                 for period in of}.intersection(periods)
     listed = [period for _of, period in solve_cfg.realized_invest_periods.get(solve, [])]
-    missing = [period for period in periods if period in invests and period not in listed] if listed else effective_realized_invest_periods(
-        solve, realized_invest_periods={}, invest_periods=solve_cfg.invest_periods, realized_periods=solve_cfg.realized_periods)
-    if missing:
+    if not listed:      # (once the array is set, it alone counts: it has to have the other periods too)
+        stay = [period for period in realized_invest.get(solve, ()) if period not in elsewhere]
+        return f" and list {_short(stay, _listed)} in its realized_invest_periods" if set(stay).intersection(periods) else ""
+    invests = {period for _of, period in solve_cfg.invest_periods.get(solve, [])}
+    unlisted = [period for period in periods if period in invests and period not in listed]
+    if missing := [period for period in unlisted if period not in elsewhere]:
         return f" and list {_short(missing, _listed)} in its realized_invest_periods"
-    return " (keep its realized_invest_periods)" if listed else ""
+    return "" if unlisted and not set(listed).intersection(periods) else " (keep its realized_invest_periods)"
 
 
 def _short(periods: Sequence[str], few: Callable[[Sequence[str]], str] = ", ".join) -> str:

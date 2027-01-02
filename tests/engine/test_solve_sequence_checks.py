@@ -70,15 +70,15 @@ def _go(tmp_path_factory, solves: dict, model: dict, top: "list | None" = None) 
                 solves={name: {k: v for k, v in of.items() if v is not None} for name, of in given.items()})
 
 
-def _said(monkeypatch, tmp_path_factory, solves: dict, model: dict, top: "list | None" = None) -> list[tuple]:
-    """``(code, names, fields)`` of the lines of :data:`CODES` that a run of *solves* gives up to the end of the checks."""
+def _said(monkeypatch, tmp_path_factory, solves: dict, model: dict, top: "list | None" = None, codes: tuple = CODES) -> list[tuple]:
+    """``(code, names, fields)`` of the lines of *codes* that a run of *solves* gives up to the end of the checks."""
     def stop(*_args, **_kwargs):
         raise _Checked
 
     monkeypatch.setattr(_native_run_model, "report_divided_totals", stop)
     with capture_coded() as said, pytest.raises(_Checked):
         _go(tmp_path_factory, solves, model, top)
-    return [(call.code, call.names, call.fmt) for call in said.calls if call.code in CODES]
+    return [(call.code, call.names, call.fmt) for call in said.calls if call.code in codes]
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +143,15 @@ def _invest_first(realized: list, second: tuple, listed: "tuple | None" = ("p1",
             "s1": (["p1", "p2"], ["p1"]), "s2": second}
 
 
+def _look_ahead_error(way: str) -> str:
+    return (
+        "Solve 's2' holds time of p3 that solve 'inv' has already realized, and does not realize it itself. The limit per period there "
+        "(co2_max_annual of group 'g') would count this time twice, so 's2' could plan more than allowed, and base its storage use and "
+        f"investments on it. Where 's2' only looks ahead to p3: let it realize p3 too. Or take p3 out of the realized_periods of 'inv'{way}; the "
+        "results have the dispatch of p3 only if a later solve realizes it. Look-ahead to periods that no earlier solve has realized can "
+        "stay.")
+
+
 @pytest.mark.parametrize(("listed", "way"), [
     (("p1", "p2", "p3"), " (keep its realized_invest_periods)"),
     (None, " and list p1, p2 and p3 in its realized_invest_periods"),       # realized_periods stood for it
@@ -153,16 +162,45 @@ def test_look_ahead_to_a_period_that_an_investment_solve_realizes(monkeypatch, t
     every = ["p1", "p2", "p3"]
     with pytest.raises(FlexToolConfigError) as err:
         _said(monkeypatch, tmp_path_factory, _invest_first(every, (["p2", "p3"], ["p2"]), listed), _model("annual", {}))
-    assert str(err.value) == (
-        "Solve 's2' holds time of p3 that solve 'inv' has already realized, and does not realize it itself. The limit per period there "
-        "(co2_max_annual of group 'g') would count this time twice, so 's2' could plan more than allowed, and base its storage use and "
-        f"investments on it. Where 's2' only looks ahead to p3: let it realize p3 too. Or take p3 out of the realized_periods of 'inv'{way}; the "
-        "results have the dispatch of p3 only if a later solve realizes it. Look-ahead to periods that no earlier solve has realized can "
-        "stay.")
+    assert str(err.value) == _look_ahead_error(way)
     taken_out = _invest_first(["p1", "p2"], (["p2", "p3"], ["p2"]), ("p1", "p2", "p3"))
     for solves in (_invest_first(every, (["p2", "p3"], ["p2", "p3"]), None if listed is None else ("p1", "p2", "p3")), taken_out,
                    {**taken_out, "s3": (["p3"], ["p3"])}):
         assert _said(monkeypatch, tmp_path_factory, solves, _model("annual", {})) == []
+
+
+def _later(realized: tuple = ()) -> dict:
+    """A later solve that realizes the investments of p3 (and the dispatch of *realized*)."""
+    return {"inv3": _solve(["p3"], realized, invest_periods=["p3"], realized_invest_periods=["p3"])}
+
+
+@pytest.mark.parametrize(("invested", "listed", "later"), [
+    (["p1", "p2", "p3"], ("p1", "p2"), _later()), (["p1", "p2", "p3"], None, _later()), (["p1"], None, {})],
+    ids=["another_solve_realizes_p3", "both_realize_p3", "no_investments_in_p3"])
+def test_nothing_to_list_when_the_investments_of_the_period_stay_realized(monkeypatch, tmp_path_factory, invested, listed, later) -> None:
+    """Another solve realizes the investments of p3, or there are none: p3 only has to leave ``realized_periods``, which still stand for the
+    investments of the other periods.  After that the run has no error, and each period's investments are realized once (no W-0501)."""
+    def solves(realized: list) -> dict:
+        given = _invest_first(realized, (["p2", "p3"], ["p2"]), listed)
+        return {**given, "inv": {**given["inv"], "invest_periods": api.Array(invested)}, **later}
+
+    with pytest.raises(FlexToolConfigError) as err:
+        _said(monkeypatch, tmp_path_factory, solves(["p1", "p2", "p3"]), _model("annual", {}))
+    assert "Or take p3 out of the realized_periods of 'inv'; the results have the dispatch" in str(err.value)
+    assert _said(monkeypatch, tmp_path_factory, solves(["p1", "p2"]), _model("annual", {}), codes=(*CODES, "W-0501")) == []
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize(("listed", "capacity"), [(("p1", "p2"), 3.0), (("p1", "p2", "p3"), 4.0)], ids=["as_advised", "listed_twice"])
+def test_two_solves_that_realize_the_investments_of_a_period_build_it_twice(tmp_path_factory, listed, capacity) -> None:
+    """Why the advice leaves out a period of another solve: 1 MW may be built in each of three periods, for a demand of 10 MW."""
+    model = {"entities": [], "values": [
+        ("unit", "coal", "existing", 0.0), *(("unit", "clean", name, value) for name, value in {
+            "existing": 0.0, "virtual_unitsize": 1.0, "invest_method": "invest_period", "invest_max_period": 1.0, "invest_cost": 1.0,
+            "discount_rate": 0.05, "lifetime_technical": 20.0}.items())]}
+    steps = _go(tmp_path_factory, {**_invest_first(["p1", "p2"], (["p2", "p3"], ["p2"]), listed), **_later(("p3",))}, model)
+    flow = utf8(steps["inv3"].solution.value("v_flow")).filter((pl.col("p") == "clean") & (pl.col("d") == "p3"))
+    assert flow["value"].to_list() == pytest.approx([capacity] * 8)
 
 
 def test_look_ahead_to_a_period_that_a_dispatch_solve_realizes(monkeypatch, tmp_path_factory) -> None:
