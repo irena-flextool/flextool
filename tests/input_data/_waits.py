@@ -24,8 +24,8 @@ class Clock:
 
 def count_the_turns(monkeypatch) -> None:
     """Each attempt that finds the database locked lasts exactly the turn that it was given, for the clock of ``Waiting``.  SQLite
-    waits for a real lock all the same, and on a busy machine for much longer: one turn of 0.1 s can take the 0.3 s of a whole
-    wait, which then ends before there is anything to say."""
+    waits for a real lock all the same, in several short sleeps, which Windows and macOS make longer than asked: one turn of 0.1 s can
+    take the 0.3 s of a whole wait, which then ends before there is anything to say."""
     clock, turns = Clock(), _when_free.Waiting.turns
 
     def counted(self, attempt):

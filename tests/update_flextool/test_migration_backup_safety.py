@@ -219,6 +219,7 @@ def test_the_advice_to_recover_by_hand_keeps_the_other_names_of_the_file(db, tmp
 _OTHER = """
 import os, sqlite3, sys
 connection = sqlite3.connect(sys.argv[1], isolation_level=None, timeout=60)
+print("open", flush=True)
 for order in sys.stdin:
     if order.startswith("vanish"):
         os._exit(0)
@@ -231,13 +232,15 @@ LARGE = "CREATE TABLE large AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT
 
 @pytest.fixture
 def other_program() -> Iterator[Callable[[Path], Callable[[str], str]]]:
-    """Start another program on a path; it runs each statement that it is told, and answers when that is done."""
+    """Start another program on a path, and come back when it has the file open, which Windows then does not replace; it runs each
+    statement that it is told, and answers when that is done."""
     started: list[subprocess.Popen] = []
 
     def start(path: Path) -> Callable[[str], str]:
         program = subprocess.Popen([sys.executable, "-c", _OTHER, str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                    encoding="utf-8")
         started.append(program)
+        assert program.stdout.readline() == "open\n"
 
         def tell(statement: str, wait: bool = True) -> str:
             program.stdin.write(statement + "\n")
@@ -950,7 +953,8 @@ def test_the_copy_is_not_written_over_what_was_saved_while_windows_refused_the_r
 @pytest.mark.parametrize("when", ["never", "before the first try", "between two tries"])
 def test_what_is_saved_between_two_tries_of_the_rename_is_kept_on_windows(db, other_program, tmp_path, monkeypatch, when) -> None:
     """Another program has the file open at the first try, saves and closes it, and the next try would go through."""
-    before, tell, place, tries = _files(tmp_path), other_program(db), os.replace, []
+    before, place, tries = _files(tmp_path), os.replace, []
+    tell = other_program(db) if when != "never" else None
     aside = other_programs.OtherPrograms.step_aside
 
     def stepped_aside(self) -> None:
