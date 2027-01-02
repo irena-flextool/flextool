@@ -150,10 +150,20 @@ def test_a_solve_that_cannot_invest_in_the_period_in_which_it_comes_online(tmp_p
 @pytest.mark.parametrize("cls", ["unit", "connection", "storage"])
 def test_existing_capacity_above_the_maximum_stays(tmp_path_factory, cls) -> None:
     """300 MW exist, and 100 may stand from p2025 on, where the solve cannot invest.  Nothing comes on top and nothing is retired: a retirement could
-    only be decided in p2020, where 300 are allowed.  The storage is paid to be built, so it replaces 100 MWh."""
+    only be decided in p2020, where 300 are allowed.  The storage is paid to be built, so it replaces all 300 MWh."""
     (step,) = _run(tmp_path_factory, f"exceeds_{cls}", [_capacity(cls, "old", dict(zip(PERIODS, (300.0, 100.0, 100.0))), existing=3.0)],
                    _single(PERIODS[:1]))
-    assert _built(step) == _retired(step) == pytest.approx({("old", "p2020"): 100.0} if cls == "storage" else {}, abs=1e-3)
+    assert _built(step) == _retired(step) == pytest.approx({("old", "p2020"): 300.0} if cls == "storage" else {}, abs=1e-3)
+
+
+@pytest.mark.parametrize("cls", ["unit", "connection"])
+def test_a_replacement_of_all_that_exists(tmp_path_factory, cls) -> None:
+    """300 MW exist until p2030, and at most 300, 100, 300 and 300 may stand.  Of x MW replaced in p2020 the new ones come in p2025, where
+    they keep the capacity at 300, and stand in p2030 and p2035: x MW less are served in p2020 and x more in each of the last two
+    periods.  So x is 300, above the maximum of p2025."""
+    (step,) = _run(tmp_path_factory, f"replaced_{cls}", [_capacity(cls, "old", dict(zip(PERIODS, (300.0, 100.0, 300.0, 300.0))),
+                                                                   existing=3.0, age_at_model_start=30.0)], {SOLVE: (PERIODS, PERIODS[:1], PERIODS)})
+    assert _built(step) == _retired(step) == pytest.approx({("old", "p2020"): 300.0}, abs=1e-3)
 
 
 def test_no_minimum_where_the_solve_cannot_invest(tmp_path_factory) -> None:

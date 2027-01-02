@@ -208,7 +208,8 @@ def p_entity_max_units_from_source(source: "InputSource",
 
     ``commission`` (``[e, d, d_c]``, the decisions with a construction lead time) reads invest_max_period and
     cumulative_max_capacity of a decision at the period ``d_c`` its capacity starts to operate in: the per-period
-    limits count capacity coming online, the cumulative ones capacity in service.
+    limits count capacity coming online, the cumulative ones capacity in service.  There all existing capacity can be
+    replaced, also what is above the maximum.
 
     Mirrors flextool's ``entity_period_calc_params.py:1718-1761``:
       ``p_entity_max_capacity[e, d]`` is the per-(entity, period)
@@ -284,7 +285,8 @@ def p_entity_max_units_from_source(source: "InputSource",
 
     # ─── PARAM ─── p_entity_max_units ───────────────────────────────────────────
     # p_entity_max_units[e,d] = max_capacity[e,d] / unitsize[e]       ∀ d ∈ period_in_use, kept where > 0
-    # max_capacity[e,d] = cmc[e,c(d)]                                   if (e,d) ∈ ed_invest_cumulative
+    # max_capacity[e,d] = cmc[e,d]                                      if (e,d) ∈ ed_invest_cumulative, c(d) = d
+    #                   = max(cmc[e,c(d)], existing[e,c(d)])            if (e,d) ∈ ed_invest_cumulative, c(d) ≠ d
     #                   = existing[e,d] + imp[e,d]                      if (e,d) ∈ ed_invest_period, e ∉ e_invest_total
     #                                   + eim[e]                        if e ∈ e_invest_total, (e,d) ∉ ed_invest_period
     #                                   + max(imp[e,d], eim[e])         if both
@@ -297,9 +299,10 @@ def p_entity_max_units_from_source(source: "InputSource",
     #                     | 0
     # imp / cmc are resolved for every d ∈ period_in_use (not only invest periods).
     # With a construction lead time imp[e,d] is imp[e,c(d)], at the period c(d) the decision's capacity starts to
-    # operate in, and so is cmc: the capacity stands from c(d) on (without one c(d) = d).  The maxima of later periods are left
-    # to their rows (maxCumulative_capacity, which c(d) has too), as it may be retired by then.  A period map without a value
-    # for c(d) is an input error (``require_invest_period_coverage``).
+    # operate in, and so is cmc: the capacity stands from c(d) on (without one c(d) = d).  Where the solve cannot invest in c(d), the row
+    # maxCumulative_capacity there is built − retired ≤ max(cmc − existing, 0): with all that exists retired, built ≤ max(cmc, existing).
+    # The maxima of later periods are left to their rows (maxCumulative_capacity, which c(d) has too), as it may be retired by then.
+    # A period map without a value for c(d) is an input error (``require_invest_period_coverage``).
     #
     # invest_max_period[e, d]: constant or period map via the shape resolver.
     authored_imp = _ed_period_value_map(source, "invest_max_period", piu)
@@ -316,7 +319,8 @@ def p_entity_max_units_from_source(source: "InputSource",
 
     # cumulative_max_capacity[e, d]: constant or period map via the shape resolver, default 0.
     authored_cmc = _ed_period_value_map(source, "cumulative_max_capacity", piu)
-    cmc_map = {**authored_cmc, **{(e, o): authored_cmc.get((e, d_c), 0.0) for e, o, d_c in online}}
+    cmc_map = {**authored_cmc, **{(e, o): max(authored_cmc.get((e, d_c), 0.0), existing_map.get((e, d_c), 0.0) if d_c != o else 0.0)
+                                  for e, o, d_c in online}}
     # ed_invest_cumulative: ed_invest pairs with cumulative_limits method.
     ed_invest_cumulative = {(e, d) for (e, d) in ed_invest.iter_rows()
                              if "cumulative_limits" in methods_by_e.get(e, set())}
