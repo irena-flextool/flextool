@@ -246,6 +246,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   - `profile` by period, or by period and time: with an index name other than *period*, *time* or none on a level, **the profile was 0**.  A two-level map is now always read as period and time; a one-level map
     with a name of your own is read by its keys, like one without a name.
   - Keys that are no period or time step are now an input error in maps with such names too (`profile`, `existing`, `inflow` and others, and the periods of a price ladder).
+  - A period map without an index name in `max_cumulative_flow` or `min_cumulative_flow` of a flow group stopped the run with "rhs Param has duplicate keys".  Such models now run, as with the name *period*.
 - **A stray key in a time series stops the run**: a key such as `time`, `period`, the index name or the period above it, among keys that are valid time steps or as the only key, is now an
   input error, like any other key that is no time step.  Until now its value was left out without a message, so a model that ran can stop.  The message names
   the entity, the parameter, the alternative and the key: remove the key, or rename it to the time step that it stands for.

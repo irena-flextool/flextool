@@ -216,8 +216,8 @@ def _g_scalar(source: "InputSource", parameter_name: str,
     lf = df.lazy().pipe(rename_to_axis, {"name": "g"}).filter(pl.col("value").is_not_null())
     if filter_zero:
         lf = lf.filter(pl.col("value") != 0.0)
-    # Indexed (period) shapes don't belong here — guard.
-    if "period" in df.columns or "t" in df.columns:
+    # Indexed (period) shapes don't belong here — guard.  (An unnamed index has the column "x".)
+    if set(df.columns) - {"name", "value"}:
         return None
     out = lf.select("g", "value").collect()
     if out.height == 0:
