@@ -133,7 +133,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   group, or a *period_total* user constraint.  Until now the limit counted the time twice: with a cap of 4380 t the later solve could plan 8760 t, and base its storage use and investments on it.  A `co2_max_annual` or flow limit
   of 0 is no error.  A solve and the solves that it contains are as before.
   - Without such a limit, warning W-0563 names the storages bound over the periods: they can bring energy that nobody bought from the repeated time into the results.
-  - *What you do*: let each solve start at the first hour that it realizes ([Solve sequences](docs/how_to/solve_sequences.md)).
+  - *What you do*: let each solve start at the first hour that it realizes ([Solve sequences](how_to/solve_sequences.md)).
 - **Two storage solves that share a period, above a rolling dispatch, had no solution with `storage_nested_method` *fix_usage* and a plan that fills the storage** (since 4.6.0).  The dispatch of the shared period now runs below
   the later storage solve only, whatever the `storage_nested_method`, and not below both.  This also takes less time.
   - Results change only for a storage with `storage_start_end_method` *fix_nothing*, if the storage solves share the first period and the rolls below them look ahead differently far.  It could end below the level at which it
