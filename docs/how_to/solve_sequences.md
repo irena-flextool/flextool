@@ -72,7 +72,7 @@ solve that realized the time. What the run does then depends on the model:
 
 - **With a limit per period in the repeated time, the run stops with an error.** This is a finite `co2_max_annual` or
   `price_ladder_annual`, a `max_cumulative_flow` or `min_cumulative_flow` of a flow group, or a user constraint with
-  `constraint_period_method` *period_total*. The limit would count the time twice, once as realized and once as planned, and the later
+  `constraint_period_method` *period_total*. (A `co2_max_annual` or a flow limit of 0 does no harm: 0 counted twice is 0.) The limit would count the time twice, once as realized and once as planned, and the later
   solve could plan more than the limit allows. Example: nothing is emitted in p1 under a `co2_max_annual` of 4380 t, and the next solve
   plans 8760 t in p1 to fill a storage for p2. The message names the solves, the periods and the limit.
 - **With a storage that is bound over the periods, the run warns** (W-0563). The later solve can buy fuel in the time it only
@@ -89,8 +89,10 @@ to it, so it does not need the finished periods. An investment solve that holds 
 is a period that a later solve realizes again: the last solve wins.
 
 Look-ahead can repeat realized time too: an investment solve realizes p1 to p3, and a later dispatch solve realizes p2 and looks ahead to p3.
-With a limit per period in p3 the run stops. Let the dispatch solve realize p3 as well, or take p3 out of the `realized_periods` of the
-investment solve and list it in its `realized_invest_periods`, so that it realizes only the investments there.
+With a limit per period in p3 the run stops. Let the dispatch solve realize p3 as well. Or take p3 out of the `realized_periods` of the
+investment solve, so that it realizes only the investments there. All its investment periods, p3 too, then have to be in its
+`realized_invest_periods`: without that array `realized_periods` stands for it. The results have the dispatch of p3 (energy, costs, CO2) then only if
+a later solve realizes it.
 
 **List the solves in the order of time.** When a solve for p3 comes before one for p1 and p2, a storage that is bound over the periods
 cannot carry its level from p2 to p3. The run warns (W-0564) where the period arrays of the solves or `periods_available` of the model tell
@@ -146,9 +148,12 @@ one set of weights for the period:
 - If one of the solves has `representative_period_weights` and another has unequal `timeset_weights` for the same time steps,
   the run stops with an error, because these time steps have no common weight.
 
-The yearly results of a period (energy, costs and CO2 a year, and *Time in use in years* in `summary_solve.csv`) count the time that the
-dispatch solves realize, whatever time a planning solve holds. Only a period that no solve dispatches has the length that it has in the solve
-that realizes its investments.
+The yearly results of a period (energy, costs and CO2 a year, and *Time in use in years* in `summary_solve.csv`) count the time of the
+solves that dispatch it, whatever time a planning solve holds. If several solves dispatch parts of the period, this is the time that they realize
+together. If one solve does, it is all the time that this solve has of the period. So the yearly results are too small when that solve realizes
+only a part of its own time, for example with a `rolling_duration` of 6 of its 8 hours: 65,700 MWh a year instead of 87,600. Give such a solve a
+timeset with only the time that it realizes. A period that no solve dispatches has the length that it has in the solve that realizes its
+investments.
 
 ## How to make an LP investment and a detailed dispatch check
 

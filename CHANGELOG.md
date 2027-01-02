@@ -52,7 +52,8 @@
   - *What you do*: if your database comes from a FlexTool 3.x workbook and W-0561 appears, import the workbook again.  The import of 4.8.4 to 4.10.0 put the maps in the order of time, but not the arrays, so results that were right can
     now be wrong.  The import puts both in the order of time now.
   - Periods given as numbers in the period arrays, `period_timeset` or `years_represented` stop the run with an error that names the parameter.  Before, a solve with numbers in
-    `realized_periods` ran without a message, and its results were empty.
+    `realized_periods` ran without a message, and its results were empty.  With numbers in `years_represented` each period counted as one year: with more than one year per period the total costs were too low, without a
+    message (5 years each: 175,200 instead of 876,000 CUR).
   - The AI assistant gives the periods of a solve in the order of the run.
   - Models whose maps and arrays have the same order give the same results as before.
 - **`invest_method` *cumulative_limits* with a `construction_lead_time`: an investment was held to the maximum of the wrong period** (since 4.1.0).  Affected are units, connections and storages.  An investment could not be larger
@@ -60,7 +61,8 @@
   and 100 MW in p2025, and a lead time of 5 years.  Nothing could be decided in p2020, so there was no capacity in p2025.
   - *What you saw*: too little investment and higher costs, without a message; or more capacity than the maximum of a period in which the solve cannot invest.
   - *What changes*: an investment is held to the maximum of the period in which it comes online.  Where the solve cannot invest in that period, the maximum limits the new capacity (built minus retired) to what it leaves beside
-    existing capacity.  Existing capacity above the maximum can stay there, and there is no minimum.  In the periods in which the solve can invest, both limits hold for all the capacity, as before.
+    existing capacity.  Existing capacity above the maximum can stay there, and there is no minimum.  Capacity that the model retires makes room for new capacity, so existing capacity above a falling maximum
+    is not reduced by this limit: it can be replaced in full.  In the periods in which the solve can invest, both limits hold for all the capacity, as before.
   - *What you do*: a period map of `cumulative_max_capacity` needs a value for the periods in which investments of the solve come online too.  Without one the run stops with an error that names them.  `inf` is no maximum.
   - Models without a lead time give the same results as before, and so do the limits of groups.
 - **A constant `delay` on one unit beside a map of delays on another stopped the run** (since 4.0.0) with `could not convert string to float: 'None'`.  Each unit's `delay` is now read by itself.  Before, a map with one delay of weight 1
@@ -69,6 +71,7 @@
 - **A solve that holds time that an earlier solve has realized: an error with a limit per period, else a warning.**  Affected are sequences, in the `solves` of a model or in the `contains_solves` of one solve, in which a later solve
   holds a period that an earlier one has realized, and does not realize it itself.  With a finite `co2_max_annual` or `price_ladder_annual`, a `max_cumulative_flow` or `min_cumulative_flow` of a flow group, or a *period_total* user
   constraint, in that period, the run now stops before the first solve.  The limit counted the time twice: with a cap of 4380 t and nothing emitted in p1, the next solve could plan 8760 t there, and base its storage use and investments on it.
+  - A `co2_max_annual`, `max_cumulative_flow` or `min_cumulative_flow` of 0 is no error, as 0 counted twice is 0.
   - Without such a limit, warning W-0563 names the solves and the storages that are bound over the periods: they can bring energy that nobody bought from the repeated time into the results.
   - *What you do*: let each solve start at the first hour that it realizes ([Solve sequences](docs/how_to/solve_sequences.md)).  Where an investment solve has realized a period that a later solve only
     looks ahead to, the message names the ways out.  Other look-ahead, periods that a later solve realizes again, a solve and the solves that it contains, `co2_max_cumulative` and `price_ladder_cumulative` are as before.
@@ -81,7 +84,9 @@
   remains for storages bound over the periods, units online, ramps, minimum times, delays and window limits, and where a fixed start or end level of a storage would fall in the wrong period.
 - **The yearly results were too small where an investment solve holds more hours of a period than the run dispatches** (since 4.0.0).  Energy, costs, CO2, fees and every other result per year were divided by the longest time that any
   solve has of the period, also when that solve realizes only the investments.  Example: an investment solve on 12 hours and a dispatch of 4 of them gave 29,200 MWh a year instead of 87,600.
-  - *What changes*: the results are divided by the time that the dispatch solves realize.  *Time in use in years* in `summary_solve.csv` and the table `period_share_of_year__d` show it.  Run such a scenario again.
+  - *What changes*: the results are divided by the time of the solves that dispatch the period.  *Time in use in years* in `summary_solve.csv` and the table `period_share_of_year__d` show it.  Run such a scenario again.
+  - Not changed: where one solve dispatches the period and realizes only a part of its own time, for example with `rolling_duration`, its whole time counts and the yearly results are too small, as before.  Example: 6 of 8 hours gave and
+    give 65,700 MWh a year instead of 87,600.
   - The solves themselves were right: investments, dispatch, prices and objectives are as before.  So are the results where the investment solve holds as many hours as the dispatch or fewer, for example sample weeks before a full year, and the
     length of a period that no solve dispatches.
 - **The penalty costs of inertia and non-synchronous generation were missing in the results where the investment solve leaves these limits out** (since 4.4.0).  Affected are models with a `reduce_system_detail_method` with *inertia* or
