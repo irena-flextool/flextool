@@ -928,6 +928,21 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0565",
+        message="solve '{solve}' runs {periods} without a plan from '{above}'",
+        title="A contained solve runs without a plan",
+        topic=_SOLVES,
+        severity=NOTE,
+        entityless=True,
+        body=(
+            "The named solve is contained in another one (`contains_solves`), which holds its periods but lists none of them in "
+            "`plans_to_lower_solve_periods` (nor in `realized_periods` or `realized_invest_periods`). It runs these periods without a plan: no "
+            "storage levels, use or prices, and no planned CO2. Its storages go on from the level that the solves before it realized, "
+            "and the limits hold as in a solve of its own.\n\n"
+            "**How to fix:** nothing, if it was meant. Otherwise add the periods to `plans_to_lower_solve_periods` of the containing solve."
+        ),
+    ),
+    WarningSpec(
         code="W-0570",
         message="benders solve '{solve}' is last, final solve off: its periods have no dispatch results",
         title="Benders solve without dispatch results",

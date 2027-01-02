@@ -66,6 +66,7 @@ import logging
 from collections import namedtuple
 from typing import TYPE_CHECKING, NamedTuple
 
+from flextool import run_warnings
 from flextool.engine.input._market_config import MARKET_DESIGN
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
@@ -565,7 +566,8 @@ class RecursiveSolveBuilder:
 
         When *solve* has children (``contains_solves[solve]``) recurse
         into each child with parent scope = union of fix_storage,
-        realized, and realized_invest periods of *solve*.  When the
+        realized, and realized_invest periods of *solve* (a child with
+        none of them: :meth:`_scope_of`).  When the
         scope is empty (*solve* has none of those period lists for its
         active periods, e.g. a renamed single-period solve), fall back to
         *solve*'s own active periods.
@@ -631,7 +633,8 @@ class RecursiveSolveBuilder:
             for contain_solve in contain_solves:
                 child_parent_info = ParentSolveInfo(solve=solve, roll=solve)
                 child = self.define_solve_recursive(
-                    contain_solve, child_parent_info, parent_scope_periods
+                    contain_solve, child_parent_info,
+                    self._scope_of(contain_solve, complete_solve_name, parent_scope_periods, set(full_active_time_list)),
                 )
 
                 solves += child.solves
@@ -649,6 +652,23 @@ class RecursiveSolveBuilder:
             realized_time_lists=realized_time_lists,
             parent_roll_lists=parent_roll_lists,
         )
+
+    def _scope_of(self, solve: str, above: str, scope: set[str], held: set[str]) -> set[str]:
+        """The periods in which the single solve *above* runs the contained *solve*: *scope*, the periods that *above* realizes
+        or hands down.  When *solve* has none of them, the other periods that *above* holds (*held*): it runs there without a plan,
+        and note W-0565 says so.  Raises when *above* holds none of its periods."""
+        own = list(self._active_time(solve))
+        if not own or not scope.isdisjoint(own):
+            return scope
+        without_plan = [period for period in own if period in held]
+        if not without_plan:
+            message = (f"Solve '{above}' contains solve '{solve}', but has none of its periods ({', '.join(own)}): it has no plan "
+                       f"to hand down to it. Add them to period_timeset and plans_to_lower_solve_periods of '{above}', or take "
+                       f"'{solve}' out of contains_solves of '{above}' and list it in the solves of the model.")
+            self.logger.error(message)
+            raise FlexToolConfigError(message)
+        run_warnings.note("W-0565", solve=solve, above=above, periods=", ".join(without_plan))
+        return set(without_plan)
 
     def _rename_periods(self, solve: str, *, as_parent: bool) -> set[str]:
         """The periods of *solve* that the nested rename matches between a contained solve and its parent.

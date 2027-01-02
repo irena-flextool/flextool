@@ -1,5 +1,5 @@
-"""What a run says before anything solves of a sequence of solves that holds realized time again, or goes back in time
-(``engine/solve/_run_model/_sequence_checks.py``), and above all the sequences that run without a word.
+"""What a run says before anything solves of a sequence of solves that holds realized time again, goes back in time, or has no plan for
+a contained solve (``engine/solve/_run_model/_sequence_checks.py``), and above all the sequences that run without a word.
 
 The toy of ``test_rolling_timeset_weights`` with periods of 8 h: 1 MW of demand, coal (1 t/MWh) and a clean unit.  Why the error: with a cap
 of 4,380 t/a (4 t in the 8 h of p1), s1 {p1} emits nothing and s2 {p1, p2} plans 8 t = 8,760 t/a in the finished p1, to fill a storage for p2.
@@ -21,7 +21,7 @@ from tests.engine._unit_db import utf8
 from tests.engine.test_roll_lengths_of_a_shared_period import STORAGE
 from tests.engine.test_rolling_timeset_weights import ROLLS, _map, _run
 
-CODES = ("W-0563", "W-0564")
+CODES = ("W-0563", "W-0564", "W-0565")
 CAP = 4380.0
 CHAIN = {"s1": (["p1"], ["p1"]), "s2": (["p1", "p2"], ["p2"])}
 
@@ -186,6 +186,38 @@ def test_an_order_that_changes_nothing(monkeypatch, tmp_path_factory, solves, st
 ])
 def test_the_order_of_time(solves, available, order) -> None:
     assert order_of_time(solves, available) == order
+
+
+# ---------------------------------------------------------------------------
+# A contained solve without a plan
+
+def _two_below(held: list, second: dict) -> dict:
+    return {"up": _solve(held, plans_to_lower_solve_periods=["p1"], contains_solves=["d1", "d2"]),
+            "d1": (["p1"], ["p1"]), "d2": _solve(["p2"], ["p2"], **second)}
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("second", [{}, ROLLS], ids=["single", "rolling"])
+def test_a_contained_solve_without_a_plan_runs(tmp_path_factory, second) -> None:
+    """Coal costs 10 in p1 and 500 in p2, where the clean unit costs 100.  ``up`` plans to fill the storage in p1.  d1 follows that plan, 8 MWh
+    at its end, and d2, which has none, goes on from there and empties it.  Before, the run stopped with an ``IndexError``."""
+    model = _model("", {"storage_nested_method": "fix_quantity"})
+    model["values"] += [("commodity", "fuel", "price_method", "price"), ("commodity", "fuel", "price", _map({"p1": 10.0, "p2": 500.0}, "period"))]
+    with capture_coded() as said:
+        steps = _go(tmp_path_factory, _two_below(["p1", "p2"], second), model, ["up"])
+    assert [(call.code, call.fmt) for call in said.calls if call.code in CODES] == [("W-0565", {"above": "up", "periods": "p2"})]
+    level = [8.0 * value for name, step in steps.items() if name.startswith("d")
+             for value in utf8(step.solution.value("v_state")).filter(pl.col("n") == "S|state").sort("d", "t")["value"]]
+    assert level[7] == pytest.approx(8.0) and level[8:] == pytest.approx([7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0], abs=1e-6)
+
+
+@pytest.mark.parametrize("second", [{}, ROLLS], ids=["single", "rolling"])
+def test_a_contained_solve_in_time_that_the_one_above_does_not_have(monkeypatch, tmp_path_factory, second) -> None:
+    with pytest.raises(FlexToolConfigError) as err:
+        _said(monkeypatch, tmp_path_factory, _two_below(["p1"], second), _model(), ["up"])
+    assert str(err.value) == (
+        "Solve 'up' contains solve 'd2', but has none of its periods (p2): it has no plan to hand down to it. Add them to period_timeset and "
+        "plans_to_lower_solve_periods of 'up', or take 'd2' out of contains_solves of 'up' and list it in the solves of the model.")
 
 
 # ---------------------------------------------------------------------------

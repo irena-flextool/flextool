@@ -65,6 +65,8 @@
   - *What you do*: let each solve start at the first hour that it realizes ([Solve sequences](docs/how_to/solve_sequences.md)).  Look-ahead, periods that a later solve realizes again, nested solves and limits over the whole run are
     as before.
 - **Solves in reverse order of time give a warning** (W-0564) in models with a storage that is bound over the periods, as the storage level jumps between them.
+- **A contained solve whose periods are not in `plans_to_lower_solve_periods` of the solve above it** stopped the run with an `IndexError` or "has no time steps".  It now runs without a plan, and note W-0565 says so.  If the solve above
+  does not have its periods at all, an error names both solves and the periods.
 - **Solves that share a period may run out of the order of time where nothing goes over from one period to the next.**  Since 4.8.2 such models stopped with an error also without storages, or with storages bound within a period.  The error
   remains for storages bound over the periods, units online, ramps, minimum times, delays and window limits, and where a fixed start or end level of a storage would fall in the wrong period.
 
