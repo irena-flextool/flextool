@@ -110,6 +110,17 @@ def test_an_investment_solve_after_a_dispatch_is_no_exception(monkeypatch, tmp_p
     assert str(err.value) == _error("co2_max_annual of group 'g'")
 
 
+@pytest.mark.parametrize(("limit", "named"), [
+    ("annual", "co2_max_annual of group 'g'"), ("max_cumulative_flow", "max_cumulative_flow of flow group 'fg'"),
+    ("min_cumulative_flow", "min_cumulative_flow of flow group 'fg'")])
+def test_the_error_names_only_the_periods_with_a_limit_that_counts_twice(monkeypatch, tmp_path_factory, limit, named) -> None:
+    """A limit of 0 in p1: 0 realized and 0 planned are 0."""
+    solves = {"s1": (["p1", "p2"], ["p1", "p2"]), "s2": (["p1", "p2", "p3"], ["p3"])}
+    with pytest.raises(FlexToolConfigError) as err:
+        _said(monkeypatch, tmp_path_factory, solves, _model(limit, cap=_map({"p1": 0.0, "p2": CAP, "p3": CAP}, "period")))
+    assert str(err.value) == _error(named).replace("time of p1", "time of p2")
+
+
 #: An investment (or storage) solve over p1-p3 contains d1, which realizes p1, and d2, which holds all three and realizes p2 and p3.
 BESIDE = {"up": _solve(["p1", "p2", "p3"], contains_solves=["d1", "d2"], plans_to_lower_solve_periods=["p1", "p2", "p3"]),
           "d1": (["p1"], ["p1"]), "d2": (["p1", "p2", "p3"], ["p2", "p3"])}
@@ -125,23 +136,32 @@ def test_two_solves_contained_in_one_count_like_two_solves_of_the_model(monkeypa
 
 
 #: An investment solve realizes p1-p3; then s2, which realizes p2, looks ahead to p3.
-def _invest_first(realized: list, second: tuple) -> dict:
+def _invest_first(realized: list, second: tuple, listed: "tuple | None" = ("p1", "p2", "p3")) -> dict:
+    """*listed*: the ``realized_invest_periods`` of the investment solve; None: not set."""
     every = ["p1", "p2", "p3"]
-    return {"inv": _solve(every, realized, invest_periods=every, realized_invest_periods=every), "s1": (["p1", "p2"], ["p1"]), "s2": second}
+    return {"inv": _solve(every, realized, invest_periods=every, **({"realized_invest_periods": list(listed)} if listed else {})),
+            "s1": (["p1", "p2"], ["p1"]), "s2": second}
 
 
-def test_look_ahead_to_a_period_that_an_investment_solve_realizes(monkeypatch, tmp_path_factory) -> None:
-    """The cap counts p3 twice here too.  Each way out that the message names runs."""
+@pytest.mark.parametrize(("listed", "way"), [
+    (("p1", "p2", "p3"), " (keep its realized_invest_periods)"),
+    (None, " and list p1, p2 and p3 in its realized_invest_periods"),       # realized_periods stood for it
+    (("p1", "p2"), " and list p3 in its realized_invest_periods")], ids=["listed", "not_set", "without_p3"])
+def test_look_ahead_to_a_period_that_an_investment_solve_realizes(monkeypatch, tmp_path_factory, listed, way) -> None:
+    """The cap counts p3 twice here too.  Each way out that the message names runs; where no solve realizes the investments of p3, the
+    dispatch of p3 needs them first, as another error says."""
     every = ["p1", "p2", "p3"]
     with pytest.raises(FlexToolConfigError) as err:
-        _said(monkeypatch, tmp_path_factory, _invest_first(every, (["p2", "p3"], ["p2"])), _model("annual", {}))
+        _said(monkeypatch, tmp_path_factory, _invest_first(every, (["p2", "p3"], ["p2"]), listed), _model("annual", {}))
     assert str(err.value) == (
         "Solve 's2' holds time of p3 that solve 'inv' has already realized, and does not realize it itself. The limit per period there "
         "(co2_max_annual of group 'g') would count this time twice, so 's2' could plan more than allowed, and base its storage use and "
-        "investments on it. Where 's2' only looks ahead to p3: let it realize p3 too (the results of the last solve count), or take p3 out of "
-        "the realized_periods of 'inv' and keep it in its realized_invest_periods, so that it realizes only its investments there. Look-ahead to "
-        "periods that no earlier solve has realized can stay.")
-    for solves in (_invest_first(every, (["p2", "p3"], ["p2", "p3"])), _invest_first(["p1", "p2"], (["p2", "p3"], ["p2"]))):
+        f"investments on it. Where 's2' only looks ahead to p3: let it realize p3 too. Or take p3 out of the realized_periods of 'inv'{way}; the "
+        "results have the dispatch of p3 only if a later solve realizes it. Look-ahead to periods that no earlier solve has realized can "
+        "stay.")
+    taken_out = _invest_first(["p1", "p2"], (["p2", "p3"], ["p2"]), ("p1", "p2", "p3"))
+    for solves in (_invest_first(every, (["p2", "p3"], ["p2", "p3"]), None if listed is None else ("p1", "p2", "p3")), taken_out,
+                   {**taken_out, "s3": (["p3"], ["p3"])}):
         assert _said(monkeypatch, tmp_path_factory, solves, _model("annual", {})) == []
 
 
@@ -166,6 +186,7 @@ def test_every_solve_holds_all_the_periods(monkeypatch, tmp_path_factory) -> Non
     pytest.param(_model(), id="nothing"),
     pytest.param(_model("cumulative"), id="a_limit_over_the_run"),
     pytest.param(_model("per_timestep"), id="a_constraint_per_time_step"),
+    *(pytest.param(_model(limit, cap=0.0), id=f"{limit}_of_0") for limit in ("annual", "max_cumulative_flow", "min_cumulative_flow")),
     pytest.param(_model("annual", cap=_map({"p1": math.inf, "p2": CAP}, "period")), id="no_cap_in_the_repeated_period"),
     pytest.param(_model("period_total", cap=math.inf), id="an_unlimited_constraint"),
     pytest.param(_model("ladder", cap=math.inf), id="an_unlimited_tier"),

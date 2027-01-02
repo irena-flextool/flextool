@@ -286,9 +286,9 @@ def _check_span(*, state, solve_periods: list, capped: Callable[[str], bool], co
 
 
 def limited_in(source, entity_class: str, parameter: str, names: Collection[str], periods: Sequence[str], *,
-               default: bool = False) -> set[str]:
+               default: bool = False, zero: bool = True) -> set[str]:
     """The entities *names* with a finite *parameter* in some of *periods* (a constant, or a period map's value; ``inf`` is no
-    limit).  *default*: what holds for an entity without a value."""
+    limit).  *default*: what holds for an entity without a value.  *zero*: whether a limit of 0 counts."""
     if not names or source is None:
         return set()
     from flextool.engine.input._param_shapes import resolve_param_shape
@@ -297,10 +297,10 @@ def limited_in(source, entity_class: str, parameter: str, names: Collection[str]
     frame = resolved.frame if resolved is not None else None
     if frame is None or frame.height == 0:
         return set(names) if default else set()
-    given = frame.select(name=pl.col(resolved.entity_dim_columns[0]).cast(pl.Utf8), finite=pl.col("value").cast(pl.Float64, strict=False).is_finite(),
+    given = frame.select(name=pl.col(resolved.entity_dim_columns[0]).cast(pl.Utf8), value=pl.col("value").cast(pl.Float64, strict=False),
                          period=pl.lit(None, pl.Utf8) if resolved.period_index_column is None
                          else pl.col(resolved.period_index_column).cast(pl.Utf8)).filter(pl.col("name").is_in(sorted(names)))
-    limited = given.filter(pl.col("finite") & (pl.col("period").is_null() | pl.col("period").is_in(list(periods))))
+    limited = given.filter(pl.col("value").is_finite() & (pl.lit(zero) | (pl.col("value") != 0.0)) & (pl.col("period").is_null() | pl.col("period").is_in(list(periods))))
     return set(limited["name"]) | (set(names) - set(given["name"]) if default else set())
 
 

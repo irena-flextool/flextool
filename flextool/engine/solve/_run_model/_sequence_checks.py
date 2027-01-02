@@ -2,7 +2,7 @@
 
 * **Time held again.**  A later solve holds time that an earlier solve realizes and that it does not realize itself.  Its plan for that
   time is free of what was realized: an input error where a limit per period applies there, which then counts the time twice
-  (realized + held); else a warning (W-0563) where a storage can bring energy from it into the time that is still to come.
+  (realized + held; a maximum or minimum of 0 does not); else a warning (W-0563) where a storage can bring energy from it into the time that is still to come.
 * **Solves in reverse order of time** (W-0564): a storage starts an earlier period from the end of a later one.
 
 A solve and the solves below it, the stages of a market design, and a stochastic solve and its realization solve plan the same time on
@@ -15,15 +15,17 @@ check_shared_time`` asks it too: without any of it, solves may run their periods
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import replace
 from typing import NamedTuple
 
 import polars as pl
 
 from flextool import run_warnings
+from flextool.engine.input._solve_accessors import is_investment_solve
 from flextool.engine.preprocess.params._direct._constraints import _process_constraint_coef, constraint_period_total_from_source
 from flextool.engine.preprocess.params._window_limits import FLOW_WINDOW, names_with_value, window_total_constraints
 from flextool.engine.preprocess.params._windows import BALANCE_WINDOW, HOLDING
-from flextool.engine.solve._realized_overlap import HeldAgain
+from flextool.engine.solve._realized_overlap import HeldAgain, effective_realized_invest_periods
 from flextool.engine.solve._run_model._nested_co2 import limited_in
 from flextool.engine.solve._run_model._storage_frames import _SSE_KEY, _node_methods
 from flextool.engine.solve._total_shares import co2_capped_groups, limited_tiers
@@ -80,7 +82,8 @@ def carried_over_periods(provider, source) -> Carried:
 
 
 def _limits_per_period(provider, source) -> Callable[[Sequence[str]], list[str]]:
-    """``periods -> the limits per period that apply in one of them``, as the message names them."""
+    """``periods -> the limits per period that count the time twice in one of them``, as the message names them.  A maximum and a minimum of 0
+    do not: what an earlier solve realized and what is planned again are 0 both, or as large as they like."""
     groups = set(co2_capped_groups(provider, "annual"))
     ladder = limited_tiers(provider, "annual")
     totals = constraint_period_total_from_source(source) if source is not None else None
@@ -97,13 +100,13 @@ def _limits_per_period(provider, source) -> Callable[[Sequence[str]], list[str]]
 
     def of(periods: Sequence[str]) -> list[str]:
         bought = [] if ladder is None else ladder.filter(pl.col("period").cast(pl.Utf8).is_in(list(periods)))["commodity"].cast(pl.Utf8)
-        return [*(f"co2_max_annual of group '{g}'" for g in sorted(limited_in(source, "group", "co2_max_annual", groups, periods))),
+        return [*(f"co2_max_annual of group '{g}'" for g in sorted(limited_in(source, "group", "co2_max_annual", groups, periods, zero=False))),
                 *(f"price_ladder_annual of commodity '{c}'" for c in sorted(set(bought))),
                 *(f"period_total of constraint '{cn}'"
                   for cn in sorted(limited_in(source, "constraint", "constant", constraints, periods, default=True))),
                 # (A constant applies in every period, and besides over the whole run, where the repeated time counts twice too.)
                 *(f"{name} of flow group '{g}'" for name in ("max_cumulative_flow", "min_cumulative_flow")
-                  for g in sorted(limited_in(source, "flowGroup", name, flow_groups, periods)))]
+                  for g in sorted(limited_in(source, "flowGroup", name, flow_groups, periods, zero=False)))]
     return of
 
 
@@ -127,17 +130,18 @@ def _listed(items: Sequence[str]) -> str:
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 
 
-def check_held_again(again: Sequence[HeldAgain], periods_of: Mapping[str, Sequence[str]], invests: Callable[[str], bool],
+def check_held_again(again: Sequence[HeldAgain], periods_of: Mapping[str, Sequence[str]], solve_cfg,
                      storages: Sequence[str], provider, source) -> set[tuple[str, str]]:
     """Raise :class:`FlexToolConfigError` for the time of *again* (``_realized_overlap.held_again``) in which a limit per period
     applies; else warn (W-0563) of what one of the *storages* bound over the periods can bring from it into a later period of the
     same solve, and return the pairs ``(later, earlier)`` of that warning.  *periods_of* ``{solve: the periods that it holds, in its
-    order}``; *invests*: whether a solve is an investment solve."""
+    order}``; *solve_cfg*: the solve configuration of the run."""
     if not again:
         return set()
     place = {one.later: {period: k for k, period in enumerate(periods_of[one.later])} for one in again}
     limits = _limits_per_period(provider, source)
-    if stopped := [(one, names) for one in again if (names := limits(one.periods))]:
+    if stopped := [(replace(one, periods=tuple(period for period in one.periods if limits([period]))), names)
+                   for one in again if (names := limits(one.periods))]:
         from flextool.engine.input._solve_state import FlexToolConfigError
 
         ways_out: dict[str, None] = {}
@@ -149,11 +153,11 @@ def check_held_again(again: Sequence[HeldAgain], periods_of: Mapping[str, Sequen
                                     "realized out of its period_timeset and its other period parameters.")
             if only_seen:
                 seen = _listed(only_seen)
-                ways_out.setdefault(f"Where '{one.later}' only looks ahead to {seen}: let it realize {seen} too (the results of the last "
-                                    f"solve count), or take {seen} out of " + (
-                    f"the realized_periods of '{one.earlier}' and keep it in its realized_invest_periods, so that it realizes only its "
-                    "investments there."
-                    if invests(one.earlier) else "its period_timeset and its other period parameters."))
+                ways_out.setdefault(f"Where '{one.later}' only looks ahead to {seen}: let it realize {seen} too" + (
+                    f". Or take {seen} out of the realized_periods of '{one.earlier}'{_keep_investments(solve_cfg, one.earlier, only_seen)}; "
+                    f"the results have the dispatch of {seen} only if a later solve realizes it."
+                    if is_investment_solve(solve_cfg, one.earlier) else
+                    f" (the results of the last solve count), or take {seen} out of its period_timeset and its other period parameters."))
         raise FlexToolConfigError(" ".join([
             *(f"Solve '{one.later}' holds time of {_listed(one.periods)} that solve '{one.earlier}' has already realized, and does not "
               f"realize it itself. The limit{'s' * (len(names) > 1)} per period there ({', '.join(names)}) would count this time twice, "
@@ -172,8 +176,20 @@ def check_held_again(again: Sequence[HeldAgain], periods_of: Mapping[str, Sequen
     return {(one.later, one.earlier) for one in reached}
 
 
-def _short(periods: Sequence[str]) -> str:
-    return ", ".join(periods) if len(periods) <= 3 else f"{periods[0]} ... {periods[-1]}"
+def _keep_investments(solve_cfg, solve: str, periods: Collection[str]) -> str:
+    """What the message says of ``realized_invest_periods``, for *solve* to realize the investments of *periods* when it no longer lists them in
+    ``realized_periods``, which stand for the array where it is not set."""
+    invests = {period for _of, period in solve_cfg.invest_periods.get(solve, [])}
+    listed = [period for _of, period in solve_cfg.realized_invest_periods.get(solve, [])]
+    missing = [period for period in periods if period in invests and period not in listed] if listed else effective_realized_invest_periods(
+        solve, realized_invest_periods={}, invest_periods=solve_cfg.invest_periods, realized_periods=solve_cfg.realized_periods)
+    if missing:
+        return f" and list {_short(missing, _listed)} in its realized_invest_periods"
+    return " (keep its realized_invest_periods)" if listed else ""
+
+
+def _short(periods: Sequence[str], few: Callable[[Sequence[str]], str] = ", ".join) -> str:
+    return few(periods) if len(periods) <= 3 else f"{periods[0]} ... {periods[-1]}"
 
 
 def warn_reverse_order(realized: Mapping[str, Mapping[str, Sequence[str]]], planned: Mapping[str, Collection[str]],

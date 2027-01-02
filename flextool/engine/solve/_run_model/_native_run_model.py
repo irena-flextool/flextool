@@ -508,7 +508,7 @@ def native_run_model(state, solver) -> int:
     _again = check_held_again(
         held_again([_s for _s in all_solves if _s not in _replaced], complete_solve, _sub_solve_windows, realized_time_lists,
                    _realized_period_names, spans_of_time_index(_time_index), _place.__getitem__),
-        _run_solve_periods, lambda cs: is_investment_solve(state.solve, cs), _carries_over.storages, _input_provider, _input_source)
+        _run_solve_periods, state.solve, _carries_over.storages, _input_provider, _input_source)
     _realized_below: dict[str, dict[str, dict[str, None]]] = {}
     for _s in all_solves:
         _realized_below.setdefault(_place[_s][0], {}).setdefault(complete_solve[_s], {}).update(dict.fromkeys(
