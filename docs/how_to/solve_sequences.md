@@ -91,8 +91,8 @@ is a period that a later solve realizes again: the last solve wins.
 Look-ahead can repeat realized time too: an investment solve realizes p1 to p3, and a later dispatch solve realizes p2 and looks ahead to p3.
 With a limit per period in p3 the run stops. Let the dispatch solve realize p3 as well. Or take p3 out of the `realized_periods` of the
 investment solve, so that it realizes only the investments there. All its investment periods, p3 too, then have to be in its
-`realized_invest_periods`: without that array `realized_periods` stands for it. The results have the dispatch of p3 (energy, costs, CO2) then only if
-a later solve realizes it.
+`realized_invest_periods`: without that array `realized_periods` stands for it. If another solve realizes the investments of p3, leave
+p3 out of the array. The results have the dispatch of p3 (energy, costs, CO2) then only if a later solve realizes it.
 
 **List the solves in the order of time.** When a solve for p3 comes before one for p1 and p2, a storage that is bound over the periods
 cannot carry its level from p2 to p3. The run warns (W-0564) where the period arrays of the solves or `periods_available` of the model tell

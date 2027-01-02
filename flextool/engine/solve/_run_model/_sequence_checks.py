@@ -179,22 +179,23 @@ def check_held_again(again: Sequence[HeldAgain], periods_of: Mapping[str, Sequen
 
 def _keep_investments(solve_cfg, solve: str, periods: Collection[str], realized_invest: Mapping[str, Collection[str]]) -> str:
     """What the message says of ``realized_invest_periods``, for the investments of *periods* to stay realized, once, when *solve* no longer
-    lists them in ``realized_periods``, which stand for the array where it is not set.  *realized_invest*: as :func:`check_held_again` has it."""
+    lists them in ``realized_periods``, which stand for the array where it is not set.  It names every period, as a range could take in one of
+    another solve, and says nothing of those that the array has and another solve realizes too (W-0501 does).  *realized_invest*: as
+    :func:`check_held_again` has it."""
     elsewhere = {period for other, of in realized_invest.items() if other != solve and is_investment_solve(solve_cfg, other)
                  for period in of}.intersection(periods)
     listed = [period for _of, period in solve_cfg.realized_invest_periods.get(solve, [])]
     if not listed:      # (once the array is set, it alone counts: it has to have the other periods too)
         stay = [period for period in realized_invest.get(solve, ()) if period not in elsewhere]
-        return f" and list {_short(stay, _listed)} in its realized_invest_periods" if set(stay).intersection(periods) else ""
+        return f" and list {_listed(stay)} in its realized_invest_periods" if set(stay).intersection(periods) else ""
     invests = {period for _of, period in solve_cfg.invest_periods.get(solve, [])}
-    unlisted = [period for period in periods if period in invests and period not in listed]
-    if missing := [period for period in unlisted if period not in elsewhere]:
-        return f" and list {_short(missing, _listed)} in its realized_invest_periods"
-    return "" if unlisted and not set(listed).intersection(periods) else " (keep its realized_invest_periods)"
+    if missing := [period for period in periods if period in invests and period not in listed and period not in elsewhere]:
+        return f" and list {_listed(missing)} in its realized_invest_periods"
+    return " (keep its realized_invest_periods)" if set(listed).intersection(periods) - elsewhere else ""
 
 
-def _short(periods: Sequence[str], few: Callable[[Sequence[str]], str] = ", ".join) -> str:
-    return few(periods) if len(periods) <= 3 else f"{periods[0]} ... {periods[-1]}"
+def _short(periods: Sequence[str]) -> str:
+    return ", ".join(periods) if len(periods) <= 3 else f"{periods[0]} ... {periods[-1]}"
 
 
 def warn_reverse_order(realized: Mapping[str, Mapping[str, Sequence[str]]], planned: Mapping[str, Collection[str]],

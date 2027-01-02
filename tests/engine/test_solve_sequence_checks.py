@@ -190,6 +190,32 @@ def test_nothing_to_list_when_the_investments_of_the_period_stay_realized(monkey
     assert _said(monkeypatch, tmp_path_factory, solves(["p1", "p2"]), _model("annual", {}), codes=(*CODES, "W-0501")) == []
 
 
+def test_nothing_to_keep_when_another_solve_realizes_the_listed_investments_too(monkeypatch, tmp_path_factory) -> None:
+    """Both solves list p3 in ``realized_invest_periods``: the error does not say to keep that, as W-0501 says to take it out of one of them."""
+    solves = {**_invest_first(["p1", "p2", "p3"], (["p2", "p3"], ["p2"])), **_later()}
+    with pytest.raises(FlexToolConfigError) as err:
+        _said(monkeypatch, tmp_path_factory, solves, _model("annual", {}))
+    assert "Or take p3 out of the realized_periods of 'inv'; the results have the dispatch" in str(err.value)
+    solves["inv"] = {**solves["inv"], "realized_periods": api.Array(["p1", "p2"])}
+    assert [code for code, *_ in _said(monkeypatch, tmp_path_factory, solves, _model("annual", {}), codes=(*CODES, "W-0501"))] == ["W-0501"]
+
+
+@pytest.mark.parametrize(("listed", "holds", "way"), [
+    ([], ["p2", "p3", "p6"],
+     "take p3 and p6 out of the realized_periods of 'inv' and list p1, p2, p4, p5 and p6 in its realized_invest_periods;"),
+    (["p1"], ["p1", "p2", "p3", "p4", "p5", "p6"],
+     "take p2, p3, p4, p5 and p6 out of the realized_periods of 'inv' and list p2, p4, p5 and p6 in its realized_invest_periods;")],
+    ids=["not_set", "set"])
+def test_the_periods_to_list_are_all_named(monkeypatch, tmp_path_factory, listed, holds, way) -> None:
+    """Another solve realizes the investments of p3.  A range "p1 ... p6" would take p3 along, and its investments would be realized twice."""
+    every = [f"p{i}" for i in range(1, 7)]
+    solves = {"inv": _solve(every, every, invest_periods=every, **({"realized_invest_periods": listed} if listed else {})),
+              "s2": (holds, holds[:1]), **_later()}
+    with pytest.raises(FlexToolConfigError) as err:
+        _said(monkeypatch, tmp_path_factory, solves, _model("annual", {}))
+    assert way in str(err.value)
+
+
 @pytest.mark.solver
 @pytest.mark.parametrize(("listed", "capacity"), [(("p1", "p2"), 3.0), (("p1", "p2", "p3"), 4.0)], ids=["as_advised", "listed_twice"])
 def test_two_solves_that_realize_the_investments_of_a_period_build_it_twice(tmp_path_factory, listed, capacity) -> None:
