@@ -161,6 +161,8 @@ def migrate_database(
     a local file is then not locked, copied or opened), and :class:`~flextool._errors.InputInUseError` for a local file that
     another program uses for half an hour, and :class:`~flextool.update_flextool.migration_backup.MigrationBackupError` for one that
     this user may not write or whose copy cannot be made.  The file is unchanged in each case.
+    :class:`~flextool.update_flextool.migration_backup.OtherProgramError` when the migration did not complete and another program had
+    saved in the file meanwhile: the file is half migrated, and the copy from before the migration is beside it.
     """
     from pathlib import Path
 
@@ -173,7 +175,7 @@ def migrate_database(
     if up_to is not None and up_to > FLEXTOOL_DB_VERSION:
         raise ValueError(f"Cannot migrate {database_path} to data version {up_to}: this FlexTool has the steps up to "
                          f"version {FLEXTOOL_DB_VERSION}.")
-    path = sqlite_path_from(database_path)
+    path = asked = sqlite_path_from(database_path)
     if path is not None and path.is_symlink():
         if not path.is_file():
             raise FileNotFoundError(missing_text(path))
@@ -226,7 +228,7 @@ def migrate_database(
                 print(database_path + " already up-to-date at version " + str(current))
                 return
             if backup:
-                refuse_kept_copy(path)
+                refuse_kept_copy(path, asked)
         if proceed is None:
             proceed, frozen = _frozen_check(database_path, allow_frozen)
             if proceed is False:

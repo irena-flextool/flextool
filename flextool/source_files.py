@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
+from stat import S_IWUSR
 
 from flextool._atomic_write import temp_name
 
@@ -45,6 +46,11 @@ def copy_file(source: Path, path: Path) -> None:
     else:
         shutil.copy2(source, path)
     _delete_sides(path)
+
+
+def make_writable(path: Path) -> None:
+    """Let the user write the copy *path*, also when the file that it was made of is read-only."""
+    path.chmod(path.stat().st_mode | S_IWUSR)
 
 
 def put_in_place(made: Path, path: Path) -> None:

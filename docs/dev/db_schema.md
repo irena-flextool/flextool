@@ -97,7 +97,10 @@ repeats every step from there.
 (one atomic `os.replace`) when any step fails or the migration is
 cancelled (`flextool/update_flextool/migration_backup.py`; the window's
 upgrade in `gui/db_version_check.py` holds the same copy and passes
-`backup=False`). Only a killed process bypasses the restore; then the
+`backup=False`).  When another program has saved in the file meanwhile,
+both files stay (`other_programs.py`; code of a migration that writes by
+its own `sqlite3` connection wraps it in `own_connection`, or it counts as
+another program). Only a killed process bypasses the restore; then the
 copy stays, and the next migration of the file refuses to start until
 it is put back or deleted.
 

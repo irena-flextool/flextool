@@ -31,6 +31,7 @@ from urllib.parse import quote
 from flextool._child_python import quoted_for
 from flextool._errors import InputInUseError
 from flextool.sqlite_url import sqlite_url_string
+from flextool.source_files import file_behind, make_writable
 from flextool.update_flextool.left_journal import is_left_behind, journal_of, take_back
 
 logger = logging.getLogger(__name__)
@@ -511,9 +512,10 @@ def migrate_copy(
 
     The copy is not frozen: its frozen marker is replaced by ``flextool_migrated_from`` =
     ``<label>|<old version>|sha256:<hash of the original>``.  A copy left by a failed or cancelled migration is
-    removed.  Refuses an existing *destination*.
+    removed.  Refuses an existing *destination*, and a source with changes that are not in the file yet.
     """
     from flextool.update_flextool.db_migration import migrate_database
+    from flextool.update_flextool.migration_backup import refuse_open_wal
 
     source = Path(source)
     destination = Path(destination)
@@ -521,6 +523,7 @@ def migrate_copy(
         raise FileExistsError(f"{destination} exists already; give a new file for the migrated copy.")
     if source.resolve() == destination.resolve():
         raise FileExistsError("The copy must be a different file from the original.")
+    refuse_open_wal(file_behind(source))
     info = read_frozen(source)
     old_version = read_db_version_ro(source)
     marker = MigratedFrom(
@@ -529,6 +532,7 @@ def migrate_copy(
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
     try:
+        make_writable(destination)
         # The destination is a fresh copy, deleted below on any failure: no backup of it is needed.
         migrate_database(
             sqlite_url_string(destination.resolve().as_posix()), allow_frozen=True, progress_callback=progress_callback,

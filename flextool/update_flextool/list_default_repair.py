@@ -18,6 +18,8 @@ import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from flextool.update_flextool.other_programs import own_connection
+
 _TIMEOUT_S = 5.0
 _JSON_TYPES = {bool: "bool", int: "float", float: "float", str: "str"}
 
@@ -116,7 +118,7 @@ def repair_list_defaults(path) -> ListDefaultRepair:
     path = Path(path)
     if not path.is_file():
         return ListDefaultRepair()
-    with contextlib.closing(sqlite3.connect(path, timeout=_TIMEOUT_S, isolation_level=None)) as con:
+    with contextlib.closing(sqlite3.connect(path, timeout=_TIMEOUT_S, isolation_level=None)) as con, own_connection(con):
         if not _has_shape(con):
             return ListDefaultRepair()
         con.execute("BEGIN IMMEDIATE")

@@ -43,7 +43,7 @@ def take_back(path: Path, timeout: float = 30.0) -> None:
         with closing(sqlite3.connect(path, timeout=timeout)) as connection:
             connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.Error as exc:
-        if _is_busy(exc) or not journal_of(path).exists():
+        if is_busy(exc) or not journal_of(path).exists():
             raise
         why, remedy = str(exc), "Open it again when that is solved"
         if "readonly" in why:
@@ -63,9 +63,10 @@ def being_written(path: Path) -> bool:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("ROLLBACK")
     except sqlite3.Error as exc:
-        return _is_busy(exc)
+        return is_busy(exc)
     return False
 
 
-def _is_busy(exc: sqlite3.Error) -> bool:
+def is_busy(exc: sqlite3.Error) -> bool:
+    """Whether *exc* is that of a file that another connection has locked."""
     return exc.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)

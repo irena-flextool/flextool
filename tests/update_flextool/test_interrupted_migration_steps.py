@@ -337,8 +337,8 @@ def test_the_window_upgrade_backs_up_once(tmp_path, monkeypatch) -> None:
     real_copy = migration_backup.shutil.copy2
 
     def counting_copy(src, dst, *args, **kwargs):
-        if str(dst).endswith(".premigration.bak"):
-            copies.append(Path(dst))
+        if ".premigration.bak." in Path(dst).name:
+            copies.append(Path(src))
         return real_copy(src, dst, *args, **kwargs)
 
     monkeypatch.setattr(migration_backup.shutil, "copy2", counting_copy)
@@ -346,7 +346,7 @@ def test_the_window_upgrade_backs_up_once(tmp_path, monkeypatch) -> None:
     was_upgraded, failed, messages = db_version_check.check_and_upgrade_database(path)
     assert failed and not was_upgraded
     assert "restored" in messages[-1]
-    assert copies == [path.with_name(path.name + ".premigration.bak")]
+    assert copies == [path]
     assert path.read_bytes() == before
 
 
@@ -463,7 +463,7 @@ def test_no_room_for_the_copy_is_a_clear_error(tmp_path, monkeypatch) -> None:
     real_copy = mb.shutil.copy2
 
     def disk_full(src, dst, *args, **kwargs):
-        if str(dst).endswith(".premigration.bak"):
+        if ".premigration.bak." in Path(dst).name:
             Path(dst).write_bytes(b"partial")
             raise OSError(errno.ENOSPC, "No space left on device")
         return real_copy(src, dst, *args, **kwargs)

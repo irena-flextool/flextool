@@ -8,7 +8,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable, Iterable, Iterator
-from stat import S_IWUSR
 from typing import TYPE_CHECKING, Any
 
 from flextool import project_paths, source_files
@@ -1020,7 +1019,7 @@ class InputSourceManager:
         """Copy *src* to *dst* in ``input_sources/``, one that can be upgraded also when *src* is read-only; the error, if any."""
         try:
             source_files.copy_file(src, dst)
-            dst.chmod(dst.stat().st_mode | S_IWUSR)
+            source_files.make_writable(dst)
         except OSError as exc:
             return f"Failed to copy {dst.name}: {exc}"
         return None

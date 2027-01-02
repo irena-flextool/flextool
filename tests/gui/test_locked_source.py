@@ -26,6 +26,7 @@ from flextool.gui.dialogs import calibrate_dialog
 from flextool.gui.settings_io import load_project_settings
 from flextool.update_flextool import FLEXTOOL_DB_VERSION, frozen
 from flextool.update_flextool.frozen import lock_wait, locked_ro
+from flextool.update_flextool.other_programs import OtherPrograms
 from tests.db_utils import leave_unfinished_commit, new_db
 from tests.gui.test_gui_messages import _set_version
 from tests.gui.window_kit import boxes, click_row, column, make_database, make_project, press, row
@@ -221,8 +222,8 @@ def test_an_upgrade_leaves_a_locked_database_alone(project):
     before = file.read_bytes()
     messages: list[str] = []
     begun = time.monotonic()
-    with _locked(file):
-        assert _upgrade_locked(file, file.name, messages, None, None, False) == (False, True, messages)
+    with _locked(file), OtherPrograms(file) as others:
+        assert _upgrade_locked(file, file.name, messages, None, None, False, others) == (False, True, messages)
     assert time.monotonic() - begun < 10
     assert len(messages) == 1 and "c.sqlite: not upgraded: c.sqlite is being written by another program" in messages[0]
     assert file.read_bytes() == before and sorted(p.name for p in file.parent.iterdir()) == ["a.sqlite", "c.sqlite"]

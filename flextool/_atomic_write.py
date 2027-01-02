@@ -3,7 +3,7 @@
 :func:`write_text_atomic` writes the text to a temp file next to the target, ``<name>.<pid>-<start ms>.<random>.tmp``
 (:func:`temp_name`; the process start time tells a reused process id apart, so a purge can tell a left-behind temp
 file from a live writer's: :func:`temp_writer`), flushes it to disk and moves it over the target with
-``os.replace``.  On Windows a replace fails while another program has the target open for that moment (a sharing
+``os.replace``; :func:`copy_file_atomic` copies a file the same way.  On Windows a replace fails while another program has the target open for that moment (a sharing
 violation): it is retried after each wait of :data:`SHARING_WAITS` (:func:`retry_sharing`).
 
 Only the standard library is imported at module level (``psutil`` inside a function).
@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import os
 import secrets
+import shutil
 import sys
 import time
 from collections.abc import Callable
@@ -140,3 +141,46 @@ def write_text_atomic(path: Path, text: str, *, private: bool = False) -> None:
         # The folder went away between the temp file and the replace (a purge); write it all again.
         temp = _create_temp(path, data, private)
         _replace(temp, path)
+
+
+# --- copying a file ----------------------------------------------------------------------------------------------
+def copy_file_atomic(source: Path, target: Path) -> None:
+    """Make *target* a copy of *source* (its mode and times too, and its owner and group where this user may give them away) through
+    a temp file and ``os.replace``: under the name *target* there is a whole copy, on the disk, or none."""
+    temp = temp_name(target)
+    try:
+        shutil.copy2(source, temp)
+        _give_to(temp, *_owner(source))
+        flush_to_disk(temp)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp.unlink()
+        raise
+    _replace(temp, target)
+    if not _WINDOWS:
+        with contextlib.suppress(OSError):      # (some network folders cannot)
+            flush_to_disk(target.parent)
+
+
+def flush_to_disk(path: Path) -> None:
+    """Wait until what was written to the file *path* (or the names in the folder *path*, not on Windows) is on the disk."""
+    handle = os.open(path, os.O_RDWR if _WINDOWS else os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def _owner(path: Path) -> tuple[int, int]:
+    status = path.stat()
+    return status.st_uid, status.st_gid
+
+
+def _give_to(path: Path, owner: int, group: int) -> None:
+    """Only the system's administrator may change the owner; a user may choose among the own groups."""
+    if not hasattr(os, "chown") or _owner(path) == (owner, group):
+        return
+    for uid in (owner, -1):
+        with contextlib.suppress(OSError):
+            os.chown(path, uid, group)
+            return

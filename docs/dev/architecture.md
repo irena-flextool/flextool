@@ -926,6 +926,7 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | `self_update.py` (`update_flextool`) | `git pull` + project-side migration. |
 | `db_migration/` (`migrate_database`) | Walk the version chain to the current `FLEXTOOL_DB_VERSION`: `runner.py` walks, one module per step (`v01_v25` .. `v90`), `common.py` the shared helpers, `head.py` the rerunnable step of the current version and its read-only schema check. |
 | `migration_backup.py` | The pre-migration copy (`<db>.premigration.bak`) and its atomic restore on failure; shared by `migrate_database` and the window's upgrade. |
+| `other_programs.py` | Whether another program saved in a database during its upgrade (`PRAGMA data_version`), and the write lock around the restore. |
 | `left_journal.py` | A `-journal` that a killed program or a full disk left beside a database: both read-only openings (`db_handle.open_read_only`, `frozen._connect_ro`) let SQLite take the unfinished change back, once; `being_written` asks SQLite's lock whether a running program holds a journal. No code deletes the journal of a database in use, or takes its presence for a writer. |
 | `initialize_database.py` (`initialize_database`) | Create new DB from JSON template. |
 | `ensure_settings_db.py` | Idempotent settings-DB creation. |

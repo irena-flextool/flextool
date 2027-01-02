@@ -255,11 +255,21 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **An input source that is a symbolic link: the shared file behind it stays as it is.**  Also in 4.9.0 and before, for links that you have put in the `input_sources` folder of a project yourself.  When you added another file of the same
   name and answered *Replace*, the new file was written into the file behind the link, which other projects may use too, and its old contents were lost.  Now the link is replaced by the new file, and the question says where the link
   leads.  Also new: what a stopped program left beside a database (`model.sqlite-journal`, `model.sqlite-wal`) is moved, replaced and deleted together with the database.
+- **The copy from before the upgrade of a database loses nothing any more** (`<database>.premigration.bak`; also in 4.9.0 and before, in the window and in all commands).
+  - *FlexTool was killed, or the power went, while it wrote the copy*: the database was unchanged and the copy cut off, but the next attempt advised you to put the copy in the place of the database.  Who did that lost the
+    database.  Now a file of that name is always whole, and the next upgrade goes on.  A cut-off copy that an
+    older FlexTool left is recognised, and the message says to delete it, not the database.
+  - *Another program, such as Spine DB Editor, saved in the database during an upgrade that then failed or was cancelled*: its changes were lost, and FlexTool said that the database was restored.  Now both files stay, and the
+    message says what each holds and what to do.
+  - *Changes that are not in the database file yet* (a database in SQLite's WAL mode that another program has open) were missing in the copy, and in the one of `--copy-to`.  Such a database is now not upgraded until the program is
+    closed.
+  - *A database with several hard links* is put back under all its names, and a restored file keeps its group.  `--copy-to` and *Upgrade a copy* now work for a read-only database.
 - **The upgrade of a database that is a symbolic link**: when it failed or was stopped, FlexTool said that the database was restored, but the file behind the link stayed half upgraded, and the link was replaced by a copy of the old
   database.  This held for the window, `flextool-migrate-database` and `flextool-update`, also in 4.9.0 and before.  Now the file behind the link is put back as it was, and the link stays.  If such a file of yours was left half upgraded, the copy
   that took the place of the link is the original.
   - *Before the upgrade* the window asks about a link to a file outside the project, as about an external source: upgrade that file, or put an upgraded copy in the place of the link.
-  - *The copy from before the upgrade* stands beside the file behind the link, and the message gives its whole path.
+  - *The copy from before the upgrade* stands beside the file behind the link, and the message gives its whole path.  One that an older FlexTool left beside the link is found too, and the message
+    says where it belongs.
   - *A file that you may not write* (or whose folder you may not write) is not upgraded, and the message says so, for a link and for any other database.
   - *A link whose file is away* stays in the list of input sources, in red, and says where it leads.  A linked database that another program is writing shows as being edited.
 

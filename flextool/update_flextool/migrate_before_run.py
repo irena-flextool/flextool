@@ -121,11 +121,12 @@ def migrate_before_run(database: str) -> int | None:
     path = sqlite_path_from(database)
     if path is None or not path.is_file() or is_nodal_file(path):
         return None
-    path = path.resolve()
+    asked, path = path, path.resolve()
     needed, _version = _needed(path)
     if needed is None:
         return None
-    refuse_unwritable(path)
+    if needed != "unknown":             # (a file without a version is not migrated: the engine tells what it is)
+        refuse_unwritable(path)
     # Refuse a frozen database before waiting for the lock (checked again under it).  A marker that cannot be read
     # now (another migration is committing, or the file is half migrated) is checked again under the lock.
     try:
@@ -133,7 +134,7 @@ def migrate_before_run(database: str) -> int | None:
     except FrozenCheckError:
         pass
     with migration_lock(path):
-        return _migrate_locked(path)
+        return _migrate_locked(path, asked)
 
 
 def migrate_or_report(database: str) -> int:
@@ -180,8 +181,9 @@ def _needed(path: Path) -> tuple[str | None, int | None]:
     return ("schema" if schema_outdated_ro(path) else None), version
 
 
-def _migrate_locked(path: Path) -> int | None:
-    """The migration itself, run while holding the lock: the version is read again, as another run may have done it."""
+def _migrate_locked(path: Path, asked: Path) -> int | None:
+    """The migration itself, run while holding the lock: the version is read again, as another run may have done it.  *asked* is the
+    name that the run was given, which can be a link to *path*."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_migration import migrate_database
     from flextool.update_flextool.frozen import frozen_guard
@@ -194,7 +196,7 @@ def _migrate_locked(path: Path) -> int | None:
         return None
     # A pre-migration copy left by an earlier migration may be the only intact original: name it before anything
     # else reads the file.  Checked only with the lock held: a migration in progress has its own copy beside it.
-    refuse_kept_copy(path)
+    refuse_kept_copy(path, asked)
     frozen_guard(path)
     if needed == "unknown":
         # Not a FlexTool database (or unreadable with the lock held): the engine reports it.
