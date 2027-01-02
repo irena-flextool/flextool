@@ -79,11 +79,16 @@ def recovery_text(db_path: Path, backup: Path) -> str:
             f"every program that uses the database, {_by_hand(db_path, backup)} (both in {db_path.parent}).")
 
 
+def _count_names(db_path: Path) -> int:
+    """How many names (hard links) the file *db_path* has; 1 for a file that is not there."""
+    with contextlib.suppress(OSError):
+        return db_path.stat().st_nlink
+    return 1
+
+
 def _by_hand(db_path: Path, backup: Path) -> str:
     """How to put *backup* in the place of *db_path*.  What SQLite keeps beside the old file would be written into the new one."""
-    journal, wal, names = f"{db_path.name}-journal", f"{db_path.name}-wal", 1
-    with contextlib.suppress(OSError):
-        names = db_path.stat().st_nlink
+    journal, wal, names = f"{db_path.name}-journal", f"{db_path.name}-wal", _count_names(db_path)
     if names > 1:
         return (f"delete {journal} and {wal}, if they are there, copy the contents of {backup} into {db_path} (with cp, or copy on Windows, in a "
                 f"terminal; the file has {names} names (hard links), and the others would keep the old contents if this one were deleted) and "
@@ -94,6 +99,16 @@ def _by_hand(db_path: Path, backup: Path) -> str:
     return f"delete {db_path} {sides}, and move {backup} to {db_path}"
 
 
+def _set_aside(db_path: Path, backup: Path) -> str:
+    """As :func:`_by_hand`, but nothing is lost: what has the name *db_path* goes to another folder."""
+    sides, names = f"if they are there, {db_path.name}-journal and {db_path.name}-wal", _count_names(db_path)
+    if names > 1:
+        return (f"copy {db_path.name} to another folder, move there too, {sides}, "
+                f"copy the contents of {backup} into {db_path} (with cp, or copy on Windows, in a terminal; the file has {names} names "
+                f"(hard links), and the others would keep the old contents if this one were moved) and move {backup.name} to another folder")
+    return f"move {db_path.name} and, {sides} to another folder, and rename {backup.name} to {db_path.name}"
+
+
 def _kept_apart(db_path: Path, backup: Path, state: State) -> str:
     """What the two files hold when *db_path* was not replaced by its copy *backup*, because of *state*."""
     if state is State.REPLACED:
@@ -101,6 +116,12 @@ def _kept_apart(db_path: Path, backup: Path, state: State) -> str:
                 f"synchronises files, for example, put it there meanwhile. {db_path} is that other file, and {backup} is the whole database from "
                 f"before the migration. Look which of the two you need. For the other file, delete {backup.name}. For the database from before, "
                 f"close every program that uses the other file, {_by_hand(db_path, backup)} (both in {db_path.parent}).")
+    if state is State.UNCLEAR:
+        return (f"The database was not put back as it was before the migration, because FlexTool could not see who has saved in it: another "
+                f"program kept it locked, or the migration was interrupted. {db_path} may be half migrated, and what another program saved "
+                f"since is only there. {backup} is the whole database from before the migration. Keep both. To go on, close every program that "
+                f"uses the database, {_set_aside(db_path, backup)} (both in {db_path.parent}); then make the changes that are missing again. "
+                "They are in the file in the other folder.")
     what, held = {
         State.SAVED: ("another program saved changes in it meanwhile", "half migrated and holds those changes"),
         State.IN_USE: ("another program is using it", "half migrated, and what that program saves from now on is only there"),
@@ -201,14 +222,20 @@ def make_backup(db_path: Path, others: OtherPrograms) -> Path:
     The copy gets that name only when it is whole and on the disk.  (Until then it is ``<db>.premigration.tmp``, which a killed process
     leaves; the migration lock is held, so nobody else is writing it.)  Raises :class:`MigrationBackupError` (the file is unchanged, no
     partial copy is left) when a copy from an earlier migration is still there (:func:`refuse_kept_copy`), when another program is
-    writing or has changes that are not in the file yet (:func:`refuse_open_wal`), when the disk has no room for the copy, or when it
-    cannot be written.
+    writing or has changes that are not in the file yet (:func:`refuse_open_wal`), when something that cannot be deleted has the
+    name of the unfinished copy (a folder), when the disk has no room for the copy, or when it cannot be written.
     """
     backup = backup_path(db_path)
     refuse_kept_copy(db_path)
     refuse_open_wal(db_path)
     unfinished = db_path.with_name(db_path.name + _UNFINISHED_SUFFIX)
-    remove_backup(unfinished)
+    try:
+        retry_sharing(lambda: unfinished.unlink(missing_ok=True))
+    except OSError as exc:
+        raise MigrationBackupError(
+            f"{db_path} was not migrated: {unfinished} is in the way. FlexTool writes its pre-migration copy under that name first, and what is "
+            f"there cannot be deleted ({exc.strerror or exc}). The database is unchanged. Move {unfinished.name} away or give it another name, and "
+            "migrate again.") from exc
     size = db_path.stat().st_size
     try:
         free = shutil.disk_usage(db_path.parent).free
@@ -260,7 +287,7 @@ def restore_from_backup(db_path: Path, backup: Path, others: OtherPrograms) -> b
         if others.found is State.UNTOUCHED:
             remove_backup(backup)
             return True
-        several_names = db_path.exists() and db_path.stat().st_nlink > 1
+        several_names = _count_names(db_path) > 1
         _lock_out(db_path, backup, others, readers=several_names)
         for side in side_files(db_path):
             retry_sharing(lambda side=side: side.unlink(missing_ok=True))
@@ -269,8 +296,15 @@ def restore_from_backup(db_path: Path, backup: Path, others: OtherPrograms) -> b
             return True
         if _WINDOWS:
             others.step_aside()
+
+        def replace() -> None:
+            # (Only Windows tries more than once.  Nobody is locked out there, so another program can save between two tries.)
+            others.look_again()
+            _refuse_to_lose(db_path, backup, others)
+            os.replace(backup, db_path)
+
         try:
-            retry_sharing(lambda: os.replace(backup, db_path))
+            retry_sharing(replace)
         except PermissionError:
             if not _WINDOWS:
                 raise
@@ -290,6 +324,11 @@ def restore_from_backup(db_path: Path, backup: Path, others: OtherPrograms) -> b
 
 def _lock_out(db_path: Path, backup: Path, others: OtherPrograms, *, readers: bool) -> None:
     others.lock_out(readers=readers)
+    _refuse_to_lose(db_path, backup, others)
+
+
+def _refuse_to_lose(db_path: Path, backup: Path, others: OtherPrograms) -> None:
+    """:class:`OtherProgramError` when the copy may not take the place of the file."""
     others.found = others.state
     if others.found not in MAY_RESTORE:
         raise OtherProgramError(_kept_apart(db_path, backup, others.found))

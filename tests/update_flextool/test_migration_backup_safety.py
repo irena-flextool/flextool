@@ -168,6 +168,17 @@ def test_a_name_as_long_as_the_copy_allows_is_upgraded(upgrade, old_databases, t
         assert read_db_version_ro(db) == FLEXTOOL_DB_VERSION and [path.name for path in tmp_path.iterdir()] == [db.name]
 
 
+def test_a_folder_under_the_name_of_the_unfinished_copy_is_named_and_nothing_is_made(db, upgrade, tmp_path) -> None:
+    """The copy would get into that folder, and the folder the name of the copy."""
+    folder, before = tmp_path / "m.sqlite.premigration.tmp", db.read_bytes()
+    folder.mkdir()
+    (folder / "mine.txt").write_text("mine", encoding="utf-8")
+    told = upgrade(db)
+    assert f"{db} was not migrated" in told and f"{folder} is in the way" in told and "The database is unchanged" in told
+    assert {path.name for path in tmp_path.iterdir()} - {"m.sqlite.migrate.lock"} == {"m.sqlite", folder.name}
+    assert db.read_bytes() == before and [path.name for path in folder.iterdir()] == ["mine.txt"]
+
+
 def test_only_the_cut_off_copies_of_this_database_are_deleted(db, tmp_path) -> None:
     others = ["a.m.sqlite.premigration.tmp", "m.sqlite2.premigration.tmp", "m.sqlite.premigration.bak.old", "m.sqlite.tmp"]
     for name in [*others, "m.sqlite.premigration.tmp"]:
@@ -392,6 +403,209 @@ def test_what_the_upgrade_saved_is_told_from_what_it_only_began(db, other_progra
         engine.dispose()
         others.finish()
         assert others.state is other_programs.State[state] and others.saved
+
+
+# ── another program keeps the file locked for longer than the wait ───────────────────────────────────────────────
+
+def _assert_may_be(path: Path, before: bytes, told: str) -> None:
+    """Nobody can tell whether the upgrade has saved: the text says so, and its advice loses neither file."""
+    assert mb.backup_path(path).read_bytes() == before
+    assert f"{path} may be half migrated" in told and f"{mb.backup_path(path)} is the whole database from before" in told
+    assert "is half migrated" not in told and "delete" not in told.lower() and "was not upgraded" not in told and "restored to its" not in told
+
+
+@pytest.mark.parametrize("own_work", [False, True], ids=["nothing of ours", "ours"])
+def test_a_file_that_is_locked_at_the_end_is_not_called_half_migrated(db, upgrade, other_program, no_wait, monkeypatch, own_work) -> None:
+    """A big save lets nobody read meanwhile, so the numbers of the upgrade's connection cannot be seen when it ends."""
+    before, tell = db.read_bytes(), other_program(db)
+
+    def locks() -> None:
+        tell("BEGIN EXCLUSIVE")
+        tell(SAVE)
+
+    def step(_db) -> None:
+        locks()
+        raise RuntimeError("step failed")
+
+    patch_migration(monkeypatch, LAST_STEP, _commits_then(locks) if own_work else step)
+    told = upgrade(db)
+    assert tell("COMMIT") == "[]\n"
+    _assert_may_be(db, before, told)
+    assert "of_the_other" in _alternatives(db) and ("half_migrated" in _alternatives(db)) == own_work
+
+
+def test_the_advice_for_a_locked_file_keeps_its_other_names(db, tmp_path) -> None:
+    backup = Path(shutil.copy2(db, mb.backup_path(db)))
+    _hard_link(db, tmp_path / "other_name.sqlite")
+    told = mb._kept_apart(db, backup, other_programs.State.UNCLEAR)
+    _assert_may_be(db, db.read_bytes(), told)
+    assert "has 2 names (hard links)" in told and f"copy the contents of {backup} into {db}" in told and "rename" not in told
+
+
+@pytest.mark.parametrize("ends, state", [("ROLLBACK", "UNTOUCHED"), ("COMMIT", "UNCLEAR")])
+def test_a_file_that_was_locked_for_a_while_is_looked_at_again(db, other_program, no_wait, ends, state) -> None:
+    """When nobody has saved since the copy, the upgrade has not either.  When somebody has, it is not known who."""
+    tell = other_program(db)
+    with other_programs.OtherPrograms(db) as others:
+        mb.make_backup(db, others)
+        with closing(sqlite3.connect(db)) as own, other_programs.own_connection(own):
+            tell("BEGIN EXCLUSIVE")
+            tell(SAVE)
+        tell(ends)
+        others.finish()
+        assert others.state is other_programs.State[state]
+
+
+def test_a_file_that_was_locked_in_vain_is_restored_after_a_later_step(db, other_program, no_wait) -> None:
+    """Nobody has saved when the next connection begins, so what comes then is the upgrade's own."""
+    before, tell = db.read_bytes(), other_program(db)
+    with other_programs.OtherPrograms(db) as others:
+        backup = mb.make_backup(db, others)
+        with closing(sqlite3.connect(db)) as own, other_programs.own_connection(own):
+            tell("BEGIN EXCLUSIVE")
+        tell("ROLLBACK")
+        _save_half(db)
+        assert mb.restore_from_backup(db, backup, others)
+        assert others.found is other_programs.State.OURS and db.read_bytes() == before
+
+
+def test_a_file_that_was_locked_when_a_connection_began_is_not_called_untouched(db, other_program, no_wait) -> None:
+    """The numbers from the start of that connection are not known, and then it saves."""
+    tell = other_program(db)
+    with other_programs.OtherPrograms(db) as others:
+        mb.make_backup(db, others)
+        tell("BEGIN EXCLUSIVE")
+        with closing(sqlite3.connect(db, timeout=0.05)) as own, other_programs.own_connection(own):
+            tell("ROLLBACK")
+            with closing(sqlite3.connect(db)) as second, other_programs.own_connection(second):
+                second.execute("SELECT count(*) FROM alternative").fetchall()
+            own.execute("INSERT INTO alternative (name) VALUES ('half_migrated')")
+            own.commit()
+        others.finish()
+        assert others.state is other_programs.State.UNCLEAR
+
+
+# ── interrupted while the state is noted ─────────────────────────────────────────────────────────────────────────
+
+class _InterruptedAt:
+    """Ctrl+C at the line number *at* of those of *modules* that run in the body, counted from 0; none when fewer run."""
+
+    def __init__(self, at: int, *modules) -> None:
+        self.at, self.count, self.where = at, 0, ""
+        self._files = {module.__file__ for module in modules}
+
+    def _trace(self, frame, event, _arg):
+        if frame.f_code.co_filename not in self._files:
+            return None
+        if event == "line":
+            self.count += 1
+            if self.count == self.at + 1:
+                self.where = f"{frame.f_code.co_name}:{frame.f_lineno}"
+                raise KeyboardInterrupt
+        return self._trace
+
+    def __enter__(self) -> _InterruptedAt:
+        self._outer = sys.gettrace()
+        sys.settrace(self._trace)
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        sys.settrace(self._outer)
+
+
+def _by_the_engine(path: Path, meanwhile: Callable[[], object]) -> None:
+    engine = sqlalchemy.create_engine(f"sqlite:///{path}", poolclass=sqlalchemy.pool.NullPool)
+    with engine.connect() as connection:
+        connection.execute(sqlalchemy.text("INSERT INTO alternative (name) VALUES ('half_migrated')"))
+        connection.commit()
+        meanwhile()
+
+
+def _by_sqlite(path: Path, meanwhile: Callable[[], object]) -> None:
+    with closing(sqlite3.connect(path)) as own, other_programs.own_connection(own):
+        own.execute("INSERT INTO alternative (name) VALUES ('half_migrated')")
+        own.commit()
+        meanwhile()
+
+
+@pytest.mark.parametrize("other", [False, True], ids=["alone", "another saves"])
+@pytest.mark.parametrize("work", [_by_the_engine, _by_sqlite])
+def test_ctrl_c_at_any_line_of_the_watch_loses_neither_file(db, other_program, tmp_path, capsys, work, other) -> None:
+    """Of the steps and of the restore after them.  By hand: while the database is not the one from before, the copy is there and whole;
+    what the other program saved is in the database; and nobody calls a changed database not upgraded."""
+    before, tell = db.read_bytes(), other_program(db)
+    at = 0
+    while True:
+        db.write_bytes(before)
+        mb.backup_path(db).unlink(missing_ok=True)
+        saved = []
+        try:
+            with mb.restored_on_failure(db), _InterruptedAt(at, other_programs) as interrupt:
+                work(db, (lambda: saved.append(tell(SAVE))) if other else lambda: None)
+                raise RuntimeError("step failed")
+        except (KeyboardInterrupt, RuntimeError):
+            pass
+        _assert_neither_lost(db, before, bool(saved), capsys.readouterr().out, interrupt.where)
+        if not interrupt.where:
+            break
+        at += 1
+    assert at > 30
+
+
+@pytest.mark.parametrize("names", [1, 2])
+@pytest.mark.parametrize("other", [False, True], ids=["alone", "another saves"])
+def test_a_second_ctrl_c_at_any_line_of_the_restore_loses_neither_file(db, other_program, tmp_path, capsys, other, names) -> None:
+    if names == 2:
+        _hard_link(db, tmp_path / "other_name.sqlite")
+    before, tell = db.read_bytes(), other_program(db)
+    at = 0
+    while True:
+        db.write_bytes(before)
+        mb.backup_path(db).unlink(missing_ok=True)
+        interrupt = _InterruptedAt(at, other_programs, mb)
+        try:
+            with other_programs.OtherPrograms(db) as others:
+                backup = mb.make_backup(db, others)
+                _save_half(db)
+                if other:
+                    tell(SAVE)
+                with interrupt:
+                    mb.restore_from_backup(db, backup, others)
+        except (KeyboardInterrupt, mb.OtherProgramError):
+            pass
+        _assert_neither_lost(db, before, other, capsys.readouterr().out, interrupt.where)
+        if not interrupt.where:
+            break
+        at += 1
+    assert at > 30
+
+
+def _assert_neither_lost(path: Path, before: bytes, other_saved: bool, told: str, where: str) -> None:
+    if path.read_bytes() != before:
+        assert mb.backup_path(path).exists() and mb.backup_path(path).read_bytes() == before, where
+        assert "was not upgraded" not in told, where
+    if other_saved:
+        assert "of_the_other" in _alternatives(path), where
+
+
+@pytest.mark.parametrize("step_fails", [False, True], ids=["good upgrade", "failed step"])
+def test_ctrl_c_while_the_end_of_the_upgrade_is_noted_restores_the_file(db, tmp_path, monkeypatch, capsys, step_fails) -> None:
+    """The connection is open still, and the restore asks it again."""
+    before, read, interrupted = _files(tmp_path), other_programs._schema_version, []
+
+    def interrupt(connection) -> int:
+        if db.read_bytes() != before["m.sqlite"] and not interrupted:
+            interrupted.append(True)
+            raise KeyboardInterrupt
+        return read(connection)
+
+    monkeypatch.setattr(other_programs, "_schema_version", interrupt)
+    if step_fails:
+        patch_migration(monkeypatch, LAST_STEP, fails_after_a_commit(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        migrate_database(str(db))
+    assert interrupted and "the database was restored" in capsys.readouterr().out
+    assert _files(tmp_path) == before
 
 
 # ── another program reads, writes or replaces the file ───────────────────────────────────────────────────────────
@@ -730,6 +944,63 @@ def test_the_copy_is_not_written_over_what_was_saved_while_windows_refused_the_r
         else:
             assert mb.restore_from_backup(db, backup, others)
             assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("when", ["never", "before the first try", "between two tries"])
+def test_what_is_saved_between_two_tries_of_the_rename_is_kept_on_windows(db, other_program, tmp_path, monkeypatch, when) -> None:
+    """Another program has the file open at the first try, saves and closes it, and the next try would go through."""
+    before, tell, place, tries = _files(tmp_path), other_program(db), os.replace, []
+    aside = other_programs.OtherPrograms.step_aside
+
+    def stepped_aside(self) -> None:
+        aside(self)
+        if when == "before the first try":
+            tell(SAVE)
+
+    def refused_once(source, target) -> None:
+        tries.append(target)
+        if len(tries) == 1:
+            if when == "between two tries":
+                tell(SAVE)
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        place(source, target)
+
+    with other_programs.OtherPrograms(db) as others:
+        backup = mb.make_backup(db, others)
+        _save_half(db)
+        monkeypatch.setattr(atomic, "_WINDOWS", True)
+        monkeypatch.setattr(mb, "_WINDOWS", True)
+        monkeypatch.setattr(other_programs.OtherPrograms, "step_aside", stepped_aside)
+        monkeypatch.setattr(os, "replace", refused_once)
+        if when == "never":
+            assert mb.restore_from_backup(db, backup, others)
+            assert len(tries) == 2 and _files(tmp_path) == before
+        else:
+            with pytest.raises(mb.OtherProgramError) as raised:
+                mb.restore_from_backup(db, backup, others)
+            _assert_kept_apart(db, before["m.sqlite"], str(raised.value))
+
+
+def test_a_file_that_takes_the_name_between_two_tries_of_the_rename_is_left_alone_on_windows(db, old_databases, tmp_path, monkeypatch) -> None:
+    before, place = db.read_bytes(), os.replace
+    new = Path(shutil.copy2(old_databases[84], tmp_path / "new"))
+    of_the_new = new.read_bytes()
+
+    def refused_once(source, target) -> None:
+        if new.exists():
+            place(new, db)
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        place(source, target)
+
+    with other_programs.OtherPrograms(db) as others:
+        backup = mb.make_backup(db, others)
+        _save_half(db)
+        monkeypatch.setattr(atomic, "_WINDOWS", True)
+        monkeypatch.setattr(mb, "_WINDOWS", True)
+        monkeypatch.setattr(os, "replace", refused_once)
+        with pytest.raises(mb.OtherProgramError, match="another file has its name now"):
+            mb.restore_from_backup(db, backup, others)
+    assert _files(tmp_path) == {"m.sqlite": of_the_new, "m.sqlite.premigration.bak": before}
 
 
 def test_the_copy_stays_when_the_file_is_not_the_same_after_it_was_written_over(db, tmp_path, monkeypatch) -> None:

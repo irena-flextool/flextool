@@ -7,6 +7,9 @@ only watches, is open from before the copy until the restore.  It covers the tim
 has saved: its number has moved then, and theirs has not.  The connections of Spine's library
 are found by SQLAlchemy's events, in the thread of the upgrade; code that connects by ``sqlite3`` to write uses :func:`own_connection`.
 
+What is not known counts as saved by the upgrade: from the start of a connection until its end has been noted, the state is
+:attr:`State.UNCLEAR`, so an interruption at any point leaves both files, or the next look asks the connection again.
+
 A commit of the upgrade that could be neither finished nor taken back (a full disk) moves the number of its own connection too.  It
 leaves a journal that nobody holds, which SQLite tells from that of a running program (``left_journal.has_unfinished_commit``)."""
 
@@ -47,6 +50,7 @@ class State(Enum):
     SAVED = "the upgrade and another program have saved: both files stay"
     IN_USE = "the upgrade has saved, and another program keeps the file locked: both files stay"
     REPLACED = "another file has the name of the database: both files stay"
+    UNCLEAR = "nobody can tell whether the upgrade has saved, as another program locked the file, or as it was interrupted: both files stay"
     MIXED = "somebody wrote in the file while the copy was written over it: both files stay"
 
 
@@ -63,6 +67,8 @@ class _Own:
     schema: int
     #: How many rows it had changed at its last commit.
     rows: int = 0
+    #: Whether a commit of it was cut off: its number has moved then without another program.
+    cut_off: bool = False
 
 
 class OtherPrograms:
@@ -75,6 +81,9 @@ class OtherPrograms:
         #: The state in which the restore found the file (it is another file afterwards).
         self.found: State | None = None
         self._ours = False
+        #: Whether a connection of the upgrade could not be asked at its start or its end: if anybody has saved since the last look, nobody
+        #: knows who.
+        self._unclear = False
         self._cut_off = False
         self._in_use = False
         self._file: tuple[int, int] | None = None
@@ -86,10 +95,13 @@ class OtherPrograms:
     @property
     def state(self) -> State:
         there = _identity(self.path)
-        if there is not None and there != self._file:
-            return State.REPLACED
-        if not self._ours and there is not None:
-            return State.UNTOUCHED
+        if there is not None:
+            if there != self._file:
+                return State.REPLACED
+            if self._own or self._unclear:
+                return State.UNCLEAR
+            if not self._ours:
+                return State.UNTOUCHED
         if self.saved:
             return State.SAVED
         if self._in_use:
@@ -143,12 +155,15 @@ class OtherPrograms:
     def lock_out(self, *, readers: bool) -> None:
         """Let nobody save (with *readers*: nor read) in the file until :meth:`release`, if :attr:`state` still allows the restore
         then.  Nothing for a file that SQLite cannot read."""
+        if self.state not in MAY_RESTORE:
+            self.release()
+            return
         begin = "BEGIN EXCLUSIVE" if readers else "BEGIN IMMEDIATE"
         try:
             if self._counter is not None:       # (after :meth:`step_aside`)
                 self._connect()
                 self._watching.execute(begin)
-                self.saved = self.saved or _change_counter(self.path) != self._counter
+                self.look_again()
             elif self._watching is not None:
                 self._take_back_left()
                 self._watching.execute(begin)
@@ -167,11 +182,17 @@ class OtherPrograms:
             self.release()
 
     def step_aside(self) -> None:
-        """Close the watching connection, as Windows replaces no file that is open; the next :meth:`lock_out` still tells whether
-        somebody saved meanwhile."""
+        """Close the watching connection, as Windows replaces no file that is open; :meth:`look_again` and the next :meth:`lock_out`
+        still tell whether somebody saved meanwhile."""
         if self._watching is not None:
             self._counter = _change_counter(self.path)
             self.release()
+
+    def look_again(self) -> None:
+        """After :meth:`step_aside`, without a lock: has somebody saved since?  (Another file of that name, :attr:`state` sees itself.)"""
+        with suppress(FileNotFoundError):
+            if self._counter is not None and _change_counter(self.path) != self._counter:
+                self.saved = True
 
     def release(self) -> None:
         if self._watching is not None:
@@ -194,16 +215,18 @@ class OtherPrograms:
                 self._ours = True
 
     def _compare(self) -> None:
-        seen, self._seen = self._seen, _data_version(self._watching)
-        self.saved = self.saved or self._seen != seen
+        now = _data_version(self._watching)
+        if now == self._seen:
+            self._unclear = False               # (nobody has saved, so the upgrade has not either)
+        elif not self._unclear:
+            self.saved = True
+            self._seen = now
 
-    def _take_back_left(self) -> bool:
+    def _take_back_left(self) -> None:
         """Let SQLite take back a commit that was cut off, by a connection of its own: for the others the file is then as it was before
         that commit, and their numbers do not move."""
-        left = has_unfinished_commit(self.path)
-        if left:
+        if has_unfinished_commit(self.path):
             take_back(self.path, 0)
-        return left
 
     def begin_own(self, connection: sqlite3.Connection) -> None:
         """A *connection* of the upgrade begins.  What was saved before it, the watching one tells; from now on it tells itself."""
@@ -213,9 +236,12 @@ class OtherPrograms:
             own = _Own(connection, _data_version(connection), _schema_version(connection))
         except sqlite3.Error as exc:
             self._cannot_tell(exc)
-            return
-        if not self._own:
-            self._look()
+            if not self._unclear:
+                return
+            own = _Own(connection, 0, 0)        # (it can still save; its numbers are not used)
+        else:
+            if not self._own:
+                self._look()
         self._own[id(connection)] = own
 
     def committed(self, connection: sqlite3.Connection) -> None:
@@ -224,37 +250,44 @@ class OtherPrograms:
             own.rows = connection.total_changes
 
     def end_own(self, connection: sqlite3.Connection) -> None:
-        """A *connection* of the upgrade ends.  If it has seen no other save, neither before nor after the look of the watching one,
-        what that one sees are the upgrade's own.  If it has, the upgrade has saved too when the connection has committed changed rows or
-        when the tables are others."""
-        own = self._own.pop(id(connection), None)
+        """A *connection* of the upgrade ends.  It is forgotten last: when this is interrupted, the state stays unclear, and
+        :meth:`finish` asks the connection again."""
+        own = self._own.get(id(connection))
         if own is None or self._watching is None:
             return
         try:
-            connection.rollback()
-            connection.execute(f"PRAGMA busy_timeout = {int(SHORT_WAIT_S * 1000)}")
-            cut_off = self._take_back_left()
-            first, seen, schema, last = (_data_version(connection), _data_version(self._watching), _schema_version(connection),
-                                         _data_version(connection))
+            self._note_end(own)
         except sqlite3.Error as exc:
             self._cannot_tell(exc)
+        del self._own[id(connection)]
+
+    def _note_end(self, own: _Own) -> None:
+        """If *own* has seen no other save, neither before nor after the look of the watching one, what that one sees are the upgrade's
+        own.  If it has, the upgrade has saved too when the connection has committed changed rows or when the tables are others.  A second
+        call, after an interruption, notes the same."""
+        connection = own.connection
+        connection.rollback()
+        if self._unclear:
             return
-        others = not first == last == own.version
-        if cut_off or (seen != self._seen and (not others or own.rows or schema != own.schema)):
+        connection.execute(f"PRAGMA busy_timeout = {int(SHORT_WAIT_S * 1000)}")
+        if has_unfinished_commit(self.path):
+            self._ours = self._cut_off = own.cut_off = True
+            take_back(self.path, 0)
+        first, seen, schema, last = (_data_version(connection), _data_version(self._watching), _schema_version(connection),
+                                     _data_version(connection))
+        others = not own.cut_off and not first == last == own.version
+        if seen != self._seen and (not others or own.rows or schema != own.schema):
             self._ours = True
-        if cut_off:
-            self._cut_off = True
-        elif others:
+        if others:
             self.saved = True
         self._seen = seen
 
     def _cannot_tell(self, exc: sqlite3.Error) -> None:
         logger.debug("%s: %s", self.path, exc)
-        self._ours = True
-        if is_busy(exc):
-            self.saved = True                   # (another program was saving, for longer than the wait)
+        if is_busy(exc) or isinstance(exc, sqlite3.ProgrammingError):
+            self._unclear = True                # (another program was saving for longer than the wait, or the connection is closed already)
         else:
-            self._cut_off = True
+            self._ours = self._cut_off = True
 
     def _is_of_the_file(self, connection: sqlite3.Connection) -> bool:
         file = next((row[2] for row in connection.execute("PRAGMA database_list").fetchall() if row[1] == "main"), "")
