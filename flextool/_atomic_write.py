@@ -144,11 +144,13 @@ def write_text_atomic(path: Path, text: str, *, private: bool = False) -> None:
 
 
 # --- copying a file ----------------------------------------------------------------------------------------------
-def copy_file_atomic(source: Path, target: Path, *, keep_owner: bool = True, finish: Callable[[Path], None] | None = None) -> None:
+def copy_file_atomic(source: Path, target: Path, *, keep_owner: bool = True, finish: Callable[[Path], None] | None = None,
+                     temp: Path | None = None) -> None:
     """Make *target* a copy of *source* (its mode and times too, and with *keep_owner* its owner and group where this user may give
     them away) through a temp file and ``os.replace``: under the name *target* there is a whole copy, on the disk, or what was there
-    before.  *finish* gets the temp file when the copy is made, and an error of it leaves *target* as it was."""
-    temp = temp_name(target)
+    before.  *finish* gets the temp file when the copy is made, and an error of it leaves *target* as it was.  *temp* is for a caller that
+    lets nobody else write *target*: the temp file, in place of the longer :func:`temp_name`."""
+    temp = temp or temp_name(target)
     try:
         shutil.copy2(source, temp)
         if keep_owner:

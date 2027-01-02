@@ -144,8 +144,9 @@ def _copy_db(path: Path, folder: Path, index: int) -> Path:
     """A copy of an input database to run from, so the user's file is never opened by a run.
 
     SQLite's backup (read-only on the source) takes what is in a ``-wal`` file too; if the file cannot be opened
-    that way, it is copied as a file (with its ``-wal``).
+    that way, it is copied with all that was saved, or refused (``database_copy.copy_whole``).
     """
+    from flextool.update_flextool.database_copy import DatabaseCopyError, copy_whole
     from flextool.update_flextool.frozen import _connect_ro
 
     folder.mkdir(parents=True, exist_ok=True)
@@ -161,11 +162,10 @@ def _copy_db(path: Path, folder: Path, index: int) -> Path:
         finally:
             src.close()
     except sqlite3.Error:
-        target.unlink(missing_ok=True)
-        shutil.copy2(path, target)
-        wal = path.with_name(path.name + "-wal")
-        if wal.is_file():
-            shutil.copy2(wal, target.with_name(target.name + "-wal"))
+        try:
+            copy_whole(path, target)
+        except DatabaseCopyError as exc:
+            raise SystemExit(f"{path} cannot be run: {exc}") from None
     return target
 
 

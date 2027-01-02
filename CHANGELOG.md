@@ -269,7 +269,8 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
     database.  Now a file of that name is always whole, and the next upgrade goes on.  A cut-off copy that an
     older FlexTool left is recognised, and the message says to delete it, not the database.
   - *Another program, such as Spine DB Editor, saved in the database during an upgrade that then failed or was cancelled*: its changes were lost, and FlexTool said that the database was restored.  Now both files stay, and the
-    message says what each holds and what to do.
+    message says what each holds and what to do.  The same when another file took the name of the database meanwhile (a program that synchronises files).  When the upgrade had saved
+    nothing yet, the database stays as it is, with those changes, and the message says that it was not upgraded.
   - *Changes that are not in the database file yet* (a database in SQLite's WAL mode that another program has open) were missing in the copy, and in the one of `--copy-to`.  Such a database is now not upgraded until the program is
     closed.
   - *A database with several hard links* is put back under all its names, and a restored file keeps its group.  `--copy-to` and *Upgrade a copy* now work for a read-only database.

@@ -11,8 +11,9 @@ A migration that crosses :data:`KEPT_COPY_VERSION` (the storage class of 4.8.0: 
 copy on success as ``<db>.v<old version>.bak`` (:func:`keep_or_remove_backup`), never over an existing one.  A test
 copy of a FlexTool test build (``project_paths.is_test_copy``) keeps no copy: its original is the copy.
 
-What another program saves in the database meanwhile is not in the copy (:mod:`flextool.update_flextool.other_programs`): then, and
-when one is writing at that moment, both files stay (:class:`OtherProgramError` says what each holds).
+What another program saves in the database meanwhile is not in the copy.  ``other_programs.State`` lists what the restore can find, and
+what becomes of the two files: both stay when the copy lacks something (:class:`OtherProgramError` says what each holds), and the database
+stays alone when the migration has saved nothing in it.
 
 Whenever the copy cannot be put back (a failure or an interruption during the restore), it is kept and its path is
 printed with how to recover the original by hand.  A copy left from such a migration is never overwritten: a new
@@ -29,12 +30,14 @@ import sqlite3
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import BinaryIO
 
-from flextool._atomic_write import copy_file_atomic, flush_to_disk, retry_sharing, temp_writer
+from flextool._atomic_write import copy_file_atomic, retry_sharing
 from flextool.source_files import side_files
 from flextool.update_flextool import other_programs
+from flextool.update_flextool.frozen import read_db_version_ro, ro_uri
 from flextool.update_flextool.left_journal import is_busy, may_write, wal_that_stays
-from flextool.update_flextool.other_programs import OtherPrograms
+from flextool.update_flextool.other_programs import MAY_RESTORE, OtherPrograms, State
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +45,7 @@ logger = logging.getLogger(__name__)
 _WINDOWS = os.name == "nt"
 #: From this byte on, SQLite's locks close a file on Windows for every other handle too.
 _LOCKED_FROM = 0x40000000
+_CHUNK = 1 << 20
 
 
 class MigrationBackupError(RuntimeError):
@@ -54,12 +58,14 @@ class MigrationRestoreError(RuntimeError):
 
 
 class OtherProgramError(MigrationRestoreError):
-    """The database could not be restored, as another program has saved in it meanwhile or is using it."""
+    """The database was not restored, as another program has saved in it meanwhile, is using it or has replaced it."""
 
 
 #: A migration from below this data version to it or above keeps the copy of the database it migrated.
 KEPT_COPY_VERSION = 85
 _COPY_SUFFIX = ".premigration.bak"
+#: The copy while it is written.  No longer than the name of the copy itself: a longer one would refuse databases with long names.
+_UNFINISHED_SUFFIX = ".premigration.tmp"
 
 
 def backup_path(db_path: Path) -> Path:
@@ -75,17 +81,32 @@ def recovery_text(db_path: Path, backup: Path) -> str:
 
 def _by_hand(db_path: Path, backup: Path) -> str:
     """How to put *backup* in the place of *db_path*.  What SQLite keeps beside the old file would be written into the new one."""
-    sides = f"and, if they are there, {db_path.name}-journal and {db_path.name}-wal"
+    journal, wal, names = f"{db_path.name}-journal", f"{db_path.name}-wal", 1
+    with contextlib.suppress(OSError):
+        names = db_path.stat().st_nlink
+    if names > 1:
+        return (f"delete {journal} and {wal}, if they are there, copy the contents of {backup} into {db_path} (with cp, or copy on Windows, in a "
+                f"terminal; the file has {names} names (hard links), and the others would keep the old contents if this one were deleted) and "
+                f"delete {backup.name}")
+    sides = f"and, if they are there, {journal} and {wal}"
     if backup.parent == db_path.parent:
         return f"delete {db_path.name} {sides}, and rename {backup.name} to {db_path.name}"
     return f"delete {db_path} {sides}, and move {backup} to {db_path}"
 
 
-def _kept_apart(db_path: Path, backup: Path, why: str) -> str:
-    """What the two files hold when *db_path* was not replaced by its copy *backup*: another program ``saved`` in it or is ``using`` it."""
-    what, held = (("another program saved changes in it meanwhile", "holds those changes") if why == "saved" else
-                  ("another program is using it", "holds what that program saves now"))
-    return (f"The database was not put back as it was before the migration, because {what}. {db_path} is half migrated and {held}: do "
+def _kept_apart(db_path: Path, backup: Path, state: State) -> str:
+    """What the two files hold when *db_path* was not replaced by its copy *backup*, because of *state*."""
+    if state is State.REPLACED:
+        return (f"The database was not put back as it was before the migration, because another file has its name now: a program that "
+                f"synchronises files, for example, put it there meanwhile. {db_path} is that other file, and {backup} is the whole database from "
+                f"before the migration. Look which of the two you need. For the other file, delete {backup.name}. For the database from before, "
+                f"close every program that uses the other file, {_by_hand(db_path, backup)} (both in {db_path.parent}).")
+    what, held = {
+        State.SAVED: ("another program saved changes in it meanwhile", "half migrated and holds those changes"),
+        State.IN_USE: ("another program is using it", "half migrated, and what that program saves from now on is only there"),
+        State.MIXED: ("another program wrote in it at the same time", "a mix of the two and damaged"),
+    }[state]
+    return (f"The database was not put back as it was before the migration, because {what}. {db_path} is {held}: do "
             f"not use it. {backup} is the whole database from before the migration, without what another program saved since. Close every "
             f"program that uses the database, {_by_hand(db_path, backup)} (both in {db_path.parent}); then make the changes that are "
             "missing again.")
@@ -120,18 +141,33 @@ def kept_copy_error(db_path: Path, backup: Path) -> MigrationBackupError:
 
 
 def _is_cut_off(backup: Path) -> bool:
-    """Whether *backup* is surely shorter than the SQLite file that it began to copy, as FlexTool 4.9.0 and before could leave it.  The
-    header has the size in pages, which counts when the two commit counters in it agree."""
+    """Whether *backup* is surely only the beginning of the SQLite file that it began to copy, as FlexTool 4.9.0 and before could leave it.
+    The header has the size in pages, which counts when the two commit counters in it agree.  A file can have its full length before its
+    contents (Windows): then it ends in zeros.  The last page of a whole database can be empty too, so SQLite looks at the pages."""
     with contextlib.suppress(OSError), open(backup, "rb") as file:
         header = file.read(100)
         size = os.fstat(file.fileno()).st_size
         magic = b"SQLite format 3\0"
-        if len(header) < 100 or not header.startswith(magic):
-            return len(header) < 100 and header[:16] == magic[:len(header)]
+        if len(header) < 100:
+            return header[:16] == magic[:len(header)]
+        file.seek(-min(size, 512), os.SEEK_END)     # (512: the smallest page)
+        if not file.read().strip(b"\0"):
+            return not _is_sound(backup)
+        if not header.startswith(magic):
+            return False
         page = int.from_bytes(header[16:18], "big")
         pages = int.from_bytes(header[28:32], "big")
         return header[24:28] == header[92:96] and size < pages * (65536 if page == 1 else page)
     return False
+
+
+def _is_sound(backup: Path) -> bool:
+    """Whether all pages of the SQLite file *backup* are there; reads the whole file, and leaves nothing beside it."""
+    try:
+        with contextlib.closing(sqlite3.connect(ro_uri(backup) + "&immutable=1", uri=True)) as connection:
+            return connection.execute("PRAGMA quick_check(1)").fetchall() == [("ok",)]
+    except sqlite3.Error:
+        return False
 
 
 def refuse_kept_copy(db_path: Path, asked: Path | None = None) -> None:
@@ -159,17 +195,11 @@ def _open_wal_error(db_path: Path, wal: Path) -> MigrationBackupError:
         f"and migrate again.{alone}")
 
 
-def _delete_cut_off_copies(db_path: Path) -> None:
-    """Delete what a process that was killed while it copied *db_path* left.  The migration lock is held, so nobody is writing one."""
-    for left in list(db_path.parent.iterdir()):
-        if left.name.rsplit(".", 3)[0] == backup_path(db_path).name and temp_writer(left.name) is not None:
-            remove_backup(left)
-
-
 def make_backup(db_path: Path, others: OtherPrograms) -> Path:
     """Copy *db_path* to :func:`backup_path` and return that path; *others* watches the file from then on.
 
-    The copy gets that name only when it is whole and on the disk.  Raises :class:`MigrationBackupError` (the file is unchanged, no
+    The copy gets that name only when it is whole and on the disk.  (Until then it is ``<db>.premigration.tmp``, which a killed process
+    leaves; the migration lock is held, so nobody else is writing it.)  Raises :class:`MigrationBackupError` (the file is unchanged, no
     partial copy is left) when a copy from an earlier migration is still there (:func:`refuse_kept_copy`), when another program is
     writing or has changes that are not in the file yet (:func:`refuse_open_wal`), when the disk has no room for the copy, or when it
     cannot be written.
@@ -177,7 +207,8 @@ def make_backup(db_path: Path, others: OtherPrograms) -> Path:
     backup = backup_path(db_path)
     refuse_kept_copy(db_path)
     refuse_open_wal(db_path)
-    _delete_cut_off_copies(db_path)
+    unfinished = db_path.with_name(db_path.name + _UNFINISHED_SUFFIX)
+    remove_backup(unfinished)
     size = db_path.stat().st_size
     try:
         free = shutil.disk_usage(db_path.parent).free
@@ -192,7 +223,7 @@ def make_backup(db_path: Path, others: OtherPrograms) -> Path:
             wal = db_path.with_name(db_path.name + "-wal")
             if wal.exists() and wal.stat().st_size:
                 raise _open_wal_error(db_path, wal)
-            copy_file_atomic(db_path, backup)
+            copy_file_atomic(db_path, backup, temp=unfinished)
     except BaseException as exc:
         with contextlib.suppress(OSError):
             backup.unlink(missing_ok=True)
@@ -212,17 +243,23 @@ def make_backup(db_path: Path, others: OtherPrograms) -> Path:
 
 
 def restore_from_backup(db_path: Path, backup: Path, others: OtherPrograms) -> bool:
-    """Put the pre-migration copy *backup* back as *db_path*; ``True`` on success (the copy is then gone).
+    """Put the pre-migration copy *backup* back as *db_path*; ``True`` on success (the copy is then gone).  A file in which the migration
+    has saved nothing stays as it is, with what another program saved in it (:func:`outcome_text` tells the two apart).
 
     The copy replaces the file in one rename (``os.replace``: atomic, needs no space), so the file is either the
     migrated one or the original, never a mix.  Only where Windows refuses the rename because another program holds
     the file is the copy written over it instead (said on the console), and everywhere when the file has several names (hard links);
-    the copy is deleted only after that write is on the disk.  What SQLite left beside the file of the aborted migration (:func:`~flextool.source_files.side_files`: a journal
+    the copy is deleted only after that write is on the disk and compared with it.  What SQLite left beside the file of the aborted migration (:func:`~flextool.source_files.side_files`: a journal
     when a commit or its rollback failed) is removed first: it would be written into the restored file.  Nobody may write meanwhile: :class:`OtherProgramError` (both files stay)
-    when another program has saved in the file since the copy was made, or is writing in it now (*others*).  A failure is logged and gives ``False`` (the copy is kept); an
+    when *others* finds that the copy lacks something.  A failure is logged and gives ``False`` (the copy is kept); an
     interruption propagates (the copy is kept unless the rename completed).
     """
     try:
+        others.finish()
+        others.found = others.state
+        if others.found is State.UNTOUCHED:
+            remove_backup(backup)
+            return True
         several_names = db_path.exists() and db_path.stat().st_nlink > 1
         _lock_out(db_path, backup, others, readers=several_names)
         for side in side_files(db_path):
@@ -252,22 +289,45 @@ def restore_from_backup(db_path: Path, backup: Path, others: OtherPrograms) -> b
 
 
 def _lock_out(db_path: Path, backup: Path, others: OtherPrograms, *, readers: bool) -> None:
-    if why := others.lock_out(readers=readers):
-        raise OtherProgramError(_kept_apart(db_path, backup, why))
+    others.lock_out(readers=readers)
+    others.found = others.state
+    if others.found not in MAY_RESTORE:
+        raise OtherProgramError(_kept_apart(db_path, backup, others.found))
 
 
 def _write_over(db_path: Path, backup: Path, others: OtherPrograms) -> None:
-    """Give the file *db_path* the contents of *backup*, and delete that one when they are on the disk."""
+    """Give the file *db_path* the contents of *backup*, and delete that one when they are on the disk and nobody else wrote meanwhile
+    (:class:`OtherProgramError`)."""
     if _WINDOWS and backup.stat().st_size > _LOCKED_FROM:
         others.release()
-    shutil.copy2(backup, db_path)
-    flush_to_disk(db_path)
+    # (One handle for all: when a process closes a file, a POSIX system takes its locks away, and with them the one of *others*.)
+    with open(backup, "rb") as copy, open(db_path, "r+b") as file:
+        shutil.copyfileobj(copy, file, _CHUNK)
+        file.truncate()
+        file.flush()
+        os.fsync(file.fileno())
+        same = _same_contents(copy, file)
+    if not same:
+        raise OtherProgramError(_kept_apart(db_path, backup, State.MIXED))
+    shutil.copystat(backup, db_path)
     remove_backup(backup)
 
 
-def unsure_text(others: OtherPrograms) -> str:
-    """What to add to the word of a restore when a save of another program could not be told from the upgrade's own."""
-    return " If another program saved changes in it meanwhile, they are not in it." if others.unsure else ""
+def _same_contents(one: BinaryIO, other: BinaryIO) -> bool:
+    one.seek(0)
+    other.seek(0)
+    while (chunk := one.read(_CHUNK)) == other.read(_CHUNK):
+        if not chunk:
+            return True
+    return False
+
+
+def outcome_text(others: OtherPrograms, restored: str) -> str:
+    """What :func:`restore_from_backup` did when it succeeded, without the full stop; *restored* is the caller's word for a restore."""
+    if others.found is State.UNTOUCHED:
+        return ("the database was not upgraded, as FlexTool had saved nothing in it yet"
+                + ("; what another program saved in it meanwhile is there" if others.saved else ""))
+    return restored + (". If another program saved changes in it meanwhile, they are not in it" if others.found is State.CUT_OFF else "")
 
 
 def remove_backup(backup: Path) -> None:
@@ -346,11 +406,9 @@ def restored_on_failure(db_path: Path, *, keep_copy: bool = True) -> Iterator[No
 
     When the copy cannot be put back, it is kept, :func:`recovery_text` is printed and :class:`MigrationRestoreError`
     is raised from the original error.  An interruption during the restore also prints it (when the copy is still
-    there) and propagates.  When another program has saved in the file meanwhile, :class:`OtherProgramError` is raised from the
+    there) and propagates.  When the copy lacks what another program did meanwhile, :class:`OtherProgramError` is raised from the
     original error.
     """
-    from flextool.update_flextool.frozen import read_db_version_ro
-
     version_before = read_db_version_ro(db_path) if keep_copy else None
     with OtherPrograms(db_path) as others:
         backup = make_backup(db_path, others)
@@ -360,8 +418,8 @@ def restored_on_failure(db_path: Path, *, keep_copy: bool = True) -> Iterator[No
             try:
                 restored = restore_from_backup(db_path, backup, others)
                 if restored:
-                    print(f"{db_path}: the migration did not complete; the database was restored to its state before it"
-                          + (f".{unsure_text(others)}" if others.unsure else ""), flush=True)
+                    print(f"{db_path}: the migration did not complete; "
+                          f"{outcome_text(others, 'the database was restored to its state before it')}", flush=True)
             except OtherProgramError as kept:
                 why = f" ({exc})" if str(exc) else ""
                 raise OtherProgramError(f"The migration of {db_path} did not complete{why}. {kept}") from exc

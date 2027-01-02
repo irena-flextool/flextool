@@ -3,15 +3,17 @@ from __future__ import annotations
 
 import csv
 import io
+import os
+import sqlite3
 import subprocess
 import sys
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 
 import pytest
 
 from flextool.cli.cmd_time_runs import db_scenarios, main, phase_seconds
-from tests.db_utils import new_db
+from tests.db_utils import leave_unfinished_commit, new_db
 from tests.update_flextool._rerun import restamp_file
 
 _HEADER = ["phase", "subphase", "solve", "roll_index", "seconds", "started_at_iso", "cumulative_s"]
@@ -167,3 +169,26 @@ def test_scenarios_of_a_database(tmp_path: Path) -> None:
     restamp_file(path, 90)
     with pytest.raises(SystemExit, match="is at FlexTool data version 90"):
         db_scenarios(path)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the rights of a POSIX folder")
+def test_a_copy_to_run_from_is_without_a_change_that_was_cut_off(tmp_path: Path) -> None:
+    """A program was killed while it saved in a database of a folder that the user may not write, so SQLite cannot take the change back there."""
+    from flextool.cli import cmd_time_runs
+
+    folder = tmp_path / "archive"
+    folder.mkdir()
+    db = folder / "m.sqlite"
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("CREATE TABLE entity (name)")
+        connection.executemany("INSERT INTO entity VALUES (?)", [(f"entity_{i}",) for i in range(2000)])
+        connection.commit()
+    leave_unfinished_commit(db)
+    folder.chmod(0o555)
+    try:
+        copy = cmd_time_runs._copy_db(db, tmp_path / "copies", 1)
+    finally:
+        folder.chmod(0o755)
+    with closing(sqlite3.connect(copy)) as connection:
+        assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert connection.execute("SELECT count(*), sum(name LIKE '%unfinished') FROM entity").fetchall() == [(2000, 0)]

@@ -20,10 +20,10 @@ from flextool.update_flextool.migration_backup import (
     OtherProgramError,
     keep_or_remove_backup,
     make_backup,
+    outcome_text,
     recovery_text,
     refuse_kept_copy,
     restore_from_backup,
-    unsure_text,
 )
 from flextool.update_flextool.other_programs import OtherPrograms
 
@@ -99,7 +99,8 @@ def check_and_upgrade_database(
     mutating operation a byte-for-byte backup copy is taken.  On success the
     backup is deleted; if the migration is cancelled or fails, the backup is
     restored so the database is always left either fully upgraded or exactly
-    as it was found.  Only when another program has saved in it meanwhile do both files stay, and the message says what each holds.  The backup is taken lazily — a database that needs no
+    as it was found.  When another program has saved in it meanwhile, that stays (``other_programs.State``), and the message says what each
+    file holds.  The backup is taken lazily — a database that needs no
     upgrade is never copied.  Of a symbolic link, the file behind it is upgraded and its backup
     stands beside that file; the messages name both.
 
@@ -319,8 +320,8 @@ def _upgrade_locked(
         was_upgraded = False
         if _put_back():
             messages.append(
-                f"{name}: migration cancelled — the database was "
-                f"restored to its original state.{unsure_text(others)} Re-run to migrate it."
+                f"{name}: migration cancelled — {outcome_text(others, 'the database was restored to its original state')}. "
+                "Re-run to migrate it."
             )
         elif both_kept:
             failed = True
@@ -345,10 +346,9 @@ def _upgrade_locked(
         was_upgraded = False
         failed = True
         if _put_back():
+            restored = "the database was restored to its original state, so it is safe to keep using the unmigrated copy"
             messages.append(
-                f"{name}: migration FAILED — the database was restored "
-                f"to its original state, so it is safe to keep using the "
-                f"unmigrated copy.{unsure_text(others)} Please report this at {ISSUE_TRACKER_URL}: "
+                f"{name}: migration FAILED — {outcome_text(others, restored)}. Please report this at {ISSUE_TRACKER_URL}: "
                 f"copy the traceback below and, if possible, share the database "
                 f"file.\n\nError: {exc}\n\nTraceback:\n{tb_text}"
             )

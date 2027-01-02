@@ -98,6 +98,22 @@ def is_left_behind(exc: BaseException) -> bool:
     return False
 
 
+def has_unfinished_commit(path: Path) -> bool:
+    """Whether a program that is gone left an unfinished commit in the file *path*.  SQLite itself tells it, to a read-only connection: not
+    for the journal of a program that is running, however long its commit takes, nor for one that was emptied after a commit.  Does not
+    wait, and takes nothing back."""
+    from flextool.update_flextool.frozen import ro_uri
+
+    if not journal_of(path).exists():
+        return False
+    try:
+        with closing(sqlite3.connect(ro_uri(path), uri=True, timeout=0)) as connection:
+            connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    except sqlite3.Error as exc:
+        return is_left_behind(exc)
+    return False
+
+
 def take_back(path: Path, timeout: float = 30.0) -> None:
     """Let SQLite take the unfinished commit of the file *path* back; nothing if there is none.  :class:`JournalLeftError` when it
     cannot, SQLite's own error when another program has the file locked for longer than *timeout* seconds."""
@@ -134,5 +150,5 @@ def being_written(path: Path) -> bool:
 
 
 def is_busy(exc: sqlite3.Error) -> bool:
-    """Whether *exc* is that of a file that another connection has locked."""
-    return exc.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    """Whether *exc* is that of a file that another connection has locked.  (An error of the Python module itself has no code.)"""
+    return getattr(exc, "sqlite_errorcode", 0) & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)

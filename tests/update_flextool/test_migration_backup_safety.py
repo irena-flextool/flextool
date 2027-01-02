@@ -3,8 +3,9 @@ what another program saves meanwhile, the other names of the file and its group.
 
 Expected by hand.  An upgrade that does not complete, with no other program, leaves the folder with the names and the bytes that it
 had.  When another program saved, its change (an alternative ``of_the_other``) is in the database, ``<db>.premigration.bak`` has the
-bytes from before, and the message names both.  The kills are of a child process that ends itself at the named place, and the other program
-is a child process with its own ``sqlite3`` connection that does one thing each time it is told to: nothing depends on the time."""
+bytes from before, and the message names both; when the upgrade itself has saved nothing, the database stays as it is, without a copy.
+The kills are of a child process that ends itself at the named place, and the other program is a child process with its own ``sqlite3``
+connection that does one thing each time it is told to: nothing depends on the time."""
 
 from __future__ import annotations
 
@@ -18,14 +19,18 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+import sqlalchemy
 
 import flextool._atomic_write as atomic
 from flextool.cli import cmd_migrate_database
+from flextool.gui import db_version_check
 from flextool.gui.db_version_check import check_and_upgrade_database
+from flextool.input_data import _request
 from flextool.update_flextool import FLEXTOOL_DB_VERSION, list_default_repair, other_programs
 from flextool.update_flextool import migration_backup as mb
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.frozen import read_db_version_ro
+from flextool.update_flextool.left_journal import is_busy
 from flextool.update_flextool.migrate_before_run import migrate_or_report
 from tests.db_utils import leave_unfinished_commit
 from tests.update_flextool._rerun import patch_migration
@@ -104,7 +109,7 @@ def test_killed_while_the_copy_is_written_the_next_upgrade_goes_on(db, upgrade, 
     before = db.read_bytes()
     _killed(where, db)
     left = {path.name for path in tmp_path.iterdir()} - {"m.sqlite", "m.sqlite.migrate.lock"}
-    assert db.read_bytes() == before and len(left) == 1 and "m.sqlite.premigration.bak" not in left
+    assert db.read_bytes() == before and left == {"m.sqlite.premigration.tmp"}
     told = upgrade(db)
     assert read_db_version_ro(db) == FLEXTOOL_DB_VERSION and "premigration" not in told
     assert not {path.name for path in tmp_path.iterdir()} - {"m.sqlite", "m.sqlite.migrate.lock"}
@@ -121,20 +126,51 @@ def test_killed_in_a_step_the_copy_is_the_original_and_is_offered(db, upgrade, t
     assert "delete m.sqlite and, if they are there, m.sqlite-journal and m.sqlite-wal, and rename m.sqlite.premigration.bak to m.sqlite" in told
 
 
+@pytest.mark.parametrize("full_length", [False, True])
 @pytest.mark.parametrize("size", [0, 50, 200_000])
-def test_a_cut_off_copy_of_an_older_flextool_is_not_offered(db, tmp_path, size) -> None:
-    """FlexTool 4.9.0 and before wrote the copy under its final name."""
-    backup = mb.backup_path(db)
-    backup.write_bytes(db.read_bytes()[:size])
+def test_a_cut_off_copy_of_an_older_flextool_is_not_offered(db, tmp_path, size, full_length) -> None:
+    """FlexTool 4.9.0 and before wrote the copy under its final name.  Windows can give a file its full length before its contents."""
+    backup, whole = mb.backup_path(db), db.read_bytes()
+    backup.write_bytes(whole[:size].ljust(len(whole) if full_length else 0, b"\0"))
     before = _files(tmp_path)
     told = window(db)
     assert _files(tmp_path) == before
     assert "it is cut off" in told and f"Delete {backup.name}, not the database" in told and "rename" not in told
 
 
+def test_a_whole_copy_that_ends_in_an_empty_page_is_the_original(db, tmp_path) -> None:
+    """SQLite can fill the pages of a table that was deleted with zeros."""
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("PRAGMA secure_delete=ON")
+        connection.execute("CREATE TABLE filler AS SELECT hex(zeroblob(50000)) AS x")
+        connection.execute("DROP TABLE filler")
+    assert not db.read_bytes()[-512:].strip(b"\0")
+    shutil.copy2(db, mb.backup_path(db))
+    before = _files(tmp_path)
+    told = window(db)
+    assert "the copy is the original" in told and "cut off" not in told and _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_name_as_long_as_the_copy_allows_is_upgraded(upgrade, old_databases, tmp_path, monkeypatch, fails) -> None:
+    """Nothing beside the database has a longer name than ``<db>.premigration.bak``: a system takes 255 characters in a name, and Windows
+    often 259 in the whole path."""
+    length = 255 if os.name != "nt" else min(255, 259 - len(str(tmp_path)) - 1)
+    db = tmp_path / ("m".ljust(length - len(".sqlite.premigration.bak"), "m") + ".sqlite")
+    shutil.copy2(old_databases[OLD], db)
+    before = _files(tmp_path)
+    if fails:
+        patch_migration(monkeypatch, LAST_STEP, fails_after_a_commit(RuntimeError("step failed")))
+    told = upgrade(db)
+    if fails:
+        assert "restored to its" in told and _files(tmp_path) == before
+    else:
+        assert read_db_version_ro(db) == FLEXTOOL_DB_VERSION and [path.name for path in tmp_path.iterdir()] == [db.name]
+
+
 def test_only_the_cut_off_copies_of_this_database_are_deleted(db, tmp_path) -> None:
-    others = [f"{name}.premigration.bak.12-34.abcd.tmp" for name in ("a.m.sqlite", "m.sqlite2")] + ["m.sqlite.premigration.bak.old", "m.sqlite.tmp"]
-    for name in [*others, "m.sqlite.premigration.bak.12-34.abcd.tmp"]:
+    others = ["a.m.sqlite.premigration.tmp", "m.sqlite2.premigration.tmp", "m.sqlite.premigration.bak.old", "m.sqlite.tmp"]
+    for name in [*others, "m.sqlite.premigration.tmp"]:
         (tmp_path / name).write_bytes(b"left")
     migrate_database(str(db))
     assert sorted(path.name for path in tmp_path.iterdir()) == sorted([*others, "m.sqlite"])
@@ -157,6 +193,15 @@ def test_the_advice_to_recover_by_hand_names_what_sqlite_left(tmp_path) -> None:
         assert "delete m.sqlite and, if they are there, m.sqlite-journal and m.sqlite-wal, and rename" in text
 
 
+def test_the_advice_to_recover_by_hand_keeps_the_other_names_of_the_file(db, tmp_path) -> None:
+    """To delete the one name and rename the copy would leave the other name on the half migrated contents."""
+    backup = Path(shutil.copy2(db, mb.backup_path(db)))
+    _hard_link(db, tmp_path / "other_name.sqlite")
+    for text in (mb.recovery_text(db, backup), str(mb.kept_copy_error(db, backup)), mb._kept_apart(db, backup, other_programs.State.SAVED)):
+        assert "has 2 names (hard links)" in text and "delete m.sqlite-journal and m.sqlite-wal, if they are there" in text
+        assert f"copy the contents of {backup} into {db}" in text and "rename" not in text and "delete m.sqlite and" not in text
+
+
 # ── another program ──────────────────────────────────────────────────────────────────────────────────────────────
 
 _OTHER = """
@@ -169,6 +214,7 @@ for order in sys.stdin:
 connection.close()
 """
 SAVE = "INSERT INTO alternative (name) VALUES ('of_the_other')"
+LARGE = "CREATE TABLE large AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) SELECT i, hex(zeroblob(500)) AS x FROM n"
 
 
 @pytest.fixture
@@ -181,16 +227,28 @@ def other_program() -> Iterator[Callable[[Path], Callable[[str], str]]]:
                                    encoding="utf-8")
         started.append(program)
 
-        def tell(statement: str) -> str:
+        def tell(statement: str, wait: bool = True) -> str:
             program.stdin.write(statement + "\n")
             program.stdin.flush()
-            return program.stdout.readline() or str(program.wait())
+            return (program.stdout.readline() or str(program.wait())) if wait else ""
 
         return tell
 
     yield start
     for program in started:
         program.communicate()
+
+
+def _tell_at(connection: sqlite3.Connection, words: str, tell: Callable[..., str], statement: str) -> None:
+    """When *connection* begins a statement with *words* for the first time, the other program gets *statement*; nobody waits for it."""
+    orders = [statement]
+    connection.set_trace_callback(lambda sql: tell(orders.pop(), wait=False) if words in sql and orders else None)
+
+
+def _assert_not_touched(path: Path, told: str) -> None:
+    """The upgrade has saved nothing: the database is the one from before, and what another program saved is in it."""
+    assert sorted(file.name for file in path.parent.iterdir()) == [path.name]
+    assert "the database was not upgraded" in told and "half migrated" not in told and "restored" not in told
 
 
 def _assert_kept_apart(path: Path, before: bytes, told: str) -> None:
@@ -202,13 +260,204 @@ def _assert_kept_apart(path: Path, before: bytes, told: str) -> None:
     assert "restored to its" not in told
 
 
-@pytest.mark.parametrize("wal", [False, True], ids=["journal", "wal"])
-def test_what_another_program_saves_in_a_step_is_kept(db, upgrade, other_program, monkeypatch, wal) -> None:
-    if wal:
+@pytest.mark.parametrize("mode", ["DELETE", "PERSIST", "WAL"])
+def test_what_another_program_saves_in_a_step_is_kept(db, upgrade, other_program, monkeypatch, mode) -> None:
+    """After a commit of the step.  With ``PERSIST`` the journal of a commit that is done stays, emptied."""
+    if mode == "WAL":
         _use_wal(db)
     before = db.read_bytes()
-    patch_migration(monkeypatch, LAST_STEP, fails_after_a_commit(RuntimeError("step failed"), lambda: other_program(db)(SAVE)))
+
+    def saves() -> None:
+        tell = other_program(db)
+        tell(f"PRAGMA journal_mode={mode}")
+        tell(SAVE)
+
+    patch_migration(monkeypatch, LAST_STEP, _commits_then(saves))
     _assert_kept_apart(db, before, upgrade(db))
+
+
+@pytest.mark.parametrize("wal", [False, True], ids=["journal", "wal"])
+def test_a_save_that_ends_while_the_restore_waits_for_it_is_kept(db, upgrade, other_program, monkeypatch, wal) -> None:
+    """The other program has its journal when the step fails, and gets the order to commit when the restore asks for the lock."""
+    if wal:
+        _use_wal(db)
+    before, tell, connect = db.read_bytes(), other_program(db), other_programs.OtherPrograms._connect
+
+    def connected(self) -> None:
+        connect(self)
+        _tell_at(self._watching, "BEGIN IMMEDIATE", tell, "COMMIT")
+
+    def begins() -> None:
+        tell("BEGIN IMMEDIATE")
+        tell(SAVE)
+
+    monkeypatch.setattr(other_programs.OtherPrograms, "_connect", connected)
+    patch_migration(monkeypatch, LAST_STEP, _commits_then(begins))
+    _assert_kept_apart(db, before, upgrade(db))
+
+
+def test_a_save_that_ends_while_the_end_of_a_step_waits_for_it_is_kept(db, other_program) -> None:
+    """A large one, which is in the file in part already, so that nobody can read there until it is done."""
+    before, tell = db.read_bytes(), other_program(db)
+    with other_programs.OtherPrograms(db) as others:
+        backup = mb.make_backup(db, others)
+        with closing(sqlite3.connect(db)) as own, other_programs.own_connection(own):
+            own.execute("INSERT INTO alternative (name) VALUES ('half_migrated')")
+            own.commit()
+            for statement in ("PRAGMA cache_size=5", "BEGIN IMMEDIATE", SAVE, LARGE):
+                tell(statement)
+            assert db.with_name("m.sqlite-journal").read_bytes()[:4] == b"\xd9\xd5\x05\xf9"      # (one that counts)
+            _tell_at(own, "data_version", tell, "COMMIT")
+        with pytest.raises(mb.OtherProgramError) as raised:
+            mb.restore_from_backup(db, backup, others)
+    _assert_kept_apart(db, before, str(raised.value))
+
+
+def test_a_save_before_a_commit_that_was_cut_off_is_kept(db, other_program) -> None:
+    """Between the steps another program saves, and a program is killed in a commit: the journal of the one hides not the save of the other."""
+    before = db.read_bytes()
+    with other_programs.OtherPrograms(db) as others:
+        backup = mb.make_backup(db, others)
+        _save_half(db)
+        other_program(db)(SAVE)
+        leave_unfinished_commit(db)
+        with pytest.raises(mb.OtherProgramError) as raised:
+            mb.restore_from_backup(db, backup, others)
+    _assert_kept_apart(db, before, str(raised.value))
+
+
+# ── the upgrade has saved nothing ────────────────────────────────────────────────────────────────────────────────
+
+def _cancelled(path: Path, meanwhile: Callable[[], object] = lambda: None) -> str:
+    """Of the window's upgrade, before its first step."""
+    upgraded, failed, messages = check_and_upgrade_database(path, cancel_check=lambda: meanwhile() or True)
+    assert (upgraded, failed) == (False, False) and "migration cancelled" in messages[-1]
+    return messages[-1]
+
+
+def test_cancel_before_the_first_save_leaves_the_file(db) -> None:
+    before = db.read_bytes()
+    told = _cancelled(db)
+    _assert_not_touched(db, told)
+    assert db.read_bytes() == before and "another program" not in told
+
+
+def test_cancel_before_the_first_save_leaves_what_another_program_saved(db, other_program) -> None:
+    told = _cancelled(db, lambda: other_program(db)(SAVE) and None)
+    _assert_not_touched(db, told)
+    assert "another program saved" in told and "of_the_other" in _alternatives(db) and read_db_version_ro(db) == OLD
+
+
+def test_a_step_that_fails_before_the_first_save_leaves_what_another_program_saved(db, upgrade, other_program, monkeypatch) -> None:
+    def step(spine) -> None:
+        other_program(db)(SAVE)
+        spine.add_item("alternative", name="half_migrated")
+        raise RuntimeError("step failed")
+
+    patch_migration(monkeypatch, LAST_STEP, step)
+    _assert_not_touched(db, upgrade(db))
+    assert {"of_the_other"} == _alternatives(db) & {"of_the_other", "half_migrated"} and read_db_version_ro(db) == OLD
+
+
+def test_an_upgrade_that_only_waited_for_another_program_leaves_the_file(db, other_program, monkeypatch) -> None:
+    """That program began after the copy, and the window gives up."""
+    tell, copy = other_program(db), db_version_check.make_backup
+
+    def copied(path, others) -> Path:
+        backup = copy(path, others)
+        tell("BEGIN IMMEDIATE")
+        tell(SAVE)
+        return backup
+
+    monkeypatch.setattr(db_version_check, "make_backup", copied)
+    monkeypatch.setattr(_request, "LONGEST_WAIT", 0.05)
+    told = window(db)
+    assert tell("COMMIT") == "[]\n"
+    _assert_not_touched(db, told)
+    assert "of_the_other" in _alternatives(db)
+
+
+@pytest.mark.parametrize("own_work, state", [("rolled back", "UNTOUCHED"), ("committed", "SAVED"), ("a table", "SAVED")])
+def test_what_the_upgrade_saved_is_told_from_what_it_only_began(db, other_program, own_work, state) -> None:
+    """While its connection is open, another program saves too."""
+    with other_programs.OtherPrograms(db) as others:
+        mb.make_backup(db, others)
+        engine = sqlalchemy.create_engine(f"sqlite:///{db}")
+        with engine.connect() as connection:
+            other_program(db)(SAVE)
+            connection.execute(sqlalchemy.text("CREATE TABLE half (x)" if own_work == "a table" else
+                                               "INSERT INTO alternative (name) VALUES ('half_migrated')"))
+            if own_work != "rolled back":
+                connection.commit()
+        engine.dispose()
+        others.finish()
+        assert others.state is other_programs.State[state] and others.saved
+
+
+# ── another program reads, writes or replaces the file ───────────────────────────────────────────────────────────
+
+def _commits_then(action: Callable[[], object]) -> Callable[[object], None]:
+    """A step that commits a part of its work, calls *action* and fails."""
+    def step(db) -> None:
+        db.add_item("alternative", name="half_migrated")
+        db.commit_session("half of the step")
+        action()
+        raise RuntimeError("step failed")
+
+    return step
+
+
+def test_a_program_that_reads_a_file_with_several_names_is_not_said_to_save(db, upgrade, other_program, no_wait, tmp_path, monkeypatch) -> None:
+    """The contents cannot be written back then."""
+    _hard_link(db, tmp_path / "other_name.sqlite")
+    before, tell = db.read_bytes(), other_program(db)
+    patch_migration(monkeypatch, LAST_STEP, _commits_then(lambda: [tell("BEGIN"), tell("SELECT count(*) FROM alternative")]))
+    told = upgrade(db)
+    assert mb.backup_path(db).read_bytes() == before
+    assert "because another program is using it" in told and "holds what that program saves now" not in told and "saved changes" not in told
+    tell("COMMIT")
+    assert "half_migrated" in _alternatives(db)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows replaces no file that is open, and the upgrade has it open")
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_file_that_was_replaced_during_the_upgrade_is_left_alone(db, upgrade, old_databases, tmp_path, monkeypatch, saved) -> None:
+    """By a program that synchronises files, for example."""
+    before = db.read_bytes()
+    new = Path(shutil.copy2(old_databases[84], tmp_path / "new"))
+    of_the_new = new.read_bytes()
+
+    def replaced(_db=None) -> None:
+        os.replace(new, db)
+        raise RuntimeError("step failed")
+
+    patch_migration(monkeypatch, LAST_STEP, _commits_then(replaced) if saved else replaced)
+    told = upgrade(db)
+    assert _files(tmp_path) == {"m.sqlite": of_the_new, "m.sqlite.premigration.bak": before}
+    assert "another file" in told and f"{mb.backup_path(db)} is the whole database from before" in told and "restored to its" not in told
+
+
+def _hard_link(path: Path, other_name: Path) -> None:
+    try:
+        os.link(path, other_name)
+    except OSError:
+        pytest.skip("this file system has no hard links")
+
+
+def test_an_error_of_the_python_module_is_not_one_of_a_locked_file() -> None:
+    connection = sqlite3.connect(":memory:")
+    connection.close()
+    with pytest.raises(sqlite3.ProgrammingError) as raised:
+        connection.execute("SELECT 1")
+    assert not is_busy(raised.value)
+
+
+def test_what_another_program_saves_during_a_good_upgrade_is_in_the_result(db, upgrade, other_program, tmp_path, monkeypatch) -> None:
+    repair = list_default_repair.repair_list_defaults
+    monkeypatch.setattr(list_default_repair, "repair_list_defaults", lambda path: (other_program(path)(SAVE), repair(path)))
+    told = upgrade(db)
+    assert read_db_version_ro(db) == FLEXTOOL_DB_VERSION and "another program" not in told
+    assert "of_the_other" in _alternatives(db) and [path.name for path in tmp_path.iterdir()] == ["m.sqlite"]
 
 
 def test_what_another_program_saves_before_the_first_step_is_kept(db, upgrade, other_program, monkeypatch) -> None:
@@ -224,9 +473,7 @@ def test_what_another_program_saves_after_the_last_step_is_kept(db, other_progra
     before = db.read_bytes()
     with other_programs.OtherPrograms(db) as others:
         backup = mb.make_backup(db, others)
-        with closing(sqlite3.connect(db)) as own, other_programs.own_connection(own):
-            own.execute("INSERT INTO alternative (name) VALUES ('half_migrated')")
-            own.commit()
+        _save_half(db)
         other_program(db)(SAVE)
         with pytest.raises(mb.OtherProgramError) as raised:
             mb.restore_from_backup(db, backup, others)
@@ -254,13 +501,12 @@ def test_the_file_is_not_pulled_away_from_a_program_that_is_writing(db, upgrade,
         _use_wal(db)
     before, tell = db.read_bytes(), []
 
-    def begins(_db) -> None:
+    def begins() -> None:
         tell.append(other_program(db))
         tell[0]("BEGIN IMMEDIATE")
         tell[0](SAVE)
-        raise RuntimeError("step failed")
 
-    patch_migration(monkeypatch, LAST_STEP, begins)
+    patch_migration(monkeypatch, LAST_STEP, _commits_then(begins))
     told = upgrade(db)
     assert tell[0]("COMMIT") == "[]\n"
     _assert_kept_apart(db, before, told)
@@ -384,10 +630,7 @@ def test_changes_that_a_program_left_beside_the_database_are_in_the_migrated_cop
 # ── the file itself ──────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_other_names_of_the_file_are_put_back_too(db, upgrade, tmp_path, monkeypatch) -> None:
-    try:
-        os.link(db, tmp_path / "other_name.sqlite")
-    except OSError:
-        pytest.skip("this file system has no hard links")
+    _hard_link(db, tmp_path / "other_name.sqlite")
     before = _files(tmp_path)
     patch_migration(monkeypatch, LAST_STEP, fails_after_a_commit(RuntimeError("step failed")))
     assert "restored to its" in upgrade(db)
@@ -459,11 +702,19 @@ def test_a_journal_that_is_open_for_a_moment_is_deleted_on_windows(db, tmp_path,
     assert refused and _files(tmp_path) == before
 
 
+def _save_half(path: Path) -> None:
+    """By a connection of the upgrade."""
+    with closing(sqlite3.connect(path)) as own, other_programs.own_connection(own):
+        own.execute("INSERT INTO alternative (name) VALUES ('half_migrated')")
+        own.commit()
+
+
 @pytest.mark.parametrize("saves", [False, True])
 def test_the_copy_is_not_written_over_what_was_saved_while_windows_refused_the_rename(db, other_program, tmp_path, monkeypatch, saves) -> None:
     before, tell = _files(tmp_path), other_program(db)
     with other_programs.OtherPrograms(db) as others:
         backup = mb.make_backup(db, others)
+        _save_half(db)
 
         def refused(_source, _target) -> None:
             if saves:
@@ -479,3 +730,22 @@ def test_the_copy_is_not_written_over_what_was_saved_while_windows_refused_the_r
         else:
             assert mb.restore_from_backup(db, backup, others)
             assert _files(tmp_path) == before
+
+
+def test_the_copy_stays_when_the_file_is_not_the_same_after_it_was_written_over(db, tmp_path, monkeypatch) -> None:
+    """A file with several names is written over; Windows cannot lock a large one meanwhile, and another program saves."""
+    _hard_link(db, tmp_path / "other_name.sqlite")
+    before, write = db.read_bytes(), shutil.copyfileobj
+    patch_migration(monkeypatch, LAST_STEP, fails_after_a_commit(RuntimeError("step failed")))
+
+    def written(source, target, *length) -> None:
+        write(source, target, *length)
+        if Path(target.name) == db:
+            target.seek(5000)
+            target.write(b"of another program")
+            target.seek(0, os.SEEK_END)
+
+    monkeypatch.setattr(shutil, "copyfileobj", written)
+    told = window(db)
+    assert mb.backup_path(db).read_bytes() == before and "restored to its" not in told
+    assert f"{db} is a mix" in told and f"{mb.backup_path(db)} is the whole database from before" in told

@@ -337,7 +337,7 @@ def test_the_window_upgrade_backs_up_once(tmp_path, monkeypatch) -> None:
     real_copy = migration_backup.shutil.copy2
 
     def counting_copy(src, dst, *args, **kwargs):
-        if ".premigration.bak." in Path(dst).name:
+        if Path(dst).name.endswith(".premigration.tmp"):
             copies.append(Path(src))
         return real_copy(src, dst, *args, **kwargs)
 
@@ -431,13 +431,12 @@ def test_windows_copy_restore_interrupted_keeps_the_original(tmp_path, monkeypat
     def refused(src, dst):
         raise PermissionError(13, "The process cannot access the file because it is being used by another process")
 
-    def part_copy(src, dst, *args, **kwargs):
-        with open(src, "rb") as f, open(dst, "wb") as g:
-            g.write(f.read(4096))
+    def part_copy(src, dst, *_length):
+        dst.write(src.read(4096))
         raise KeyboardInterrupt("second Ctrl+C")
 
     def failing_v81_then_copy_breaks(db):
-        monkeypatch.setattr(mb.shutil, "copy2", part_copy)
+        monkeypatch.setattr(mb.shutil, "copyfileobj", part_copy)
         _failing_v81(db)
 
     monkeypatch.setattr(mb, "_WINDOWS", True)
@@ -463,7 +462,7 @@ def test_no_room_for_the_copy_is_a_clear_error(tmp_path, monkeypatch) -> None:
     real_copy = mb.shutil.copy2
 
     def disk_full(src, dst, *args, **kwargs):
-        if ".premigration.bak." in Path(dst).name:
+        if Path(dst).name.endswith(".premigration.tmp"):
             Path(dst).write_bytes(b"partial")
             raise OSError(errno.ENOSPC, "No space left on device")
         return real_copy(src, dst, *args, **kwargs)
