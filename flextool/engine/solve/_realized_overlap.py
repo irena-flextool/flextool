@@ -21,7 +21,7 @@ Two kinds of overlap can occur between the solves of one model run
   solves that share a period, the rolls below the first one lose all their
   results in that period to those below the second.  :func:`replaced_rolls`
   finds them (and the storage rolls that contain no other), and the run leaves
-  them out.
+  them out; :func:`replaced_rolls_lines` says so in the log.
 
 * **Time that nobody realizes.**  A solve of the run realizes a period, but
   some of its time steps are in no roll (a containing solve that does not
@@ -238,10 +238,12 @@ def replaced_rolls(solves: Sequence[str], overlaps: Iterable[DispatchOverlap], r
     """The sub-solves whose results a later run of the same time replaces whole: nothing would use what they find.
 
     Call it after :func:`resolve_realized_dispatch_overlap` (*overlaps*).  Such a roll is contained in another sub-solve and
-    *realizes* nothing any more; or it realizes nothing and every sub-solve that it contains is such a roll.  It hands nothing on:
-    the running totals, the storage levels and the units online come from realized steps only.  That is also why it must not
-    run: its next roll would start from the level before the shared period, and would have the energy and the emissions of
-    the plan that it used up already to use again.
+    *realizes* nothing any more; or it realizes nothing and every sub-solve that it contains is such a roll.  The running
+    totals, the storage levels and the units online come from realized steps only, so it hands none of them on.  That is also
+    why it must not run: its next roll would start from the level before the shared period, and would have the energy and the
+    emissions of the plan that it used up already to use again.  One thing is not taken from realized steps, the level that a
+    storage with a free start began the model with (``_nested_storage._record_model_start``, the first roll to record it wins):
+    a replaced roll that ran would set the level that the end of the model has to reach.
 
     *solves*: the run order, a containing sub-solve before those it contains.  *may_go* (by complete solve): a rolling solve
     that decides nothing but dispatch.  A roll stays when a later roll of its solve instance (the rolls of one solve in one
@@ -262,6 +264,33 @@ def replaced_rolls(solves: Sequence[str], overlaps: Iterable[DispatchOverlap], r
         else:
             goes_on.add(instance)
     return gone
+
+
+def replaced_rolls_lines(gone: Collection[str], overlaps: Iterable[DispatchOverlap], parent_roll: Mapping[str, str | None],
+                         complete_solve: Mapping[str, str]) -> list[str]:
+    """The lines of the log for the rolls of :func:`replaced_rolls`: one per dispatch solve, the solve that contains it and the
+    solve that dispatches the time instead, then one per containing solve that has rolls among them."""
+    def named(solve: str) -> str:
+        above = parent_roll.get(solve)
+        return f"'{complete_solve[solve]}'" + ("" if above is None else f" in '{complete_solve[above]}'")
+
+    lost: dict[tuple[str, str], list[DispatchOverlap]] = {}
+    for overlap in overlaps:
+        if overlap.earlier_solve in gone:
+            lost.setdefault((named(overlap.earlier_solve), named(overlap.later_solve)), []).append(overlap)
+    lines = []
+    for (earlier, later), records in lost.items():
+        rolls = len({overlap.earlier_solve for overlap in records})
+        periods = ", ".join(dict.fromkeys(overlap.period for overlap in records))
+        lines.append(f"Not solved: {_plural(rolls, 'roll')} of solve {earlier} ({periods}), because solve {later} dispatches "
+                     "the same time later")
+    dispatch = {overlap.earlier_solve for records in lost.values() for overlap in records}
+    above: dict[str, int] = {}
+    for solve in gone:
+        if solve not in dispatch:
+            above[named(solve)] = above.get(named(solve), 0) + 1
+    return lines + [f"Not solved: {_plural(rolls, 'roll')} of solve {solve}, because all the rolls in it are left out"
+                    for solve, rolls in sorted(above.items())]
 
 
 def partial_overlap_message(found: Sequence[PartialOverlap]) -> str:
@@ -305,7 +334,8 @@ def warn_realized_dispatch_overlaps(
     number of periods and time steps; each ``(earlier, later, period)`` overlap goes to the debug log.
 
     Args:
-        overlaps: output of :func:`resolve_realized_dispatch_overlap`.
+        overlaps: output of :func:`resolve_realized_dispatch_overlap`, without the rolls that the run leaves out because
+            a later run of the same solve takes their place, as meant (:func:`replaced_rolls_lines` tells of them).
         silent_pairs: ``(earlier, later)`` pairs whose overlap the engine
             itself created on purpose and that must not warn — the
             auto-spawned ``<solve>__realized_dispatch`` sibling (and its

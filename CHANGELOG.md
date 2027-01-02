@@ -33,8 +33,13 @@
 - **Two storage solves that share a period, above a rolling dispatch: no solution with `storage_nested_method` *fix_usage* and a plan that fills the storage** (since 4.6.0).  Example: the first storage solve has p1 and p2, the second p2
   and p3.  The dispatch ran over p2 below both, and the results of the first run were replaced.  In that first run each roll forgot what the rolls before it had put into the storage or taken from it.  With a plan of 20 MWh a roll, the
   rolls had to store 20, 40, 60 and 80 MWh.
-  - *What changes*: the dispatch of a shared period runs below the later storage solve only, whatever the `storage_nested_method`.  Such models have a solution, and take less time.  The earlier storage solve still plans all its periods.
-  - The results of models that had a solution are as before: the replaced run was never in them.  The raw output of `output_horizon` no longer has its rolls.
+  - *What changes*: the dispatch of a shared period runs below the later storage solve only, whatever the `storage_nested_method`.  Such models have a solution, and take less time.  An earlier storage solve that is a *single_solve*
+    still plans all its periods; of a rolling one, the rolls that contain only such dispatch are left out too.  A dispatch with a realization solve is not left out.
+  - The log names the rolls that are left out and the solve that dispatches the time instead.  Warnings W-0506 and W-0500 no longer come for them where that is the same dispatch solve.
+  - The results of models that had a solution are as before, with one exception: a storage with a free start (`storage_start_end_method` *fix_nothing*) has to end the model with at least the level it began with, and that level was
+    taken from the replaced run.  Where the storage solves share the first period and the rolls below them look ahead differently far, it could be another level than the one in the results.  Example: a battery began with 20 MWh and ended
+    with 0; now it ends with 20, and the costs are higher by the 20 MWh.
+  - The table `storage_plan_dt_ep` and the raw output of `output_horizon` no longer have the rolls that are left out.
 - **The period arrays of a solve set the order of its periods, which is the order of time.**  These are `invest_periods`, `realized_periods`, `realized_invest_periods` and `plans_to_lower_solve_periods`, then `periods_available` of
   the model.  Until now the order of the map `period_timeset` counted: a map with p2025 above p2020 gave wrong results without a word, as storages, lifetimes and discounting ran from p2025 to p2020.
   - Where `period_timeset` or `years_represented` has another order, the arrays win, and the new warning W-0561 names the solve and both orders.  A period that is in no array stays after the period that it follows in the map.

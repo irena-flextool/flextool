@@ -21,6 +21,7 @@ from flextool.engine.solve._realized_overlap import (
     look_ahead_steps,
     period_hours,
     replaced_rolls,
+    replaced_rolls_lines,
     resolve_realized_dispatch_overlap,
     split_period_hours,
     unrealized_steps,
@@ -519,6 +520,20 @@ def test_rolls_that_a_later_run_replaces(parent, times, gone):
     overlaps = resolve_realized_dispatch_overlap(lists)
     complete = {solve: solve.split("_")[0] for solve in parent}
     assert replaced_rolls(list(parent), overlaps, lambda s: bool(lists[s]), parent, complete, lambda cs: cs != "inv") == gone
+
+
+def test_the_log_names_the_rolls_that_are_left_out():
+    """s1 (p, q) and s2 (q) above a, and s3 (r) above a and s4 (r) above b.  The roll a_2 of s1 stays."""
+    parent = {"s1_0": None, "a_0": "s1_0", "a_1": "s1_0", "a_2": "s1_0", "s2_0": None, "a_3": "s2_0", "s3_0": None, "a_4": "s3_0",
+              "s4_0": None, "b_0": "s4_0"}
+    complete = {solve: solve.split("_")[0] for solve in parent}
+    overlaps = [DispatchOverlap("a_0", "a_3", "q", 2), DispatchOverlap("a_1", "a_3", "q", 1), DispatchOverlap("a_1", "a_3", "q2", 1),
+                DispatchOverlap("a_2", "a_3", "q2", 3), DispatchOverlap("a_4", "b_0", "r", 2)]
+    gone = {"a_0", "a_1", "a_4", "s3_0"}
+    assert replaced_rolls_lines(gone, overlaps, parent, complete) == [
+        "Not solved: 2 rolls of solve 'a' in 's1' (q, q2), because solve 'a' in 's2' dispatches the same time later",
+        "Not solved: 1 roll of solve 'a' in 's3' (r), because solve 'b' in 's4' dispatches the same time later",
+        "Not solved: 1 roll of solve 's3', because all the rolls in it are left out"]
 
 
 def test_a_roll_that_keeps_a_part_of_its_time_stays():

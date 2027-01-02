@@ -479,6 +479,10 @@ FILLED = [10.0 * k for k in range(2, 26)]
 DRAWN = [start - used for start in (140, 110, 80) for used in (0, 0, 10, 20, 20, 20, 30, 30)]
 
 
+def _overlap_warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "W-0506" in r.getMessage() or "W-0500" in r.getMessage()]
+
+
 def _two_storage_solves(tmp_path_factory, above: dict, model: dict, *, first=PERIODS[:2], second=PERIODS[1:], jump=2, top=None):
     """``(steps, level of the battery in the 24 hours)`` with s1 over *first* and s2 over *second*, each *above* the dispatch."""
     top = top or {}
@@ -509,9 +513,42 @@ def test_a_period_of_two_storage_solves_uses_its_plan_once(tmp_path_factory, abo
 
 
 @pytest.mark.solver
-def test_a_roll_into_the_shared_period_stays(tmp_path_factory) -> None:
-    """Rolls of 3 h: the third one has the last 2 h of p2020, which no other run realizes, and the first hour of p2025."""
-    steps, found = _two_storage_solves(tmp_path_factory, {}, FILLS, jump=3)
+def test_the_end_of_the_model_reaches_the_level_of_the_dispatch_that_counts(tmp_path_factory, capsys, caplog) -> None:
+    """A free start: the battery (20 MWh) has to end the model with the level it began it with.  Coal has 10 MW in the first two
+    hours, none in the next two and 20 MW after them, for a demand of 10 MW.
+
+    s1 rolls over p2020 by 4 h, s2 over all periods by 8 h; no roll looks further.  The first dispatch roll below s2 sees 8 h:
+    it begins with 20 MWh for the 3rd and 4th hour.  After them the battery is empty, and no roll fills it for the next
+    period, as none sees that.  Only the end of the model makes the last rolls store the 20 MWh of the beginning.
+    Below s1 the first roll sees 4 h, in which coal has nothing to spare, and it began with 0: that start was kept when those rolls
+    still ran, and the model ended with 0."""
+    with caplog.at_level(logging.WARNING, logger="flextool.warnings"):
+        steps, _work = _run(tmp_path_factory, {
+            "s1": rolling(4, contains="dp"), "s2": rolling(8, contains="dp", periods=PERIODS), "dp": rolling(2, 8, periods=PERIODS)},
+            ["s1", "s2"], {"all": ("t0001", 8.0)}, demand=(10.0,) * 8,
+            coal={"existing": 20.0, "availability": (0.5, 0.5, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0)},
+            battery={"unit_size_energy": 20.0, "storage_start_end_method": "fix_nothing", "storage_solve_horizon_method": "free",
+                     "storage_nested_method": "fix_nothing"})
+    level = [20.0 * value for name, step in steps.items() if name.startswith("dp")
+             for value in utf8(step.solution.value("v_state")).filter(pl.col("n") == "battery").sort("d", "t")["value"][:2]]
+    assert level[:4] == pytest.approx([20.0, 20.0, 10.0, 0.0], abs=1e-6)
+    assert level[7::8] == pytest.approx([0.0, 0.0, 20.0], abs=1e-6)
+    assert [line for line in capsys.readouterr().out.splitlines() if line.startswith("Not solved")] == [
+        "Not solved: 4 rolls of solve 'dp' in 's1' (p2020), because solve 'dp' in 's2' dispatches the same time later",
+        "Not solved: 2 rolls of solve 's1', because all the rolls in it are left out"]
+    assert not _overlap_warnings(caplog)
+
+
+@pytest.mark.solver
+def test_a_roll_into_the_shared_period_stays(tmp_path_factory, capsys, caplog) -> None:
+    """Rolls of 3 h: the third one has the last 2 h of p2020, which no other run realizes, and the first hour of p2025.  The log
+    names the other 3 that share p2025; the warning is about the hour of the third one."""
+    with caplog.at_level(logging.WARNING, logger="flextool.warnings"):
+        steps, found = _two_storage_solves(tmp_path_factory, {}, FILLS, jump=3)
+    assert "Not solved: 3 rolls of solve 'dp' in 's1' (p2025), because solve 'dp' in 's2' dispatches the same time later" in (
+        capsys.readouterr().out.splitlines())
+    assert _overlap_warnings(caplog) == [
+        "Warning: rolls of solve 'dp' realize the same 1 time steps (1 period); the later is kept [W-0506]"]
     assert found == pytest.approx(FILLED, abs=1e-6)
     assert [name for name in steps if name.startswith("dp")] == [f"dp_roll_{k}" for k in (0, 1, 2, 6, 7, 8, 9, 10, 11)]
 
