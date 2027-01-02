@@ -394,22 +394,26 @@ def _all_hours(weights: StepWeights, solve: str, steps: list) -> list:
     return [weights.hours(solve, "p", _step(t)) for t in steps]
 
 
-def test_a_solve_that_hands_a_plan_has_the_weights_of_those_that_realize():
-    """U, t5-t8 with weights of its own, hands a plan for p, which A (t1-t8: 0.5, 1.5) and B (t5-t8) share.  U counts 1.5 h a step and
-    changes nothing for A and B.  With equal weights in A and B, U counts 1 h a step."""
-    own = dict(zip(T[4:], (1.0, 1.0, 1.0, 5.0)))
-    for raw, late in (((1.0, 3.0), 1.5), ((1.0, 1.0), 1.0)):
-        of = {"A": (T, {t: raw[i > 3] for i, t in enumerate(T)}), "B": (T[4:], None), "U": (T[4:], own)}
-        alone, weights = _weights(of), _weights(of)
-        alone.share({"p": ["A", "B"]}, _span)
-        weights.share({"p": ["A", "B"]}, _span, {"p": {"U": {"B": [_step(t) for t in T[4:]]}}})
-        assert _all_hours(weights, "U", T[4:]) == pytest.approx([late] * 4) and weights.period_hours("U") == {"p": pytest.approx(4 * late)}
-        assert _all_hours(alone, "U", T[4:]) == [0.5, 0.5, 0.5, 2.5]
-        for solve in ("A", "B"):
-            assert _all_hours(weights, solve, of[solve][0]) == _all_hours(alone, solve, of[solve][0])
-            assert weights.period_hours(solve) == alone.period_hours(solve)
-            steps = {"p": [_step(t) for t in of[solve][0]]}
-            assert [f.rows() for f in weights.roll_frames(solve, steps, [])] == [f.rows() for f in alone.roll_frames(solve, steps, [])]
+@pytest.mark.parametrize("raw, own, hours", [
+    ((1.0, 3.0), None, [1.5] * 4), ((1.0, 3.0), (7.0,) * 4, [1.5] * 4), ((1.0, 3.0), (1.0, 1.0, 1.0, 5.0), [0.75, 0.75, 0.75, 3.75]),
+    ((1.0, 1.0), (1.0, 1.0, 1.0, 5.0), [0.5, 0.5, 0.5, 2.5]), ((1.0, 1.0), None, [1.0] * 4)],
+    ids=["no_weights", "equal_weights", "own_weights", "own_above_equal", "all_equal"])
+def test_the_weights_of_a_solve_that_hands_a_plan(raw, own, hours):
+    """U, t5-t8, hands a plan for p, which A (t1-t8: 0.5, 1.5) and B (t5-t8) share.  Without unequal weights U counts 1.5 h a step; its own
+    weights keep their shape (mean 2), and add up to the same 6 h.  A and B do not change."""
+    of = {"A": (T, {t: raw[i > 3] for i, t in enumerate(T)}), "B": (T[4:], None), "U": (T[4:], dict(zip(T[4:], own)) if own else None)}
+    alone, weights = _weights(of), _weights(of)
+    alone.share({"p": ["A", "B"]}, _span)
+    weights.share({"p": ["A", "B"]}, _span, {"p": {"U": {"B": [_step(t) for t in T[4:]]}}})
+    assert _all_hours(weights, "U", T[4:]) == pytest.approx(hours)
+    assert weights.period_hours("U") == ({"p": pytest.approx(6.0)} if raw == (1.0, 3.0) else {})
+    w, h = weights.roll_frames("U", {"p": [_step(t) for t in T[4:]]}, [])
+    assert [float(v) for v in w["weight"]] == pytest.approx(hours if own or raw != (1.0, 1.0) else []) and len(h) in (0, 4)
+    for solve in ("A", "B"):
+        assert _all_hours(weights, solve, of[solve][0]) == _all_hours(alone, solve, of[solve][0])
+        assert weights.period_hours(solve) == alone.period_hours(solve)
+        steps = {"p": [_step(t) for t in of[solve][0]]}
+        assert [f.rows() for f in weights.roll_frames(solve, steps, [])] == [f.rows() for f in alone.roll_frames(solve, steps, [])]
 
 
 @pytest.mark.parametrize("rp", ["U", "A"])

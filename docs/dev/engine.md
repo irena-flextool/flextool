@@ -1220,10 +1220,11 @@ realization solve: the solve it realizes, which runs right before it).
 | `fix_storage_usage` | `[node, period, step, p_fix_storage_usage]` | Parent's realized-usage allowance bound on the child via `node_storage_usage_fix_le`. |
 
 **A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one set of
-`timeset_weights` (a step has the weight of the first of the solves that holds it, `_step_weights.StepWeights.share`; a solve that
-hands its plan for the period down, `plans_to_lower_solve_periods`, has these weights too when it holds all the time that the solves below
-it hold in the period; one that holds a sample keeps its own weights, which say how much of the year each step stands for,
-`StepWeights._holds_a_sample`) and one length:
+`timeset_weights` (a step has the weight of the first of the solves that holds it, `_step_weights.StepWeights.share`; a
+planning solve, which hands its plan for the period down by `plans_to_lower_solve_periods` or as a market stage with `fixes`, keeps
+unequal `timeset_weights` of its own, and without them takes the weights of the solves that realize the period if it holds all the time of
+those below it; either way its counted hours add up to what the weights of these solves give its steps, so its limits are
+what is left of the period's, and the factor cancels in its costs) and one length:
 the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
 `solve_data/split_period_hours`).  In every sub-solve whose complete solve realizes a part of such a period,
 `complete_period_share_of_year` and `p_period_share` are those hours / 8760 and `p_window_fraction` the sub-solve's

@@ -1,6 +1,6 @@
-"""A solve that hands its plan down for a period that several solves realize: with all the time of the solves below it, it weighs the steps
-as they do; with a sample it keeps its own ``timeset_weights``, which say how much of the year each step stands for
-(``_step_weights.StepWeights._holds_a_sample``).
+"""A planning solve for a period that several solves realize: one with unequal ``timeset_weights`` of its own keeps them, as they say how much
+of the year each step stands for; one without takes the weights of the solves that realize the period
+(``_step_weights.StepWeights.share``).  Its counted hours are those that the weights of these solves give its steps.
 
 The period p1 is t1-t8, 1 h each, 1095 h of the year a step.  Coal costs 10 CUR/MWh, the clean unit 100.  The planning solve U
 contains D1, which realizes t1-t4, and mostly D2, which realizes t5-t8.
@@ -36,7 +36,10 @@ TIMESETS = {"early": ("t1", 4, None), "late": ("t5", 4, None),
             "two": ("t2", 2, {"t2": 2.0, "t3": 6.0}),                            # 2 h with demand and 6 h without
             "five": ("t1", 5, {"t1": 1.0, "t2": 1.0, "t3": 1.0, "t4": 1.0, "t5": 4.0}),   # t5 stands for t5-t8
             "all": ("t1", 8, None), "six": ("t1", 6, None), "t1_t2": ("t1", 2, None), "t3_t4": ("t3", 2, None),
-            "heavy": ("t1", 4, {"t1": 3.0, "t2": 3.0, "t3": 1.0, "t4": 1.0})}    # 1.5 and 0.5
+            "heavy": ("t1", 4, {"t1": 3.0, "t2": 3.0, "t3": 1.0, "t4": 1.0}),    # 1.5 and 0.5
+            "middle": ("t1", 4, {"t1": 1.0, "t2": 3.0, "t3": 3.0, "t4": 1.0}),   # 0.5 and 1.5
+            "t2_t3": ("t2", 2, None), "t2": ("t2", 1, None), "t3": ("t3", 1, None), "t5_t6": ("t5", 2, None),
+            "alike": ("t1", 8, {f"t{i}": 7.0 for i in range(1, 9)})}
 INVEST = _invests("p1")
 D1, D2 = {"D1": _solve("early")}, {"D2": _solve("late")}
 HEAVY = {"D1": _solve("heavy")}
@@ -62,13 +65,21 @@ def _invested(tmp_path_factory, solves: dict, top: list, name: str) -> tuple:
     ({"U": _solve("five", "D1", **INVEST), **D1, **D2}, ["U", "D2"], "U"),
     ({"U": _solve("five", "D1", "D2", **INVEST), "D1": _solve("t1_t2"), "D2": _solve("t3_t4")}, ["U"], "U"),
     ({"T": _solve("two", "U", **INVEST), "U": _solve("two", "D1", "D2"), **D1, **D2}, ["T"], "T"),
-    ({"T": _solve("two", "U", **INVEST), "U": _solve("two", "D1", "D2", hands=False), **D1, **D2}, ["T"], "T")],
+    ({"T": _solve("two", "U", **INVEST), "U": _solve("two", "D1", "D2", hands=False), **D1, **D2}, ["T"], "T"),
+    ({"T": _solve("five", "U", **INVEST), "U": _solve("five", "D1"), **D1, **D2}, ["T", "D2"], "T"),
+    ({"T": _solve("five", "U", **INVEST), "U": _solve("five", "D1", hands=False), **D1, **D2}, ["T", "D2"], "T"),
+    ({"T": _solve("five", "U", **INVEST), "U": _solve("five", "D1", "D2"), "D1": _solve("t1_t2"), "D2": _solve("t3_t4")}, ["T"], "T"),
+    ({"U": _solve("two", "D1", "D2", **INVEST), "D1": _solve("t2"), "D2": _solve("t3")}, ["U"], "U"),
+    ({"U": _solve("two", "D1", "D2", **INVEST), "D1": _solve("middle"), **D2}, ["U"], "U"),
+    ({"T": _solve("five", "U", **INVEST), "U": _solve("five", "D1"), **HEAVY, **D2}, ["T", "D2"], "T")],
     ids=["sample_of_both", "all_of_one_sample_of_the_other", "sample_of_the_rest_of_the_period", "sample_of_a_look_ahead",
-         "three_levels", "three_levels_one_plan"])
+         "three_levels", "three_levels_one_plan", "three_levels_the_rest_later", "three_levels_the_rest_later_one_plan",
+         "three_levels_look_ahead", "dispatch_on_the_sample", "other_weights_below", "three_levels_other_weights_below"])
 def test_a_sample_keeps_its_weights(tmp_path_factory, solves, top, name):
     """In each sample t1-t2 stand for 2 of the 8 h.  The unit saves 2 h * 1095 * 10 CUR/MWh = 21.9 CUR/kW a year, less than 30, so nothing
     is built: 10 MW * 2 h * 1095 * 10 = 219,000 CUR a year.  Weighed as in D1 and D2, alike, the demand lasted 1/2 (t2 of t2-t3) or
-    2/5 of the year (43.8 or 35.04 CUR/kW), and 10 MW were built."""
+    2/5 of the year (43.8 or 35.04 CUR/kW), and 10 MW were built.  D1 with weights of its own changes nothing, also where
+    it counts t2 and t3 as 3 h (*other_weights_below*): U then counts 3 h too, in its costs and in its share of the year."""
     built, cost = _invested(tmp_path_factory, solves, top, name)
     assert built == {} and cost == pytest.approx(219_000.0, rel=1e-6)
 
@@ -77,12 +88,19 @@ def test_a_sample_keeps_its_weights(tmp_path_factory, solves, top, name):
     ({"U": _solve("all", "D1", "D2", **INVEST), **HEAVY, **D2}, ["U"]),
     ({"U": _solve("all", "D1", "D2", new_stepduration=2.0, **INVEST), **HEAVY, **D2}, ["U"]),
     ({"U": _solve("all", "D1", **INVEST), **HEAVY, **D2}, ["U", "D2"]),
-    ({"U": _solve("six", "D1", "D2", **INVEST), "D1": _solve("heavy"), "D2": _solve("t3_t4")}, ["U"])],
-    ids=["all", "longer_steps", "the_rest_of_the_period", "look_ahead"])
+    ({"U": _solve("six", "D1", "D2", **INVEST), "D1": _solve("heavy"), "D2": _solve("t3_t4")}, ["U"]),
+    ({"U": _solve("alike", "D1", "D2", **INVEST), **HEAVY, **D2}, ["U"])],
+    ids=["all", "longer_steps", "the_rest_of_the_period", "look_ahead", "equal_weights"])
 def test_a_solve_with_all_the_time_weighs_it_as_the_solves_below(tmp_path_factory, solves, top):
     """D1 counts t1-t2 1.5 h each, 3 of the 8 h.  The unit saves 3 * 1095 * 10 = 32.85 CUR/kW a year: 10 MW, 300,000 CUR.  By its own
     weights (none) U saw 2 h and built nothing.  (*look_ahead*: 3 of the 6 h that U has, still more than 30.)"""
     built, cost = _invested(tmp_path_factory, solves, top, "U")
+    assert built == {"p1": pytest.approx(10.0)} and cost == pytest.approx(300_000.0, rel=1e-6)
+
+
+def test_a_sample_without_weights_counts_its_steps_alike(tmp_path_factory):
+    """U holds t2 (demand, 1.5 h in D1) and t3 (none, 0.5 h): the demand is 1/2 of its time, 43.8 CUR/kW, as its author gave no weights."""
+    built, cost = _invested(tmp_path_factory, {"U": _solve("t2_t3", "D1", "D2", **INVEST), **HEAVY, **D2}, ["U"], "U")
     assert built == {"p1": pytest.approx(10.0)} and cost == pytest.approx(300_000.0, rel=1e-6)
 
 
@@ -140,3 +158,38 @@ def test_a_limit_in_a_plan_for_the_later_part(tmp_path_factory, kind, first, dem
                          ("unit", "clean", "availability", _map({f"t{i}": float(i > 6) for i in range(1, 9)}, "time"))])
     assert _coal(steps["U"]) == pytest.approx(coal, abs=1e-6)
     assert steps["U"].obj == pytest.approx(cost, rel=1e-6)
+
+
+#: Only coal can run in t1-t4.
+LATE_CLEAN = ("unit", "clean", "availability", _map({f"t{i}": float(i > 4) for i in range(1, 9)}, "time"))
+
+
+def test_a_limit_in_a_plan_on_a_sample_without_weights(tmp_path_factory):
+    """A realizes t1-t4 at 0.5 h a step, 0.75 MW of coal, 1.5 of the 8 weighted MWh.  U holds t5-t6 of the rest, which count 1.5 h each: up to
+    there the period is 2 + 3 = 5 h, 5 MWh, less 1.5.  So 3.5 / 1.5 = 7/3 MWh of coal.  With 1 h a step of its own it took 2.5."""
+    limit = _limit("period_total", 8760.0)
+    steps = _run(tmp_path_factory, first=1.0, top=["A", "U"], timesets={**TIMESETS}, entities=limit["entities"],
+                 solves={"A": _solve("ts"), "U": _solve("t5_t6", "L"), "L": _solve("late")},
+                 values=[*limit["values"], ("node", "e", "inflow", _map({f"t{i}": -0.75 if i < 5 else -2.0 for i in range(1, 9)}, "time")), LATE_CLEAN])
+    assert _coal(steps["U"]) == pytest.approx(7 / 3, abs=1e-6)
+
+
+@pytest.mark.parametrize("first, weight", [(1.0, 1.5), (2.0, 1.0)], ids=["unequal", "equal"])
+def test_a_planning_stage_of_a_market_design(tmp_path_factory, first, weight):
+    """A realizes t1-t4; the market design has t5-t8, a stage *da* of 4 h and the realization *rt*, 1 h at a time.  10 MW of demand there, 1 MW
+    in A, from coal.  *da* fixes its flows for *rt*.  The cap leaves *rt* 18 t (light first: 20 t less 2) or 12 t (equal: 16 less 4), 12 MWh at
+    the weight of the step.  With 1 h a step *da* planned 20 * 6 / 8 - 2 = 13 MWh, and *rt* had 1 MWh of unmet demand."""
+    used = 4.0 * (2.0 - weight)
+    cap = used + 12.0 * weight
+    steps = _run(tmp_path_factory, first=first, top=["A", "M"], timesets={"late": ("t5", 4, None)},
+                 entities=[("group", "g"), ("group__node", ("g", "mine"))],
+                 solves={"A": _solve("ts"), "M": _solve("late", solve_mode="market_design", market_stages=api.Array(["da", "rt"])),
+                         "da": _solve("late", solve_mode="rolling_window", rolling_solve_jump=4.0, rolling_solve_horizon=4.0),
+                         "rt": _solve("late", solve_mode="rolling_window", rolling_solve_jump=1.0, rolling_solve_horizon=3.0)},
+                 values=[("group", "g", "co2_method", "annual"), ("group", "g", "co2_max_annual", cap * 1095.0),
+                         LATE_CLEAN,
+                         ("node", "e", "inflow", _map({f"t{i}": -1.0 if i < 5 else -10.0 for i in range(1, 9)}, "time"))])
+    (da,), rolls = ([s for name, s in steps.items() if name.startswith(stage)] for stage in ("da", "rt"))
+    assert _coal(da) == pytest.approx(12.0, abs=1e-6)
+    # Each roll of rt has 1 h that it realizes; no demand is unmet: 10,000 CUR/MWh is far above the 100 of the clean unit.
+    assert len(rolls) == 4 and max(s.obj for s in rolls) < 3 * 10 * 100 * weight * 1095 * 1.001

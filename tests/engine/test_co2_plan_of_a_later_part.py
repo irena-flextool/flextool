@@ -24,13 +24,19 @@ CAP = 8760.0
 ROLLS = {"solve_mode": "rolling_window", "rolling_solve_jump": 2.0, "rolling_solve_horizon": 2.0}
 
 
-def _model(tmp_path_factory, demand: list, *, fee=None, start: str = "t5", first: float = 2.0, forecasts: bool = False, just_db: bool = False):
+def _model(tmp_path_factory, demand: list, *, fee=None, start: str = "t5", first: float = 2.0, forecasts: bool = False, own: "tuple | None" = None,
+           top_level: bool = False, just_db: bool = False):
     """The steps of A, U and the two rolls of L with the *demand* of t1-t8 [MW] and a *fee* above the cap.  *start* t1: U and L hold the
-    whole period and A does not run.  *first*: the weight of t1-t4, 4 - *first* in t5-t8 (2: equal).  *forecasts*: U plans two equal forecasts from t5, of which f1 is the realized one."""
+    whole period and A does not run.  *first*: the weight of t1-t4, 4 - *first* in t5-t8 (2: equal).  *forecasts*: U plans two equal forecasts from t5, of which f1 is the realized one.
+    *own*: the weights of the top planning solve in t5-t8; *top_level*: that is T, which contains U."""
     part = _map({"p1": "late"} if start == "t5" else {"p1": "ts"}, "period")
     solves = {"A": {}, "U": {"period_timeset": part, "contains_solves": api.Array(["L"]), "realized_periods": api.Array([]),
                              "plans_to_lower_solve_periods": api.Array(["p1"])},
               "L": {"period_timeset": part, **ROLLS}}
+    if top_level:
+        solves["T"] = {**solves["U"], "contains_solves": api.Array(["U"])}
+    if own:
+        solves["T" if top_level else "U"]["period_timeset"] = _map({"p1": "own"}, "period")
     if forecasts:
         solves["U"]["stochastic_branches"] = _map({"p1": _map({f: _map({"t5": _map({realized: 0.5}, "realized")}, "time")
                                                                for f, realized in (("f1", "yes"), ("f2", "no"))}, "branch")}, "period")
@@ -41,8 +47,9 @@ def _model(tmp_path_factory, demand: list, *, fee=None, start: str = "t5", first
         ("group", "g", "co2_max_nested_method", "cap_from_upper_level")]
     if fee is not None:
         values.append(("group", "g", "fee_above_co2_max_annual", fee))
-    return _run(tmp_path_factory, first=first, solves=solves, timesets={"late": ("t5", 4, None)}, values=values,
-                top=["A", "U"] if start == "t5" else ["U"], entities=[("group", "g"), ("group__node", ("g", "mine"))], just_db=just_db)
+    return _run(tmp_path_factory, first=first, solves=solves, values=values,
+                timesets={"late": ("t5", 4, None), **({"own": ("t5", 4, dict(zip(("t5", "t6", "t7", "t8"), own)))} if own else {})},
+                top=["A", "T" if top_level else "U"] if start == "t5" else ["U"], entities=[("group", "g"), ("group__node", ("g", "mine"))], just_db=just_db)
 
 
 def _of_group(steps, field: str) -> list:
@@ -84,6 +91,33 @@ def test_unequal_weights_end_at_the_cap(tmp_path_factory, first, demand, before,
     assert [_coal(s) for s in nested] == pytest.approx(emitted, abs=1e-6)
     assert _of_group(nested[1:], "p_co2_plan_quota_annual") == pytest.approx(limits, abs=1e-6)
     assert before + weight * sum(_coal(s) for s in nested[1:]) == pytest.approx(8.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("first, own, demand, upper, emitted, end", [
+    # A 1.5 t, t5-t8 count 6 h: U 2.25, 2.25, .75, .75.  6.5 t left: 1 + 1 MWh at 2.25, 2 t / .75 = 8/3 MWh in t7.  The rolls: 2 MWh are 3 t,
+    # then 3.5 t / 1.5 = 7/3 MWh.
+    (1.0, (3.0, 3.0, 1.0, 1.0), [1.0, 1.0, 3.0, 0.0], 14 / 3, [2.0, 7 / 3], 8.0),
+    # A 4.5 t, t5-t8 count 2 h: U .75, .75, .25, .25.  3.5 t left: 1.5 t and 2 / .25 = 8 MWh.  The rolls: 1 t, then 2.5 / .5 = 5 MWh.
+    (3.0, (3.0, 3.0, 1.0, 1.0), [1.0, 1.0, 10.0, 0.0], 10.0, [2.0, 5.0], 8.0),
+    # U .75, .75, 2.25, 2.25 plans 3 t in t5-t6, which are 2 MWh of the 4 for the first roll: squeezed.  Then 2 MWh of demand, 3 t.
+    (1.0, (1.0, 1.0, 3.0, 3.0), [2.0, 2.0, 2.0, 0.0], 4 + 3.5 / 2.25, [2.0, 2.0], 7.5)], ids=["light_first", "heavy_first", "squeezed"])
+def test_a_plan_with_weights_of_its_own_stays_below_the_cap(tmp_path_factory, first, own, demand, upper, emitted, end):
+    """U has ``timeset_weights`` that contradict those of A and L.  It keeps their shape, and its hours add up to those of L: its limit is
+    what A left of the 8 t, so the last roll may emit up to there, and no more."""
+    _a, u, *rolls = _model(tmp_path_factory, [0.75] * 4 + demand, first=first, own=own).values()
+    weight = (4.0 - first) / 2
+    assert _coal(u) == pytest.approx(upper, abs=1e-6)
+    assert [_coal(s) for s in rolls] == pytest.approx(emitted, abs=1e-6)
+    assert _of_group(rolls[1:], "p_co2_plan_quota_annual") == pytest.approx([8.0], abs=1e-6)
+    assert (2 - weight) * 3.0 + weight * sum(_coal(s) for s in rolls) == pytest.approx(end, abs=1e-6)
+
+
+@pytest.mark.parametrize("own", [None, (3.0, 3.0, 1.0, 1.0)], ids=["no_weights", "own_weights"])
+def test_three_levels_end_at_the_cap(tmp_path_factory, own):
+    """T above U above L, all on t5-t8, each handing its plan down: the case *light_first* ends at the 8 t with and without weights in T."""
+    _a, *upper, first, second = _model(tmp_path_factory, [0.75] * 4 + [1.0, 1.0, 3.0, 0.0], first=1.0, own=own, top_level=True).values()
+    assert len(upper) == 2
+    assert [_coal(first), _coal(second)] == pytest.approx([2.0, 7 / 3], abs=1e-6)
 
 
 def test_a_plan_from_the_start_of_the_period(tmp_path_factory):

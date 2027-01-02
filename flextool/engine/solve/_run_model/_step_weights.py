@@ -12,11 +12,11 @@ w weighs what a step uses (costs, emissions, purchases), h is what the step coun
 that the run has reached (annual limits, ladders, fees): use and allowance go at the same pace, and the shares of the rolls add
 up to 1.  In a period without unequal weights h is the step's duration, which the readers take by themselves
 (``_period_reach.counted_hours``).  A period that several solves realize parts of has one set of weights, that of the first solve
-that holds a step (:meth:`StepWeights.share`): there the weights of a later solve can have another mean than 1.  A solve that
-hands its plan for such a period to the solves it contains has these weights too, so that its costs, limits and plan are in the
-units of the solves that follow the plan, but only where it holds all their time of the period: one that holds a sample keeps its
-own weights, which say how much of the year each step stands for (:meth:`StepWeights._holds_a_sample`).  A forecast branch period
-has the weights of the period it branches from."""
+that holds a step (:meth:`StepWeights.share`): there the weights of a later solve can have another mean than 1.  A planning solve
+for such a period (:func:`plans_for_shared_periods`) with unequal ``timeset_weights`` of its own keeps them; one without takes the
+weights of the solves that realize the period, if it holds all the time of those below it.  Either way its h add up to what the
+weights of the solves that realize the period give its steps, so its limits are what is left of the period's.  A forecast branch
+period has the weights of the period it branches from."""
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -25,6 +25,7 @@ from typing import Any
 import polars as pl
 
 from flextool.engine.input._active_time import get_active_time
+from flextool.engine.input._market_config import market_stage
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._solve_step_aggregation import aggregate_to_solve_steps, kind_of
 from flextool.engine.preprocess.emit._vectorize import _to_utf8_frame
@@ -114,19 +115,18 @@ class StepWeights:
         they count as added.  Nothing changes in a period without unequal weights.
 
         *planners* (:func:`plans_for_shared_periods`): the solves that hand a plan for the period down and realize nothing of it,
-        with the steps that the solves below them hold.  They take the weights after all the *sharers*, so they change none of
-        theirs.  One that holds a sample of the time keeps its own weights (:meth:`_holds_a_sample`).  So does one with
-        representative periods, or whose steps have their weight from a solve with representative periods: the two kinds have no
-        common weight."""
+        with the steps that the solves below them hold.  They come after the *sharers* and change no other solve.  One with unequal
+        weights of its own, or that lacks time of the *sharers* below it, keeps the shape of its own weights, w and h times one
+        factor: h adds up to that of the earlier solves over its steps.  The factor is in its costs and in its share of the
+        year, so it cancels there.  One with representative periods, or whose steps have their weight from a solve with
+        them, is left as it is: the two kinds have no common weight."""
         for period, solves in sharers.items():
-            below = (planners or {}).get(period, {})
-            above = [solve for solve in below if solve not in solves]
-            unequal, unequal_above = ({solve for solve in group if any(p == period for p, _t in self._of_solve(solve)[1])}
-                                      for group in (solves, above))
-            if not unequal and not unequal_above:
+            unequal = {solve for solve in solves if any(p == period for p, _t in self._of_solve(solve)[1])}
+            if not unequal:
                 continue
+            plans = {solve: below for solve, below in (planners or {}).get(period, {}).items() if solve not in solves}
             held: dict[Any, tuple[float, float, str]] = {}   # original step: w, h, the solve they come from
-            for solve in [*solves, *above]:
+            for solve in [*solves, *plans]:
                 timeset = dict(self._solves.timesets_used_by_solves[solve])[period]
                 steps = self._steps(solve)[period]
                 originals = self._originals(solve, steps)
@@ -137,42 +137,30 @@ class StepWeights:
                 if not any(w > 0.0 for w, _h, _source in taken.values()):
                     taken = {}    # the earlier solves do not stand for these steps
                 sources = {source for _w, _h, source in taken.values()}
-                if solve in above:
-                    if (any(self._representative(of, period) for of in (solve, *sources))
-                            or self._holds_a_sample(period, solve, below[solve], solves, span, weighted=solve in unequal_above)):
-                        continue
-                else:
+                if solve not in plans:
                     self._check_common_weights(period, solve, sources, unequal)
-                added = _mean_one({t: own.get(t, 1.0) for t in at if t not in taken}, zero=0.0)
-                held.update({at[t]: (added[t], h, solve) for t, h in
-                             zip(added, _counted([(w, lengths[t]) for t, w in added.items()]))})
-                if not taken or (solve in solves and not unequal):
+                elif any(self._representative(of, period) for of in (solve, *sources)):
                     continue
-                w_of, h_of = ({t: held[at[t]][k] for t in at} for k in (0, 1))
+                added = _mean_one({t: own.get(t, 1.0) for t in at if t not in taken}, zero=0.0)
+                cells = {at[t]: (added[t], h, solve) for t, h in
+                         zip(added, _counted([(w, lengths[t]) for t, w in added.items()]))}
+                if solve not in plans:
+                    held.update(cells)
+                if not taken:
+                    continue
+                w_of, h_of = ({t: {**held, **cells}[at[t]][k] for t in at} for k in (0, 1))
+                if solve in plans:
+                    followed = {place for lower, windows in plans[solve].items() if lower in solves
+                                for step, of in zip(windows, self._originals(lower, windows))
+                                for place in _places(span, period, step, of)}
+                    if len(set(own.values())) > 1 or not followed <= set(at.values()):
+                        factor = sum(h_of.values()) / sum(lengths.values())
+                        w_of = {t: own.get(t, 1.0) * factor for t in at}
+                        h_of = dict(zip(at, _counted([(w_of[t], lengths[t] * factor) for t in at])))
                 weights, hours = self._of_solve(solve)
                 weights.update({(period, step.timestep): w for step, w in zip(steps, self._of_steps(solve, steps, w_of))})
                 hours.update({(period, step.timestep): sum(h_of[t] for t, _h in of) for step, of in zip(steps, originals)})
                 self._mean[solve, period] = sum(w_of.values()) / len(w_of)
-
-    def _time_of(self, solve: str, period: str, steps: list, span: Callable) -> set:
-        """Where the original steps of the *steps* of *period* in *solve* lie (:func:`_places`)."""
-        return {at for step, of in zip(steps, self._originals(solve, steps)) for at in _places(span, period, step, of)}
-
-    def _holds_a_sample(self, period: str, solve: str, below: Mapping[str, list], sharers: Sequence[str], span: Callable, *,
-                        weighted: bool) -> bool:
-        """Whether *solve*, which hands its plan for *period* down, holds a sample of the time and so keeps its own weights, which
-        say how much of the year each step stands for: it lacks some of the time that the solves *below* it ``{solve: [steps]}``
-        hold, or it has unequal ``timeset_weights`` (*weighted*) and holds other time too, but not all that one of the *sharers*
-        has."""
-        mine = self._time_of(solve, period, self._steps(solve)[period], span)
-        followed = set().union(*(self._time_of(s, period, steps, span) for s, steps in below.items()))
-        if not followed <= mine:
-            return True
-        other = mine - followed
-        if not weighted or not other:
-            return False
-        whole = (self._time_of(s, period, self._steps(s)[period], span) for s in sharers)
-        return not other <= set().union(*(time for time in whole if time <= mine))
 
     def _representative(self, solve: str, period: str) -> bool:
         """Whether the timeset of *period* in *solve* has representative periods."""
@@ -192,7 +180,7 @@ class StepWeights:
                         "(realized_periods), or use the same kind of weights in the timesets of both solves.")
 
     def period_hours(self, solve: str) -> dict[str, float]:
-        """``{period: Σ h}`` of the periods in which *solve* has the weights of earlier solves (:meth:`share`)."""
+        """``{period: Σ h}`` of the periods in which *solve* has other hours than its own weights give (:meth:`share`)."""
         hours = self._of_solve(solve)[1]
         return {period: sum(h for (p, _t), h in hours.items() if p == period) for s, period in self._mean if s == solve}
 
@@ -219,18 +207,29 @@ class StepWeights:
 
 def plans_for_shared_periods(periods: Collection[str], solve_config, all_solves: Sequence[str], complete_solve: Mapping[str, str],
                              parent_roll: Mapping[str, "str | None"], windows: Mapping[str, Mapping[str, list]]) -> dict:
-    """``{period: {upper: {lower: [steps]}}}``: the complete solves *upper* that hand a plan for one of *periods* to a solve that they
-    contain (``SolveConfig.hands_plans``), each with the steps that the rolls below it (*parent_roll*, any depth) hold of the period
-    (*windows* ``{sub-solve: {period: [steps]}}``, without forecast periods)."""
+    """``{period: {upper: {lower: [steps]}}}``: the planning solves *upper* of each of *periods*, each with the steps that the rolls
+    below it hold of the period (*windows* ``{sub-solve: {period: [steps]}}``, without forecast periods).  A planning solve hands
+    its plan for the period to a solve that it contains (``SolveConfig.hands_plans``; below it are its rolls at any depth,
+    *parent_roll*), or it is a market stage that fixes decisions for the later stages (below it are the rolls of its design)."""
+    rolls = solve_config.market_rolls
+    fixing: dict[str, list[str]] = {}
+    for design, stage in dict.fromkeys((roll.design, roll.stage) for roll in rolls.values() if not roll.realization):
+        if market_stage(solve_config, stage).fixes:
+            fixing.setdefault(design, []).append(stage)
     plans: dict[str, dict[str, dict[str, list]]] = {period: {} for period in periods}
     for roll in all_solves:
-        lower, above = complete_solve[roll], parent_roll.get(roll)
+        containing, above = [], parent_roll.get(roll)
         while above is not None:
-            upper = complete_solve[above]
-            for period, steps in windows[roll].items():
-                if period in plans and any(solve_config.hands_plans(upper, period, s) for s in solve_config.contains_solves[upper]):
-                    plans[period].setdefault(upper, {}).setdefault(lower, []).extend(steps)
+            containing.append(complete_solve[above])
             above = parent_roll.get(above)
+        for period, steps in windows[roll].items():
+            if period not in plans:
+                continue
+            uppers = [upper for upper in containing
+                      if any(solve_config.hands_plans(upper, period, s) for s in solve_config.contains_solves[upper])]
+            for upper in (*uppers, *(fixing.get(rolls[roll].design, ()) if roll in rolls else ())):
+                if period in dict(solve_config.timesets_used_by_solves.get(upper, [])):
+                    plans[period].setdefault(upper, {}).setdefault(complete_solve[roll], []).extend(steps)
     return plans
 
 

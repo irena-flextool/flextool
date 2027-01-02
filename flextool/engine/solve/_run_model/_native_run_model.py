@@ -419,9 +419,9 @@ def native_run_model(state, solver) -> int:
     for _cs, _periods in realized_period_hours(realized_time_lists, complete_solve, _realized_period_names).items():
         for _p in _periods:
             _realizers.setdefault(_p, []).append(_cs)
-    # A stochastic solve weighs a shared period as the realization solve that realizes it, and so does a solve that hands its plan
-    # for the period to the solves it contains (plans_to_lower_solve_periods) and holds all their time of it: the plan is then in
-    # their units.  One that holds a sample keeps its own weights, which say how much of the year each step stands for.
+    # A stochastic solve weighs a shared period as the realization solve that realizes it.  A planning solve (one that hands its plan
+    # for the period down, a market stage that fixes decisions) with unequal timeset_weights of its own keeps them; one without
+    # takes the weights of the solves that realize the period.
     _planner = _realization.planning_solves(all_solves, complete_solve, realization_parent)
     _hands_down = plans_for_shared_periods([_p for _p, _by in _realizers.items() if len(_by) > 1], state.solve, all_solves,
                                            complete_solve, parent_roll, _sub_solve_windows)
