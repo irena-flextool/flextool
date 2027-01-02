@@ -10,14 +10,51 @@
 # comparison: delete it when the change is in both snapshots.
 
 [[accepted]]
-reason = "a NaN is refused where the input is read, for every parameter, before the check of the step durations"
-cases = ["err.period_key_checks.8/*"]
-removed = ["[error *.FlexToolConfigError] timeline 'y2020' * timestep_duration = nan *"]
+reason = "a roll whose time a later roll of the same solve dispatches again is not solved, and the run says so: nothing is realized twice"
+cases = ["err.nested_rolls.2/*", "err.nested_rolls.5/*"]
+removed = [
+  "[warning W-0506] Warning: rolls of solve 'dp' realize the same *",
+  "    solve: \"dp\"",
+  "    value periods: \"*",
+  "    value steps: \"*",
+  "    detail: \"dp_roll_1 / *",
+  "[print] Solve start: s1, 1/7",
+]
 added = [
-  "[error *.FlexToolConfigError] A value of the input data is NaN (not a number), so FlexTool cannot calculate with it. Give a number, or remove the value.",
-  "    | Entity class: timeline",
-  "    | Entity: y2020",
-  "    | Alternative: b8_nan",
-  "    | Parameter: timestep_duration",
-  "    | Key: t0005",
+  "[print] Not solved: * of solve 'dp' in 's1' (*), because solve 'dp' in '*' dispatches the same time later",
+  "[print] Solve start: s1, 1/*",
+]
+
+[[accepted]]
+reason = "the solves may run in any order where nothing goes over from one period to the next: this model has no nodes, which is now its only error"
+cases = ["err.nested_rolls.9/*"]
+removed = [
+  "[log ERROR] Solve 'dp' is contained in 's1' and in 's2', and both hand down the same time of period p2 to it, *",
+  "[error *.FlexToolConfigError] Solve 'dp' is contained in 's1' and in 's2', and both hand down the same time of period p2 to it, *",
+]
+added = [
+  "[print] Solve start: s1, 1/6",
+  "[error *.FlexToolConfigError] This scenario has no nodes; *",
+]
+
+[[accepted]]
+reason = "a solve without period_timeset takes a period that is in both invest_periods and realized_periods once, so its blocks no longer overlap"
+cases = ["err.timeline_rules_db.1/*"]
+removed = ["[error builtins.ValueError] y2020_2day_dispatch: overlapping timeset_duration blocks *"]
+added = [
+  "[print] Solve start: y2020_2day_dispatch, 1/1",
+  "[print] FlexData built *",
+  "[end] the first LP build, of solve y2020_2day_dispatch",
+]
+
+[[accepted]]
+reason = "a solve whose period arrays and period_timeset have the periods in different orders gets a warning"
+cases = ["excel_round_trip_order.sc/*"]
+added = [
+  "[warning W-0561] Warning: solve 's1' runs its periods as p5, p10; its period_timeset has p10, p5 *",
+  "    solve: \"s1\"",
+  "    value given: \"p10, p5\"",
+  "    value parameter: \"period_timeset\"",
+  "    value used: \"p5, p10\"",
+  "    detail: \"solve 's1': period_timeset has the periods in the order p10, p5; *",
 ]
