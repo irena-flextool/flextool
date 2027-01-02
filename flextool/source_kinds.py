@@ -125,8 +125,9 @@ def is_nodal_file(path: str | os.PathLike[str]) -> bool:
 
 def wal_of(path: Path) -> Path:
     """The file beside the nodal-db file *path* in which DuckDB keeps changes until they are put into the file itself: it is there
-    while a program writes, and stays when that program was killed.  Whoever copies, moves or deletes the file thinks of it.
-    That of a symbolic link stands beside the file behind the link (:func:`beside`)."""
+    while a program writes, and stays when that program was killed.  Whoever reads or copies the file thinks of it.  That of a
+    symbolic link stands beside the file behind the link (:func:`beside`), so it is none to delete or move: for that see
+    :mod:`flextool.source_files`."""
     file = path.resolve()
     return file.with_name(file.name + ".wal")
 

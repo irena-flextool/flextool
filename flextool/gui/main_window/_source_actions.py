@@ -9,7 +9,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from flextool import project_paths
+from flextool import project_paths, source_files
 from flextool._child_python import command_line
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import save_project_settings
@@ -20,7 +20,7 @@ from flextool.gui.dialogs.migration_progress_dialog import MigrationProgressDial
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app
-from flextool.source_kinds import KINDS, only_read_text, suffixes_text, wal_of
+from flextool.source_kinds import KINDS, only_read_text, suffixes_text
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.data_models import InputSourceInfo
@@ -783,10 +783,7 @@ class SourceActionsMixin:
         for source in local:
             filepath = self.input_source_mgr.resolve_path(source)
             try:
-                if filepath.exists():
-                    filepath.unlink()
-                if source.kind.only_read:
-                    wal_of(filepath).unlink(missing_ok=True)
+                source_files.delete_file(filepath)
             except OSError as exc:
                 message_box.tell(
                     self, "The input source was not deleted", str(exc),

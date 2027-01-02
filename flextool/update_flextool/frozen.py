@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import shutil
 import sqlite3
 from collections.abc import Iterator
@@ -516,7 +517,7 @@ def migrate_copy(
 
     source = Path(source)
     destination = Path(destination)
-    if destination.exists():
+    if os.path.lexists(destination):  # (also a link that leads nowhere: the copy would go through it)
         raise FileExistsError(f"{destination} exists already; give a new file for the migrated copy.")
     if source.resolve() == destination.resolve():
         raise FileExistsError("The copy must be a different file from the original.")

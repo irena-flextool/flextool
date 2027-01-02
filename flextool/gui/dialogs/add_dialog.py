@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import sys
 import threading
 import tkinter as tk
@@ -10,7 +9,7 @@ import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import ttk
 
-from flextool import project_paths
+from flextool import project_paths, source_files
 from flextool._child_python import SAFE_PATH_FLAG
 from flextool._resources import package_data_path
 from flextool.gui.dialogs import message_box
@@ -65,11 +64,13 @@ def _tell_unknown_excel(parent: tk.Misc, filename: str) -> None:
     )
 
 
-def _ask_replace(parent: tk.Misc, filename: str, when: str = "Replacing it deletes the old one.") -> bool:
-    """#67: True when the user agrees to replace *filename* in input_sources."""
+def _ask_replace(parent: tk.Misc, dest: Path, when: str = "Replacing it deletes the old one.") -> bool:
+    """#67: True when the user agrees to replace the file *dest* in input_sources."""
+    if dest.is_symlink():
+        when = f"It is a link to {os.path.realpath(dest)}, which stays as it is: the new file takes the place of the link."
     return message_box.ask(
         parent, "Replace the existing file?",
-        f"'{filename}' is already in this project's input sources. {when}",
+        f"'{dest.name}' is already in this project's input sources. {when}",
         buttons=(("Replace", "replace"), ("Cancel", None)), kind="danger",
     ) == "replace"
 
@@ -161,7 +162,7 @@ def _check_new_name(parent: tk.Misc, name: str, dest: Path) -> bool:
     # The typed name with the extension (``dest.name`` of ``input_sources/../x.sqlite`` would be ``x.sqlite``).
     if not _typed_name_or_tell(parent, name + dest.suffix) or not _listed_or_tell(parent, dest.name):
         return False
-    if dest.exists():
+    if os.path.lexists(dest):
         message_box.tell(
             parent, "Choose another file name", f"'{dest.name}' is already in this project's input sources.",
             kind="warning",
@@ -583,14 +584,12 @@ class AddDialog(tk.Toplevel):
             if not _listed_or_tell(self, name):
                 continue
             dest = self._input_dir / name
-            if dest.exists() and not _ask_replace(self, name):
+            if os.path.lexists(dest) and not _ask_replace(self, dest):
                 continue
             if not _complete_or_tell(self, fp):
                 continue
             try:
-                shutil.copy2(str(fp), str(dest))
-                if is_nodal_file(dest):  # (changes to a file that was replaced, or is gone: they would spoil this one)
-                    wal_of(dest).unlink(missing_ok=True)
+                source_files.copy_file(fp, dest)
                 copied_names.append(name)
             except OSError as exc:
                 errors.append(f"{fp.name}: {exc}")
@@ -907,8 +906,8 @@ class AddDialog(tk.Toplevel):
             return
         dest = self._input_dir / dest_name
 
-        if dest.exists() and not _ask_replace(
-            self, dest_name, "The converted database replaces it when the conversion has succeeded.",
+        if os.path.lexists(dest) and not _ask_replace(
+            self, dest, "The converted database replaces it when the conversion has succeeded.",
         ):
             return
 
@@ -967,7 +966,7 @@ class AddDialog(tk.Toplevel):
                             f"\nConversion failed (exit code {rc}).",
                         )
                     else:
-                        os.replace(work, dest)
+                        source_files.put_in_place(work, dest)
                         mgr.append_stdout(
                             job.job_id, f"Input source '{dest_name}' is ready.")
                 except Exception as exc:
@@ -1003,7 +1002,7 @@ class AddDialog(tk.Toplevel):
                     alternative_name=_OLD_FLEX_ALTERNATIVE,
                     master=str(master_path) if master_path is not None else None,
                 )
-                os.replace(work, dest)
+                source_files.put_in_place(work, dest)
             except Exception as exc:
                 logger.error("Old FlexTool conversion failed: %s", exc, exc_info=True)
                 message_box.tell(

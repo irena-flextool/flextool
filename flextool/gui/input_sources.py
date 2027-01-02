@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import os
 import shutil
 import sys
 from dataclasses import dataclass
@@ -9,7 +10,7 @@ from pathlib import Path
 from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
-from flextool import project_paths
+from flextool import project_paths, source_files
 from flextool.gui.data_models import InputSourceInfo, ProjectSettings, ScenarioInfo
 from flextool.gui.settings_io import save_project_settings
 from flextool.source_kinds import XLSX, SourceKind, is_nodal_file, kind_of, kind_of_file
@@ -862,7 +863,7 @@ class InputSourceManager:
         base = f"{stem}_v{entry.target_version}"
         candidate = self.input_dir / f"{base}.sqlite"
         n = 2
-        while candidate.exists():
+        while os.path.lexists(candidate):
             candidate = self.input_dir / f"{base}_{n}.sqlite"
             n += 1
         return candidate
@@ -983,7 +984,7 @@ class InputSourceManager:
         src = (self.project_path / rel_path).resolve()
         dst = self.input_dir / source_name
 
-        if dst.exists():
+        if os.path.lexists(dst):
             return (
                 dst,
                 f"Cannot copy {source_name}: a file with that name "
@@ -991,7 +992,7 @@ class InputSourceManager:
             )
 
         try:
-            shutil.copy2(src, dst)
+            source_files.copy_file(src, dst)
         except OSError as exc:
             return (dst, f"Failed to copy {source_name}: {exc}")
 

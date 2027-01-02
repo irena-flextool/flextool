@@ -8,20 +8,18 @@ from __future__ import annotations
 import hashlib
 import os
 import queue
-import shutil
 import sys
 import threading
 from collections.abc import Iterable
 from pathlib import Path
 
 from flextool._child_python import SAFE_PATH_FLAG, pip_env
-from flextool import project_paths
+from flextool import project_paths, source_files
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.data_models import ScenarioInfo
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.run_input import input_address
-from flextool.source_kinds import wal_of
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.main_window._helpers import _DOCS_EXCEL, _DOCS_TROUBLESHOOTING, logger
 
@@ -601,7 +599,7 @@ class ConversionMixin:
                 final_path = target_path
                 if success and publish_path is not None:
                     try:
-                        os.replace(target_path, publish_path)
+                        source_files.put_in_place(target_path, publish_path)
                         final_path = publish_path
                     except OSError as exc:
                         success = False
@@ -893,14 +891,14 @@ class ConversionMixin:
     def _backup_with_hash(filepath: Path) -> Path:
         """Rename a file to include a content hash and .backup suffix.
 
-        Example: foo.xlsx → foo.a1b2c3d4e5f6.backup.xlsx
+        Example: foo.xlsx → foo.a1b2c3d4e5f6.backup.xlsx.  A link is renamed itself; one that leads nowhere has the
+        hash of its target.
         """
-        content_hash = hashlib.sha256(filepath.read_bytes()).hexdigest()[:12]
+        content = filepath.read_bytes() if filepath.exists() else os.fsencode(os.readlink(filepath))
+        content_hash = hashlib.sha256(content).hexdigest()[:12]
         backup_name = f"{filepath.stem}.{content_hash}.backup{filepath.suffix}"
         backup_path = filepath.parent / backup_name
-        filepath.rename(backup_path)
-        if wal_of(filepath).exists():  # (changes of a nodal-db file that are not in the file itself)
-            wal_of(filepath).rename(wal_of(backup_path))
+        source_files.move_file(filepath, backup_path)
         return backup_path
 
     def _resolve_file_conflict(self, target_path: Path) -> bool:
@@ -910,7 +908,7 @@ class ConversionMixin:
         False if user cancelled.  A file to be replaced stays until the conversion
         takes its place (``publish_path``), so a failed one does not lose it.
         """
-        if not target_path.exists():
+        if not os.path.lexists(target_path):
             return True
         action = self._ask_file_conflict(target_path)
         if action == "cancel":
@@ -927,20 +925,17 @@ class ConversionMixin:
         converted_dir.mkdir(parents=True, exist_ok=True)
         dest = converted_dir / source_path.name
 
-        if dest.exists():
+        if os.path.lexists(dest):
             action = self._ask_file_conflict(dest)
             if action == "cancel":
                 return False
             if action == "rename":
                 self._backup_with_hash(dest)
             elif action == "overwrite":
-                dest.unlink()
-                wal_of(dest).unlink(missing_ok=True)
+                source_files.delete_file(dest)
 
         try:
-            shutil.move(str(source_path), str(dest))
-            if wal_of(source_path).exists():
-                shutil.move(str(wal_of(source_path)), str(wal_of(dest)))
+            source_files.move_file(source_path, dest)
             return True
         except OSError as exc:
             message_box.tell(

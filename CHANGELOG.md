@@ -189,6 +189,9 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   the entity, the parameter, the alternative and the key: remove the key, or rename it to the time step that it stands for.
 - **Error for a map that holds an array** (or a duration, a date-time or a time pattern): the message did not name the alternative, or it counted the array as an index level.  It now names the
   entity, the parameter, the alternative and the key that holds the array, and says what to give instead.
+- **An input source that is a symbolic link: the shared file behind it stays as it is.**  Also in 4.9.0 and before, for links that you have put in the `input_sources` folder of a project yourself.  When you added another file of the same
+  name and answered *Replace*, the new file was written into the file behind the link, which other projects may use too, and its old contents were lost.  Now the link is replaced by the new file, and the question says where the link
+  leads.  Also new: what a stopped program left beside a database (`model.sqlite-journal`, `model.sqlite-wal`) is moved, replaced and deleted together with the database.
 
 ## Release 4.9.0 (31.12.2026) — N-1 security of the network (security-constrained unit commitment); new lines in whole units; the input is read once, so runs start much faster; fixes in retirements, units with several outputs, DC power flow and inertia (data version 91)
 

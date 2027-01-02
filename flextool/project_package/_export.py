@@ -181,6 +181,7 @@ def _nodal_version(path: Path) -> int | None:
 
 
 def _sqlite_has_writer_files(path: Path) -> bool:
+    path = path.resolve()  # (SQLite keeps them beside the file behind a link)
     return any(path.with_name(path.name + suffix).exists() for suffix in ("-journal", "-wal"))
 
 
