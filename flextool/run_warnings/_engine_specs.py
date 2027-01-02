@@ -865,18 +865,21 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
     ),
     WarningSpec(
         code="W-0561",
-        message="solve '{solve}' runs its periods as {used}; its {parameter} has {given}",
+        message="solve '{solve}' runs its periods as {used}; its {parameter} has {given} "
+                "(from a 3.x workbook: import again)",
         title="A map has the periods in another order than the run",
         topic=_SOLVES,
         entityless=True,
         body=(
             "The order of the periods of a solve is the order of time: storages, investments, lifetimes and discounting follow "
             "it. The period arrays of the solve set it (`invest_periods`, `realized_periods`, `realized_invest_periods` and "
-            "`plans_to_lower_solve_periods`, then `periods_available` of the model). The named map has the periods in another "
-            "order, which the run does not use. A period that none of the arrays orders keeps its place after the period that it "
-            "follows in `period_timeset`. The debug log gives both orders in full.\n\n"
-            "**How to fix:** if the run has the order of time, put the periods of the map in the same order. If not, correct the "
-            "arrays. An input from a FlexTool 3.x workbook: import it again."
+            "`plans_to_lower_solve_periods`), and `period_timeset` where they do not contradict it. The named map has the periods in "
+            "another order, which the run does not use. The debug log gives both orders in full.\n\n"
+            "**How to fix:** if the run has the order of time, put the periods of the map in the same order. If not, list the periods in "
+            "the order of time in the period arrays.\n\n"
+            "**If the database was imported from a FlexTool 3.x workbook**, import the workbook again, or put the arrays in the order of "
+            "time. FlexTool 4.8.4 to 4.10.0 put the periods of `period_timeset` in the order of time, but left the arrays in the order "
+            "of the sheet. The run now follows the arrays, so its results can be wrong although those of the earlier versions were right."
         ),
     ),
     WarningSpec(
@@ -900,13 +903,13 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="A solve holds time that an earlier solve has realized",
         topic=_SOLVES,
         body=(
-            "A later solve in the `solves` of the model holds periods that an earlier solve has realized, and it does not realize them "
-            "itself. It plans them anew, without regard to what was realized. The named storages are bound over the periods "
+            "A later solve holds periods that an earlier solve has realized, and it does not realize them itself. Both are in the `solves` of "
+            "the model, or in the `contains_solves` of the same solve. It plans them anew, without regard to what was realized. The named storages are bound over the periods "
             "(`storage_binding_method`), so they can be filled in the repeated time and emptied in the time that the later solve realizes. "
             "This energy is in the results, but not its fuel, its costs or its emissions. The level of the storage jumps between the two "
             "solves, by at most what the storage holds. The warning names the first such pair of solves; the debug log names them all. "
-            "Where `co2_max_annual`, `price_ladder_annual` or a *period_total* user constraint applies in the repeated time, the run "
-            "stops with an error instead.\n\n"
+            "Where `co2_max_annual`, `price_ladder_annual`, `max_cumulative_flow` or `min_cumulative_flow` of a flow group, or a *period_total* "
+            "user constraint applies in the repeated time, the run stops with an error instead.\n\n"
             "**How to fix:** let each solve start at the first hour that it realizes: take the periods that an earlier solve has realized "
             "out of its `period_timeset` and its other period parameters. Its storages then start from the realized level. Periods after "
             "the realized ones (look-ahead) can stay. See [Solve sequences](../how_to/solve_sequences.md)."
@@ -922,9 +925,12 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "the earlier solve has realized. The named storages are bound over the periods (`storage_binding_method`), and their level "
             "cannot go from one solve to the next: the later period did not start from the end of the earlier one, as that had not been "
             "solved. The results have a jump of the level there, which is energy that comes from nowhere or is lost. The warning names the "
-            "first such pair of solves; the debug log names them all and gives the order of time.\n\n"
-            "**How to fix:** put the solves in the order of their periods in the `solves` of the model. If the order of time in the debug log is wrong, "
-            "correct the order of the periods in the solves (`realized_periods`, `invest_periods`, `period_timeset`)."
+            "first such pair of solves; the debug log names them all.\n\n"
+            "The order of time is that of the period arrays of the solves (`realized_periods`, `invest_periods`, `realized_invest_periods`, "
+            "`plans_to_lower_solve_periods`) and of `periods_available` of the model. Where they do not tell how the two periods follow each "
+            "other, there is no warning.\n\n"
+            "**How to fix:** put the solves in the order of their periods in the `solves` of the model. If the two periods are not in "
+            "this order in time, correct the arrays."
         ),
     ),
     WarningSpec(

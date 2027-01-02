@@ -444,14 +444,15 @@ def test_period_hours_find_by_time_what_an_earlier_solve_realized():
         "s1": (0.25, 1.0), "s2_0": (0.25, 0.0), "s2_1": (1.0, 1.5), "s3": (1.0, 1.0)}
 
 
-def test_time_held_again_is_found_by_time_between_trees_only():
-    """a realizes the hours t01-t06.  The 4 h steps of b, a solve of another tree, start at t05: it holds t05 and t06 again, and p2 is
-    ahead.  c, in the tree of a, holds all of it on purpose, and the hours of d come after them."""
+def test_time_held_again_is_found_by_time_between_solves_beside_each_other():
+    """a, contained in u, realizes the hours t01-t06.  The 4 h steps of b, which is contained in u too, start at t05: it holds t05 and t06
+    again, and p2 is ahead.  c is contained in a and e has the place of a (its realization solve, say): they hold all of it on purpose,
+    as u does.  The hours of d come after them, and f is a solve of the model beside u."""
     windows = {"a": {"p1": _window(1, 6)}, "b": {"p1": _coarse(5, 9, 4), "p2": _coarse(1, 1, 4)}, "c": {"p1": _window(1, 6)},
-               "d": {"p1": _window(7, 8)}}
+               "d": {"p1": _window(7, 8)}, "e": {"p1": _window(1, 6)}, "u": {"p1": _window(1, 6)}, "f": {"p1": _window(6, 7)}}
     found = held_again(list(windows), {s: s for s in windows}, windows, {"a": {"p1": _window(1, 6)}}, {"a": {"p1"}}, _hourly_span,
-                       {"a": "a", "b": "b", "c": "a", "d": "d"}.__getitem__)
-    assert found == [HeldAgain("b", "a", ("p1",), ("p2",))]
+                       {"a": ("u", "a"), "b": ("u", "b"), "c": ("u", "a", "c"), "d": ("d",), "e": ("u", "a"), "u": ("u",), "f": ("f",)}.__getitem__)
+    assert found == [HeldAgain("b", "a", ("p1",), ("p2",)), HeldAgain("f", "a", ("p1",), ())]
 
 
 def test_the_look_ahead_of_a_solve_and_how_far_its_rolls_have_looked():

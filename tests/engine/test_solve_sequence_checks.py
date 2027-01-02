@@ -15,7 +15,8 @@ import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.solve._run_model import _native_run_model
-from flextool.engine.solve._run_model._sequence_checks import order_of_time, solve_trees
+from flextool.period_order import told_order
+from flextool.engine.solve._run_model._sequence_checks import solve_paths
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import utf8
 from tests.engine.test_roll_lengths_of_a_shared_period import STORAGE
@@ -55,6 +56,9 @@ def _model(limit: str = "", storage: "dict | None" = None, *, cap=CAP) -> dict:
         entities += [("constraint", "cn")]
         values += [("constraint", "cn", "constraint_period_method", limit), ("constraint", "cn", "sense", "less_than"),
                    ("constraint", "cn", "constant", cap), ("unit__outputNode", ("coal", "e"), "constraint_flow_coeff", _map({"cn": 1.0}, "constraint"))]
+    elif limit in ("max_cumulative_flow", "min_cumulative_flow"):
+        entities += [("flowGroup", "fg"), ("flowGroup__unit__node", ("fg", "coal", "e"))]
+        values += [("flowGroup", "fg", limit, cap)]
     return {"entities": entities, "values": values}
 
 
@@ -84,12 +88,13 @@ def _error(limit: str) -> str:
     return (f"Solve 's2' holds time of p1 that solve 's1' has already realized, and does not realize it itself. The limit per period there ({limit}) "
             "would count this time twice, so 's2' could plan more than allowed, and base its storage use and investments on it. Let each solve "
             "start at the first hour that it realizes: take the periods that an earlier solve has realized out of its period_timeset and its "
-            "other period parameters. Periods after the realized ones (look-ahead) can stay.")
+            "other period parameters. Look-ahead to periods that no earlier solve has realized can stay.")
 
 
 @pytest.mark.parametrize(("limit", "named"), [
     ("annual", "co2_max_annual of group 'g'"), ("ladder", "price_ladder_annual of commodity 'fuel'"),
-    ("period_total", "period_total of constraint 'cn'")])
+    ("period_total", "period_total of constraint 'cn'"), ("max_cumulative_flow", "max_cumulative_flow of flow group 'fg'"),
+    ("min_cumulative_flow", "min_cumulative_flow of flow group 'fg'")])
 @pytest.mark.parametrize("storage", [None, {}], ids=["no_storage", "storage"])
 def test_a_limit_per_period_in_time_that_is_held_again_is_an_error(monkeypatch, tmp_path_factory, limit, named, storage) -> None:
     with pytest.raises(FlexToolConfigError) as err:
@@ -103,6 +108,46 @@ def test_an_investment_solve_after_a_dispatch_is_no_exception(monkeypatch, tmp_p
     with pytest.raises(FlexToolConfigError) as err:
         _said(monkeypatch, tmp_path_factory, solves, _model("annual"))
     assert str(err.value) == _error("co2_max_annual of group 'g'")
+
+
+#: An investment (or storage) solve over p1-p3 contains d1, which realizes p1, and d2, which holds all three and realizes p2 and p3.
+BESIDE = {"up": _solve(["p1", "p2", "p3"], contains_solves=["d1", "d2"], plans_to_lower_solve_periods=["p1", "p2", "p3"]),
+          "d1": (["p1"], ["p1"]), "d2": (["p1", "p2", "p3"], ["p2", "p3"])}
+
+
+def test_two_solves_contained_in_one_count_like_two_solves_of_the_model(monkeypatch, tmp_path_factory) -> None:
+    """A cap of 4 t in the 8 h of p1, and d1 emits nothing: d2 planned 8 t there."""
+    with pytest.raises(FlexToolConfigError) as err:
+        _said(monkeypatch, tmp_path_factory, BESIDE, _model("annual"), ["up"])
+    assert str(err.value) == _error("co2_max_annual of group 'g'").replace("'s", "'d")
+    assert _said(monkeypatch, tmp_path_factory, BESIDE, _model("", {}), ["up"]) == [
+        ("W-0563", ["S"], {"later": "d2", "earlier": "d1", "periods": "p1", "more": ""})]
+
+
+#: An investment solve realizes p1-p3; then s2, which realizes p2, looks ahead to p3.
+def _invest_first(realized: list, second: tuple) -> dict:
+    every = ["p1", "p2", "p3"]
+    return {"inv": _solve(every, realized, invest_periods=every, realized_invest_periods=every), "s1": (["p1", "p2"], ["p1"]), "s2": second}
+
+
+def test_look_ahead_to_a_period_that_an_investment_solve_realizes(monkeypatch, tmp_path_factory) -> None:
+    """The cap counts p3 twice here too.  Each way out that the message names runs."""
+    every = ["p1", "p2", "p3"]
+    with pytest.raises(FlexToolConfigError) as err:
+        _said(monkeypatch, tmp_path_factory, _invest_first(every, (["p2", "p3"], ["p2"])), _model("annual", {}))
+    assert str(err.value) == (
+        "Solve 's2' holds time of p3 that solve 'inv' has already realized, and does not realize it itself. The limit per period there "
+        "(co2_max_annual of group 'g') would count this time twice, so 's2' could plan more than allowed, and base its storage use and "
+        "investments on it. Where 's2' only looks ahead to p3: let it realize p3 too (the results of the last solve count), or take p3 out of "
+        "the realized_periods of 'inv' and keep it in its realized_invest_periods, so that it realizes only its investments there. Look-ahead to "
+        "periods that no earlier solve has realized can stay.")
+    for solves in (_invest_first(every, (["p2", "p3"], ["p2", "p3"])), _invest_first(["p1", "p2"], (["p2", "p3"], ["p2"]))):
+        assert _said(monkeypatch, tmp_path_factory, solves, _model("annual", {})) == []
+
+
+def test_look_ahead_to_a_period_that_a_dispatch_solve_realizes(monkeypatch, tmp_path_factory) -> None:
+    with pytest.raises(FlexToolConfigError, match="let it realize p3 too .the results of the last solve count., or take p3 out of its period_"):
+        _said(monkeypatch, tmp_path_factory, {"s1": (["p3"], ["p3"]), "s2": (["p2", "p3"], ["p2"])}, _model("annual"))
 
 
 def test_a_storage_that_reaches_the_realized_time_gets_a_warning(monkeypatch, tmp_path_factory) -> None:
@@ -124,6 +169,8 @@ def test_every_solve_holds_all_the_periods(monkeypatch, tmp_path_factory) -> Non
     pytest.param(_model("annual", cap=_map({"p1": math.inf, "p2": CAP}, "period")), id="no_cap_in_the_repeated_period"),
     pytest.param(_model("period_total", cap=math.inf), id="an_unlimited_constraint"),
     pytest.param(_model("ladder", cap=math.inf), id="an_unlimited_tier"),
+    pytest.param(_model("max_cumulative_flow", cap=_map({"p1": math.inf, "p2": 0.5}, "period")), id="no_flow_limit_in_the_repeated_period"),
+    pytest.param(_model("min_cumulative_flow", cap=-math.inf), id="an_unlimited_minimum"),
     pytest.param({**_model("annual"), "entities": [("group", "g"), ("group__node", ("g", "e"))]}, id="a_group_without_co2"),
     *(pytest.param(_model("", {"storage_binding_method": method, "storage_start_end_method": "fix_nothing"}), id=method)
       for method in ("bind_within_period", "bind_within_timeblock", "bind_intraperiod_blocks")),
@@ -143,20 +190,29 @@ _ABOVE = {"plans_to_lower_solve_periods": None, "contains_solves": ["dp"]}
     pytest.param({"s1": _solve(["p1", "p2"], **{**_ABOVE, "plans_to_lower_solve_periods": ["p1", "p2"]}),
                   "s2": _solve(["p2", "p3"], **{**_ABOVE, "plans_to_lower_solve_periods": ["p2", "p3"]}),
                   "dp": _solve(["p1", "p2", "p3"], ["p1", "p2", "p3"], **ROLLS)}, ["s1", "s2"], id="storage_solves_that_overlap"),
+    pytest.param({"inv": _solve(["p1", "p2", "p3"], plans_to_lower_solve_periods=["p1", "p2", "p3"], contains_solves=["s1", "s2"]),
+                  "s1": _solve(["p1", "p2"], **{**_ABOVE, "plans_to_lower_solve_periods": ["p1", "p2"]}),
+                  "s2": _solve(["p2", "p3"], **{**_ABOVE, "plans_to_lower_solve_periods": ["p2", "p3"]}),
+                  "dp": _solve(["p1", "p2", "p3"], ["p1", "p2", "p3"], **ROLLS)}, ["inv"], id="storage_solves_that_overlap_in_another"),
+    pytest.param({"inv": _solve(["p1", "p2", "p3"], plans_to_lower_solve_periods=["p1", "p2", "p3"], contains_solves=["d1", "d2", "d3"]),
+                  "d1": (["p1", "p2"], ["p1"]), "d2": (["p2", "p3"], ["p2"]), "d3": (["p3"], ["p3"])}, ["inv"], id="look_ahead_in_another"),
+    pytest.param({"y2012": (["p3"], ["p3"]), "y1995": (["p1"], ["p1"]), "y2003": (["p2"], ["p2"])}, None, id="beside_each_other"),
 ])
 @pytest.mark.parametrize("limit", ["annual", "ladder", "period_total", ""])
 def test_ordinary_sequences_run_without_a_word(monkeypatch, tmp_path_factory, solves, top, limit) -> None:
     assert _said(monkeypatch, tmp_path_factory, solves, _model(limit, {}), top) == []
 
 
-def test_the_solves_that_plan_the_same_time_on_purpose_are_one_tree() -> None:
+def test_the_place_of_a_solve() -> None:
     """A storage solve above a dispatch, the stages of a market design, and a stochastic solve with its realization solve (the single
-    one by its name, the rolling one by its rolls)."""
-    complete = {"st": "st", "dp_roll_0": "dp", "da_0": "da", "id_0": "id", "f": "f", "f_realized": "f_realized", "w_roll_0": "w", "r_roll_0": "r"}
-    parent = {**dict.fromkeys(complete), "dp_roll_0": "st"}
+    one by its name, the rolling one by its rolls, both contained in ``up``)."""
+    complete = {"st": "st", "dp_roll_0": "dp", "da_0": "da", "id_0": "id", "f": "f", "f_realized": "f_realized", "up": "up", "w_roll_0": "w",
+                "r_roll_0": "r"}
+    parent = {**dict.fromkeys(complete), "dp_roll_0": "st", "w_roll_0": "up", "r_roll_0": "up"}
     rolls = {"da_0": SimpleNamespace(design="market"), "id_0": SimpleNamespace(design="market")}
-    assert solve_trees(list(complete), complete, parent, {"f_realized": "f", "r": "w", "r_roll_0": "w_roll_0"}, rolls) == {
-        "st": "st", "dp_roll_0": "st", "da_0": "market", "id_0": "market", "f": "f", "f_realized": "f", "w_roll_0": "w", "r_roll_0": "w"}
+    assert solve_paths(list(complete), complete, parent, {"f_realized": "f", "r": "w", "r_roll_0": "w_roll_0"}, rolls) == {
+        "st": ("st",), "dp_roll_0": ("st", "dp"), "da_0": ("market",), "id_0": ("market",), "f": ("f",), "f_realized": ("f",),
+        "up": ("up",), "w_roll_0": ("up", "w"), "r_roll_0": ("up", "w")}
 
 
 # ---------------------------------------------------------------------------
@@ -165,27 +221,60 @@ def test_the_solves_that_plan_the_same_time_on_purpose_are_one_tree() -> None:
 BACK = {"s1": (["p3"], ["p3"]), "s2": (["p1", "p2"], ["p1", "p2"])}
 
 
-def test_solves_in_reverse_order_of_time_get_a_warning(monkeypatch, tmp_path_factory) -> None:
-    assert _said(monkeypatch, tmp_path_factory, BACK, _model("annual", {})) == [
+def _available(model: dict, *periods: str) -> dict:
+    return {**model, "values": [*model["values"], ("model", "flextool", "periods_available", api.Array(list(periods)))]}
+
+
+@pytest.mark.parametrize("solves, model", [
+    (BACK, _available(_model("annual", {}), "p1", "p2", "p3")),
+    ({**BACK, "s2": _solve(["p1", "p2", "p3"], ["p1", "p2"], plans_to_lower_solve_periods=["p1", "p2", "p3"])}, _model("", {}))],
+    ids=["periods_available", "an_array"])
+def test_solves_in_reverse_order_of_time_get_a_warning(monkeypatch, tmp_path_factory, solves, model) -> None:
+    assert _said(monkeypatch, tmp_path_factory, solves, model) == [
         ("W-0564", ["S"], {"later": "s2", "early": "p1", "earlier": "s1", "late": "p3"})]
 
 
 @pytest.mark.parametrize(("solves", "storage"), [
-    (BACK, None), (BACK, {"storage_binding_method": "bind_within_period"}), (dict(reversed(BACK.items())), {})],
-    ids=["no_storage", "within_the_period", "in_order"])
+    (BACK, None), (BACK, {"storage_binding_method": "bind_within_period"}), (BACK, {"storage_binding_method": "bind_within_solve"}),
+    (dict(reversed(BACK.items())), {}), (_invest_first(["p1", "p2", "p3"], (["p2"], ["p2"])), {})],
+    ids=["no_storage", "within_the_period", "within_the_solve", "in_order", "investments_first"])
 def test_an_order_that_changes_nothing(monkeypatch, tmp_path_factory, solves, storage) -> None:
-    assert _said(monkeypatch, tmp_path_factory, solves, _model("annual", storage)) == []
+    """Nothing goes over from solve to solve, or no other order is possible (an investment solve that realizes all periods, and dispatch
+    solves that realize p1 and p2 again)."""
+    assert _said(monkeypatch, tmp_path_factory, solves, _available(_model("", storage), "p1", "p2", "p3")) == []
 
 
-@pytest.mark.parametrize(("solves", "available", "order"), [
-    ([["p3"], ["p1", "p2"]], [], ["p1", "p2", "p3"]),
-    ([["p10"], ["p9"]], [], ["p9", "p10"]),
-    ([["p2", "p1"], ["p3"]], [], ["p2", "p1", "p3"]),           # a solve says more than the names
-    ([["later"], ["first"]], [], ["later", "first"]),           # nothing tells
-    ([["later"], ["first"]], ["first", "later"], ["first", "later"]),
+def test_the_order_of_time_does_not_come_from_names(monkeypatch, tmp_path_factory) -> None:
+    """Weather years in any order, say.  Nothing tells how p3 and p1 follow each other."""
+    assert _said(monkeypatch, tmp_path_factory, BACK, _model("annual", {})) == []
+
+
+@pytest.mark.parametrize(("arrays", "available", "told", "untold"), [
+    ([["a", "b"], ["b", "c"]], [], ["ab", "bc", "ac"], ["ba", "ca"]),
+    ([["a", "b"]], ["b", "c"], ["ab", "bc", "ac"], ["ca"]),
+    ([["a", "b"]], ["c", "b", "a"], ["ab"], ["ba", "ca", "cb"]),        # periods_available contradicts an array
+    ([["a", "b"], ["b", "a"], ["b", "c"]], [], ["bc", "ac"], ["ab", "ba"]),
+    ([["a"], ["b"]], [], [], ["ab", "ba"]),
 ])
-def test_the_order_of_time(solves, available, order) -> None:
-    assert order_of_time(solves, available) == order
+def test_what_the_input_tells_of_the_order_of_time(arrays, available, told, untold) -> None:
+    follows = told_order(arrays, available)
+    assert [pair for pair in told + untold if follows(*pair)] == told
+
+
+# ---------------------------------------------------------------------------
+# A state that is not carried (W-0502), which a solve finds when it starts
+
+@pytest.mark.solver
+@pytest.mark.parametrize(("storage", "values", "said"), [
+    (None, [], []),
+    ({}, [], [("W-0563", ["S"])]),
+    (None, [("unit", "coal", "startup_method", "linear")], [("W-0502", ["s1"])]),
+], ids=["nothing_goes_over", "said_by_the_storage_warning", "units_online"])
+def test_a_state_that_is_not_carried_is_said_once(tmp_path_factory, storage, values, said) -> None:
+    model = _model("", storage)
+    with capture_coded() as warned:
+        _go(tmp_path_factory, CHAIN, {**model, "values": [*model["values"], *values]})
+    assert [(call.code, call.names) for call in warned.calls if call.code in (*CODES, "W-0502")] == said
 
 
 # ---------------------------------------------------------------------------

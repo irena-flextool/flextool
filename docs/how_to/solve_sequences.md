@@ -66,14 +66,15 @@ p2020 and p2025 in the first solve, p2025 and p2030 in the second. Storages that
 earlier solve realized.
 
 A solve can also hold time that an earlier solve has realized, for example when every solve holds all the periods and each
-realizes one of them. It plans that time again, but this plan is not realized: the results, their costs, the quantities bought on a
-price ladder and the emissions come from the solve that realized the time. What the run does then depends on the model:
+realizes one of them. The two solves can be in the `solves` of the model or contained in the same solve. The later one plans that time
+again, but this plan is not realized: the results, their costs, the quantities bought on a price ladder and the emissions come from the
+solve that realized the time. What the run does then depends on the model:
 
 - **With a limit per period in the repeated time, the run stops with an error.** This is a finite `co2_max_annual` or
-  `price_ladder_annual`, or a user constraint with `constraint_period_method` *period_total*. The limit would count the time twice, once as
-  realized and once as planned, and the later solve could plan more than the limit allows. Example: nothing is emitted in p1 under a
-  `co2_max_annual` of 4380 t, and the next solve plans 8760 t in p1 to fill a storage for p2. The message names the solves, the
-  periods and the limit.
+  `price_ladder_annual`, a `max_cumulative_flow` or `min_cumulative_flow` of a flow group, or a user constraint with
+  `constraint_period_method` *period_total*. The limit would count the time twice, once as realized and once as planned, and the later
+  solve could plan more than the limit allows. Example: nothing is emitted in p1 under a `co2_max_annual` of 4380 t, and the next solve
+  plans 8760 t in p1 to fill a storage for p2. The message names the solves, the periods and the limit.
 - **With a storage that is bound over the periods, the run warns** (W-0563). The later solve can buy fuel in the time it only
   plans, fill the storage with it and use the storage in the time that it does realize. Example: solve 1 holds and realizes p1,
   solve 2 holds p1 and p2 and realizes p2, and fuel is cheap in p1 and expensive in p2. Solve 2 fills the storage in its own p1 and
@@ -87,8 +88,13 @@ parameters of the later solve. This holds for an investment solve after a dispat
 to it, so it does not need the finished periods. An investment solve that holds all periods *before* the dispatch solves is fine, and so
 is a period that a later solve realizes again: the last solve wins.
 
+Look-ahead can repeat realized time too: an investment solve realizes p1 to p3, and a later dispatch solve realizes p2 and looks ahead to p3.
+With a limit per period in p3 the run stops. Let the dispatch solve realize p3 as well, or take p3 out of the `realized_periods` of the
+investment solve and list it in its `realized_invest_periods`, so that it realizes only the investments there.
+
 **List the solves in the order of time.** When a solve for p3 comes before one for p1 and p2, a storage that is bound over the periods
-cannot carry its level from p2 to p3. The run warns (W-0564).
+cannot carry its level from p2 to p3. The run warns (W-0564) where the period arrays of the solves or `periods_available` of the model tell
+that p3 comes later.
 
 ### AC lines that the investment solve decides
 

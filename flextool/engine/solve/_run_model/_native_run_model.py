@@ -17,6 +17,8 @@ from flextool.engine.input._solve_state import (
     FlexToolSolveError,
     ModelStatusError,
 )
+from flextool.period_order import PERIOD_ARRAYS, told_order
+from flextool.engine.input._solve_accessors import is_investment_solve
 from flextool.engine.preprocess.emit import _solve_writers as solve_writers
 from flextool.engine.solve._acceptance import NO_SOLUTION_STATUSES
 from flextool.engine.preprocess.emit._pdt_lookup import READ_FIRST_FLAT
@@ -83,8 +85,7 @@ from flextool.engine.solve._run_model._nested_co2 import (
 from flextool.engine.solve._run_model._sequence_checks import (
     carried_over_periods,
     check_held_again,
-    order_of_time,
-    solve_trees,
+    solve_paths,
     warn_reverse_order,
 )
 from flextool.engine.solve._run_model._rp_methods import (
@@ -502,17 +503,21 @@ def native_run_model(state, solver) -> int:
     # A solve with representative periods or a rolling solve cannot hand a CO2 plan (co2_max_nested_method).
     check_co2_plan_sources(state.solve, getattr(state, "cascade_input_provider", None), state.timeline.rp_weights,
                            getattr(state, "input_source", None))
-    # Solves of model.solves that hold time which an earlier one has realized, or that go back in time.
-    _tree = solve_trees(all_solves, complete_solve, parent_roll, realization_parent, state.solve.market_rolls)
-    _order = order_of_time(_run_solve_periods.values(), next(iter(state.solve.periods_available.values()), []))
-    check_held_again(
-        held_again(all_solves, complete_solve, _sub_solve_windows, realized_time_lists, _realized_period_names,
-                   spans_of_time_index(_time_index), _tree.__getitem__), _order, _carries_over.storages, _input_provider, _input_source)
-    _realized_by_tree: dict[str, dict[str, None]] = {}
+    # Solves that hold time which an earlier one beside them has realized, and solves of model.solves that go back in time.
+    _place = solve_paths(all_solves, complete_solve, parent_roll, realization_parent, state.solve.market_rolls)
+    _again = check_held_again(
+        held_again([_s for _s in all_solves if _s not in _replaced], complete_solve, _sub_solve_windows, realized_time_lists,
+                   _realized_period_names, spans_of_time_index(_time_index), _place.__getitem__),
+        _run_solve_periods, lambda cs: is_investment_solve(state.solve, cs), _carries_over.storages, _input_provider, _input_source)
+    _realized_below: dict[str, dict[str, dict[str, None]]] = {}
     for _s in all_solves:
-        _realized_by_tree.setdefault(_tree[_s], {}).update(dict.fromkeys(
+        _realized_below.setdefault(_place[_s][0], {}).setdefault(complete_solve[_s], {}).update(dict.fromkeys(
             _p for _p, _steps in realized_time_lists.get(_s, {}).items() if _steps and _p in _realized_period_names.get(_s, ())))
-    warn_reverse_order({_s: list(_ps) for _s, _ps in _realized_by_tree.items()}, _order, _carries_over.storages)
+    warn_reverse_order(
+        {_top: {_cs: list(_ps) for _cs, _ps in _of.items()} for _top, _of in _realized_below.items()},
+        {_cs: _ps for _cs, _ps in _run_solve_periods.items() if is_investment_solve(state.solve, _cs)},
+        told_order([[str(_row[1]) for _row in getattr(state.solve, _name).get(_cs, [])] for _cs in _run_solve_periods for _name in PERIOD_ARRAYS],
+                   next(iter(state.solve.periods_available.values()), [])), _carries_over.chained)
     # A limit over the periods of the run (a cumulative price ladder, co2_max_cumulative) is divided by years over the solves
     # that hold some of them, and the log says how.
     report_divided_totals(
@@ -724,7 +729,9 @@ def native_run_model(state, solver) -> int:
     # The run's realized history on the step clock (_realized_timeline): the cascade writes each sub-solve's realized
     # part into it, a sub-solve reads what the sub-solves before it realized.
     realized_timeline = RealizedTimeline(clock_from_time_index(_time_index), siblings=realization_parent,
-                                         scope_of=_instance_of, parent_roll=parent_roll)
+                                         scope_of=_instance_of, parent_roll=parent_roll, said_before=lambda _s, _writer: (
+                                             not (_carries_over.storages or _carries_over.other)
+                                             or (complete_solve[_s], complete_solve[_writer]) in _again))
     state.realized_timeline = realized_timeline
     # The fixes of the market designs live in the realized timeline on the cells of each design's steps; the market
     # report (engine.output._market_report) reads the same fixes as decided.

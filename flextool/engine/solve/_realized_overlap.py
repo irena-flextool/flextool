@@ -545,26 +545,28 @@ def held_again(all_solves: Sequence[str], complete_solve: Mapping[str, str],
                windows: Mapping[str, Mapping[str, Sequence[Any]]],
                realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
                realized_periods_by_solve: Mapping[str, Collection[str]], span: Span,
-               tree: Callable[[str], str]) -> list[HeldAgain]:
-    """The time that a solve holds after a solve of another *tree* (``{sub-solve: the solve of model.solves that it belongs to}``)
-    has realized it: one entry per pair of complete solves, in run order.  Call it on the resolved *realized_time_lists*: time that
-    the later solve, or a solve below it, realizes again is its own.  The other arguments: :func:`period_hours`."""
+               place: Callable[[str], tuple[str, ...]]) -> list[HeldAgain]:
+    """The time that a solve holds after another solve has realized it: one entry per pair of complete solves, in run order.  Solves that
+    are above or below each other, or in the same *place* (``_run_model._sequence_checks.solve_paths``), plan the same time on purpose
+    and do not count.  Call it on the resolved *realized_time_lists*: time that the later solve, or a solve below it, realizes again is
+    its own.  The other arguments: :func:`period_hours`; leave the rolls that do not run (:func:`replaced_rolls`) out of *all_solves*."""
     cells = _cells_of(span)
-    done: dict[str, dict[tuple[str, str], set]] = {}        # {period: {(tree, complete solve): the hours it has realized}}
+    done: dict[str, dict[tuple[tuple[str, ...], str], set]] = {}        # {period: {(place, complete solve): the hours it has realized}}
     again: dict[tuple[str, str], dict[str, None]] = {}
     held: dict[str, dict[str, None]] = {}
     for solve in all_solves:
-        cs, root = complete_solve.get(solve, solve), tree(solve)
+        cs, own_place = complete_solve.get(solve, solve), place(solve)
         for p, steps in windows.get(solve, {}).items():
             held.setdefault(cs, {})[p] = None
-            others = [(by, hours) for (of, by), hours in done.get(p, {}).items() if of != root]
+            others = [(by, hours) for (of, by), hours in done.get(p, {}).items()
+                      if of[:len(own_place)] != own_place[:len(of)]]
             own = frozenset().union(*(cells(p, step) for step in steps)) if others else frozenset()
             for by, hours in others:
                 if not hours.isdisjoint(own):
                     again.setdefault((cs, by), {})[p] = None
         for p, steps in realized_time_lists.get(solve, {}).items():
             if p in realized_periods_by_solve.get(solve, ()):
-                done.setdefault(p, {}).setdefault((root, cs), set()).update(*(cells(p, step) for step in steps))
+                done.setdefault(p, {}).setdefault((own_place, cs), set()).update(*(cells(p, step) for step in steps))
     repeated = {cs: {p for (later, _by), periods in again.items() if later == cs for p in periods} for cs in held}
     return [HeldAgain(later, earlier, tuple(periods), tuple(p for p in held[later] if p not in repeated[later]))
             for (later, earlier), periods in again.items()]
