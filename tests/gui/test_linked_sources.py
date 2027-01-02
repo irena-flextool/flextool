@@ -318,7 +318,7 @@ def test_the_upgrade_of_a_linked_file_outside_the_project_is_asked_about(project
     _manager, internal, external = _plan(project)
     assert internal == [] and external == [("m.sqlite", link, FLEXTOOL_DB_VERSION - 1, FLEXTOOL_DB_VERSION)]
     shown: list[str] = []
-    monkeypatch.setattr(migration_consent_dialog.message_box, "ask", lambda _parent, _title, *text, **_: shown.append(str(text)))
+    monkeypatch.setattr(migration_consent_dialog.message_box, "ask", lambda _parent, _title, *text, **_: shown.append("\n".join(text)))
     assert migration_consent_dialog.ask_external_migration_consent(None, external) == "cancel"
     assert str(old_database.resolve()) in shown[0] and str(link) not in shown[0]
 

@@ -322,9 +322,11 @@ def test_an_install_that_was_stopped_can_be_taken_back(made_up, pip, monkeypatch
 
 @pytest.mark.skipif(os.name == "nt", reason="a console program cannot be sent Ctrl+C alone on Windows")
 def test_pip_ends_by_itself_after_ctrl_c(tmp_path):
-    """Ctrl+C reaches pip and FlexTool.  pip needs a second to put its files in order, and gets it."""
-    code = ("import signal, time\ntry:\n    print('ready', flush=True); time.sleep(60)\n"
-            "except KeyboardInterrupt:\n    time.sleep(1); print('in order', flush=True)")
+    """Ctrl+C reaches pip and FlexTool.  pip needs a second more, after FlexTool has said so, to put its files in order, and gets it."""
+    told = tmp_path / "told"
+    code = ("import os, signal, time\ntry:\n    print('ready', flush=True); time.sleep(60)\n"
+            f"except KeyboardInterrupt:\n    for _ in range(6000):\n        if os.path.exists({str(told)!r}): break\n        time.sleep(0.01)\n"
+            "    time.sleep(1); print('in order', flush=True)")
     run = ("import sys\nfrom flextool.update_flextool import addons\ntry:\n    addons._pip([sys.executable, '-c', sys.argv[1]])\n"
            "except addons._Stopped:\n    print('stopped')")
     with subprocess.Popen([sys.executable, "-c", run, code], stdout=subprocess.PIPE, text=True, cwd=ROOT,
@@ -332,8 +334,9 @@ def test_pip_ends_by_itself_after_ctrl_c(tmp_path):
         for line in process.stdout:
             if line.strip() == "ready":
                 os.killpg(process.pid, signal.SIGINT)
-                break
-        out = process.stdout.read()
+            elif line.startswith("Stopping"):
+                told.touch()
+                out = line + process.stdout.read()
     assert out.index("Stopping") < out.index("in order") < out.index("stopped")
 
 
@@ -499,6 +502,9 @@ class _Process:
 
     def exe(self):
         return self._exe
+
+    def cwd(self):
+        return os.path.abspath(os.sep)
 
     def parents(self):
         return list(self._parents)

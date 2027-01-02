@@ -88,7 +88,7 @@ def test_a_scenario_has_the_kind_of_its_source(tmp_path):
 def project(tmp_path) -> Path:
     folder = tmp_path / "input_sources"
     folder.mkdir()
-    for name in ("B.XLSX", "a.sqlite", "c.ods", "d.xlsm", "e.new", "f.txt"):
+    for name in ("A.XLSX", "b.sqlite", "c.ods", "d.xlsm", "e.new", "f.txt"):
         (folder / name).write_bytes(b"")
     (tmp_path / "outside.new").write_bytes(b"")
     return tmp_path
@@ -100,21 +100,21 @@ def _listed(project: Path) -> list[tuple[str, str]]:
 
 
 def test_a_file_of_no_kind_is_not_listed_and_not_packaged(project):
-    assert _listed(project) == [("B.XLSX", "xlsx"), ("a.sqlite", "sqlite"), ("c.ods", "ods"), ("gone.sqlite", "sqlite")]
+    assert _listed(project) == [("A.XLSX", "xlsx"), ("b.sqlite", "sqlite"), ("c.ods", "ods"), ("gone.sqlite", "sqlite")]
     carried, left_out = _common._input_files(project)
-    assert [path.name for path in carried] == ["B.XLSX", "a.sqlite", "c.ods"]
+    assert [path.name for path in carried] == ["A.XLSX", "b.sqlite", "c.ods"]
     assert [path.name for path in left_out] == ["d.xlsm", "e.new", "f.txt"]
 
 
 def test_one_new_entry_lists_packages_and_offers_a_new_kind(project, monkeypatch):
     new = SourceKind("new", (".new",), "New file", "New files", listed=True)
     monkeypatch.setattr(source_kinds, "KINDS", (*source_kinds.KINDS, new))
-    assert _listed(project) == [("B.XLSX", "xlsx"), ("a.sqlite", "sqlite"), ("c.ods", "ods"), ("e.new", "new"),
+    assert _listed(project) == [("A.XLSX", "xlsx"), ("b.sqlite", "sqlite"), ("c.ods", "ods"), ("e.new", "new"),
                                 ("outside.new", "new"), ("gone.sqlite", "sqlite")]
-    assert [path.name for path in _common._input_files(project)[0]] == ["B.XLSX", "a.sqlite", "c.ods", "e.new"]
+    assert [path.name for path in _common._input_files(project)[0]] == ["A.XLSX", "b.sqlite", "c.ods", "e.new"]
     assert ("New files", "*.new") in source_kinds.source_filetypes()
     # Its runs read the file itself; it is no Spine database, so no probe, upgrade or editor takes it.
     settings = ProjectSettings(external_refs={"outside.new": "outside.new"})
     manager = InputSourceManager(project, settings)
     assert manager.database_paths()[-2:] == [project / "input_sources" / "e.new", (project / "outside.new").resolve()]
-    assert manager._registered_sqlite_paths() == [project / "input_sources" / "a.sqlite"]
+    assert manager._registered_sqlite_paths() == [project / "input_sources" / "b.sqlite"]
