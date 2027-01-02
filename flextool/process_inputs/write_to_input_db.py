@@ -232,23 +232,15 @@ class IncompleteImport(RuntimeError):
     import commands exit with an error; a workbook import into its own database leaves the target unchanged
     (:func:`~flextool.process_inputs.workbook_import.import_workbook`)."""
 
-    @classmethod
-    def listing(cls, problems: list[str]) -> IncompleteImport:
-        """The error listing every refused item of *problems*."""
-        return cls(f"{len(problems)} item(s) of the input could not be written to the database:\n"
-                   + "\n".join(f"  - {problem}" for problem in problems))
 
-
-def add_or_report(problems: list[str], add, exists, what: str, kept: str | None = None) -> None:
+def add_or_report(problems: list[str], add, exists, what: str) -> None:
     """Call *add*; when the database refuses it, append *what* with the reason to *problems*, unless *exists* (a
-    callable) finds the item already there: then it is used as it is (with the notice *kept* logged, if given)."""
+    callable) finds the item already there: then it is used as it is."""
     try:
         add()
     except SpineDBAPIError as exc:
         if not exists():
             problems.append(f"{what}: {exc}")
-        elif kept:
-            logger.warning(kept)
 
 
 def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_type='excel'):

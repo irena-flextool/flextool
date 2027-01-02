@@ -50,6 +50,7 @@ from flextool.project_package._solver_config import (
 )
 from flextool.project_package._runs import active_run_message, axis_bounds_for_runs, list_runs, scrub_run_status
 from flextool.project_package._verify import _in_nested_solver_config
+from flextool.source_kinds import SourceKind, kind_of_file, unsaved_text, wal_of
 
 
 def always_included(project_dir: str | Path, solver_config_dir: object = None) -> dict:
@@ -129,8 +130,10 @@ def _portable_settings(settings: dict, bundled: dict[str, str], external: dict[s
     return out
 
 
-def _db_facts(path: Path) -> tuple[int | None, str | None]:
-    """The data version and the frozen marker value of a sqlite file, read-only."""
+def _db_facts(path: Path, kind: SourceKind) -> tuple[int | None, str | None]:
+    """The data version and the frozen marker value of a database, read-only."""
+    if kind.only_read:
+        return _nodal_version(path), None
     from flextool.update_flextool import frozen as fz
 
     version = fz.read_db_version_ro(path)
@@ -156,16 +159,46 @@ class _Entry:
     watch: bool = True
 
 
+def _nodal_version(path: Path) -> int | None:
+    """The data version of the nodal-db file *path*, ``None`` for one that cannot be read.  One that a program is writing has
+    a part of its data elsewhere, so it is not packed."""
+    from flextool._errors import FlexToolConfigError, InputInUseError, InputVersionError
+    from flextool.input_data import load_input
+
+    if wal_of(path).exists():
+        raise PackageError(f"{unsaved_text(path)} Then export again.")
+    try:
+        details = load_input(path, alternatives="all", parameters="names", classes=[], lock_timeout=1.0).whole.details
+    except InputInUseError as exc:
+        if exc.by_flextool:
+            raise PackageError(f"FlexTool is still reading {path.name} for something else. Export again in a moment.") from exc
+        raise PackageError(f"{path.name} is open in another program. Close it there, and export again.") from exc
+    except InputVersionError as exc:
+        return exc.found
+    except FlexToolConfigError:
+        return None
+    return details.version if details is not None else None
+
+
 def _sqlite_has_writer_files(path: Path) -> bool:
+    path = path.resolve()  # (SQLite keeps them beside the file behind a link)
     return any(path.with_name(path.name + suffix).exists() for suffix in ("-journal", "-wal"))
 
 
 def _sqlite_snapshot(path: Path, dest: Path) -> None:
     """A consistent copy of the database *path* in *dest*, read through a read-only connection."""
-    uri = path.resolve().as_uri() + "?mode=ro"
+    from flextool.update_flextool.database_copy import DatabaseCopyError, copy_whole
+    from flextool.update_flextool.frozen import _connect_ro
+    from flextool.update_flextool.left_journal import JournalLeftError
+
     try:
-        with closing(sqlite3.connect(uri, uri=True, timeout=30)) as src, closing(sqlite3.connect(dest)) as dst:
+        with closing(_connect_ro(path, 30)) as src, closing(sqlite3.connect(dest)) as dst:
             src.backup(dst)
+    except JournalLeftError:        # (it can be taken back in the copy)
+        try:
+            copy_whole(path, dest)
+        except DatabaseCopyError as exc:
+            raise PackageError(f"{exc} Then export again.") from exc
     except sqlite3.Error as exc:
         raise PackageError(f"Unable to take a consistent copy of {path} ({exc}). It may be in the middle of a "
                            "change: close the program that writes to it (the database editor, an import) and "
@@ -322,14 +355,15 @@ def _export(
     scratch = Path(tempfile.mkdtemp(prefix=".flextool-export-", dir=zip_path.parent))
     try:
         for i, entry in enumerate(entries):
-            if entry.source is None or not entry.arcname.lower().endswith(".sqlite"):
+            kind = kind_of_file(entry.source) if entry.source is not None else None
+            if kind is None or not (kind.spine_database or kind.only_read):
                 continue
-            if _sqlite_has_writer_files(entry.source):
+            if kind.spine_database and _sqlite_has_writer_files(entry.source):
                 snapshot = scratch / f"{i}.sqlite"
                 mtime_ns = entry.source.stat().st_mtime_ns
                 _sqlite_snapshot(entry.source, snapshot)
                 entry.source, entry.mtime_ns, entry.watch = snapshot, mtime_ns, False
-            version, frozen_value = _db_facts(entry.source)
+            version, frozen_value = _db_facts(entry.source, kind)
             manifest.db_versions[entry.arcname] = version
             if version is None:
                 warnings.append(f"The data version of {entry.arcname} could not be read (locked, or not a "

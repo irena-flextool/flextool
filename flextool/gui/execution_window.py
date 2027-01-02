@@ -93,7 +93,9 @@ def _format_status_text(status: dict, jobs: Iterable[ExecutionJob]) -> str:
         base = f"{progress} | {base}"
     if not status.get('memory_guard', True):
         base += " | Memory guard OFF"
-    if status['pending'] > 0 and status['memory_limited'] and not status['thread_limited']:
+    if status['pending'] > 0 and status.get('pip_running'):
+        base += " | Waits until FlexTool's packages are changed"
+    elif status['pending'] > 0 and status['memory_limited'] and not status['thread_limited']:
         base += " | Memory limited"
     return base
 

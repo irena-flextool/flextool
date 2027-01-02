@@ -23,7 +23,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from flextool._errors import InputInUseError
 from flextool._file_lock import FileLockError, exclusive_file_lock
+from flextool.source_kinds import is_nodal_file
 from flextool.sqlite_url import sqlite_url_string
 
 #: The exit code of a command that refused a frozen database (``flextool-migrate-database``, ``flextool-run
@@ -91,26 +93,40 @@ def migration_lock(path: Path) -> Iterator[None]:
             held.discard(key)
 
 
+def refuse_unwritable(path: Path) -> None:
+    """Raise ``MigrationBackupError`` when this user may not write the database file *path* or its folder, where the lock and the
+    copy before the migration go: nothing is made there then."""
+    from flextool.update_flextool.migration_backup import MigrationBackupError
+
+    for closed, what in ((path, "the file"), (path.parent, f"in its folder {path.parent}, where the copy from before the migration goes")):
+        if not os.access(closed, os.W_OK):
+            raise MigrationBackupError(
+                f"{path} was not migrated: this user may not write {what}. The database is unchanged. Get the permission to write "
+                "there, or make a copy of the database in a folder of your own and use that.")
+
+
 def migrate_before_run(database: str) -> int | None:
     """Migrate the local sqlite database *database* (URL or path) if it is not current; return the version it had.
 
     A database at the current data version whose SpineDB schema is an older revision is upgraded too.  Returns
     ``None`` when nothing was migrated: the database is current (or newer, which the engine reports), another
     run migrated it while this one waited for the lock, or *database* is not a local sqlite file (the engine reports
-    a missing file or another URL).  Raises :class:`~flextool.update_flextool.frozen.FrozenDatabaseError` for a frozen
+    a missing file, another URL or a nodal-db file of another version).  Raises :class:`~flextool.update_flextool.frozen.FrozenDatabaseError` for a frozen
     database that would have to be migrated, and :class:`~flextool._file_lock.FileLockError` when the lock cannot be
     taken, and :class:`~flextool.update_flextool.migration_backup.MigrationBackupError` when a pre-migration copy of
-    an earlier migration is still there.
+    an earlier migration is still there or the file or its folder cannot be written.
     """
     from flextool.update_flextool.frozen import FrozenCheckError, frozen_guard, sqlite_path_from
 
     path = sqlite_path_from(database)
-    if path is None or not path.is_file():
+    if path is None or not path.is_file() or is_nodal_file(path):
         return None
-    path = path.resolve()
+    asked, path = path, path.resolve()
     needed, _version = _needed(path)
     if needed is None:
         return None
+    if needed != "unknown":             # (a file without a version is not migrated: the engine tells what it is)
+        refuse_unwritable(path)
     # Refuse a frozen database before waiting for the lock (checked again under it).  A marker that cannot be read
     # now (another migration is committing, or the file is half migrated) is checked again under the lock.
     try:
@@ -118,14 +134,14 @@ def migrate_before_run(database: str) -> int | None:
     except FrozenCheckError:
         pass
     with migration_lock(path):
-        return _migrate_locked(path)
+        return _migrate_locked(path, asked)
 
 
 def migrate_or_report(database: str) -> int:
     """:func:`migrate_before_run` for a command line (``flextool-run --migrate``, the workflow runner): ``0`` when
     the database is current now; otherwise the one-line message on the standard error and the exit code,
-    :data:`EXIT_FROZEN` for a frozen database, ``1`` when it was not migrated (the lock could not be taken, or a
-    pre-migration copy of an earlier migration is still there) or a failed migration could not be put back."""
+    :data:`EXIT_FROZEN` for a frozen database, ``1`` when it was not migrated (the lock could not be taken, another
+    program went on using the file, this user may not write it, or a pre-migration copy of an earlier migration is still there) or a failed migration could not be put back."""
     import sys
 
     from flextool.update_flextool.frozen import FrozenDatabaseError
@@ -136,7 +152,7 @@ def migrate_or_report(database: str) -> int:
     except FrozenDatabaseError as exc:
         print(str(exc), file=sys.stderr, flush=True)
         return EXIT_FROZEN
-    except FileLockError as exc:
+    except (FileLockError, InputInUseError) as exc:
         print(f"The input database was not migrated: {exc}", file=sys.stderr, flush=True)
         return 1
     except (MigrationBackupError, MigrationRestoreError) as exc:
@@ -165,8 +181,9 @@ def _needed(path: Path) -> tuple[str | None, int | None]:
     return ("schema" if schema_outdated_ro(path) else None), version
 
 
-def _migrate_locked(path: Path) -> int | None:
-    """The migration itself, run while holding the lock: the version is read again, as another run may have done it."""
+def _migrate_locked(path: Path, asked: Path) -> int | None:
+    """The migration itself, run while holding the lock: the version is read again, as another run may have done it.  *asked* is the
+    name that the run was given, which can be a link to *path*."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_migration import migrate_database
     from flextool.update_flextool.frozen import frozen_guard
@@ -179,7 +196,7 @@ def _migrate_locked(path: Path) -> int | None:
         return None
     # A pre-migration copy left by an earlier migration may be the only intact original: name it before anything
     # else reads the file.  Checked only with the lock held: a migration in progress has its own copy beside it.
-    refuse_kept_copy(path)
+    refuse_kept_copy(path, asked)
     frozen_guard(path)
     if needed == "unknown":
         # Not a FlexTool database (or unreadable with the lock held): the engine reports it.

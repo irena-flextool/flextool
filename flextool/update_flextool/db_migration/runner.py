@@ -1,6 +1,7 @@
 """:func:`migrate_database`: the frozen guard, the read-only checks and the walk over the steps."""
 import contextlib
 import logging
+import sqlite3
 from typing import Callable
 
 from spinedb_api import import_data, to_database
@@ -124,7 +125,7 @@ def migrate_database(
 
     A local file is migrated all or nothing: it is copied aside before the first step and copied back when any step
     fails or the migration is cancelled (:func:`~flextool.update_flextool.migration_backup.restored_on_failure`), so
-    it is never left half migrated.
+    it is never left half migrated.  Of a symbolic link, the file behind it is migrated, and the link stays as it is.
 
     Args:
         database_path: Path or URL to the SQLite database.
@@ -157,18 +158,30 @@ def migrate_database(
     the suffix), ``ValueError`` for an *up_to* above :data:`FLEXTOOL_DB_VERSION`, and
     :class:`~flextool.update_flextool.data_version.DataVersionError` for a database whose data version cannot be
     read or is newer than this FlexTool's (:class:`~flextool.update_flextool.data_version.NewerDataVersionError`;
-    a local file is then not locked, copied or opened).  The file is unchanged in each case.
+    a local file is then not locked, copied or opened), and :class:`~flextool._errors.InputInUseError` for a local file that
+    another program uses for half an hour, and :class:`~flextool.update_flextool.migration_backup.MigrationBackupError` for one that
+    this user may not write or whose copy cannot be made.  The file is unchanged in each case.
+    :class:`~flextool.update_flextool.migration_backup.OtherProgramError` when the migration did not complete and another program had
+    saved in the file meanwhile: the file is half migrated, and the copy from before the migration is beside it.
     """
     from pathlib import Path
 
     from flextool.update_flextool.data_version import refuse_newer
     from flextool.update_flextool.frozen import FrozenCheckError, read_db_version_ro, sqlite_path_from
-    from flextool.update_flextool.migrate_before_run import migration_lock
+    from flextool.source_files import file_behind, missing_text
+    from flextool.update_flextool.migrate_before_run import migration_lock, refuse_unwritable
     from flextool.update_flextool.migration_backup import refuse_kept_copy
 
     if up_to is not None and up_to > FLEXTOOL_DB_VERSION:
         raise ValueError(f"Cannot migrate {database_path} to data version {up_to}: this FlexTool has the steps up to "
                          f"version {FLEXTOOL_DB_VERSION}.")
+    path = asked = sqlite_path_from(database_path)
+    if path is not None and path.is_symlink():
+        if not path.is_file():
+            raise FileNotFoundError(missing_text(path))
+        print(f"{path} is a link to {file_behind(path)}")
+        path = file_behind(path)
+        database_path = sqlite_url_string(path)
     if database_path.startswith('sqlite://') or database_path.startswith('http://'):
         mapping_name = database_path
     elif Path(database_path).is_file() and Path(database_path).suffix.lower() == ".sqlite":
@@ -177,7 +190,6 @@ def migrate_database(
         raise FileNotFoundError(f"No sqlite file at {database_path} (FlexTool migrates .sqlite files).")
 
     # A database newer than this FlexTool is left as it is: no lock, no copy, no open for writing.
-    path = sqlite_path_from(database_path)
     local = path is not None and path.is_file()
     if local:
         version = read_db_version_ro(path)
@@ -203,6 +215,8 @@ def migrate_database(
         if current is not None:
             print(database_path + " already up-to-date at version " + str(current))
             return
+    if local:
+        refuse_unwritable(path)
     with migration_lock(path) if local else contextlib.nullcontext():
         if local:
             # Another migration may have migrated the file while this one waited.  Otherwise a pre-migration copy
@@ -214,11 +228,13 @@ def migrate_database(
                 print(database_path + " already up-to-date at version " + str(current))
                 return
             if backup:
-                refuse_kept_copy(path)
+                refuse_kept_copy(path, asked)
         if proceed is None:
             proceed, frozen = _frozen_check(database_path, allow_frozen)
             if proceed is False:
                 return
+        if local:
+            _wait_until_free(path)
         from flextool.update_flextool.migration_backup import restored_on_failure
 
         with restored_on_failure(path, keep_copy=keep_copy) if backup and local else contextlib.nullcontext():
@@ -234,6 +250,23 @@ def migrate_database(
             else:
                 logging.debug("%s is not a local file; list defaults not checked", database_path)
             _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback, cancel_check)
+
+
+def _wait_until_free(path) -> None:
+    """Wait until no other program reads or writes the file *path*, with the words and the time of a run that waits for its
+    input.  The steps below would wait as long for the lock of their commit, without a word."""
+    from flextool.input_data._request import LONGEST_WAIT
+    from flextool.input_data._when_free import when_free
+
+    def attempt(seconds: float) -> None:
+        with contextlib.closing(sqlite3.connect(path, timeout=seconds, isolation_level=None)) as connection:
+            connection.execute("BEGIN EXCLUSIVE")
+            connection.execute("ROLLBACK")
+
+    try:
+        when_free(path, LONGEST_WAIT, attempt)
+    except sqlite3.Error as exc:        # no lock: a file that cannot be written or is damaged, which the migration itself tells
+        logging.debug("%s cannot be locked: %s", path, exc)
 
 
 def _current_version_ro(path, up_to: int | None) -> int | None:
@@ -575,12 +608,12 @@ VERSION_TEXT = "[version number] Data version of the database.\n- Constant."
 
 
 def _template_step_superseded(db, version: int) -> bool:
-    """Steps 1-11 import whole old templates.  On content from v12 on (``group.output_aggregate_flows`` from v12 to
-    v41, ``group.share_loss_of_load`` from v13 to v86, ``solve.stochastic_branches`` from v17 on; in no older
-    template) they would bring back what later steps removed or renamed: skip them (owner decision).  A stamp 0-10 there
-    comes from a hand edit or a lost ``model.version``."""
-    for cls, name in (("group", "share_loss_of_load"), ("group", "output_aggregate_flows"),
-                      ("solve", "stochastic_branches")):
+    """Steps 1-11 import whole old templates.  On content from v12 on (``data_version.LATER_DEFINITIONS``) they would
+    bring back what later steps removed or renamed: skip them (owner decision).  A stamp 0-10 there comes from a hand
+    edit; a database without a stamp is refused there."""
+    from flextool.update_flextool.data_version import LATER_DEFINITIONS
+
+    for cls, name in LATER_DEFINITIONS:
         if db.get_item("parameter_definition", entity_class_name=cls, name=name):
             return _already_applied(version, f"{cls}.{name} (content from v12 on) is there")
     return False

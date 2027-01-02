@@ -45,8 +45,10 @@ import polars as pl
 
 from flextool.engine.input._axis_enums import alias_to_axis
 from flextool.engine.input._constants import HOURS_PER_YEAR
+from flextool.engine.input._param_shapes import solve_years_represented
 from flextool.engine.input._timeline_rules import TimeStructure, solve_period_timesets
 from flextool.engine.preprocess.params._projection._common import _try_param, _try_param_in_map_order
+from flextool.input_data import ArrayValue
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -113,25 +115,15 @@ def timeline_steps_lf(source: "InputSource") -> pl.LazyFrame | None:
     read in the value's own order (:func:`_try_param_in_map_order`), never sorted by name.  The one rank of a raw
     timeline for the DB-direct readers (the timeset blocks ``start_step, count`` count along it).
 
-    Returns ``None`` when the parameter is absent or has an unexpected
-    schema.  The Spine source emits the index column under
-    ``t`` / ``step`` / ``timestep`` / ``x`` depending on the underlying
-    Map index_name; the helper auto-discovers the column.
+    Returns ``None`` when the parameter is absent.  The reader names the index column ``t``, whatever the index
+    name of the map (``_spinedb_reader._unroll._FIXED_INDEX_COLS``).
     """
     tl_dur = _try_param_in_map_order(source, "timeline", "timestep_duration")
     if tl_dur is None:
         return None
-    cols = tl_dur.columns
-    step_col = next(
-        (c for c in ("t", "step", "timestep", "x")
-         if c in cols and c not in ("name", "value")),
-        None,
-    )
-    if step_col is None:
-        return None
     return (tl_dur.lazy().select(
         pl.col("name").alias("timeline"),
-        alias_to_axis(step_col, "t"),
+        alias_to_axis("t", "t"),
         pl.col("value").cast(pl.Float64).alias("step_duration"),
     ).with_columns(rank=pl.int_range(1, pl.len() + 1, dtype=pl.Int64).over("timeline")))
 
@@ -147,25 +139,27 @@ def _names(source: "InputSource", entity_class: str) -> list[str]:
 
 
 def _array_values(source: "InputSource", entity_class: str, parameter: str) -> dict[str, list[str]]:
-    """``{entity: [value, ...]}`` of a 1-D array parameter in array order; other shapes are left out."""
-    frame = _try_param(source, entity_class, parameter)
-    if frame is None or len(frame.columns) != 3 or frame.columns[0] != "name" or frame.columns[2] != "value":
+    """``{entity: [value, ...]}`` of a 1-D array parameter in array order; other shapes are left out.  Each entity's value is read
+    by itself (``explicit_values``): an array on one solve stands beside a 2-D map on another."""
+    try:
+        values = source.explicit_values(entity_class, parameter)
+    except KeyError:
         return {}
-    index_col = frame.columns[1]
-    out: dict[str, list[str]] = {}
-    for name, value in frame.sort("name", index_col, maintain_order=True).select("name", "value").iter_rows():
-        out.setdefault(str(name), []).append(str(value))
-    return out
+    return {name: [str(entry) for entry in value.values if entry is not None]
+            for (name,), value in values.items() if isinstance(value, ArrayValue) and value.values}
 
 
 def time_structure_from_source(source: "InputSource") -> TimeStructure:
     """The :class:`~flextool.engine.input._timeline_rules.TimeStructure` of *source*'s scenario."""
     period_timeset: dict[str, list[tuple[str, str]]] = {}
     p_ts = _try_param(source, "solve", "period_timeset")
-    period_col = next((c for c in ("period", "x") if p_ts is not None and c in p_ts.columns), None)
-    if p_ts is not None and period_col is not None:
-        for name, d, ts in p_ts.select("name", period_col, "value").iter_rows():
+    if p_ts is not None:
+        for name, d, ts in p_ts.select("name", "period", "value").iter_rows():
             period_timeset.setdefault(str(name), []).append((str(d), str(ts)))
+    years: dict[str, list[str]] = {}
+    if (p_years := solve_years_represented(source)) is not None:
+        for name, d in p_years.select("name", "period").iter_rows():
+            years.setdefault(str(name), []).append(str(d))
     ts_dur = _try_param(source, "timeset", "timeset_duration")
     tl_dur = _try_param(source, "timeline", "timestep_duration")
     return TimeStructure(
@@ -179,6 +173,9 @@ def time_structure_from_source(source: "InputSource") -> TimeStructure:
         n_timelines=tl_dur.get_column("name").n_unique() if tl_dur is not None else 0,
         invest_periods=_array_values(source, "solve", "invest_periods"),
         realized_periods=_array_values(source, "solve", "realized_periods"),
+        realized_invest_periods=_array_values(source, "solve", "realized_invest_periods"),
+        plans_to_lower_solve_periods=_array_values(source, "solve", "plans_to_lower_solve_periods"),
+        years_represented=years,
         periods_available=_array_values(source, "model", "periods_available"),
         contained_solves=frozenset(
             s for values in _array_values(source, "solve", "contains_solves").values() for s in values),
@@ -196,11 +193,8 @@ def solve_period_timeset_frame(source: "InputSource", active_solve: str) -> pl.D
     """
     p_ts = _try_param(source, "solve", "period_timeset")
     if p_ts is not None:
-        period_col = next((c for c in ("period", "x") if c in p_ts.columns), None)
-        if period_col is None:
-            return None
         authored = (p_ts.filter(pl.col("name") == active_solve)
-                        .select(pl.col(period_col).alias("d"), pl.col("value").alias("ts")))
+                        .select(pl.col("period").alias("d"), pl.col("value").alias("ts")))
         if authored.height > 0:
             return authored
     pairs = solve_period_timesets(active_solve, time_structure_from_source(source))
@@ -233,24 +227,14 @@ def timeset_duration_lf(
     ``first_step`` here is the sole timeline's first step in its list
     (``rank`` 1), as in ``_timeline.py``'s CSV-side Rule 2.
 
-    Returns ``None`` when *source* has an authored ``timeset.
-    timeset_duration`` with no recognisable step column, or when no value
-    is authored at all and the scenario does not have exactly one
-    timeline (nothing to default to).
+    Returns ``None`` when no value is authored at all and the scenario
+    does not have exactly one timeline (nothing to default to).
     """
     ts_dur = _try_param(source, "timeset", "timeset_duration")
     if ts_dur is not None:
-        cols = ts_dur.columns
-        step_col = next(
-            (c for c in ("t", "x", "step", "timestep")
-             if c in cols and c not in ("name", "value")),
-            None,
-        )
-        if step_col is None:
-            return None
         return (ts_dur.lazy()
                       .select(pl.col("name").cast(pl.Utf8).alias("ts"),
-                              pl.col(step_col).cast(pl.Utf8).alias("start_step"),
+                              pl.col("t").cast(pl.Utf8).alias("start_step"),
                               pl.col("value").cast(pl.Float64).alias("count")))
     # Rule 2: no timeset_duration value anywhere in the scenario.
     tl_steps = tl_lf.select("timeline", "t", "rank").collect()

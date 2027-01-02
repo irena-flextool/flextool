@@ -198,7 +198,7 @@ def test_distinct_overrides_do_not_collide(tmp_path):
 
 
 def test_the_command_line_says_a_refusal_and_keeps_the_traceback_of_a_bug(monkeypatch, capsys):
-    """``main``: a refusal of the preprocessor (``ValueError`` / ``RuntimeError``, e.g. "No timeline found")
+    """``main``: a refusal of the preprocessor (``ValueError`` / ``RuntimeError``, e.g. "No valid time series found")
     prints ``Error: <message>`` and exits 1; any other exception is a bug and propagates with its traceback
     (Python then exits 1 too) instead of a bare one-line message."""
     import sys
@@ -208,7 +208,7 @@ def test_the_command_line_says_a_refusal_and_keeps_the_traceback_of_a_bug(monkey
     from flextool.representative_periods import preprocess
 
     def refuse(**_kw):
-        raise ValueError("No timeline found in the database.")
+        raise ValueError("No valid time series found for clustering.")
 
     def bug(**_kw):
         raise KeyError("node")
@@ -218,7 +218,7 @@ def test_the_command_line_says_a_refusal_and_keeps_the_traceback_of_a_bug(monkey
     with pytest.raises(SystemExit) as exit_info:
         preprocess.main()
     assert exit_info.value.code == 1
-    assert capsys.readouterr().err == "Error: No timeline found in the database.\n"
+    assert capsys.readouterr().err == "Error: No valid time series found for clustering.\n"
     monkeypatch.setattr(preprocess, "preprocess_representative_periods", bug)
     with pytest.raises(KeyError, match="node"):
         preprocess.main()

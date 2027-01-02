@@ -45,6 +45,8 @@ How it works
 
   A difference is accepted when every line of it is; a pattern that matches no difference of the cases compared is
   reported and fails the comparison, so the file empties itself.
+* The module of an exception class is recorded but not compared: ``a._x.SomeError`` and ``a._y.SomeError`` are the same
+  class, moved.  Another class name is a difference.
 * ``tally`` lists what no case reached.  ``message_snapshot_cases/not_reached.toml`` gives the reasons; a ``raise`` or
   code that is not reached and has no reason, or a reason that is no longer needed, fails the tally.
 """
@@ -396,14 +398,24 @@ def _accepts(accepted: list[Accepted], record: str, side: str, line: str) -> boo
     return hit
 
 
+#: The module of the exception class in the two lines of a record that name one: ``[error a.b.SomeError] ...`` and, under
+#: a log line, ``    with a.b.SomeError: ...`` (:class:`Recorder`; a text's own later lines start with ``    | ``).
+_CLASS_MODULE = re.compile(r"^(\[error |    with )[\w.<>]+\.(?=\w+[\]:])", re.M)
+
+
 def compare_texts(record: str, base: str, new: str, accepted: list[Accepted]) -> tuple[list[str], bool]:
-    """``(diff lines, accepted)`` of two texts of one record (``<case>/<form>``); no diff lines: equal."""
-    a, b = base.splitlines(), new.splitlines()
-    if base == new:
+    """``(diff lines, accepted)`` of two texts of one record (``<case>/<form>``); no diff lines: equal, but perhaps for
+    the module of an exception class."""
+    compared = [_CLASS_MODULE.sub(r"\1", text) for text in (base, new)]
+    if compared[0] == compared[1]:
         return [], True
+    a, b = base.splitlines(), new.splitlines()
     fine = True
-    for op, a0, a1, b0, b1 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        if op != "equal":
+    matcher = difflib.SequenceMatcher(None, *(text.splitlines() for text in compared), autojunk=False)
+    for op, a0, a1, b0, b1 in matcher.get_opcodes():
+        if op == "equal":
+            b[b0:b1] = a[a0:a1]         # a class that only moved is no line of the diff below
+        else:
             # every line is looked at, so that each pattern that is still needed counts as used
             results = [_accepts(accepted, record, "removed", line) for line in a[a0:a1]]
             results += [_accepts(accepted, record, "added", line) for line in b[b0:b1]]

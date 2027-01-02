@@ -13,14 +13,16 @@ from typing import TYPE_CHECKING, Sequence
 from flextool import run_record
 from flextool.process_outputs.roll_store import RollStore
 from flextool.run_options import RunOptions
-from flextool.input_data import load_input
+from flextool.input_data import load_when_free
+from flextool.input_data._request import LONGEST_WAIT
+from flextool.engine.input._period_order import with_ordered_periods
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
     PathConfig,
     RunnerState,
 )
-from flextool.sqlite_url import sqlite_url_string
-from flextool.update_flextool.db_handle import database_url, shown_url
+from flextool.run_input import RunInput, input_address
+from flextool.update_flextool.db_handle import shown_url
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -455,20 +457,20 @@ def _run_chain_from_db(
         # follows visually separates from the header block.
         logger.info("Solvers: %s\n", formatted)
 
-    db_url = str(input_db_url)
-    if "://" not in db_url:
-        db_url = sqlite_url_string(db_url)
-    given_url, db_url = db_url, database_url(db_url)  # (Spine Toolbox gives the address of a Spine DB server)
+    given_url = input_address(input_db_url)
+    run_input = RunInput.of(given_url)  # (Spine Toolbox gives the address of a Spine DB server)
+    db_url = run_input.address
 
     from flextool.engine import _behaviour_changes
     _behaviour_changes.start_run()
     # W-0490: a migration history that an old spinedb_api bug may have hit.  It reads the commit table itself: it comes
     # before the first log line of the run, and also when load_input refuses the database (TODO(v5.0.0): remove).
-    try:
-        from flextool.update_flextool.value_list_history import warn_at_run_start
-        warn_at_run_start(db_url)
-    except Exception:  # noqa: BLE001 - a check of the history never stops a run
-        logging.getLogger(__name__).debug("value list history check failed", exc_info=True)
+    if not run_input.kind.only_read:    # (such a file is never migrated)
+        try:
+            from flextool.update_flextool.value_list_history import warn_at_run_start
+            warn_at_run_start(db_url)
+        except Exception:  # noqa: BLE001 - a check of the history never stops a run
+            logging.getLogger(__name__).debug("value list history check failed", exc_info=True)
     _reset_solver_args_echo()
 
     if work_folder is None:
@@ -552,8 +554,8 @@ def _run_chain_from_db(
     # Start of the ``read_input`` timing row (recorded once the run's database reader exists).
     _t_read_input_start = time.perf_counter()
     # The scenario's input, read once: a database of another version, a value that cannot be read or a key that
-    # stands twice in one map stops the run here, before the input checks.
-    input_data = load_input(db_url, scenario_name, logger=logger)
+    # stands twice in one map stops the run here, before the input checks.  One that another program is using is waited for.
+    input_data = load_when_free(db_url, scenario_name, wait=LONGEST_WAIT, purpose="run", logger=logger)
     # Behaviour-change notices fire only for an upgraded database's markers; each entity once per run.
     _behaviour_changes.use_markers(_behaviour_changes.markers_of(input_data.whole.metadata))
     _memrec.checkpoint("input_data_loaded", logger, user_label="Input data read")
@@ -581,6 +583,9 @@ def _run_chain_from_db(
         _memrec.checkpoint("write_workdir_inputs_end", logger,
                            user_label="Input data prepared (after malloc_trim)")
 
+        # The period arrays set the order of the periods: the configurations and the database reader see the maps of the
+        # solves in that order.  (The input checks above read the values as the user gave them, and no order.)
+        input_data = with_ordered_periods(input_data, warn=True)
         # The FlexToolRunner makes the run's SolveConfig and TimelineConfig from the input and carries the
         # ``RunnerState`` that ``native_run_model`` drives (timeline, solve config, handoff dict).  The cascade's
         # outer state below holds the same two objects: one configuration for the run, so a solve FlexTool adds

@@ -10,7 +10,7 @@ CUR/MW), ``gas`` 100 MW at 30, ``hydro`` res → elec 100 MW at no cost, ``res``
 
 * ``da`` (jump 8, horizon 8; one roll at 0 over [0, 8)) fixes ``online`` of ``thermal`` = {coal}.  Coal runs only
   where demand ≥ its min load 50: online 0, 0, 1, 1, 0, 0, 1, 1 (staying on at t05/t06 would dump 30 MW at the
-  penalty).  da has integer variables, so it has no prices.
+  penalty).  Its prices are those with the coal unit on or off as decided: gas (30) sets them, with hydro's 50 MWh at t04, where 10 MW are short as in id: 30, 30, 30, 10 000, 30, 30, 30, 30.
 * ``id`` (jump 4, horizon 6, lead 1, fixing 4, ``reduce_unit_detail_method`` *integers*) fixes ``flow`` of ``hydro``.
   id0 (decision 0, delivery t02..t05) starts with res full: all 50 MWh at t04, where the rest is short (260 − 100 −
   100 = 60 > 50; anywhere else hydro saves only gas at 30): hydro 0, 0, 50, 0.  id1 (decision 4, delivery t06..t08)
@@ -86,7 +86,8 @@ def test_each_stage_writes_its_schedule_on_the_clock(three_stages):
 def test_each_stage_writes_its_prices_over_its_delivery_windows(three_stages):
     _steps, parts, _work = three_stages
     prices = parts["prices"].filter(pl.col("node") == "elec")
-    assert sorted(set(prices["stage"].to_list())) == ["id", "rt"]  # da is a MIP: no duals
+    assert sorted(set(prices["stage"].to_list())) == ["da", "id", "rt"]
+    assert _series(prices, stage="da") == dict(zip(STEPS, [30.0, 30.0, 30.0, 10000.0, 30.0, 30.0, 30.0, 30.0]))
     assert _series(prices, stage="id") == dict(zip(STEPS[1:], [30.0, 30.0, 10000.0, 30.0, 30.0, 30.0, 30.0]))
     assert _series(prices, stage="rt") == dict(zip(STEPS, [0.0, 30.0, 30.0, 10000.0, 30.0, 30.0, 30.0, 30.0]))
 

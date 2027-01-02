@@ -22,6 +22,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import (
     CHP, CHP_CHAIN, COAL, b64, demand, flow, make_db, no_ratio_constraint,
@@ -119,6 +120,41 @@ def test_weighted_map_delay(tmp_path_factory, tmp_path) -> None:
     assert sorted(dump.rows()) == [(CHP, 1.0, 0.25), (CHP, 2.0, 0.75)]
 
 
+_TWIN = "chp_twin"
+_TWIN_NODE = "twin_demand"
+
+
+def _twin(delay: list) -> tuple[list, list]:
+    """A second unit that takes coal to a node of its own (10 MW more than west in each step), with the efficiency 0.9 too."""
+    entities = [["node", _TWIN_NODE, None], ["unit", _TWIN, None], ["unit__inputNode", [_TWIN, COAL], None],
+                ["unit__outputNode", [_TWIN, _TWIN_NODE], None]]
+    return entities, [["node", _TWIN_NODE, "node_type", b64("balance")], ["node", _TWIN_NODE, "penalty_up", b64(900.0)],
+                      ["node", _TWIN_NODE, "inflow", time_map({t: -v - 10.0 for t, v in WEST.items()}, -310.0)],
+                      ["unit", _TWIN, "existing", b64(1000.0)], ["unit", _TWIN, "efficiency", b64(EFF)], ["unit", _TWIN, "delay", delay]]
+
+
+@pytest.mark.parametrize("map_on_twin", [True, False])
+def test_a_constant_beside_a_map_on_another_unit(tmp_path_factory, map_on_twin) -> None:
+    """One unit has a constant delay of 2 h, the other the map ``{1: 0.25, 3: 0.75}``: the one delivers ``0.9 · coal[t − 2]``, the
+    other ``0.9 · (0.25 · coal[t − 1] + 0.75 · coal[t − 3])``, each what its own node asks for, as in a model of its own."""
+    constant, spread = b64(2.0), _delay_map([(1.0, 0.25), (3.0, 0.75)])
+    entities, values = _twin(spread if map_on_twin else constant)
+    url, scen = make_db(tmp_path_factory, alt=f"dly_mixed_{map_on_twin}", entities=entities, base_chain=CHP_CHAIN,
+                        values=_values(constant if map_on_twin else spread) + values)
+    step = list(run(tmp_path_factory, url, scen).values())[-1]
+    weights = {(p, td): w for p, td, w in utf8(step.flex_data.p_process_delay_weight.frame).select("p", "td", "value").iter_rows()}
+    on_constant, on_map = (CHP, _TWIN) if map_on_twin else (_TWIN, CHP)
+    assert weights == {(on_constant, "2.0"): 1.0, (on_map, "1.0"): 0.25, (on_map, "3.0"): 0.75}
+    chp, chp_coal = _out_and_coal(step)
+    twin, twin_coal = flow(step, _TWIN, _TWIN, _TWIN_NODE).to_list(), flow(step, _TWIN, COAL, _TWIN).to_list()
+    west = list(WEST.values())
+    assert chp == pytest.approx(west, rel=1e-6)
+    assert twin == pytest.approx([mw + 10.0 for mw in west], rel=1e-6)
+    (out, coal), (out_map, coal_map) = ((chp, chp_coal), (twin, twin_coal)) if map_on_twin else ((twin, twin_coal), (chp, chp_coal))
+    assert out == pytest.approx([EFF * c for c in _shifted(coal, 2)], rel=1e-6)
+    assert out_map == pytest.approx([EFF * (0.25 * a + 0.75 * b) for a, b in zip(_shifted(coal_map, 1), _shifted(coal_map, 3))], rel=1e-6)
+
+
 def test_a_delay_of_zero_is_no_delay(tmp_path_factory) -> None:
     """``delay`` 0 on ``coal_chp`` (two outputs), ``coal_plant`` (one input, one output, a constant efficiency) and
     ``curve`` (the same with a piecewise_linear curve and an ``input_share_max``, which becomes a limit of its output only
@@ -138,6 +174,12 @@ def test_a_delay_of_zero_is_no_delay(tmp_path_factory) -> None:
         steps.append(list(run(tmp_path_factory, url, scen).values())[-1])
     assert_same_lp(*steps)
     assert steps[1].flex_data.process_delayed is None
+
+
+def test_a_negative_delay_is_an_input_error(tmp_path_factory) -> None:
+    """Before, the check of the delay tables stopped the run ("no delay durations")."""
+    with pytest.raises(FlexToolConfigError, match=rf"unit '{CHP}': delay is -1 h\. A delay cannot be negative"):
+        _solve(tmp_path_factory, "dly_negative", b64(-1.0, "float"))
 
 
 @pytest.mark.parametrize("kind", ["constant", "map"])

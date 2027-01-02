@@ -16,13 +16,15 @@ rows of value tables.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, NamedTuple
 
 import numpy as np
 import polars as pl
+
+from flextool._errors import FlexToolConfigError
 
 #: The names of an entity's elements (the entity's own name for a class without dimensions).
 ByName = tuple[str, ...]
@@ -80,10 +82,20 @@ class ArrayValue:
 
 @dataclass(frozen=True)
 class UnreadValue:
-    """A value of a type that no FlexTool parameter takes (a time pattern, a series that repeats, an array inside a
-    map): only its stored form, a time series in it that is read as a map already as that map."""
+    """A value that is there in its stored form only.
+
+    Without a *problem* it has a type that no FlexTool parameter takes (a time pattern, a series that repeats, an array
+    inside a map; a time series in it that is read as a map is that map already). *problem* is the message for a value
+    that cannot be used at all: it does not decode, or a key stands twice in it. Only a load of the whole source keeps
+    such a value; it stops the load of a scenario."""
 
     stored: bytes
+    problem: str | None = None
+
+    def refuse(self) -> None:
+        """Raise the *problem* as ``FlexToolConfigError``, if there is one: for whoever would use the value."""
+        if self.problem is not None:
+            raise FlexToolConfigError(self.problem)
 
 
 class StoredValue(NamedTuple):
@@ -236,6 +248,8 @@ class ValueTable(_Values):
     texts: Mapping[int, str] = field(default_factory=dict)
     #: The stored form of the values that are not read, by row.
     unread: Mapping[int, bytes] = field(default_factory=dict)
+    #: The :attr:`UnreadValue.problem` of those that have one, by row.
+    problems: Mapping[int, str] = field(default_factory=dict)
     #: The rows that are stored as a time series.
     from_series: frozenset[int] = frozenset()
 
@@ -271,8 +285,12 @@ class ValueTable(_Values):
             self.alternative_names[self.alternative[row]],
             self.types[row],
             self.value(row),
-            TIME_SERIES if row in self.from_series else None,
+            self.origin(row),
         )
+
+    def origin(self, row: int) -> str | None:
+        """The :attr:`StoredValue.origin` of a row."""
+        return TIME_SERIES if row in self.from_series else None
 
     def keys_of(self, row: int) -> KeyList | None:
         """The key list of a row; ``None`` for a null and an unread value."""
@@ -295,7 +313,8 @@ class ValueTable(_Values):
         The columns are the entity's (the class's dimensions, ``name`` for a class without; ``node_1``, ``node_2`` for
         a repeated one), a key column per level (``k0`` ...; null where a value has fewer levels) and ``value``. A
         table that holds a text has the column ``text`` too: ``value`` is null there. A null inside a map is a row
-        with neither. Null, unread and empty values and branches have no row."""
+        with neither. Null, unread and empty values and branches have no row; an unread value with a problem raises
+        it (:meth:`UnreadValue.refuse`)."""
         return _frame_of(self, [(self, row) for row in range(self.height)])
 
     def nbytes(self) -> int:
@@ -314,7 +333,7 @@ class ValueTable(_Values):
         """The value of a row, a map with its lists."""
         keys = self.keys_of(row)
         if keys is None:
-            return UnreadValue(self.unread[row]) if row in self.unread else None
+            return UnreadValue(self.unread[row], self.problems.get(row)) if row in self.unread else None
         if keys.form == "map":
             return MapView(self, row, keys, keys.root).copied()
         start = int(self.start[row])
@@ -387,8 +406,13 @@ class SharedRows(_Values):
             None if alternative < 0 else self.alternative_names[alternative],
             table.types[at],
             table.value(at),
-            TIME_SERIES if at in table.from_series else None,
+            table.origin(at),
         )
+
+    def origin(self, row: int) -> str | None:
+        """:meth:`ValueTable.origin`."""
+        table, at = self.places[row]
+        return table.origin(at)
 
     def key_lists(self) -> list[tuple[KeyList, np.ndarray]]:
         """:meth:`ValueTable.key_lists`, in the order of the rows."""
@@ -406,6 +430,9 @@ class SharedRows(_Values):
 
 def _frame_of(values: ValueTable | SharedRows, places: Sequence[tuple[ValueTable, int]]) -> pl.DataFrame:
     """:meth:`ValueTable.frame` of *values*, whose rows are at *places*."""
+    for table, at in places:
+        if at in table.problems:
+            table.value(at).refuse()
     shown = [row for row, (table, at) in enumerate(places) if table.key_list[at] >= 0]
     lists = [places[row][0].keys_of(places[row][1]) for row in shown]
     heights = np.array([keys.height for keys in lists], dtype=np.int64)
@@ -524,14 +551,14 @@ class MapView(MapValue):
         return None if self._branch.path or self._names else (self._table, self._row)
 
     def with_values(self, values: list) -> MapValue:
-        """The map with other *values*, one per key: numbers, or maps with the keys of the branches that stand there.
+        """The map with other *values*, one per key: numbers, nulls, or maps with the keys of the branches that stand there.
         A whole map stays a view: its numbers are in a new table of one row, its keys are the same :class:`KeyList`."""
         if self._branch.path:
             return MapValue(self.index_name, self.key_type, self.indexes, values)
         table, row, here = self._table, self._row, slice(self._row, self._row + 1)
         leaves = list(_leaves_of(values))
-        empty = np.array([isinstance(leaf, MapValue) for leaf in leaves], dtype=bool)
-        numbers = np.array([float("nan") if isinstance(leaf, MapValue) else leaf for leaf in leaves], np.float64)
+        kinds = np.array([NULL if leaf is None else EMPTY if isinstance(leaf, MapValue) else NUMBER for leaf in leaves], np.uint8)
+        numbers = np.array([leaf if kind == NUMBER else float("nan") for leaf, kind in zip(leaves, kinds)], np.float64)
         if len(numbers) != self._keys.height:
             raise ValueError(f"{len(numbers)} values for a map of {self._keys.height}")
         made = ValueTable(
@@ -545,7 +572,7 @@ class MapView(MapValue):
             np.zeros(1, np.int64),
             [table.types[row]],
             numbers,
-            np.where(empty, EMPTY, NUMBER).astype(np.uint8) if empty.any() else None,
+            kinds if (kinds != NUMBER).any() else None,
             from_series=frozenset({0}) if row in table.from_series else frozenset(),
         )
         return MapView(made, 0, self._keys, self._branch, self._names)
@@ -636,25 +663,92 @@ class Definition:
     description: str | None = None
     #: ``False``: a definition that the source lacks: the shipped one, or one that a changed input adds.
     installed: bool = True
+    #: :data:`TIME_SERIES` for a default that is a map made of a time series, as :attr:`StoredValue.origin`.
+    default_origin: str | None = None
+
+
+class ParameterGroup(NamedTuple):
+    """A group under which an editor or a workbook shows its parameters: the lowest *priority* first, *color* as the
+    source has it."""
+
+    priority: int | None
+    color: str | None
+
+
+@dataclass(frozen=True)
+class SourceDetails:
+    """What a whole source has that no run asks for: the workbook export and the AI assistant do. A format without
+    one of these leaves it out."""
+
+    #: The FlexTool data version.
+    version: int
+    #: The metadata in the source's order; one name can stand in several rows.
+    metadata: Sequence[tuple[str, str]] = ()
+    #: The descriptions, of those that have one.
+    alternative_descriptions: Mapping[str, str] = field(default_factory=dict)
+    scenario_descriptions: Mapping[str, str] = field(default_factory=dict)
+    entity_descriptions: Mapping[str, Mapping[ByName, str]] = field(default_factory=dict)
+    #: The name of its own that an entity with elements has in the source, by class.
+    entity_names: Mapping[str, Mapping[ByName, str]] = field(default_factory=dict)
+    #: ``{class: {entity: {alternative: active}}}``, where an alternative says whether the entity is active.
+    activity: Mapping[str, Mapping[ByName, Mapping[str, bool]]] = field(default_factory=dict)
+    #: The value types that the source lists for a parameter: ``float``, ``str``, ``array``, ``1d_map``, ``2d_map`` ...
+    parameter_types: Mapping[ParameterKey, Sequence[str]] = field(default_factory=dict)
+    parameter_groups: Mapping[str, ParameterGroup] = field(default_factory=dict)
+    #: The name of the group of each parameter that is in one.
+    group_of: Mapping[ParameterKey, str] = field(default_factory=dict)
+
+
+class WhatWasRead(dict):
+    """A dict that knows which keys were *read* (``None``: all): to look another one up, also with :meth:`get`, is a
+    ``KeyError``, not "there is none"."""
+
+    def __init__(self, found: Mapping, what: str, read: Collection | None) -> None:
+        super().__init__(found)
+        self._what, self._read = what, read
+
+    def __missing__(self, key: str | ParameterKey) -> Any:
+        if self._read is not None and key not in self._read:
+            name = key if isinstance(key, str) else ".".join(key)
+            raise KeyError(f"the {self._what} of '{name}' were not read")
+        raise KeyError(key)
+
+    def get(self, key: str | ParameterKey, default: Any = None) -> Any:
+        return self[key] if key in self or self._read is not None and key not in self._read else default
 
 
 @dataclass(frozen=True)
 class WholeDatabase:
     """The facts of the source that do not depend on the scenario: the names of all entities and what the input checks
-    ask about every alternative."""
+    ask about every alternative.  To ask for something that a limited load did not read is a ``KeyError``, as in
+    :class:`InputData`."""
 
     metadata: Mapping[str, str]
     #: The alternatives of each scenario, the lowest rank first.
     scenarios: Mapping[str, Sequence[str]]
-    #: Every entity, active or not.
+    #: Every entity, active or not, of the classes that were read.
     entities: Mapping[str, Sequence[ByName]]
-    #: The values of :data:`~flextool.input_data._builder.WHOLE_PARAMETERS` in every alternative; empty after a load
-    #: of names only.
+    #: The values of :data:`~flextool.input_data._builder.WHOLE_PARAMETERS` in every alternative.
     values: Mapping[ParameterKey, ValueTable]
-    #: The alternatives in which ``profile.profile`` of a profile has a value.
-    profile_alternatives: Mapping[ByName, Sequence[str]]
-    #: The alternatives in which a storage has a value, or a null, of any parameter.
-    storage_alternatives: Mapping[ByName, Sequence[str]]
+    #: (``None`` in these two: not read)
+    _profile_alternatives: Mapping[ByName, Sequence[str]] | None
+    _storage_alternatives: Mapping[ByName, Sequence[str]] | None
+    #: ``None`` after the load of a scenario, which does not read them.
+    details: SourceDetails | None = None
+
+    @property
+    def profile_alternatives(self) -> Mapping[ByName, Sequence[str]]:
+        """The alternatives in which ``profile.profile`` of a profile has a value."""
+        if self._profile_alternatives is None:
+            raise KeyError("the values of 'profile' were not read")
+        return self._profile_alternatives
+
+    @property
+    def storage_alternatives(self) -> Mapping[ByName, Sequence[str]]:
+        """The alternatives in which a storage has a value, or a null, of any parameter."""
+        if self._storage_alternatives is None:
+            raise KeyError("the values of 'storage' were not read")
+        return self._storage_alternatives
 
 
 @dataclass(frozen=True, eq=False)
@@ -678,10 +772,14 @@ class InputData:
     _entity_names: Mapping[str, Sequence[ByName]]
     _alternative_names: Sequence[str]
     _key_lists: Sequence[KeyList]
+    #: The classes whose entities were read; ``None``: all.
+    read_classes: frozenset[str] | None = None
 
     def entities(self, entity_class: str) -> Sequence[ByName]:
         """The active entities of the class, in the source's order."""
         self._class(entity_class)
+        if self.read_classes is not None and entity_class not in self.read_classes:
+            raise KeyError(f"the entities of '{entity_class}' were not read")
         return self._active.get(entity_class, ())
 
     def definition(self, entity_class: str, parameter: str) -> Definition:

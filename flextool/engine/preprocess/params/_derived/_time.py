@@ -285,7 +285,7 @@ def p_period_share_from_source(
 def split_period_hours_of(provider) -> dict[str, float]:
     """``{period: hours}`` of the periods that the solves of the run split and this solve realizes a part of: the
     hours the run realizes of each, the period's length (``solve_data/split_period_hours``,
-    ``_realized_overlap.split_period_hours``).  Empty without such a period or without the frame."""
+    ``_realized_overlap.split_period_hours``), and of their forecasts.  Empty without such a period or without the frame."""
     from flextool.engine.preprocess import _provider_keys as K
 
     if provider is None or not provider.has(K.SOLVE_DATA_SPLIT_PERIOD_HOURS):

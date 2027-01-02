@@ -5,8 +5,8 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 live, :func:`write_co2_plan_report` writes the report ``co2_plan_report``, long rows ``[solve,
 group, period, time, parameter, value]``:
 
-* ``planned`` — in a solve that hands a CO2 plan: the cumulative tonnes from the start of the period to the end of
-  each step (``SolveHandoff.co2_plan``, :func:`~flextool.engine.preprocess.flex_data._handoff_co2.co2_plan`);
+* ``planned`` — in a solve that hands a CO2 plan: the cumulative tonnes from the solve's first step of the period to
+  the end of each step (``SolveHandoff.co2_plan``, :func:`~flextool.engine.preprocess.flex_data._handoff_co2.co2_plan`);
 * ``limit`` — in a roll whose ``co2_max_annual`` follows a plan: the tonnes the roll may have emitted in the period
   by its horizon end (Q_per, ``p_co2_plan_quota_annual``), at its last step of the period;
 * ``limit_cumulative`` — the same for ``co2_max_cumulative`` (Q_tot, represented tonnes: each period's tonnes ×

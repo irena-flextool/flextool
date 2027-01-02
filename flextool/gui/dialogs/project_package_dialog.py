@@ -22,6 +22,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 from flextool import project_package as pp
+from flextool.common_utils.sizes import format_size
 from flextool.gui.check_tree import CHECK_OFF, CheckTreeController
 from flextool.gui.data_models import TIMESTAMP_FORMAT
 from flextool.gui.dialogs import message_box
@@ -34,14 +35,6 @@ WARNING_FG = "#e0a800"
 GREY_FG = "#808080"
 ERROR_FG = "#d03030"
 _POLL_MS = 100
-
-
-def format_size(n: int) -> str:
-    """``12.3 MB`` style sizes (decimal units)."""
-    for unit, scale in (("GB", 1e9), ("MB", 1e6), ("kB", 1e3)):
-        if n >= scale:
-            return f"{n / scale:.1f} {unit}"
-    return f"{n} B"
 
 
 class _Worker:

@@ -532,7 +532,9 @@ def highs_objective_bound_warning(
         bound = float(solver_options["objective_bound"])
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(bound) or not _is_mip(sol):
+    from flextool.engine.solve._solver_dispatch import integer_variables
+
+    if not math.isfinite(bound) or not integer_variables(sol):
         return None
     return (
         f"Solve {solve_name} is a MIP solved by HiGHS with objective_bound {bound:g} (unscaled currency): HiGHS "

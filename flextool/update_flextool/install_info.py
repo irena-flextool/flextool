@@ -21,6 +21,7 @@ import logging
 import subprocess
 import sys
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -104,60 +105,56 @@ def flextool_version_label() -> str:
     return version_label(flextool_version(), project_paths.TEST_BUILD_TAG)
 
 
-def toolbox_installed() -> bool:
-    """Whether Spine Toolbox is installed *in the current environment* (the venv
-    running FlexTool). Deliberately does NOT fall back to a PATH lookup — a
-    ``spine-db-editor`` from a different environment would otherwise read as
-    installed even though it isn't importable here."""
-    try:
-        _im.distribution("spinetoolbox")
-        return True
-    except _im.PackageNotFoundError:
-        return False
+def in_bundle() -> bool:
+    """Whether FlexTool runs from the Windows bundle of Spine Toolbox and FlexTool (Toolbox is a program of its own
+    there, not a package of FlexTool's Python)."""
+    from flextool.update_flextool.bundle_install import bundle_site_packages, this_clone_root
+
+    return bundle_site_packages(this_clone_root()) is not None
 
 
 def describe_install() -> str:
     """One-line, user-facing description of the current install."""
     root = git_checkout_root()
-    if root is not None:
-        return f"git checkout at {root}\n(version {flextool_version_label()})"
-    return f"PyPI install (version {flextool_version_label()})"
+    return f"git checkout at {root}" if root is not None else "PyPI install"
 
 
-def manual_toolbox_command() -> str:
-    """Shell command a user can run by hand to add Spine Toolbox, matched to the
-    current install type — editable ``-e .[toolbox]`` in a git checkout (running
-    the PyPI form there would clobber the editable install), otherwise the PyPI
-    ``flextool[toolbox]`` form."""
-    if git_checkout_root() is not None:
-        return 'pip install -e ".[toolbox]"'
-    return 'pip install "flextool[toolbox]"'
+def flextool_requirements() -> list[str]:
+    """What FlexTool requires (the limits that an add-on must fit): of an editable git checkout its ``pyproject.toml``
+    as it is now, else the installed package's metadata; without the extras.  Empty when neither can be read."""
+    root = git_checkout_root()
+    try:
+        if root is not None:
+            return list(tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"])
+        return [text for text in _im.requires("flextool") or () if "extra ==" not in text]
+    except (OSError, ValueError, KeyError, TypeError, _im.PackageNotFoundError):
+        return []
 
 
-def install_toolbox_steps() -> tuple[list[list[str]], Path | None]:
-    """Command(s) to install *just* the Spine Toolbox extra, without updating
-    FlexTool itself. Editable ``-e .[toolbox]`` (run in the repo root) for a git
-    checkout, otherwise the PyPI ``flextool[toolbox]`` form."""
-    py = sys.executable
+def install_target(extras: Sequence[str]) -> list[str]:
+    """pip's words for the FlexTool that is installed now, with *extras*: the editable git checkout (the PyPI form
+    would replace it), else the package at its present version, so that an extra never changes FlexTool itself."""
+    names = f"[{','.join(extras)}]" if extras else ""
     root = git_checkout_root()
     if root is not None:
-        return [[py, SAFE_PATH_FLAG, "-m", "pip", "install", "-e", ".[toolbox]"]], root
-    return [[py, SAFE_PATH_FLAG, "-m", "pip", "install", "flextool[toolbox]"]], None
+        return ["-e", f"{root}{names}"]
+    version = flextool_version()
+    return [f"flextool{names}=={version}" if version else f"flextool{names}"]
 
 
-def upgrade_steps(include_toolbox: bool) -> tuple[list[list[str]], Path | None]:
+def upgrade_steps(extras: Sequence[str] = (), packages: Sequence[str] = ()) -> tuple[list[list[str]], Path | None]:
     """Build the command(s) that upgrade FlexTool in place.
 
     Args:
-        include_toolbox: when ``True`` the upgrade targets the ``[toolbox]``
-            extra, so Spine Toolbox is installed (or kept) alongside FlexTool.
+        extras: the extras of the installed add-ons, so that they stay as FlexTool needs them.
+        packages: the add-ons' own packages, which are upgraded too, as far as FlexTool's limits allow.
 
     Returns:
         ``(steps, cwd)`` where *steps* is a list of ``argv`` lists to run in
         order (stop at the first failure) and *cwd* is the directory they run
         in — the repo root for a git checkout, otherwise ``None``.
     """
-    extra = "[toolbox]" if include_toolbox else ""
+    extra = f"[{','.join(extras)}]" if extras else ""
     py = sys.executable
     root = git_checkout_root()
     if root is not None:
@@ -165,10 +162,13 @@ def upgrade_steps(include_toolbox: bool) -> tuple[list[list[str]], Path | None]:
         # (the project's settings merged back), git pull --ff-only, and its messages.
         steps = [
             [py, SAFE_PATH_FLAG, "-m", "flextool.update_flextool.self_update", "--pull-checkout", str(root)],
-            [py, SAFE_PATH_FLAG, "-m", "pip", "install", "--upgrade", "-e", f".{extra}"],
+            [py, SAFE_PATH_FLAG, "-m", "pip", "install", "--upgrade", "-e", f".{extra}", *packages],
         ]
+        if in_bundle():
+            # pip wrote the clone's absolute path: the bundle must keep working after it is moved.
+            steps.append([py, SAFE_PATH_FLAG, "-m", "flextool.update_flextool.bundle_install"])
         return steps, root
-    steps = [[py, SAFE_PATH_FLAG, "-m", "pip", "install", "--upgrade", f"flextool{extra}"]]
+    steps = [[py, SAFE_PATH_FLAG, "-m", "pip", "install", "--upgrade", f"flextool{extra}", *packages]]
     return steps, None
 
 
@@ -210,6 +210,13 @@ def pull_command(root: Path) -> tuple[list[str], str]:
     remote = _default_remote(root)
     branch = current_branch(root) or "main"
     return ["git", "pull", "--ff-only", remote, branch], f"{remote}/{branch}"
+
+
+def code_identity() -> tuple[str | None, str | None]:
+    """FlexTool's version and, in a git checkout, its commit: the same before and after an update that changed nothing."""
+    root = git_checkout_root()
+    commit = current_commit(root) if root is not None else None
+    return flextool_version(), commit.removesuffix("-dirty") if commit else None
 
 
 def _has_upstream(root: Path) -> bool:
@@ -285,20 +292,29 @@ def _git_behind_upstream(root: Path, timeout: float) -> bool | None:
         return None
 
 
-def latest_pypi_version(timeout: float = 5.0) -> str | None:
-    """Latest FlexTool version string on PyPI, or ``None`` on any failure (offline, blocked, bad answer).
+def pypi_data(package: str, version: str | None = None, timeout: float = 5.0) -> dict | None:
+    """What PyPI says of *package* (of one *version*), or ``None`` on any failure (offline, blocked, bad answer).
     Performs network I/O; call it off the UI thread."""
     request = Request(
-        "https://pypi.org/pypi/flextool/json",
+        f"https://pypi.org/pypi/{package}/{version + '/' if version else ''}json",
         headers={"User-Agent": "flextool-gui"},
     )
     try:
         with urlopen(request, timeout=timeout) as response:
-            version = json.load(response)["info"]["version"]
-        return version if isinstance(version, str) and version else None
+            data = json.load(response)
+        return data if isinstance(data, dict) else None
     except Exception:
-        logger.debug("PyPI update check failed", exc_info=True)
+        logger.debug("PyPI was not read for %s", package, exc_info=True)
         return None
+
+
+def latest_pypi_version(timeout: float = 5.0) -> str | None:
+    """Latest FlexTool version string on PyPI, or ``None`` on any failure (:func:`pypi_data`)."""
+    try:
+        version = pypi_data("flextool", timeout=timeout)["info"]["version"]
+    except (KeyError, TypeError):
+        return None
+    return version if isinstance(version, str) and version else None
 
 
 def is_newer_than_installed(version: str) -> bool:

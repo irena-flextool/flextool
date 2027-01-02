@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+from flextool.input_writer import InputWriteError
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES
 
@@ -173,10 +174,11 @@ def test_model_builder_stops_on_a_name_the_database_lacks(
     yaml_path.write_text(_BUILDER_SPEC, encoding="utf-8")
     db_path = tmp_path / "built.sqlite"
     new_db(db_path)
-    with pytest.raises(RuntimeError, match="1 errors"):
+    with pytest.raises(InputWriteError, match="has no parameter 'lifetime'") as refused:
         build_model(yaml_path, db_url=f"sqlite:///{db_path}", seed=3)
     with open_database_mapping(f"sqlite:///{db_path}") as db:
         assert not db.get_items("parameter_value")
+    assert len(refused.value.problems) == 1
 
 
 def test_matpower_writes_only_current_names(

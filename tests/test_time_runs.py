@@ -3,14 +3,18 @@ from __future__ import annotations
 
 import csv
 import io
+import os
+import sqlite3
 import subprocess
 import sys
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 
 import pytest
 
-from flextool.cli.cmd_time_runs import main, phase_seconds
+from flextool.cli.cmd_time_runs import db_scenarios, main, phase_seconds
+from tests.db_utils import leave_unfinished_commit, new_db
+from tests.update_flextool._rerun import restamp_file
 
 _HEADER = ["phase", "subphase", "solve", "roll_index", "seconds", "started_at_iso", "cumulative_s"]
 
@@ -23,6 +27,7 @@ def _rows(*rows: tuple[str, str, float]) -> list[dict[str, str]]:
 def test_phase_split_from_whitelisted_rows() -> None:
     """Hand-summed buckets; ``warm_used`` (a 1.0 flag) and ``handoff_part`` (inside ``handoff``) are not added."""
     rows = _rows(
+        ("imports", "engine", 0.4), ("imports", "outputs", 0.1),
         ("read_input", "", 0.5),
         ("preprocessing_global", "", 0.01),
         ("roll_setup", "", 0.02), ("roll_setup", "", 0.03),
@@ -40,8 +45,8 @@ def test_phase_split_from_whitelisted_rows() -> None:
         ("total", "", 4.6),
     )
     got = phase_seconds(rows, wall_s=6.0)
-    expected = {"startup": 1.4, "read_input": 0.5, "preprocess": 1.06, "solve": 0.2, "outputs": 1.1,
-                "viewer": 0.4, "plots": 0.6, "untimed": 0.74}
+    expected = {"startup": 1.9, "read_input": 0.5, "preprocess": 1.06, "solve": 0.2, "outputs": 1.1,
+                "viewer": 0.4, "plots": 0.6, "untimed": 0.24}
     assert got == pytest.approx(expected)
 
 
@@ -92,7 +97,7 @@ def test_one_example_run(coal_run: tuple[int, str, dict[str, str]]) -> None:
 
 
 # A performance check, not a correctness one: the share of the run that no timings.csv row names depends on the
-# computer and its load (lazy imports and set-up inside the engine's ``total``; a shared macOS CI runner gave 21 %).
+# computer and its load (the set-up between the phases; a shared macOS CI runner gave 21 %).
 # Timing checks run locally, at each minor release, never on the shared CI runners.
 @pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_one_example_run_leaves_little_untimed(coal_run: tuple[int, str, dict[str, str]]) -> None:
@@ -154,3 +159,36 @@ def test_db_that_is_not_flextool(tmp_path: Path) -> None:
     sqlite3.connect(other).execute("CREATE TABLE x (a)").connection.close()
     with pytest.raises(SystemExit, match="not a FlexTool input database"):
         main(["--db", str(other)])
+
+
+def test_scenarios_of_a_database(tmp_path: Path) -> None:
+    """By name; a database that a run refuses is refused with the run's message."""
+    path = tmp_path / "a.sqlite"
+    new_db(path, scenarios=[("b", True, ""), ("a", True, "")])
+    assert db_scenarios(path) == ["a", "b"]
+    restamp_file(path, 90)
+    with pytest.raises(SystemExit, match="is at FlexTool data version 90"):
+        db_scenarios(path)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the rights of a POSIX folder")
+def test_a_copy_to_run_from_is_without_a_change_that_was_cut_off(tmp_path: Path) -> None:
+    """A program was killed while it saved in a database of a folder that the user may not write, so SQLite cannot take the change back there."""
+    from flextool.cli import cmd_time_runs
+
+    folder = tmp_path / "archive"
+    folder.mkdir()
+    db = folder / "m.sqlite"
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("CREATE TABLE entity (name)")
+        connection.executemany("INSERT INTO entity VALUES (?)", [(f"entity_{i}",) for i in range(2000)])
+        connection.commit()
+    leave_unfinished_commit(db)
+    folder.chmod(0o555)
+    try:
+        copy = cmd_time_runs._copy_db(db, tmp_path / "copies", 1)
+    finally:
+        folder.chmod(0o755)
+    with closing(sqlite3.connect(copy)) as connection:
+        assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert connection.execute("SELECT count(*), sum(name LIKE '%unfinished') FROM entity").fetchall() == [(2000, 0)]

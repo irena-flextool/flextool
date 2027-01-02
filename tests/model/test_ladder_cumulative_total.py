@@ -667,6 +667,7 @@ def test_an_empty_map_gives_nothing(tmp_path):
 @pytest.mark.parametrize("ladder, message", [
     (per_period({"p2": tier_a(QUANTITY)}), "no ladder for period 'p1'"),
     (per_period({"p1": EMPTY, "p2": tier_a(QUANTITY)}), "no ladder for period 'p1'"),
+    (pmap([("p2", {"type": "map", **tier_a(QUANTITY)})], index_name="year"), "no ladder for period 'p1'"),
     (per_period({"p1": pmap([("a", EMPTY)], index_name="tier"), "p2": tier_a(QUANTITY)}), "no ladder for period 'p1'"),
     (pmap([]), "commodity 'coal' has price_method='price_ladder_cumulative' but no 'price_ladder_cumulative' value"),
     (pmap([("a", nested([("price", None), ("quantity", 5.0)]))], index_name="tier"),

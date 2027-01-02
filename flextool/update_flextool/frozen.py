@@ -17,15 +17,22 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import shutil
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePath
 from typing import Callable
 from urllib.parse import quote
 from flextool._child_python import quoted_for
+from flextool._errors import InputInUseError
 from flextool.sqlite_url import sqlite_url_string
+from flextool.source_files import file_behind, make_writable
+from flextool.update_flextool.left_journal import is_left_behind, journal_of, take_back
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +161,46 @@ def sqlite_path_from(database: str | Path) -> Path | None:
 
 #: Seconds a read-only check waits for a writer's lock before it gives up (and refuses).
 _BUSY_TIMEOUT_S = 5.0
+#: The wait that :func:`lock_wait` sets for its block, in place of :data:`_BUSY_TIMEOUT_S`.
+_wait: ContextVar[float | None] = ContextVar("flextool_lock_wait", default=None)
+
+
+@contextmanager
+def lock_wait(seconds: float) -> Iterator[None]:
+    """In the block, the read-only checks of this module wait *seconds* for a writer's lock (the FlexTool window asks
+    on its own thread, which must not stand still).  Threads started in the block wait as long as ever."""
+    token = _wait.set(seconds)
+    try:
+        yield
+    finally:
+        _wait.reset(token)
+
+
+def locked_ro(path: str | Path) -> bool:
+    """Whether another program has the database *path* locked, so that it cannot be read now (waits as every check
+    here).  ``False`` for a missing file and for one that cannot be read for another reason."""
+    if not Path(path).is_file():
+        return False
+    try:
+        con = _connect_ro(Path(path))
+        try:
+            con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        return is_locked(exc)
+    return False
+
+
+def is_locked(exc: BaseException) -> bool:
+    """Whether *exc*, or an error that it came from, is that of a database that another program has locked: SQLite's, or the
+    input loader's for a nodal-db file."""
+    seen: BaseException | None = exc
+    while seen is not None:
+        if isinstance(seen, InputInUseError) or "database is locked" in str(seen):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
 
 
 def ro_uri(path: str | Path | PurePath) -> str:
@@ -175,8 +222,23 @@ def ro_uri(path: str | Path | PurePath) -> str:
 
 def _connect_ro(path: Path, timeout: float | None = None) -> sqlite3.Connection:
     """A read-only connection: never creates the file, never writes, never upgrades (*timeout*: seconds to wait
-    for a writer's lock; ``None`` reads :data:`_BUSY_TIMEOUT_S` at call time, so the module setting applies)."""
-    return sqlite3.connect(ro_uri(path), uri=True, timeout=_BUSY_TIMEOUT_S if timeout is None else timeout)
+    for a writer's lock; ``None``: that of :func:`lock_wait`, else :data:`_BUSY_TIMEOUT_S`, both read at call time).
+    An unfinished commit of a program that was stopped is taken back first (:mod:`flextool.update_flextool.left_journal`)."""
+    if timeout is None:
+        timeout = _wait.get()
+    timeout = _BUSY_TIMEOUT_S if timeout is None else timeout
+    con = sqlite3.connect(ro_uri(path), uri=True, timeout=timeout)
+    if journal_of(Path(path)).exists():
+        try:
+            con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        except sqlite3.Error as exc:
+            if not is_left_behind(exc):
+                con.execute("PRAGMA busy_timeout = 0")      # (the caller's own statement tells it, and has waited already)
+                return con
+            con.close()
+            take_back(Path(path), timeout)
+            return sqlite3.connect(ro_uri(path), uri=True, timeout=timeout)
+    return con
 
 
 def _is_missing_table(exc: sqlite3.Error) -> bool:
@@ -371,7 +433,7 @@ def frozen_guard(database: str | Path, *, allow_frozen: bool = False) -> FrozenI
 def _validate_label(label: str) -> str:
     label = (label or "").strip()
     if not label:
-        raise FreezeError("A frozen database needs a label, e.g. \"UAE reference 1.0\".")
+        raise FreezeError("A frozen database needs a label, e.g. \"reference 1.0\".")
     if _SEPARATOR in label:
         raise FreezeError(f"The label cannot contain '{_SEPARATOR}'.")
     if len(label) > MAX_LABEL_LENGTH:
@@ -450,16 +512,18 @@ def migrate_copy(
 
     The copy is not frozen: its frozen marker is replaced by ``flextool_migrated_from`` =
     ``<label>|<old version>|sha256:<hash of the original>``.  A copy left by a failed or cancelled migration is
-    removed.  Refuses an existing *destination*.
+    removed.  Refuses an existing *destination*, and a source with changes that are not in the file yet.
     """
     from flextool.update_flextool.db_migration import migrate_database
+    from flextool.update_flextool.migration_backup import refuse_open_wal
 
     source = Path(source)
     destination = Path(destination)
-    if destination.exists():
+    if os.path.lexists(destination):  # (also a link that leads nowhere: the copy would go through it)
         raise FileExistsError(f"{destination} exists already; give a new file for the migrated copy.")
     if source.resolve() == destination.resolve():
         raise FileExistsError("The copy must be a different file from the original.")
+    refuse_open_wal(file_behind(source))
     info = read_frozen(source)
     old_version = read_db_version_ro(source)
     marker = MigratedFrom(
@@ -468,6 +532,7 @@ def migrate_copy(
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
     try:
+        make_writable(destination)
         # The destination is a fresh copy, deleted below on any failure: no backup of it is needed.
         migrate_database(
             sqlite_url_string(destination.resolve().as_posix()), allow_frozen=True, progress_callback=progress_callback,

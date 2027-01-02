@@ -35,6 +35,13 @@ def problem_is_mip(vars_map: Mapping[str, Any] | None) -> bool:
     return False
 
 
+def integer_variables(sol: Any) -> frozenset[str]:
+    """The names of the integer variables of the problem that *sol* solves: also where it is the solution of the LP with the integers fixed
+    (``_orchestration._fixed_integers``), in which they are continuous."""
+    flagged = (name for name, var in (getattr(sol, "_vars", None) or {}).items() if getattr(var, "integer", False))
+    return frozenset(getattr(sol, "fixed_integers", None) or ()).union(flagged)
+
+
 # ---------------------------------------------------------------------------
 # Single-solve dispatch
 # ---------------------------------------------------------------------------
@@ -53,6 +60,7 @@ def run_one_solve(
     commercial_options: "list[CommercialOption] | None" = None,
     solver_option_files: "SolverOptionFiles | None" = None,
     pre_run_check: "Callable[[dict, object], Mapping[str, object] | None] | None" = None,
+    second_solve: "Callable[..., dict] | None" = None,
 ):
     """Dispatch *problem* to the chosen solver.
 
@@ -130,6 +138,9 @@ def run_one_solve(
         and the options it returns go into the child's option file.  An
         exception from it propagates before any solver runs.  Ignored on the
         commercial path.
+    second_solve
+        With *save_memory* only, of a problem with integers: what the child needs
+        to solve it once more with them fixed (:func:`solve_via_subprocess`).
 
     Returns
     -------
@@ -170,6 +181,7 @@ def run_one_solve(
                 work_folder=work_folder,
                 run_options=run_options,
                 pre_run_check=pre_run_check,
+                second_solve=second_solve,
             )
         # Names reach HiGHS only when a HiGHS option writes a file with them.
         if pre_run_check is not None:

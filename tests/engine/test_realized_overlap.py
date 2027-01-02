@@ -15,11 +15,15 @@ import pytest
 from flextool.engine.preprocess._period_reach import PeriodHours, share_reached
 from flextool.engine.solve._realized_overlap import (
     DispatchOverlap,
+    HeldAgain,
     InvestOverlap,
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
+    held_again,
     look_ahead_steps,
     period_hours,
+    replaced_rolls,
+    replaced_rolls_lines,
     resolve_realized_dispatch_overlap,
     split_period_hours,
     unrealized_steps,
@@ -440,6 +444,17 @@ def test_period_hours_find_by_time_what_an_earlier_solve_realized():
         "s1": (0.25, 1.0), "s2_0": (0.25, 0.0), "s2_1": (1.0, 1.5), "s3": (1.0, 1.0)}
 
 
+def test_time_held_again_is_found_by_time_between_solves_beside_each_other():
+    """a, contained in u, realizes the hours t01-t06.  The 4 h steps of b, which is contained in u too, start at t05: it holds t05 and t06
+    again, and p2 is ahead.  c is contained in a and e has the place of a (its realization solve, say): they hold all of it on purpose,
+    as u does.  The hours of d come after them, and f is a solve of the model beside u."""
+    windows = {"a": {"p1": _window(1, 6)}, "b": {"p1": _coarse(5, 9, 4), "p2": _coarse(1, 1, 4)}, "c": {"p1": _window(1, 6)},
+               "d": {"p1": _window(7, 8)}, "e": {"p1": _window(1, 6)}, "u": {"p1": _window(1, 6)}, "f": {"p1": _window(6, 7)}}
+    found = held_again(list(windows), {s: s for s in windows}, windows, {"a": {"p1": _window(1, 6)}}, {"a": {"p1"}}, _hourly_span,
+                       {"a": ("u", "a"), "b": ("u", "b"), "c": ("u", "a", "c"), "d": ("d",), "e": ("u", "a"), "u": ("u",), "f": ("f",)}.__getitem__)
+    assert found == [HeldAgain("b", "a", ("p1",), ("p2",)), HeldAgain("f", "a", ("p1",), ())]
+
+
 def test_the_look_ahead_of_a_solve_and_how_far_its_rolls_have_looked():
     """p of 4 h: ``up`` contains the rolls d_0 (t1, t2) and d_1 (t2..t4), which realize t1 and t2..t4.  Before them the rolls a_0
     (t1..t4) and a_1 (t3, t4) only look at p.  ``st`` holds p too, and its realization solve ``re`` realizes nothing of it any
@@ -480,3 +495,75 @@ def test_the_steps_that_no_solve_realizes_are_found_and_named(caplog):
     assert _warnings(caplog) == ["Warning: the results lack 4 time steps of solve 'd' (1 period) [W-0560]",
                                  "Warning: the results lack 2 time steps of solve 'c' (1 period) [W-0560]"]
     assert "p: t0005, t0007-t0009" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Rolls whose results a later run replaces whole
+# ---------------------------------------------------------------------------
+
+_ROLLING_ABOVE = {"s1_0": None, "a_0": "s1_0", "s1_1": None, "a_1": "s1_1", "a_2": "s1_1"}
+
+
+@pytest.mark.parametrize(("parent", "times", "gone"), [
+    # s1 (p, q) and s2 (q, r) above a: the rolls of q below s1, and not s1, which has p too.
+    pytest.param({"s1": None, "a_0": "s1", "a_1": "s1", "a_2": "s1", "s2": None, "a_3": "s2", "a_4": "s2"},
+                 {"a_0": "p", "a_1": "q", "a_2": "q", "a_3": "q", "a_4": "r"}, {"a_1", "a_2"}, id="single"),
+    # s1 rolls: its roll of q contains only such rolls.
+    pytest.param({**_ROLLING_ABOVE, "s2": None, "a_3": "s2"}, {"a_0": "p", "a_1": "q", "a_2": "q", "a_3": "q"},
+                 {"s1_1", "a_1", "a_2"}, id="rolling"),
+    # Another solve dispatches q again.
+    pytest.param({"s1": None, "a_0": "s1", "a_1": "s1", "s2": None, "b_0": "s2"}, {"a_0": "p", "a_1": "q", "b_0": "q"}, {"a_1"},
+                 id="another_dispatch"),
+    # a_2 has r, which nobody dispatches again, and goes on from a_1.
+    pytest.param({"s1": None, "a_0": "s1", "a_1": "s1", "a_2": "s1", "s2": None, "a_3": "s2"},
+                 {"a_0": "p", "a_1": "q", "a_2": "r", "a_3": "q"}, set(), id="a_later_roll_stays"),
+    # st realizes p itself, and the dispatch that it contains realizes p again: the later rolls follow the plan of st.
+    pytest.param({"st_0": None, "a_0": "st_0"}, {"st_0": "p", "a_0": "p"}, set(), id="a_plan_above_its_dispatch"),
+    pytest.param({"a_0": None, "b_0": None}, {"a_0": "p", "b_0": "p"}, set(), id="not_contained"),
+    # inv is no rolling solve, and it may decide investments.
+    pytest.param({"s1": None, "inv_0": "s1", "s2": None, "a_0": "s2"}, {"inv_0": "p", "a_0": "p"}, set(), id="may_not_go"),
+    pytest.param({"s1": None, "a_0": "s1", "s2": None, "a_1": "s2"}, {"a_0": "p", "a_1": "q"}, set(), id="nothing_shared"),
+])
+def test_rolls_that_a_later_run_replaces(parent, times, gone):
+    """*times*: the period, 2 steps long, that each sub-solve is to realize, for two rolls in one period one step each."""
+    order = {solve: list(times.values())[:i].count(period) for i, (solve, period) in enumerate(times.items())}
+    halves = {"a_1", "a_2"} if times.get("a_1") == times.get("a_2") else set()
+    lists = {solve: {times[solve]: _window(*((order[solve] + 1,) * 2 if solve in halves else (1, 2)))} if solve in times else {}
+             for solve in parent}
+    overlaps = resolve_realized_dispatch_overlap(lists)
+    complete = {solve: solve.split("_")[0] for solve in parent}
+    assert replaced_rolls(list(parent), overlaps, lambda s: bool(lists[s]), parent, complete, lambda cs: cs != "inv") == gone
+
+
+def test_the_log_names_the_rolls_that_are_left_out():
+    """s1 (p, q) and s2 (q) above a, and s3 (r) above a and s4 (r) above b.  The roll a_2 of s1 stays."""
+    parent = {"s1_0": None, "a_0": "s1_0", "a_1": "s1_0", "a_2": "s1_0", "s2_0": None, "a_3": "s2_0", "s3_0": None, "a_4": "s3_0",
+              "s4_0": None, "b_0": "s4_0"}
+    complete = {solve: solve.split("_")[0] for solve in parent}
+    overlaps = [DispatchOverlap("a_0", "a_3", "q", 2), DispatchOverlap("a_1", "a_3", "q", 1), DispatchOverlap("a_1", "a_3", "q2", 1),
+                DispatchOverlap("a_2", "a_3", "q2", 3), DispatchOverlap("a_4", "b_0", "r", 2)]
+    gone = {"a_0", "a_1", "a_4", "s3_0"}
+    assert replaced_rolls_lines(gone, overlaps, parent, complete) == [
+        "Not solved: 2 rolls of solve 'a' in 's1' (q, q2), because solve 'a' in 's2' dispatches the same time later",
+        "Not solved: 1 roll of solve 'a' in 's3' (r), because solve 'b' in 's4' dispatches the same time later",
+        "Not solved: 1 roll of solve 's3', because all the rolls in it are left out"]
+
+
+def test_the_log_names_enough_levels_to_tell_the_solves_apart():
+    """t1 and t2 both contain mid, which contains dp."""
+    parent = {"t1_0": None, "mid_0": "t1_0", "dp_0": "mid_0", "dp_1": "mid_0", "t2_0": None, "mid_1": "t2_0", "dp_2": "mid_1"}
+    complete = {solve: solve.split("_")[0] for solve in parent}
+    overlaps = [DispatchOverlap("dp_0", "dp_2", "q", 2), DispatchOverlap("dp_1", "dp_2", "q", 1)]
+    assert replaced_rolls_lines({"dp_0", "dp_1", "mid_0"}, overlaps, parent, complete) == [
+        "Not solved: 2 rolls of solve 'dp' in 'mid' in 't1' (q), because solve 'dp' in 'mid' in 't2' dispatches the same time later",
+        "Not solved: 1 roll of solve 'mid' in 't1', because all the rolls in it are left out"]
+
+
+def test_a_roll_that_keeps_a_part_of_its_time_stays():
+    """a_1 has the end of p, which nobody else realizes, and the start of q."""
+    parent = {"s1": None, "a_0": "s1", "a_1": "s1", "a_2": "s1", "s2": None, "a_3": "s2"}
+    lists = {"s1": {}, "a_0": {"p": _window(1, 2)}, "a_1": {"p": _window(3, 3), "q": _window(1, 1)}, "a_2": {"q": _window(2, 3)},
+             "s2": {}, "a_3": {"q": _window(1, 3)}}
+    overlaps = resolve_realized_dispatch_overlap(lists)
+    complete = {solve: solve.split("_")[0] for solve in parent}
+    assert replaced_rolls(list(parent), overlaps, lambda s: bool(lists[s]), parent, complete, lambda _cs: True) == {"a_2"}

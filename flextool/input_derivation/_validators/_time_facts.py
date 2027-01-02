@@ -7,7 +7,6 @@ Part of :mod:`flextool.input_derivation._validators` (see the package docstring)
 from __future__ import annotations
 
 import functools
-import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
@@ -28,37 +27,15 @@ if TYPE_CHECKING:
 
 def rows(table: ValueTable | SharedRows | None) -> Iterator[tuple[tuple[str, ...], str | None, Any]]:
     """``(entity, alternative, value)`` of each value that is no null, a map as a view.  A map or an array that the
-    loader keeps unread is read as far as its stored form goes (:func:`_as_far_as_read`)."""
+    loader keeps unread is read as far as its stored form goes (:func:`~flextool.input_data.spine.as_far_as_read`)."""
     for row, kind in enumerate(() if table is None else table.types):
         if kind is not None:
             at, value = table.alternative[row], table.held(row)
-            yield (table.entity_names[table.entity[row]], None if at < 0 else table.alternative_names[at],
-                   _as_far_as_read(value, kind) if isinstance(value, UnreadValue) else value)
+            if isinstance(value, UnreadValue):
+                from flextool.input_data.spine import as_far_as_read  # (it imports spinedb-api, which few inputs need here)
 
-
-def _as_far_as_read(value: UnreadValue, kind: str) -> MapValue | ArrayValue | UnreadValue:
-    """What can be read of an unread map or array (it holds something that no parameter takes, or belongs to another
-    scenario and does not decode): its keys and the entries of an array in the form of the keys of a map that is read, a
-    date-time or duration as its text, its numbers; ``None`` for the rest."""
-    from flextool.input_data.spine import key_text      # (it imports spinedb-api, which few inputs need here)
-
-    def read(node: Any, kind: str | None) -> Any:
-        if kind == "array":
-            value_type = node.get("value_type", "str")
-            return ArrayValue("i", "str", [key_text(value_type, entry) for entry in node["data"]])
-        data = node["data"]
-        if kind != "map":
-            return data if kind in ("date_time", "duration") else None
-        entries = list(data.items() if isinstance(data, dict) else data)
-        key_type = node.get("index_type", "str")
-        return MapValue(node.get("index_name") or "x", key_type, [key_text(key_type, key) for key, _ in entries], [
-            read(under, under.get("type")) if isinstance(under, dict) else float(under) if isinstance(under, int) else under
-            for _, under in entries])
-
-    try:
-        return read(json.loads(value.stored), kind) or value
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return value
+                value = as_far_as_read(value, kind)
+            yield (table.entity_names[table.entity[row]], None if at < 0 else table.alternative_names[at], value)
 
 
 def level_keys(keys: KeyList, level: int) -> list[str]:
@@ -145,13 +122,8 @@ def solve_facts(data: InputData, structure: TimeStructure) -> SolveFacts:
     A solve invests when it has ``invest_periods`` and does not roll: a rolling solve builds no investment and no
     capacity margin (``_recursive_solve._warn_if_rolling_carries_invest``)."""
     from flextool.engine.input._market_config import MARKET_DESIGN
-    from flextool.engine.input._timeline_rules import rule5_model_solves
+    from flextool.engine.input._timeline_rules import solves_that_run
     from flextool.engine.preprocess._reduce_detail import system_parts
-
-    def listed(parameter: str) -> dict[str, list[str]]:
-        """``{solve: names}`` of a parameter given as one text, an array or a map (its outer keys)."""
-        return {entity[0]: _keys(value) if isinstance(value, MapValue) else _leaves(value)
-                for entity, _, value in rows(data.values("solve", parameter))}
 
     def methods(parameter: str) -> dict[str, str]:
         """``{solve: method}``, the default where the solve has none."""
@@ -160,18 +132,7 @@ def solve_facts(data: InputData, structure: TimeStructure) -> SolveFacts:
         return out | {entity[0]: str(value) for entity, _, value in rows(data.values("solve", parameter))}
 
     modes = methods("solve_mode")
-    contained, stages = listed("contains_solves"), listed("market_stages")
-    todo = ([s for _model, solves in structure.model_solves for s in solves]
-            or rule5_model_solves(structure)[1] or list(structure.solves))
-    seen: list[str] = []
-    while todo:
-        solve = todo.pop(0)
-        if solve not in seen:
-            seen.append(solve)
-            todo += contained.get(solve, [])
-            if modes.get(solve) == MARKET_DESIGN:
-                todo += stages.get(solve, [])
-    solved = [s for s in seen if modes.get(s) != MARKET_DESIGN]
+    solved = [s for s in solves_that_run(data, structure) if modes.get(s) != MARKET_DESIGN]
     reduced = methods("reduce_system_detail_method")
     parts = [system_parts(reduced[s]) if s in reduced else frozenset() for s in solved]
     investing = {s for s in solved if modes.get(s) != "rolling_window"}

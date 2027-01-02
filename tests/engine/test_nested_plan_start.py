@@ -194,7 +194,7 @@ def test_capacity_only_in_the_later_period(tmp_path_factory, coded_log):
 @pytest.mark.parametrize("layout", ["siblings", pytest.param("rp_top", marks=pytest.mark.release_only)])
 def test_later_period_starts_from_its_own_plan(tmp_path_factory, coded_log, layout):
     """Issue test 2: S in both periods, p1 ends empty (its plan), p2's plan starts full.  Also below a
-    representative-period investment solve that hands the storage solves no plan (the UAE chain).  p1 is unchanged:
+    representative-period investment solve that hands the storage solves no plan.  p1 is unchanged:
     its rolls need no gas and end at 0.  W-0651 names the jump from 0 to 120 MWh."""
     steps = _run(tmp_path_factory, layout=layout)
     _assert_follows_p2_plan(steps)

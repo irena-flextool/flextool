@@ -23,18 +23,24 @@ first, and a command that looks at the form of a URL (its file, its filters) has
 from __future__ import annotations
 
 import os
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlencode
 
-from spinedb_api import DatabaseMapping, SpineDBAPIError
+from spinedb_api import DatabaseMapping, SpineDBAPIError, SpineDBVersionError
 from spinedb_api.filters.alternative_filter import ALTERNATIVE_FILTER_TYPE
 from spinedb_api.filters.scenario_filter import SCENARIO_FILTER_TYPE, scenario_name_from_dict
 from spinedb_api.filters.tools import FILTER_IDENTIFIER, apply_filter_stack, load_filters, pop_filter_configs
 from spinedb_api.filters.value_transformer import VALUE_TRANSFORMER_TYPE
 from spinedb_api.spine_db_client import get_db_url_from_server
 from sqlalchemy.engine import URL, Engine, make_url
+from sqlalchemy.exc import DatabaseError
 
+from flextool._errors import FlexToolConfigError
+from flextool.source_files import missing_text
+from flextool.source_kinds import is_nodal_file, only_read_text
 from flextool.sqlite_url import (
     SQLITE_PREFIX,
     is_sqlite_url,
@@ -43,12 +49,18 @@ from flextool.sqlite_url import (
     sqlite_url,
     to_sqlalchemy_url,
 )
+from flextool.update_flextool.left_journal import JournalLeftError, is_left_behind, take_back
 
 #: The filters that choose among the values of a database; the others (value transformer, renamers) change its data.
 _SELECTION_FILTERS = frozenset({SCENARIO_FILTER_TYPE, ALTERNATIVE_FILTER_TYPE})
 
 
-class DatabaseServerError(SpineDBAPIError):
+class DatabaseNotOpenedError(SpineDBAPIError, FlexToolConfigError):
+    """A database that cannot be opened: the file is missing, empty, damaged or of another program, or an unfinished change
+    of it cannot be taken back.  The message is whole, so a command shows it without a traceback."""
+
+
+class DatabaseServerError(DatabaseNotOpenedError):
     """The Spine DB server at an address does not answer."""
 
 
@@ -93,7 +105,7 @@ def database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> DatabaseMap
     (``apply_filters=False`` skips them)."""
     target, configs = _split_filter_query(url)
     apply_filters = kwargs.get("apply_filters", True)
-    _refuse_missing_or_empty_sqlite_file(target, create=bool(kwargs.get("create", False)))
+    _refuse_what_cannot_be_opened(target, create=bool(kwargs.get("create", False)))
     try:
         db = DatabaseMapping(target, **kwargs)
     except BaseException as exc:
@@ -120,23 +132,37 @@ def scenario_names(filters: list[dict]) -> list[str]:
     return [scenario_name_from_dict(config) for config in filters if config["type"] == SCENARIO_FILTER_TYPE]
 
 
+def chooses_values(filters: list[dict]) -> bool:
+    """Whether one of the *filters* (:func:`url_filters`) is a scenario or alternative filter, which
+    :func:`open_read_only` leaves out."""
+    return any(config["type"] in _SELECTION_FILTERS for config in filters)
+
+
 @contextmanager
-def open_read_only(url: str | os.PathLike[str]) -> Iterator[tuple[DatabaseMapping, dict[int, list[dict]]]]:
+def open_read_only(
+    url: str | os.PathLike[str], lock_timeout: float | None = None
+) -> Iterator[tuple[DatabaseMapping, dict[int, list[dict]]]]:
     """:func:`open_database_mapping` for reading the whole database: a SQLite file (its path or URL) is
     opened read-only, and the scenario and alternative filters of the URL are left out (:func:`url_filters` gives
-    them).  Its renamers apply to the mapping, in the order of the URL.
+    them).  Its renamers apply to the mapping, in the order of the URL.  *lock_timeout* is how many seconds a SQLite
+    file that another program has locked is waited for (``None``: as long as spinedb-api does, half an hour).
 
     The value transformers are for the reader to apply: the second item has their instructions by the id of the
     parameter definition.  As a filter of the mapping they fail above 500 values (each is a SELECT of its own in one
-    SQL statement), and the values of all alternatives count here."""
+    SQL statement), and the values of all alternatives count here.
+
+    A file that is missing, empty, damaged or no Spine database raises :class:`DatabaseNotOpenedError`, and one of another
+    Spine schema ``SpineDBVersionError``, each with the path that the user knows.  An unfinished commit of a program that was
+    stopped is taken back first (:mod:`flextool.update_flextool.left_journal`)."""
     if isinstance(url, str):
         url = database_url(url)
     target, configs = _split_filter_query(url)
     path = sqlite_file_path(url)
     if path is not None:
-        _refuse_missing_or_empty_sqlite_file(sqlite_url(path), create=False)
+        _refuse_what_cannot_be_opened(sqlite_url(path), create=False)
         target = read_only_sqlite_url_string(path)
-    with open_database_mapping(target) as db:
+    options = {} if lock_timeout is None else {"sqlite_timeout": lock_timeout}
+    with named_as_the_user_does(path or shown_url(str(target))), closed_after(_read_only_mapping(target, path, options)) as db:
         instructions: dict[int, list[dict]] = {}
         for config in load_filters(configs):
             if config["type"] == VALUE_TRANSFORMER_TYPE:
@@ -148,20 +174,59 @@ def open_read_only(url: str | os.PathLike[str]) -> Iterator[tuple[DatabaseMappin
         yield db, instructions
 
 
-def _refuse_missing_or_empty_sqlite_file(target: str | URL, *, create: bool) -> None:
-    """Raise :class:`SpineDBAPIError` for a SQLite file that does not exist or is empty when *create* is false.
+def _read_only_mapping(target: str | URL, path: Path | None, options: dict) -> DatabaseMapping:
+    try:
+        return database_mapping(target, **options)
+    except DatabaseError as exc:
+        if path is None or not is_left_behind(exc):
+            raise
+    try:
+        take_back(path, options.get("sqlite_timeout", 30.0))
+    except JournalLeftError as exc:
+        raise DatabaseNotOpenedError(f"Could not open '{path}': {exc}.") from exc
+    return database_mapping(target, **options)
+
+
+@contextmanager
+def named_as_the_user_does(name: str) -> Iterator[None]:
+    """The errors of a file *name* that is no (sound) Spine database as :class:`DatabaseNotOpenedError` with that name.  Spine
+    names the read-only address that it was given, and SQLite's errors no file at all.  A lock is an error of another kind."""
+    try:
+        yield
+    except SpineDBVersionError as exc:
+        raise SpineDBVersionError(name, exc.current, exc.expected, exc.upgrade_available) from exc
+    except SpineDBAPIError as exc:
+        if "Unable to determine db revision" not in str(exc):
+            raise
+        raise DatabaseNotOpenedError(f"Could not open '{name}': the file is not a database of FlexTool or Spine Toolbox.") from exc
+    except DatabaseError as exc:
+        if type(exc.orig) is not sqlite3.DatabaseError:         # SQLITE_NOTADB and SQLITE_CORRUPT have no class of their own
+            raise
+        what = ("the file is not a database of FlexTool or Spine Toolbox" if "not a database" in str(exc.orig)
+                else f"the file is damaged ({exc.orig})")
+        raise DatabaseNotOpenedError(f"Could not open '{name}': {what}.") from exc
+
+
+def _refuse_what_cannot_be_opened(target: str | URL, *, create: bool) -> None:
+    """Raise :class:`DatabaseNotOpenedError` for a nodal-db file, and for a SQLite file that does not exist or is empty
+    when *create* is false.
 
     ``DatabaseMapping`` would write to it before it finds no Spine database there: connecting creates an empty file
     at the path, and the transaction of its revision check turns an empty file into an empty SQLite database."""
-    if create or not isinstance(target, URL) or target.drivername != "sqlite":
+    if not isinstance(target, URL) or target.drivername != "sqlite":
         return
     database = target.database
     if not database or database == ":memory:" or database.startswith("file:"):
         return
+    if is_nodal_file(database):
+        raise DatabaseNotOpenedError(only_read_text(database))
+    if create:
+        return
     if not os.path.exists(database):
-        raise SpineDBAPIError(f"Could not open '{database}': the database file does not exist.")
+        raise DatabaseNotOpenedError(f"Could not open '{database}': " + (
+            missing_text(Path(database)) if os.path.islink(database) else "the database file does not exist."))
     if os.path.getsize(database) == 0:
-        raise SpineDBAPIError(f"Could not open '{database}': the database file is empty.")
+        raise DatabaseNotOpenedError(f"Could not open '{database}': the database file is empty.")
 
 
 def _close_engines_of_failed_open(exc: BaseException) -> None:
@@ -183,7 +248,13 @@ def _close_engines_of_failed_open(exc: BaseException) -> None:
 @contextmanager
 def open_database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> Iterator[DatabaseMapping]:
     """:func:`database_mapping` as a context; the session and the engine are closed on exit."""
-    db = database_mapping(url, **kwargs)
+    with closed_after(database_mapping(url, **kwargs)) as db:
+        yield db
+
+
+@contextmanager
+def closed_after(db: DatabaseMapping) -> Iterator[DatabaseMapping]:
+    """The open *db*; its session and engine are closed on exit."""
     try:
         with db:
             yield db

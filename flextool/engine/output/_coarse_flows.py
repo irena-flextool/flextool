@@ -167,10 +167,11 @@ def net_flow_values(sol, flex_data) -> "pl.DataFrame | None":
 
 
 def var_is_integer(sol, name: str) -> bool:
-    """True when the solution's variable *name* has integer columns (False when it has none or is continuous, as
-    ``v_online_integer`` is in a solve that relaxes integers)."""
-    var = getattr(sol, "_vars", {}).get(name) if sol is not None else None
-    return bool(var is not None and var.integer)
+    """True when the solution's variable *name* has integer columns, also when they were fixed for the prices (False when it has none or is
+    continuous, as ``v_online_integer`` is in a solve that relaxes integers)."""
+    from flextool.engine.solve._solver_dispatch import integer_variables
+
+    return sol is not None and name in integer_variables(sol)
 
 
 def var_values_at(sol, flex_data, name: str, d: str, t: str) -> "pl.DataFrame | None":

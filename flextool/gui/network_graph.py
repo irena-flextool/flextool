@@ -4,15 +4,14 @@ connections (:func:`build_network_figure`)."""
 from __future__ import annotations
 
 import logging
-from typing import Any
+from pathlib import Path
 
 from matplotlib.figure import Figure
 
+from flextool.gui import input_facts
+
 logger = logging.getLogger(__name__)
 
-#: The node parameters that hold a node's location (either name of each pair).
-_LATITUDE = ("latitude", "lat")
-_LONGITUDE = ("longitude", "lon")
 #: How many nodes without a location the message names.
 _NAMED_NODES = 10
 
@@ -21,8 +20,8 @@ class NetworkGraphUnavailable(Exception):
     """Why the network graph cannot be drawn, as the sentence the result viewer shows."""
 
 
-def build_network_figure(db_url: str, db_name: str) -> Figure:
-    """The network graph *Figure* of the Spine database at *db_url* (*db_name* names it in messages).
+def build_network_figure(db_path: Path) -> Figure:
+    """The network graph *Figure* of the input database *db_path*.
 
     Raises :class:`NetworkGraphUnavailable` saying why there is none: ``networkx`` is not installed, the database
     cannot be read, or no node has a location (the nodes without one are named).
@@ -34,55 +33,14 @@ def build_network_figure(db_url: str, db_name: str) -> Figure:
             "The network view needs the Python package networkx, which is not installed. Install it with "
             "pip install networkx (or the viewer extra: pip install \"flextool[viewer]\")."
         ) from None
-    import spinedb_api as api
-
-    from flextool.update_flextool.db_handle import database_mapping
-
     try:
-        db = database_mapping(db_url)
-    except Exception as exc:  # noqa: BLE001 — any reason the database does not open is said in the window
-        logger.warning("The network view could not open %s", db_url, exc_info=True)
-        raise NetworkGraphUnavailable(f"The input database {db_name} could not be read: {exc}") from exc
-
-    try:
-        nodes: dict[str, dict[str, float | None]] = {}
-        for entity in db.find_entities(entity_class_name="node"):
-            nodes[entity["entity_byname"][0]] = {"lat": None, "lon": None}
-
-        for pv in db.find_parameter_values(entity_class_name="node"):
-            param = pv["parameter_definition_name"]
-            name = pv["entity_byname"][0]
-            # The name first: only a coordinate is decoded (a node's inflow series is not).
-            if name not in nodes or param not in _LATITUDE + _LONGITUDE:
-                continue
-            value = float(api.from_database(pv["value"], pv["type"]))
-            nodes[name]["lat" if param in _LATITUDE else "lon"] = value
-
-        positioned_nodes = {k: v for k, v in nodes.items() if v["lat"] is not None and v["lon"] is not None}
-        if not positioned_nodes:
-            raise NetworkGraphUnavailable(_no_location_text(db_name, sorted(nodes)))
-
-        units = [e["entity_byname"][0] for e in db.find_entities(entity_class_name="unit")]
-        unit_inputs: dict[str, list[str]] = {}
-        for e in db.find_entities(entity_class_name="unit__inputNode"):
-            unit, node = e["entity_byname"]
-            unit_inputs.setdefault(unit, []).append(node)
-        unit_outputs: dict[str, list[str]] = {}
-        for e in db.find_entities(entity_class_name="unit__outputNode"):
-            unit, node = e["entity_byname"]
-            unit_outputs.setdefault(unit, []).append(node)
-        conn_endpoints: dict[str, tuple[str, str]] = {}
-        for e in db.find_entities(entity_class_name="connection__node__node"):
-            conn, n1, n2 = e["entity_byname"]
-            conn_endpoints[conn] = (n1, n2)
-    except NetworkGraphUnavailable:
-        raise
-    except Exception as exc:  # noqa: BLE001 — a database that opens but does not read is said in the window
-        logger.warning("The network view could not read %s", db_url, exc_info=True)
-        raise NetworkGraphUnavailable(f"The input database {db_name} could not be read: {exc}") from exc
-    finally:
-        db.close()
-    return _render_network(positioned_nodes, units, unit_inputs, unit_outputs, conn_endpoints)
+        network = input_facts.network(db_path)
+    except Exception as exc:  # noqa: BLE001 — any reason the database is not read is said in the window
+        logger.warning("The network view could not read %s", db_path, exc_info=True)
+        raise NetworkGraphUnavailable(f"The input database {db_path.name} could not be read: {exc}") from exc
+    if not network.located:
+        raise NetworkGraphUnavailable(_no_location_text(db_path.name, sorted(network.nodes)))
+    return _render_network(network)
 
 
 def _no_location_text(db_name: str, unplaced: list[str]) -> str:
@@ -96,43 +54,27 @@ def _no_location_text(db_name: str, unplaced: list[str]) -> str:
             f"define. Nodes without a location: {named}{more}.")
 
 
-def _render_network(
-    positioned_nodes: dict[str, dict[str, Any]],
-    units: list[str],
-    unit_inputs: dict[str, list[str]],
-    unit_outputs: dict[str, list[str]],
-    conn_endpoints: dict[str, tuple[str, str]],
-) -> Figure:
-    """Build a networkx graph and render it to a matplotlib *Figure*.
-
-    This function is separated from the database layer so it can be
-    tested independently with mock data.
-
-    Parameters
-    ----------
-    positioned_nodes
-        ``{node_name: {"lat": float, "lon": float}}``
-    units
-        List of unit entity names.
-    unit_inputs
-        ``{unit_name: [input_node, ...]}``
-    unit_outputs
-        ``{unit_name: [output_node, ...]}``
-    conn_endpoints
-        ``{connection_name: (node1, node2)}``
-    """
+def _render_network(network: input_facts.Network) -> Figure:
+    """The networkx graph of the located nodes of *network*, drawn as a matplotlib *Figure*."""
     import networkx as nx
 
     G = nx.Graph()
 
+    unit_inputs: dict[str, list[str]] = {}
+    for unit, node in network.unit_inputs:
+        unit_inputs.setdefault(unit, []).append(node)
+    unit_outputs: dict[str, list[str]] = {}
+    for unit, node in network.unit_outputs:
+        unit_outputs.setdefault(unit, []).append(node)
+
     # Add nodes at lat/lon positions
     pos: dict[str, tuple[float, float]] = {}
-    for name, coords in positioned_nodes.items():
+    for name, (latitude, longitude) in network.located.items():
         G.add_node(name, node_type="node")
-        pos[name] = (coords["lon"], coords["lat"])  # x=lon, y=lat
+        pos[name] = (longitude, latitude)  # x=lon, y=lat
 
     # Add units -- position at midpoint of connected nodes
-    for unit in units:
+    for unit in network.units:
         connected = unit_inputs.get(unit, []) + unit_outputs.get(unit, [])
         connected_positioned = [n for n in connected if n in pos]
         if not connected_positioned:
@@ -147,7 +89,7 @@ def _render_network(
         pos[unit] = (avg_lon, avg_lat)
 
     # Add connection edges (node -- node arcs)
-    for conn, (n1, n2) in conn_endpoints.items():
+    for conn, n1, n2 in network.connections:
         if n1 in pos and n2 in pos:
             G.add_edge(n1, n2, edge_type="connection", label=conn)
 

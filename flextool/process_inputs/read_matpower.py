@@ -25,17 +25,18 @@ The converter creates a DC-OPF-ready FlexTool database with:
 from __future__ import annotations
 
 import logging
-import os
+import math
 import re
+from collections import Counter
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 
-from spinedb_api import Array, DatabaseMapping, Map, import_data
-from flextool.update_flextool.db_handle import open_database_mapping
-
+from flextool.input_data import ArrayValue, MapValue
+from flextool.input_writer import AddAlternative, AddEntity, Change, InputWriteError, SetActivity, SetScenario, SetValue, write_input
+from flextool.sqlite_url import sqlite_url_string
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.initialize_database import initialize_database
-from flextool.sqlite_url import sqlite_url_string
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +110,9 @@ def _strip_comments(text: str) -> str:
 def _extract_matrix(text: str, name: str) -> list[list[float]]:
     """Extract a matrix block ``mpc.<name> = [ ... ];`` and parse rows.
 
-    Each row is semicolon-terminated within the brackets.
+    Each row is semicolon-terminated within the brackets, its numbers apart by
+    spaces or commas.  A row that lacks columns (:data:`_COLUMNS`) or has a
+    text is a ``ValueError`` that names it.
     """
     # Match mpc.<name> = [ ... ];
     pattern = rf'mpc\.{name}\s*=\s*\[(.*?)\];'
@@ -122,9 +125,28 @@ def _extract_matrix(text: str, name: str) -> list[list[float]]:
         row_str = row_str.strip()
         if not row_str:
             continue
-        values = row_str.split()
-        rows.append([float(v) for v in values])
+        where, row = f"row {len(rows) + 1} of mpc.{name}", []
+        for value in row_str.replace(',', ' ').split():
+            try:
+                row.append(float(value))
+            except ValueError:
+                raise ValueError(f"{where}: '{value}' is no number") from None
+        if len(row) < _COLUMNS[name]:
+            raise ValueError(f"{where} has {len(row)} columns, and at least {_COLUMNS[name]} are needed")
+        rows.append(row)
     return rows
+
+
+#: How many columns the rows of each matrix have at least.
+_COLUMNS = {"bus": 4, "gen": 10, "gencost": 4, "branch": 11}
+
+
+def _check_row(name: str, number: int, numbers: dict[str, float], whole: dict[str, float], of: str = "") -> None:
+    """A ``ValueError`` that names row *number* of the matrix *name* (*of* says what it is) and its column when one of the *numbers* is ``NaN`` or infinite,
+    or one of the *whole* is no whole number."""
+    for column, value in (*whole.items(), *numbers.items()):
+        if not math.isfinite(value) or column in whole and not value.is_integer():
+            raise ValueError(f"row {number} of mpc.{name}{of}: {column} is {value:g}, which is no {'whole ' if column in whole else 'finite '}number")
 
 
 def _extract_scalar(text: str, name: str) -> float | None:
@@ -169,6 +191,9 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
     # Parse bus data
     # Columns: bus_i, type, Pd, Qd, Gs, Bs, area, Vm, Va, baseKV, zone, Vmax, Vmin
     bus_rows = _extract_matrix(text, 'bus')
+    for number, row in enumerate(bus_rows, 1):
+        _check_row("bus", number, {}, {"bus_i": row[0], "type": row[1]})
+        _check_row("bus", number, {"Pd": row[2]}, {}, f" (bus {row[0]:g})")
     buses = [
         MatpowerBus(
             bus_id=int(row[0]),
@@ -181,7 +206,13 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
 
     # Parse generator data
     # Columns: bus, Pg, Qg, Qmax, Qmin, Vg, mBase, status, Pmax, Pmin
+    # (the limits of a generator or a branch that is out of service are not used)
     gen_rows = _extract_matrix(text, 'gen')
+    for number, row in enumerate(gen_rows, 1):
+        _check_row("gen", number, {}, {"bus": row[0], "status": row[7]})
+        if row[7] != 0:
+            pmin = {} if row[9] == -math.inf else {"Pmin": row[9]}      # (a negative Pmin is not imported)
+            _check_row("gen", number, {"Pmax": row[8], **pmin}, {}, f" (gen_{number} at bus {row[0]:g})")
     generators = [
         MatpowerGen(
             bus=int(row[0]),
@@ -198,8 +229,14 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
     gencost_rows = _extract_matrix(text, 'gencost')
     for i, row in enumerate(gencost_rows):
         if i < len(generators):
+            _check_row("gencost", i + 1, {}, {"type": row[0], "n": row[3]})
             cost_type = int(row[0])
             n = int(row[3])
+            needed = 4 + n * (2 if cost_type == 1 else 1)
+            if len(row) < needed:
+                raise ValueError(f"row {i + 1} of mpc.gencost has {len(row)} columns, and its n = {n} needs {needed}")
+            if generators[i].status != 0:
+                _check_row("gencost", i + 1, {f"column {k + 1}": row[k] for k in range(4, needed)}, {}, f" (gen_{i + 1})")
             if cost_type == 2:
                 generators[i].cost_coeffs = row[4:4 + n]  # c(n-1), c(n-2), ..., c0
             elif cost_type == 1:
@@ -212,6 +249,11 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
     # Parse branch data
     # Columns: fbus, tbus, r, x, b, rateA, rateB, rateC, ratio, angle, status, angmin, angmax
     branch_rows = _extract_matrix(text, 'branch')
+    for number, row in enumerate(branch_rows, 1):
+        _check_row("branch", number, {}, {"fbus": row[0], "tbus": row[1], "status": row[10]})
+        if row[10] == 1:
+            _check_row("branch", number, {"x": row[3], "rateA": row[5], "rateB": row[6], "ratio": row[8], "angle": row[9]}, {},
+                       f" (bus {row[0]:g} to bus {row[1]:g})")
     branches = [
         MatpowerBranch(
             fbus=int(row[0]),
@@ -279,8 +321,15 @@ def create_flextool_db_from_matpower(
     -------
     str
         The ``sqlite:///`` URL for the created database.
+
+    Raises
+    ------
+    InputWriteError
+        The case does not fit a FlexTool database, for example a branch to a bus that it does not have.
+    RuntimeError
+        *db_path* is frozen, or it could not be replaced.
     """
-    from flextool.process_inputs.workbook_import import refuse_frozen_target
+    from flextool.process_inputs.workbook_import import refuse_frozen_target, replace_database
 
     if template_json is None:
         from flextool._resources import package_data_path
@@ -298,30 +347,29 @@ def create_flextool_db_from_matpower(
         initialize_database(template_json, str(work), extensions=extensions, verbose=False)
         migrate_database(str(work), keep_copy=False)
 
-        work_url = sqlite_url_string(work)
         # Step 2: Add MATPOWER data and the scenario (the template already has the 'base' alternative)
-        with open_database_mapping(work_url) as db:
-            _add_matpower_data(db, case, alternative_name)
-            _import_or_raise(
-                db, "the scenario",
-                scenarios=[(scenario_name, True)],
-                scenario_alternatives=[(scenario_name, alternative_name)],
-            )
-            db.commit_session("Add MATPOWER case data")
-        os.replace(work, target)
+        try:
+            # (chained, so that the changes of a large case do not stay in memory once they are read)
+            written = write_input(work, chain(_matpower_changes(case, alternative_name), [SetScenario(scenario_name, (alternative_name,))]),
+                                  "Add MATPOWER case data")
+        except ValueError as exc:               # (a fault of the case file: a bus that is there twice, a NaN)
+            raise InputWriteError(f"{target.name} was not changed: {exc}.") from exc
+        except InputWriteError as exc:
+            raise InputWriteError(_refusal(target.name, exc), exc.refused) from exc
+        logger.info("Imported %d items into FlexTool DB", written.changed)
+        replace_database(work, target)
     finally:
         work.unlink(missing_ok=True)
     return sqlite_url_string(target)
 
 
-def _import_or_raise(db: DatabaseMapping, what: str, **items: list) -> int:
-    """``import_data`` of *items*; any error the database reports stops the import (``RuntimeError`` listing
-    them: the case would be solved without the refused items)."""
-    count, errors = import_data(db, **items)
-    if errors:
-        listed = "; ".join(str(err) for err in errors)
-        raise RuntimeError(f"Failed to import {what} of the MATPOWER case ({len(errors)} errors): {listed}")
-    return count
+def _refusal(target: str, exc: InputWriteError) -> str:
+    """The writer's message about the *target*, not the file that is built beside it, and where its names are in the case file."""
+    if not exc.problems:
+        return f"{target} was not changed: the new database could not be made.  {exc}"
+    return "\n  - ".join([
+        f"{target} was not changed: the case does not fit a FlexTool database (bus_<n> is bus n of the case file, gen_<k> row k of its "
+        "mpc.gen, line_<from>_<to> a branch between these buses).", *exc.problems])
 
 
 def _price(gen: MatpowerGen) -> float:
@@ -348,20 +396,24 @@ def _connection_names(branches: list[MatpowerBranch]) -> list[str]:
     return names
 
 
-def _add_matpower_data(
-    db: DatabaseMapping,
-    case: MatpowerCase,
-    alternative: str,
-) -> None:
-    """Populate a FlexTool DB with MATPOWER case entities and parameters."""
-    entities: list[tuple] = []
-    entity_alternatives: list[tuple] = []
-    parameter_values: list[tuple] = []
+def _matpower_changes(case: MatpowerCase, alternative: str) -> list[Change]:
+    """The entities of the MATPOWER case, active in the *alternative*, and their values in it.  ``ValueError`` for a bus that is in
+    the case twice."""
+    twice = [bus_id for bus_id, count in Counter(bus.bus_id for bus in case.buses).items() if count > 1]
+    if twice:
+        raise ValueError(f"more than one row of mpc.bus has the number {', '.join(map(str, twice))}")
+    changes: list[Change] = [AddAlternative(alternative)]
 
-    def add_entity(class_name: str, name: str | tuple) -> None:
-        """Add an entity and its entity_alternative in one call."""
-        entities.append((class_name, name))
-        entity_alternatives.append((class_name, name, alternative, True))
+    def byname_of(name: str | tuple[str, ...]) -> tuple[str, ...]:
+        return (name,) if isinstance(name, str) else name
+
+    def add_entity(cls: str, name: str | tuple[str, ...]) -> None:
+        byname = byname_of(name)
+        changes.append(AddEntity(cls, byname))
+        changes.append(SetActivity(cls, byname, alternative, True))
+
+    def set_value(cls: str, name: str | tuple[str, ...], parameter: str, value: float | str | MapValue | ArrayValue) -> None:
+        changes.append(SetValue(cls, byname_of(name), parameter, alternative, value))
 
     # Find the reference (slack) bus
     ref_bus_id: int | None = None
@@ -379,15 +431,15 @@ def _add_matpower_data(
         add_entity("node", node_name)
 
         # Enable node balance constraint
-        parameter_values.append(("node", node_name, "node_type", "balance", alternative))
+        set_value("node", node_name, "node_type", "balance")
 
         if bus.pd != 0.0:
             # Negative inflow = demand in FlexTool
-            parameter_values.append(("node", node_name, "inflow", -bus.pd, alternative))
+            set_value("node", node_name, "inflow", -bus.pd)
 
         # Large penalties to avoid slack usage
-        parameter_values.append(("node", node_name, "penalty_up", 100000.0, alternative))
-        parameter_values.append(("node", node_name, "penalty_down", 100000.0, alternative))
+        set_value("node", node_name, "penalty_up", 100000.0)
+        set_value("node", node_name, "penalty_down", 100000.0)
 
     # --- Generators (only those with Pmax > 0 and status=1) ---
     averaged: list[str] = []
@@ -422,12 +474,10 @@ def _add_matpower_data(
         add_entity("node", commodity_node_name)
         add_entity("commodity__node", (commodity_name, commodity_node_name))
 
-        parameter_values.append((
-            "node", commodity_node_name, "node_type", "commodity", alternative,
-        ))
+        set_value("node", commodity_node_name, "node_type", "commodity")
 
         # Set commodity price = marginal cost
-        parameter_values.append(("commodity", commodity_name, "price", price, alternative))
+        set_value("commodity", commodity_name, "price", price)
 
         # Unit
         add_entity("unit", gen_name)
@@ -435,18 +485,18 @@ def _add_matpower_data(
         add_entity("unit__outputNode", (gen_name, bus_node_name))
 
         # Unit parameters
-        parameter_values.append(("unit", gen_name, "existing", gen.pmax, alternative))
-        parameter_values.append(("unit", gen_name, "conversion_method", "constant_efficiency", alternative))
-        parameter_values.append(("unit", gen_name, "efficiency", 1.0, alternative))
+        set_value("unit", gen_name, "existing", gen.pmax)
+        set_value("unit", gen_name, "conversion_method", "constant_efficiency")
+        set_value("unit", gen_name, "efficiency", 1.0)
 
         # Pmin: an online MATPOWER generator runs at or above it (no commitment), a floor on the output
         if gen.pmin > 0.0:
             profile_name = f"{gen_name}_pmin"
             add_entity("profile", profile_name)
-            parameter_values.append(("profile", profile_name, "profile", min(gen.pmin / gen.pmax, 1.0), alternative))
+            set_value("profile", profile_name, "profile", min(gen.pmin / gen.pmax, 1.0))
             link = (gen_name, bus_node_name, profile_name)
             add_entity("unit__node__profile", link)
-            parameter_values.append(("unit__node__profile", link, "profile_method", "lower_limit", alternative))
+            set_value("unit__node__profile", link, "profile_method", "lower_limit")
         elif gen.pmin < 0.0:
             negative_pmin.append(gen_name)
 
@@ -491,12 +541,11 @@ def _add_matpower_data(
         reactance = branch.x * (branch.ratio if branch.ratio != 0.0 else 1.0)
         if branch.shift != 0.0:
             shifted.append(f"{conn_name} ({branch.shift:g} degrees)")
-        parameter_values.append(("connection", conn_name, "existing", capacity, alternative))
-        parameter_values.append(("connection", conn_name, "reactance", reactance, alternative))
-        parameter_values.append(("connection", conn_name, "transfer_method", "regular", alternative))
+        set_value("connection", conn_name, "existing", capacity)
+        set_value("connection", conn_name, "reactance", reactance)
+        set_value("connection", conn_name, "transfer_method", "regular")
         if branch.rate_b > branch.rate_a > 0.0:
-            parameter_values.append(("connection", conn_name, "post_outage_rating_ratio", branch.rate_b / branch.rate_a,
-                                     alternative))
+            set_value("connection", conn_name, "post_outage_rating_ratio", branch.rate_b / branch.rate_a)
         elif 0.0 < branch.rate_b < branch.rate_a:
             lower_rate_b.append(conn_name)
     if unrated:
@@ -516,9 +565,9 @@ def _add_matpower_data(
     for bus in case.buses:
         add_entity("group__node", (group_name, f"bus_{bus.bus_id}"))
 
-    parameter_values.append(("group", group_name, "transfer_method", "dc_power_flow_n_0", alternative))
-    parameter_values.append(("group", group_name, "base_MVA", case.base_mva, alternative))
-    parameter_values.append(("group", group_name, "reference_node", f"bus_{ref_bus_id}", alternative))
+    set_value("group", group_name, "transfer_method", "dc_power_flow_n_0")
+    set_value("group", group_name, "base_MVA", case.base_mva)
+    set_value("group", group_name, "reference_node", f"bus_{ref_bus_id}")
 
     # --- Timeline / timeset / solve / model ---
     timeline_name = "tl_dispatch"
@@ -529,39 +578,26 @@ def _add_matpower_data(
 
     # Timeline entity with a single 1-hour timestep
     add_entity("timeline", timeline_name)
-    timestep_duration_map = Map(["t0001"], [1.0])
-    parameter_values.append(("timeline", timeline_name, "timestep_duration", timestep_duration_map, alternative))
+    first_step = MapValue("x", "str", ["t0001"], [1.0])
+    set_value("timeline", timeline_name, "timestep_duration", first_step)
 
     # Timeset entity linking to the timeline
     add_entity("timeset", timeset_name)
-    parameter_values.append(("timeset", timeset_name, "timeline", timeline_name, alternative))
+    set_value("timeset", timeset_name, "timeline", timeline_name)
     # timeset_duration: map from first timestep to count of steps
-    timeset_duration_map = Map(["t0001"], [1.0])
-    parameter_values.append(("timeset", timeset_name, "timeset_duration", timeset_duration_map, alternative))
+    set_value("timeset", timeset_name, "timeset_duration", first_step)
 
     # Solve entity
     add_entity("solve", solve_name)
     # period_timeset: map period -> timeset
-    period_timeset_map = Map([period_name], [timeset_name])
-    parameter_values.append(("solve", solve_name, "period_timeset", period_timeset_map, alternative))
-    parameter_values.append(("solve", solve_name, "solve_mode", "single_solve", alternative))
+    set_value("solve", solve_name, "period_timeset", MapValue("x", "str", [period_name], [timeset_name]))
+    set_value("solve", solve_name, "solve_mode", "single_solve")
     # realized_periods
-    realized_periods = Array([period_name])
-    parameter_values.append(("solve", solve_name, "realized_periods", realized_periods, alternative))
+    set_value("solve", solve_name, "realized_periods", ArrayValue("i", "str", [period_name]))
 
     # Model entity
     add_entity("model", model_name)
-    parameter_values.append(("model", model_name, "social_discount_rate", 0.0, alternative))
+    set_value("model", model_name, "social_discount_rate", 0.0)
     # model.solves
-    solves_array = Array([solve_name])
-    parameter_values.append(("model", model_name, "solves", solves_array, alternative))
-
-    # --- Import everything ---
-    count = _import_or_raise(
-        db, "the data",
-        alternatives=[(alternative,)],
-        entities=entities,
-        entity_alternatives=entity_alternatives,
-        parameter_values=parameter_values,
-    )
-    logger.info("Imported %d items into FlexTool DB", count)
+    set_value("model", model_name, "solves", ArrayValue("i", "str", [solve_name]))
+    return changes

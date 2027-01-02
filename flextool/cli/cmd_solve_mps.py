@@ -5,9 +5,11 @@ memory footprint isolated from the parent Python process.  Reads an MPS
 file written by ``polar_high.Problem.build_only``, runs HiGHS with the
 caller's options, writes a solution file the parent reads back.
 
-Intentionally imports nothing from the rest of FlexTool so the child
+Intentionally imports next to nothing from the rest of FlexTool so the child
 process's Python footprint stays small.  Only depends on ``highspy`` (and
-numpy for the solved-space counters).  A solve HiGHS leaves ``Unknown``
+numpy for the solved-space counters).  A problem with integers is solved once
+more with them fixed, for the prices, in the same HiGHS model (``--second-solve``,
+:func:`second_solve`).  A solve HiGHS leaves ``Unknown``
 sends its status and feasibility counters (``--diagnostics``), so the
 parent judges it as the in-process acceptance check does.
 """
@@ -16,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 from flextool.cli._console import run_tool
@@ -159,6 +162,59 @@ def solve_diagnostics(h: object, highspy: object) -> dict:
     return facts
 
 
+def _write_diagnostics(h: object, highspy: object, path: Path) -> None:
+    """The counters of a solve that HiGHS left ``Unknown`` to *path*.  The parent judges such a solve as the in-process path
+    does (near-optimal acceptance).  Best-effort: without the file the parent refuses the solve (no diagnostics)."""
+    if h.getModelStatus() != highspy.HighsModelStatus.kUnknown:
+        return
+    try:
+        path.write_text(json.dumps(solve_diagnostics(h, highspy)), encoding="utf-8")
+    except Exception as exc:
+        print(f"WARNING: diagnostics write failed: {exc}", file=sys.stderr)
+
+
+def second_solve(h: object, highspy: object, exit_code: int, request: Path, first_end: Path, solution: Path,
+                 diagnostics: Path, end: Path) -> None:
+    """Solve the problem with integers that *h* has just solved once more with them fixed (:mod:`flextool._highs_fixed_integers`).
+
+    Comes last: every file of the integer solve is complete.  *request*: what the parent wants
+    (``_orchestration._fixed_integers.for_the_child``).  *first_end* says so to the parent, with the *exit_code* of the
+    integer solve, whether a second one follows, why not where its values are not whole numbers, and the time: from then on its result stands, whatever happens to this
+    process.  *solution* and *diagnostics* are as those of the first solve.  *end* is written last, with what went wrong or
+    nothing: without it this process did not get to the end.  Never raises."""
+    try:
+        wanted = json.loads(request.read_text(encoding="utf-8"))
+        optimal = h.getModelStatus() == highspy.HighsModelStatus.kOptimal
+        values = h.getSolution()
+        follows = bool(values.value_valid) and (optimal or not wanted["only_after_optimal"])
+        why_not = ""
+        if follows:
+            import numpy as np
+
+            from flextool._highs_fixed_integers import solve_with_integers_fixed, why_not_whole
+
+            integers = np.array(wanted["integers"], dtype=np.int32)
+            at = np.asarray(values.col_value, dtype=np.float64)[integers]
+            why_not = why_not_whole(h, at)
+            follows = not why_not
+        del values
+        first_end.write_text(json.dumps({"exit_code": exit_code, "second_solve": follows, "why_not": why_not, "time": time.time()}), encoding="utf-8")
+        if not follows:
+            return
+        problem = ""
+        try:
+            print(wanted["line"], flush=True)
+            solve_with_integers_fixed(h, integers, at, np.array(wanted["also_fixed"], dtype=np.int32), np.array(wanted["rows"], dtype=np.int32))
+            if h.writeSolution(str(solution), 0) == highspy.HighsStatus.kError:
+                raise RuntimeError("HiGHS failed to write the solution")
+            _write_diagnostics(h, highspy, diagnostics)
+        except Exception as exc:  # noqa: BLE001 - the integer solution stands
+            problem = f"{type(exc).__name__}: {exc}"
+        end.write_text(json.dumps({"problem": problem}), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - the integer solution stands
+        print(f"WARNING: the solve with the integers fixed failed: {exc}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Solve an MPS file with HiGHS in a subprocess.",
@@ -193,6 +249,12 @@ def main(argv: list[str] | None = None) -> int:
         "--diagnostics", type=Path, default=None,
         help="Optional output JSON file with the solve's status and feasibility counters (solve_diagnostics); "
              "written only when HiGHS could not certify optimality (status Unknown)",
+    )
+    parser.add_argument(
+        "--second-solve", type=Path, default=None, nargs=5,
+        metavar=("REQUEST", "FIRST_END", "SOLUTION", "DIAGNOSTICS", "END"),
+        help="Solve a problem with integers once more with them fixed, for the prices: the JSON file with what to fix, "
+             "and the files to write (second_solve)",
     )
     options = parser.add_mutually_exclusive_group()
     options.add_argument(
@@ -310,13 +372,8 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"WARNING: primal-feasible write failed: {exc}", file=sys.stderr)
 
-    if args.diagnostics is not None and model_status == highspy.HighsModelStatus.kUnknown:
-        # The parent judges such a solve as the in-process path does (near-optimal acceptance).  Best-effort:
-        # without the file the parent refuses the solve (no diagnostics).
-        try:
-            args.diagnostics.write_text(json.dumps(solve_diagnostics(h, highspy)), encoding="utf-8")
-        except Exception as exc:
-            print(f"WARNING: diagnostics write failed: {exc}", file=sys.stderr)
+    if args.diagnostics is not None:
+        _write_diagnostics(h, highspy, args.diagnostics)
 
     if args.basis is not None:
         # Best-effort: basis write isn't critical for the parent's
@@ -354,15 +411,17 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"WARNING: stats write failed: {exc}", file=sys.stderr)
 
-    # Exit code carries the model status so the parent can branch on
-    # optimality without parsing the solution file first.
-    if model_status == highspy.HighsModelStatus.kOptimal:
-        return 0
-    print(
-        f"NOTICE: HiGHS finished with non-optimal status={model_status}",
-        file=sys.stderr,
-    )
-    return 1
+    # Exit code carries the model status (of the first solve) so the parent
+    # can branch on optimality without parsing the solution file first.
+    exit_code = 0 if model_status == highspy.HighsModelStatus.kOptimal else 1
+    if exit_code:
+        print(
+            f"NOTICE: HiGHS finished with non-optimal status={model_status}",
+            file=sys.stderr,
+        )
+    if args.second_solve is not None:
+        second_solve(h, highspy, exit_code, *args.second_solve)
+    return exit_code
 
 
 if __name__ == "__main__":

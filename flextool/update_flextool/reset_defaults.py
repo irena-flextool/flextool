@@ -30,8 +30,8 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import json
 import logging
-import sqlite3
 import textwrap
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -300,7 +300,7 @@ def _beside_own_values(d: DefaultDifference, read: dict[tuple[str, str], dict[By
 
 def _not_taken(d: DefaultDifference, definition) -> str:
     """Why the default cannot be a value of its parameter (``""``: it can)."""
-    from flextool.input_derivation._validators._value_types import _map_depths
+    from flextool.input_derivation._validators._value_types import _held_in_map, _map_depths
     from flextool.update_flextool.shipped_schema import shipped_schema
 
     if d.value is UNREADABLE:
@@ -313,9 +313,9 @@ def _not_taken(d: DefaultDifference, definition) -> str:
     types = schema.value_types.get(key, ())
     if kind == "map":
         raw = definition["default_value"]
-        depths = _map_depths(raw.encode() if isinstance(raw, str) else raw)
+        depths = _map_depths(raw)
         taken = all(("map", depth) in types for depth in depths) if depths else any(name == "map" for name, _r in types)
-        taken = taken and len(depths) <= 1
+        taken = taken and len(depths) <= 1 and all(held == "time_series" for held, _keys in _held_in_map(json.loads(raw)))
     elif kind == "time_series":                 # read as a map of its time stamps
         taken = ("map", 1) in types
     else:
@@ -568,9 +568,9 @@ def _watched(path: Path) -> Iterator[Callable[[Any], None]]:
     committed since the start, the backup lacks that change, so the commit is then given up (:class:`ResetRefused`)."""
     from sqlalchemy import event
 
-    from flextool.update_flextool.frozen import ro_uri
+    from flextool.update_flextool.frozen import _connect_ro
 
-    with contextlib.closing(sqlite3.connect(ro_uri(path), uri=True, timeout=_BUSY_TIMEOUT_S)) as con:
+    with contextlib.closing(_connect_ro(path, _BUSY_TIMEOUT_S)) as con:
         def version() -> int:
             return con.execute("PRAGMA data_version").fetchone()[0]     # changes when another connection commits
 

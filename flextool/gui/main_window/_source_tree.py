@@ -22,6 +22,7 @@ from flextool.gui.main_window._helpers import (
     _is_ghost_iid,
     logger,
 )
+from flextool.source_kinds import EXPERIMENTAL, NOT_FOR_NODAL
 
 
 def _folders(count: int) -> str:
@@ -30,12 +31,12 @@ def _folders(count: int) -> str:
 
 
 def updatable_workbook(source: InputSourceInfo) -> bool:
-    """Whether "Update to current version…" is offered for *source*: an ``.xlsx`` in ``input_sources/`` (an
-    external file is never rewritten from the project; FlexTool writes no ``.ods``) at an older data version, not
-    open for editing."""
+    """Whether "Update to current version…" is offered for *source*: a workbook of a kind that FlexTool
+    rewrites (it writes no ``.ods``), in ``input_sources/`` (an external file is never rewritten from the project), at
+    an older data version, not open for editing."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
-    return (source.name.lower().endswith(".xlsx") and not source.external_rel_path and source.status != "editing"
+    return (source.kind.rewritten and not source.external_rel_path and source.status != "editing"
             and source.data_version is not None and source.data_version < FLEXTOOL_DB_VERSION)
 
 
@@ -59,19 +60,36 @@ def old_workbook_tip(source: InputSourceInfo) -> str:
             f"a converted copy each time; the file stays as it is.\n{then}")
 
 
-def newer_database_tip(source: InputSourceInfo) -> str:
-    """The tooltip of a database newer than this FlexTool (its row and its scenarios' rows): both data versions."""
+def other_version_tip(source: InputSourceInfo) -> str:
+    """The tooltip of a database that is not at this FlexTool's data version (status ``old`` or ``newer``)."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.data_version import newer_version_message
 
-    assert source.newer_version is not None
-    return newer_version_message(source.newer_version, subject=source.name) + " Its scenarios cannot be checked."
+    assert source.other_version is not None
+    if source.status == "newer":
+        return newer_version_message(source.other_version, subject=source.name) + " Its scenarios are not listed."
+    found = (f"is at FlexTool data version {source.other_version}; this FlexTool needs version {FLEXTOOL_DB_VERSION}"
+             if source.other_version != FLEXTOOL_DB_VERSION else "has an older SpineDB schema than this FlexTool needs")
+    return f"{source.name} {found}. It was not upgraded, so its scenarios are not listed. Press Refresh to upgrade it."
 
 
-def editing_tip(name: str) -> str:
+def nodal_tip(source: InputSourceInfo) -> str:
+    """The tooltip line of every nodal-db source that is not open elsewhere: why it does not run, or its data version, and
+    what the user has to know of such files."""
+    if source.reason:
+        return f"{source.reason}\n{EXPERIMENTAL}"
+    version = f", FlexTool data version {source.data_version}" if source.data_version is not None else ""
+    return f"{source.kind.title}{version}. {EXPERIMENTAL}"
+
+
+def editing_tip(source: InputSourceInfo) -> str:
     """The tooltip of a source open for editing (its row and its scenarios' rows)."""
-    if name.lower().endswith(".sqlite"):
-        return f"{name} is open in the database editor."
-    return f"{name} is open in another program."
+    if source.status == "editing":
+        why = source.reason or f"{source.name} is open in another program, or being written by it."
+        return f"{why} Its scenarios are listed when that is done; their ticks are kept."
+    if source.kind.editor == "database editor":
+        return f"{source.name} is open in the database editor."
+    return f"{source.name} is open in another program."
 
 
 class SourceTreeMixin:
@@ -136,34 +154,42 @@ class SourceTreeMixin:
             return
 
         menu = self._styled_popup_menu(self)
-        menu.add_command(label="Edit", command=self._on_edit_source)
-        menu.add_command(label="Convert", command=self._on_convert_source)
         live = self._source_for_iid(item) if item else None
+        only_read = live is not None and live.kind.only_read
+        menu.add_command(label="Edit", command=self._on_edit_source, state="disabled" if only_read else "normal")
+        menu.add_command(label="Convert", command=self._on_convert_source)
         if live is not None and updatable_workbook(live):
             menu.add_command(label="Update to current version\u2026",
                              command=lambda s=live: self._on_update_workbook(s))
         source = self._sqlite_menu_source(item)
         if source is not None:
             menu.add_separator()
-            menu.add_command(
-                label="Database extensions\u2026",
-                command=lambda s=source: self._on_database_extensions(s),
-            )
-            if source.status == "frozen_old":
+            if source.kind.extended:
                 menu.add_command(
-                    label="Migrate frozen database\u2026",
-                    command=lambda s=source: self._on_migrate_frozen_source(s),
+                    label="Database extensions\u2026",
+                    command=lambda s=source: self._on_database_extensions(s),
                 )
-            if source.frozen_label is None:
-                menu.add_command(
-                    label="Freeze database\u2026",
-                    command=lambda s=source: self._on_freeze_source(s),
-                )
-            else:
-                menu.add_command(
-                    label="Unfreeze database",
-                    command=lambda s=source: self._on_unfreeze_source(s),
-                )
+            if source.kind.frozen:
+                if source.status == "frozen_old":
+                    menu.add_command(
+                        label="Migrate frozen database\u2026",
+                        command=lambda s=source: self._on_migrate_frozen_source(s),
+                    )
+                if source.frozen_label is None:
+                    menu.add_command(
+                        label="Freeze database\u2026",
+                        command=lambda s=source: self._on_freeze_source(s),
+                    )
+                else:
+                    menu.add_command(
+                        label="Unfreeze database",
+                        command=lambda s=source: self._on_unfreeze_source(s),
+                    )
+        if only_read:
+            menu.add_separator()
+            for action in ("Upgrade", "Database extensions\u2026", "Freeze database\u2026"):
+                menu.add_command(label=action, state="disabled")
+            menu.add_command(label=f"({NOT_FOR_NODAL})", state="disabled")
         menu.add_separator()
         menu.add_command(label="Delete", command=self._on_delete_source)
         menu.add_separator()
@@ -208,7 +234,7 @@ class SourceTreeMixin:
         """The live sqlite source of a right-clicked row, for the extensions and Freeze / Unfreeze actions (else
         ``None``)."""
         source = self._source_for_iid(item) if item else None
-        if source is None or not source.name.lower().endswith(".sqlite"):
+        if source is None or not (source.kind.extended or source.kind.frozen):
             return None
         return source
 
@@ -454,8 +480,10 @@ class SourceTreeMixin:
             )
         elif status_char == STATUS_EMPTY:
             tip_lines.append("No scenarios found in this file.")
-        elif live is not None and live.newer_version is not None:
-            tip_lines.append(newer_database_tip(live))
+        elif live is not None and live.kind.only_read and status_char != STATUS_EDITING:
+            pass  # (nodal_tip says it)
+        elif live is not None and live.status in ("old", "newer") and status_char != STATUS_EDITING:
+            tip_lines.append(other_version_tip(live))
         elif status_char == STATUS_ERR:
             messages = getattr(self, "_messages", None)
             subject = self._row_message_subject(item)
@@ -463,11 +491,13 @@ class SourceTreeMixin:
                 tip_lines.append(ERROR_ROW_TIP)
             else:
                 tip_lines.append("Could not read scenarios (invalid or missing file).")
-        elif status_char == STATUS_EDITING:
-            tip_lines.append(editing_tip(live.name if live is not None else values[1]))
+        elif status_char == STATUS_EDITING and live is not None:
+            tip_lines.append(editing_tip(live))
         if live is not None and live.frozen_note:
             tip_lines.append(live.frozen_note)
-        if live is not None and live.version_mark:
+        if live is not None and live.kind.only_read and status_char != STATUS_EDITING:
+            tip_lines.append(nodal_tip(live))
+        elif live is not None and live.version_mark:
             tip_lines.append(old_workbook_tip(live))
         if live is not None and live.external_rel_path:
             tip_lines.append(
@@ -499,21 +529,23 @@ class SourceTreeMixin:
         """Enable or disable Edit, Convert, Delete based on Treeview selection (not checkboxes)."""
         selected = self._get_selected_sources()
 
-        # ── Edit: exactly one selected, not in editing state ──
+        only_read = len(selected) == 1 and selected[0][0].kind.only_read
+        self._edit_tip.text = f"{NOT_FOR_NODAL}." if only_read else ""
+
+        # ── Edit: exactly one selected, not in editing state, of a kind that FlexTool has an editor for ──
         if len(selected) == 1:
-            _name, status = selected[0]
-            if status == STATUS_EDITING:
+            _source, status = selected[0]
+            if status == STATUS_EDITING or only_read:
                 self.edit_source_btn.configure(state="disabled")
             else:
                 self.edit_source_btn.configure(state="normal")
         else:
             self.edit_source_btn.configure(state="disabled")
 
-        # ── Convert: exactly one selected, xlsx, ods or sqlite, status OK, not external ──
+        # ── Convert: exactly one selected, of a kind that converts, status OK, not external ──
         if len(selected) == 1:
             source, status = selected[0]
-            is_convertible = source.name.lower().endswith((".xlsx", ".ods", ".sqlite"))
-            if is_convertible and status == STATUS_OK and not source.external_rel_path:
+            if source.kind.converts_to is not None and status == STATUS_OK and not source.external_rel_path:
                 self.convert_source_btn.configure(state="normal")
             else:
                 self.convert_source_btn.configure(state="disabled")

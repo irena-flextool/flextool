@@ -31,10 +31,14 @@ _LOGGER = logging.getLogger(__name__)
 # (period) gets the first slot.
 _DEFAULT_INDEX_NAMES = ("period", "tier", "branch", "t", "sub_index")
 #: Index columns of a parameter whose levels are read under fixed names whatever the authored ``index_name`` (by
-#: depth): the part-load curve's load level is the non-dim float column ``load`` (never an axis column, so a float
-#: key is never cast or trimmed against an axis vocabulary); level 1 of a curve per period is ``period``.  The
-#: authored names are checked first (``_param_shapes._label_path_problem``).
+#: depth).  The part-load curve's load level is the non-dim float column ``load`` (never an axis column, so a float
+#: key is never cast or trimmed against an axis vocabulary); level 1 of a curve per period is ``period``; its
+#: authored names are checked first (``_param_shapes._label_path_problem``).  The maps of the time structure have one
+#: level each, whose meaning the parameter gives: their index name is the user's free text.
 _FIXED_INDEX_COLS: dict[str, dict[int, tuple[str, ...]]] = {
+    "period_timeset": {1: ("period",)},
+    "timeset_duration": {1: ("t",)},
+    "timestep_duration": {1: ("t",)},
     "piecewise_linear_efficiency": {1: ("load",), 2: ("period", "load")},
 }
 
@@ -79,6 +83,7 @@ def _read(value: Any, entity_class: str, entity: "tuple[str, ...]", parameter_na
     """*value*, unless it is one that the input object did not read: the input checks refuse those before a run gets
     here."""
     if isinstance(value, UnreadValue):
+        value.refuse()
         raise FlexToolConfigError(
             f"{entity_class} {', '.join(entity)!r}, parameter {parameter_name!r}: FlexTool does not read a value of this type "
             "(a time pattern, a date-time or duration, a time series that repeats or ignores the year, or an array "
@@ -253,7 +258,7 @@ class _ValueUnroll:
         #
         # A Spine ``null`` value (``None``) carries no data — it is how a
         # higher-priority alternative *clears* a value set in the base
-        # alternative (e.g. ``S4_Dry`` nulling out a base Map on
+        # alternative (e.g. ``no_cap`` nulling out a base Map on
         # ``node.constraint_invested_capacity_coeff``).  Such a row must
         # resolve to "unset" for that entity, NOT to a value-less scalar
         # row.  Left in place, a scalar-``None`` row overriding a base
@@ -295,7 +300,7 @@ class _ValueUnroll:
             # within one scenario — but we're defensive.
             index_cols = []
             for _entity, v in rows:
-                cand = self._discover_index_cols(v, parameter_name)
+                cand = self._discover_index_cols(v, parameter_name, ent_cols)
                 if len(cand) > len(index_cols):
                     index_cols = cand
             level_cols = [index_cols] * len(rows)
@@ -528,12 +533,14 @@ class _ValueUnroll:
             f"(not as text)."
         )
 
-    def _discover_index_cols(self, v: Any, parameter_name: str) -> list[str]:
+    def _discover_index_cols(self, v: Any, parameter_name: str, ent_cols: list[str]) -> list[str]:
         """Walk the value's nesting structure and return the index
         column names.  Scalar values return ``[]``.  A map returns one
         name per level, falling back to canonical defaults from
         ``_DEFAULT_INDEX_NAMES`` when ``index_name`` is empty; an array
-        its one position column.
+        its one position column.  A name that the frame has already (an
+        outer level's, one of *ent_cols* or ``value``) gets the depth as
+        a suffix.
         """
         cols: list[str] = []
         depth = 0
@@ -547,7 +554,8 @@ class _ValueUnroll:
                 if name == "time":
                     name = "t"
                 # Disambiguate when this level's index_name collides
-                # with one already produced at an outer level — e.g.
+                # with a column of the frame, or with one already
+                # produced at an outer level — e.g.
                 # ``examples.sqlite::invest_5weeks.invest_periods`` is
                 # a 2D Map where BOTH levels carry ``index_name='x'``.
                 # Without disambiguation the outer (anchor) and inner
@@ -557,7 +565,7 @@ class _ValueUnroll:
                 # mapping the synthetic per-sub-solve cascade needs
                 # (see ``_derived._periods._solve_periods``).  Append a
                 # depth suffix to keep both levels addressable.
-                if name in cols:
+                while name in cols or name in ent_cols or name == "value":
                     name = f"{name}_{depth + 1}"
                 cols.append(name)
                 depth += 1

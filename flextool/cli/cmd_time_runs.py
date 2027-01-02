@@ -13,7 +13,8 @@ from another folder resolves its option files as a terminal run does) and the sa
 otherwise.  It does not pass the project's active output configurations, so with plots on the default plot set
 is drawn.  A ``--db`` database is copied into the temporary folder first and the runs read the copy.  The time of each phase is read from the run's ``timings.csv``:
 
-* **start-up**: the run's wall time minus the engine's ``total`` row (Python start and the imports);
+* **start-up**: the run's wall time minus the engine's ``total`` row (Python start and the first imports) + the
+  ``imports`` rows (the engine and the writer of the results, which a run imports when it gets to them);
 * **read input**: ``read_input`` (reading the database, preparing the input data, setting up the run);
 * **preprocess**: ``preprocessing_global`` + ``roll_setup`` + the per-solve ``preprocessing`` and ``lp_build``;
 * **solve**: the per-solve ``solve`` rows; of a solve that is repeated with more rows of N-1 security the time in the solver of all its
@@ -50,9 +51,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from flextool import project_paths
+from flextool._errors import FlexToolConfigError
 from flextool._child_python import engine_env, python_module_argv
 from flextool._resources import package_data_path
 from flextool._solver_config_source import gui_solver_config_ladder, solver_config_dir_flags
+from flextool.source_kinds import is_nodal_file
 from flextool.sqlite_url import sqlite_url_string
 
 #: "Threads per run" default of the FlexTool window (``gui/data_models.py``, ``max_cores_per_job``).
@@ -127,30 +130,29 @@ def json_scenarios(json_path: Path) -> list[str]:
 
 def db_scenarios(db_path: Path) -> list[str]:
     """Scenario names of a .sqlite input database, read without writing to it."""
-    from flextool.update_flextool.frozen import ro_uri
+    from flextool.input_data import load_input
+    from flextool.update_flextool.db_handle import DatabaseNotOpenedError
 
     try:
-        con = sqlite3.connect(ro_uri(db_path), uri=True, timeout=5)
-        try:
-            return [row[0] for row in con.execute("SELECT name FROM scenario ORDER BY name")]
-        finally:
-            con.close()
-    except sqlite3.Error as exc:
-        raise SystemExit(f"{db_path}: not a FlexTool input database ({exc})") from None
+        return sorted(load_input(db_path, alternatives="all", parameters="names", classes=[], lock_timeout=5).whole.scenarios)
+    except Exception as exc:  # noqa: BLE001 - what the database library raises for a file that is no Spine database
+        of_a_run = isinstance(exc, FlexToolConfigError) and not isinstance(exc, DatabaseNotOpenedError)
+        raise SystemExit(f"{db_path}: {exc}" if of_a_run else f"{db_path}: not a FlexTool input database ({exc})") from None
 
 
 def _copy_db(path: Path, folder: Path, index: int) -> Path:
     """A copy of an input database to run from, so the user's file is never opened by a run.
 
     SQLite's backup (read-only on the source) takes what is in a ``-wal`` file too; if the file cannot be opened
-    that way, it is copied as a file (with its ``-wal``).
+    that way, it is copied with all that was saved, or refused (``database_copy.copy_whole``).
     """
-    from flextool.update_flextool.frozen import ro_uri
+    from flextool.update_flextool.database_copy import DatabaseCopyError, copy_whole
+    from flextool.update_flextool.frozen import _connect_ro
 
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"db{index}_{path.name}"
     try:
-        src = sqlite3.connect(ro_uri(path), uri=True, timeout=5)
+        src = _connect_ro(path, 5)
         try:
             dst = sqlite3.connect(target)
             try:
@@ -160,11 +162,10 @@ def _copy_db(path: Path, folder: Path, index: int) -> Path:
         finally:
             src.close()
     except sqlite3.Error:
-        target.unlink(missing_ok=True)
-        shutil.copy2(path, target)
-        wal = path.with_name(path.name + "-wal")
-        if wal.is_file():
-            shutil.copy2(wal, target.with_name(target.name + "-wal"))
+        try:
+            copy_whole(path, target)
+        except DatabaseCopyError as exc:
+            raise SystemExit(f"{path} cannot be run: {exc}") from None
     return target
 
 
@@ -213,7 +214,7 @@ def phase_seconds(rows: list[dict[str, str]], wall_s: float) -> dict[str, float 
         "plots": plots,
     }
     if has(lambda p, s: p == "total"):
-        phases["startup"] = max(0.0, wall_s - total(lambda p, s: p == "total"))
+        phases["startup"] = max(0.0, wall_s - total(lambda p, s: p == "total")) + total(lambda p, s: p == "imports")
         known = sum(v for v in phases.values() if v is not None)
         phases["untimed"] = wall_s - known
     else:
@@ -423,11 +424,12 @@ def collect_runs(args: argparse.Namespace, build_folder: Path) -> list[Run]:
 
         path = sqlite_path_from(db)
         if path is None or not path.is_file():
-            raise SystemExit(f"No .sqlite file at {db}")
+            raise SystemExit(f"No input database at {db}")
         path = path.resolve()
-        db_scenarios(path)  # a clear message for a file that is not a FlexTool database, before copying
-        copy = _copy_db(path, build_folder, index)
-        sources.append((path.name, sqlite_url_string(copy), db_scenarios(copy)))
+        scenarios = db_scenarios(path)  # (first: a clear message for a file that cannot be run, before copying)
+        # A run cannot write to a nodal-db file, so it needs no copy.
+        url = str(path) if is_nodal_file(path) else sqlite_url_string(_copy_db(path, build_folder, index))
+        sources.append((path.name, url, scenarios))
     json_paths = ([_resolve_source(s) for s in args.source] if args.source
                   else ([] if args.db else canonical_sources()))
     for json_path in json_paths:

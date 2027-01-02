@@ -11,16 +11,20 @@ from __future__ import annotations
 import math
 from typing import Any
 
-import numpy as np
 from openpyxl.worksheet.worksheet import Worksheet
-from spinedb_api import Array, Map
 
-from flextool.export_to_tabular.db_reader import DatabaseContents, map_leaves, reads_as_number, value_type
+from flextool.export_to_tabular.db_reader import (
+    DatabaseContents,
+    OtherValue,
+    UnexportableValueError,
+    map_leaves,
+    reads_as_number,
+)
 from flextool.export_to_tabular.excel_writer._common import _index_texts
-from flextool.export_to_tabular.sheet_config import UnexportableValueError, _ladder_kind, is_ladder_value, numeric_type_list
+from flextool.export_to_tabular.sheet_config import _ladder_kind, is_ladder_value, numeric_type_list
+from flextool.input_data import ArrayValue, MapValue
 from flextool.process_inputs.read_self_describing_excel import EMPTY_MARKER, NULL_MARKER, SheetGrid, read_sheet
 from flextool.process_inputs.write_self_describing_to_db import _natural_key, sheet_values
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
 
 
@@ -36,10 +40,10 @@ def _grid(ws: Worksheet) -> SheetGrid:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float, np.number)) and not isinstance(value, bool)
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _in_import_order(indexes: list[str], values: Any) -> tuple[list[str], Any]:
+def _in_import_order(indexes: list[str], values: list) -> tuple[list[str], list]:
     """The *indexes* and *values* of a level of a ladder or a multi-index map in the order of the import, which puts a
     level of whole numbers in numeric order."""
     keys = [_natural_key(i) for i in indexes]
@@ -49,7 +53,7 @@ def _in_import_order(indexes: list[str], values: Any) -> tuple[list[str], Any]:
     return [indexes[i] for i in order], [values[i] for i in order]
 
 
-def _same_indexes(stored: list[str], read: Map) -> bool:
+def _same_indexes(stored: list[str], read: MapValue) -> bool:
     """Whether *read* has the indexes *stored*, a number (hours, a load level) in any spelling."""
     texts = _index_texts(read.indexes)
     if stored == texts:
@@ -60,6 +64,11 @@ def _same_indexes(stored: list[str], read: Map) -> bool:
         return False
 
 
+def _is_empty(value: Any) -> bool:
+    """Whether *value* is a map or an array without values."""
+    return not value.size if isinstance(value, MapValue) else isinstance(value, ArrayValue) and not value.values
+
+
 def same_value(stored: Any, read: Any, *, ladder: bool = False, nested: bool = False) -> bool:
     """Whether the value *read* back from the workbook is the *stored* one: the same numbers and texts under the same
     indexes in the same order (:func:`_in_import_order`).
@@ -67,39 +76,41 @@ def same_value(stored: Any, read: Any, *, ladder: bool = False, nested: bool = F
     The import has no other form for these, which mean the same: an empty array and an empty map; one text of a
     parameter that takes an array, and the array of that text; with *ladder*, a tier without a ``quantity`` and one
     whose ``quantity`` is null.  *nested*: the map is a level of a multi-index map."""
-    if isinstance(stored, (Map, Array)) and not len(stored.values):
-        return isinstance(read, (Map, Array)) and not len(read.values)
-    if isinstance(stored, Map):
-        if not isinstance(read, Map):
+    if _is_empty(stored):
+        return _is_empty(read)
+    if isinstance(stored, MapValue):
+        if not isinstance(read, MapValue):
             return False
-        nested = nested or ladder or any(isinstance(v, Map) for v in stored.values)
-        if ladder and not any(isinstance(v, Map) for v in stored.values):  # the price and quantity of a tier
+        indexes, values = _index_texts(stored.indexes), stored.values
+        has_branches = any(isinstance(v, MapValue) for v in values)
+        nested = nested or ladder or has_branches
+        if ladder and not has_branches:  # the price and quantity of a tier
             tiers = [{i: v for i, v in zip(_index_texts(m.indexes), m.values) if v is not None} for m in (stored, read)]
             return bool(tiers[0]) and tiers[0].keys() == tiers[1].keys() and all(
                 same_value(v, tiers[1][i]) for i, v in tiers[0].items())
-        indexes, values = _index_texts(stored.indexes), stored.values
         if nested:
             indexes, values = _in_import_order(indexes, values)
         if not _same_indexes(indexes, read):
             return False
-        if isinstance(values, np.ndarray) and values.dtype.kind == "f" and values.tolist() == list(read.values):
+        if set(map(type, values)) == {float} and values == read.values:
             return True  # the common case of a long series; a NaN is not equal here, but below
         return all(same_value(v, w, ladder=ladder, nested=True) for v, w in zip(values, read.values))
-    if isinstance(stored, Array) or isinstance(read, Array):
-        mine, other = (v.values if isinstance(v, Array) else [v] for v in (stored, read))
+    if isinstance(stored, ArrayValue) or isinstance(read, ArrayValue):
+        mine, other = (v.values if isinstance(v, ArrayValue) else [v] for v in (stored, read))
         return len(mine) == len(other) and all(map(same_value, mine, other))
     if _is_number(stored):
         return _is_number(read) and (stored == read or (math.isnan(stored) and math.isnan(read)))
     return type(stored) is type(read) and stored == read
 
 
-def _map_levels(value: Map) -> int | str:
-    """The number of index levels of a stored Map, or in words what keeps it off a sheet of one depth."""
-    branches = [v for v in value.values if isinstance(v, Map)]
+def _map_levels(value: MapValue) -> int | str:
+    """The number of index levels of a stored map, or in words what keeps it off a sheet of one depth."""
+    values = value.values
+    branches = [v for v in values if isinstance(v, MapValue)]
     if not branches:
-        return 1 if len(value.values) else "with an empty branch"
-    if len(branches) < len(value.values):
-        return ("with a null in place of a whole branch" if all(v is None or isinstance(v, Map) for v in value.values)
+        return 1 if values else "with an empty branch"
+    if len(branches) < len(values):
+        return ("with a null in place of a whole branch" if all(v is None or isinstance(v, MapValue) for v in values)
                 else "whose branches differ in depth")
     levels = {_map_levels(v) for v in branches}
     wrong = sorted(x for x in levels if isinstance(x, str))
@@ -108,16 +119,18 @@ def _map_levels(value: Map) -> int | str:
     return "whose branches differ in depth" if len(levels) > 1 else levels.pop() + 1
 
 
-def _number_like(value: Map) -> str | None:
+def _number_like(value: MapValue) -> str | None:
     """A text of the map that the import reads as a number in a column of texts and numbers; None without one."""
     return next((leaf for leaf in map_leaves(value) if isinstance(leaf, str) and reads_as_number(leaf)), None)
 
 
 def _described(value: Any) -> str:
     """The kind of a stored value in words."""
-    if isinstance(value, (Map, Array)) and not len(value.values):
-        return "an empty map" if isinstance(value, Map) else "an empty array"
-    if isinstance(value, Map):
+    if isinstance(value, OtherValue):
+        return value.described
+    if _is_empty(value):
+        return "an empty map" if isinstance(value, MapValue) else "an empty array"
+    if isinstance(value, MapValue):
         levels = _map_levels(value)
         if isinstance(levels, str):
             return f"a map {levels}"
@@ -128,7 +141,7 @@ def _described(value: Any) -> str:
         if value in (NULL_MARKER, EMPTY_MARKER):
             return f"the text {value}, which stands for a value without cells in a workbook"
         return "a text with a space at its start or end" if value != value.strip() else "a text"
-    if isinstance(value, Array):
+    if isinstance(value, ArrayValue):
         return "an array"
     return "a null" if value is None else "a number" if _is_number(value) else f"a {type(value).__name__} value"
 
@@ -186,20 +199,11 @@ class WorkbookCheck:
         lost = sorted(lost, key=self._is_taken)
         named = [f"{cls} {', '.join(map(str, byname))} {name} in alternative {alt} "
                  f"({_described(dc.parameter_values[(cls, byname, name, alt)])})" for cls, byname, name, alt in lost[:5]]
-        upgrade: dict[str, None] = {}
-        reasons: dict[str, None] = {}
-        for key in lost[:5]:
-            if change := self._changed_since(key):
-                upgrade[change] = None
-            else:
-                reasons[self._reason(key[0], key[2])] = None
+        reasons = dict.fromkeys(self._reason(cls, name) for cls, _byname, name, _alt in lost[:5])
         reasons |= {f"The import could not read {text}.": None for text in self._unreadable}
-        if reasons:
-            reasons["Correct or remove the value in the database and export again."] = None
-        advice = [f"{'; '.join(upgrade)}.  {self._versions()}: upgrade the database first (flextool-migrate-database), "
-                  "then export it."] if upgrade else []
+        reasons["Correct or remove the value in the database and export again."] = None
         return (f"The workbook cannot hold {len(lost)} value{'s' if len(lost) > 1 else ''} of the database, so it is not "
-                f"written: {'; '.join(named)}{' and more' if len(lost) > 5 else ''}.  {'  '.join([*advice, *reasons])}")
+                f"written: {'; '.join(named)}{' and more' if len(lost) > 5 else ''}.  {'  '.join(reasons)}")
 
     def _reason(self, cls: str, name: str) -> str:
         """What the parameter takes, or that FlexTool has no such parameter."""
@@ -207,42 +211,14 @@ class WorkbookCheck:
         if types:
             ladder = {None: "", "mixed": ", or a tier ladder (its level named tier)"}.get(_ladder_kind(cls, name))
             return f"{cls} {name} takes {'a tier ladder' if ladder is None else ranks_in_words(types) + ladder}."
-        versions = self._versions()
-        if versions is None:
-            return f"{cls} {name} is no parameter of FlexTool."
-        return (f"{cls} {name} is no parameter of this FlexTool.  If it was one at the data version of the database "
-                f"({versions[0].lower()}{versions[1:]}), upgrade the database first (flextool-migrate-database).")
+        return f"{cls} {name} is no parameter of FlexTool."
 
     def _is_taken(self, key: tuple) -> bool:
         """Whether the parameter of the value at *key* takes a value of its type."""
         value, types = self._db_contents.parameter_values[key], _types_taken(key[0], key[2])
-        if isinstance(value, Map):
+        if isinstance(value, OtherValue):
+            return False
+        if isinstance(value, MapValue):
             return ("map", _map_levels(value)) in types
-        kind = "array" if isinstance(value, Array) else "str" if isinstance(value, str) else "float"
+        kind = "array" if isinstance(value, ArrayValue) else "str" if isinstance(value, str) else "float"
         return kind in {name for name, _rank in types}
-
-    def _versions(self) -> str | None:
-        """The data versions of an older database and of this FlexTool, for a message; None for a current one."""
-        version = self._db_contents.version
-        if version is None or version >= FLEXTOOL_DB_VERSION:
-            return None
-        return f"The database is at data version {version:g}, this FlexTool at {FLEXTOOL_DB_VERSION}"
-
-    def _changed_since(self, key: tuple) -> str | None:
-        """What gives the value a place after an upgrade of the older database: its parameter has another name since, or
-        takes the array or map now and has a sheet for it.  None where the upgrade does not help."""
-        from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES
-
-        cls, _byname, name, _alt = key
-        value = self._db_contents.parameter_values[key]
-        if self._versions() is None:
-            return None
-        own_types = {t for pdef in self._db_contents.parameter_definitions.get(cls, []) if pdef["name"] == name
-                     for t in pdef.get("parameter_type_list") or (value_type(value),)}
-        for since, old_cls, old, new_cls, new in _DEFINITION_RENAMES:
-            if (old_cls, old) == (cls, name) and since > self._db_contents.version and value_type(value) in own_types:
-                return f"{cls} {name} is {'' if new_cls == cls else new_cls + ' '}{new} since data version {since}"
-        if isinstance(value, (Map, Array)) and self._is_taken(key) and (
-                isinstance(value, Array) or _number_like(value) is None):
-            return f"{cls} {name} has a sheet for this value in a later data version"
-        return None

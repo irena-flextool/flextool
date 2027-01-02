@@ -66,15 +66,17 @@ from collections import defaultdict
 
 import polars as pl
 
+from flextool.calibrate._ending import LONG_WAIT
 from flextool.engine.preprocess.params._derived import (
     p_timestep_weight_from_source,
 )
 from flextool.engine.preprocess.emit._solve_writers import _compute_rp_period_frames
 from flextool.engine.preprocess.params._per_solve_sets import derive_per_solve_aggregates
+from flextool.engine.input._period_order import with_ordered_periods
 from flextool.engine.input._solve_config import SolveConfig
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._timeline import TimelineConfig
-from flextool.input_data import load_input
+from flextool.input_data import load_when_free
 from flextool.sqlite_url import as_db_url
 
 _logger = logging.getLogger(__name__)
@@ -95,7 +97,7 @@ DEFAULT_SIZING = "timed"
 
 def _load(url: str, scenario: str) -> "tuple[SpineDbReader, SolveConfig, TimelineConfig]":
     """The engine's reader and configurations of *scenario*, on one read of the database."""
-    data = load_input(url, scenario, logger=_logger)
+    data = with_ordered_periods(load_when_free(url, scenario, wait=LONG_WAIT, logger=_logger))
     return SpineDbReader(url, scenario, data=data), SolveConfig.load(data, _logger), TimelineConfig.load(data)
 
 

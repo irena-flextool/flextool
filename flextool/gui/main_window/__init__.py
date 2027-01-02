@@ -31,7 +31,6 @@ from flextool.gui.db_editor_integration import DbEditorManager
 from flextool.gui.main_window._helpers import (
     AVAILABLE_HINT,
     EDITING_SOURCE_TAG,
-    NEWER_SOURCE_TAG,
     UNREADABLE_RESCANS,
     _GEN_PENDING,
     _SOLVER_DEFAULT,
@@ -48,6 +47,7 @@ from flextool.gui.main_window._conversion import ConversionMixin
 from flextool.gui.main_window._scenario_lists import ScenarioListsMixin
 from flextool.gui.main_window._execution import ExecutionMixin, run_button_text
 from flextool.gui.main_window._outputs import OutputsMixin
+from flextool.source_kinds import listed_kinds, suffixes_text
 
 if TYPE_CHECKING:  # imported when first opened: the viewer brings matplotlib, Calibrate the engine
     from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
@@ -98,6 +98,7 @@ class MainWindow(
 
         # Last known "is a newer version available?" result (None = unknown).
         self._update_available: bool | None = None
+        self._newest_addons: dict[str, str] = {}   # what the Update dialog's Check found on PyPI
 
         # ── DPI scaling — must come before any widget/font access ─
         from flextool.gui.platform_utils import (
@@ -390,7 +391,7 @@ class MainWindow(
         input_lbl = ttk.Label(outer, text="Input sources", font=self._bold_font)
         input_lbl.grid(row=row, column=0, sticky="sw", pady=(10, 2))
         attach_tooltip(input_lbl, (
-            "Input files (.xlsx/.sqlite) for FlexTool scenarios.\n"
+            f"Input files ({suffixes_text(listed_kinds())}) for FlexTool scenarios.\n"
             "\n"
             "  \u2022 Double-click to edit a source\n"
             "  \u2022 Right-click for actions (Edit, Convert, Delete)\n"
@@ -450,7 +451,7 @@ class MainWindow(
         self.input_sources_tree.column("number", width=cw * 4, minwidth=cw * 4, stretch=False)
         self.input_sources_tree.column("status", width=cw * 3, minwidth=cw * 3, stretch=False)
         self.input_sources_tree.grid(row=0, column=0, sticky="nsew")
-        # A file FlexTool cannot use (or newer than it), one without scenarios, a retired or frozen-old row, the
+        # A file FlexTool cannot use (or at another data version), one without scenarios, a retired or frozen-old row, the
         # flash of a refused open, and a file outside the project (untinted).
         configure_row_tags(self.input_sources_tree, ("error", "empty", "retired", "flash_open", "external"))
 
@@ -487,6 +488,7 @@ class MainWindow(
             outer, text="Edit", width=8, command=self._on_edit_source, state="disabled"
         )
         self.edit_source_btn.grid(row=4, column=btn_col, sticky="nw", padx=5, pady=2)
+        self._edit_tip = attach_tooltip(self.edit_source_btn, "")
 
         self.convert_source_btn = ttk.Button(
             outer, text="Convert", width=8, command=self._on_convert_source, state="disabled"
@@ -867,9 +869,8 @@ class MainWindow(
             self.available_tree,
             check_column="check",
             on_toggle=self._on_available_toggled,
-            can_check=self._available_row_checkable,
         )
-        configure_row_tags(self.available_tree, (EDITING_SOURCE_TAG, NEWER_SOURCE_TAG))
+        configure_row_tags(self.available_tree, (EDITING_SOURCE_TAG,))
         self.available_tree.bind("<Motion>", self._on_available_motion, add="+")
         self.available_tree.bind("<Leave>", lambda _e: self._hide_available_row_tip(), add="+")
         self.available_tree.bind("<B1-Motion>", self._on_tree_drag_select)

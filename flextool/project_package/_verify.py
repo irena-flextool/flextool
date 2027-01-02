@@ -30,6 +30,7 @@ from flextool.project_package._common import (
     is_newer_version,
     pip_line,
 )
+from flextool.source_kinds import kind_of
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -186,6 +187,9 @@ def version_messages(manifest: Manifest) -> tuple[list[str], list[str]]:
         if isinstance(version, int) and version > target:
             problems.append(f"{path} is at FlexTool data version {version}; this FlexTool reads up to version "
                             f"{target}. It cannot be opened: upgrade FlexTool.")
+        elif isinstance(version, int) and version < target and kind_of(path).only_read:
+            warnings.append(f"{path} is at data version {version}; this FlexTool needs version {target}. A nodal-db file "
+                            "cannot be upgraded: its scenarios do not run.")
         elif isinstance(version, int) and version < target:
             frozen = " It is frozen: FlexTool asks before migrating it." if path in manifest.frozen else ""
             warnings.append(f"{path} is at data version {version}; it is migrated to version {target} when the "

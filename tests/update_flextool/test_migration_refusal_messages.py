@@ -110,7 +110,7 @@ def test_migrate_database_cli_reports_a_failed_restore(tmp_path, old_template, m
         raise RuntimeError("step failed")
 
     patch_migration(monkeypatch, f"_migrate_v{FLEXTOOL_DB_VERSION}_schema_batch", failing_step)
-    monkeypatch.setattr(mb, "restore_from_backup", lambda _db, _backup: False)
+    monkeypatch.setattr(mb, "restore_from_backup", lambda _db, _backup, _others: False)
     assert cmd_migrate_database.main([str(path)]) == 1
     err = capsys.readouterr().err
     assert "could not be restored" in err and mb.backup_path(path).name in err

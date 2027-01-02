@@ -800,6 +800,22 @@ def remove_from_new(db, names: Iterable[str]) -> frozenset[str]:
     return names
 
 
+def leave_out_of_new(database: str, keep: Iterable[str]) -> frozenset[str]:
+    """Take the extensions other than *keep* (and those they need) out of the *database* that FlexTool has just built for an import
+    (:func:`remove_from_new`) and commit.  Returns those that it then has; none for one below data version 88, which is left as
+    it is."""
+    from flextool.update_flextool.data_version import db_data_version
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    with open_database_mapping(database, create=False) as db:
+        if db_data_version(db, database) < FIRST_VERSION:
+            return frozenset()
+        have = read_installed(db)
+        if remove_from_new(db, have - with_dependencies(keep)):
+            db.commit_session("The extensions of the workbook: " + (", ".join(sorted(read_installed(db))) or "none"))
+        return read_installed(db)
+
+
 def add_extensions(database: str, names: Iterable[str]) -> frozenset[str]:
     """Add the extensions *names* (and their dependencies) to the database file or URL *database* and commit.  The
     database must be at this FlexTool's data version (migrate it first) and not frozen.  Returns the extensions

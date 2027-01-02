@@ -52,7 +52,7 @@ DEFAULT = "default"
 INVESTMENT_PREFIXES = ("invest", "retire", "existing", "lifetime", "payback", "cumulative", "net_salvage",
                        "fixed_cost", "discount_rate", "unitsize", "virtual_unitsize", "unit_size_energy",
                        "number_of_existing_storages", "construction", "age_at_model_start", "build_year",
-                       "end_of_life")
+                       "end_of_life", "capacity_integrality_method")
 #: |value| at or below this is zero (slack and investment-value readings): the results hold solver noise as exactly
 #: 0 (``process_outputs._solver_noise``).
 ZERO = 0.0
@@ -86,6 +86,18 @@ TEXTS: dict[str, str] = {
                             "cumulative one)."),
     "hint_value_negative": ("The investment value is negative in {periods} ({table}): consistent with more "
                             "capacity not paying off (or a minimum investment forcing more than pays off)."),
+    "hint_value_empty": ("The investment value is empty in {periods} ({table}): it is not known, which is not the same as 0. "
+                         "This is so for a unit or connection with startup_method integer, a connection with "
+                         "exclusive_mip and a storage with round_trip_exclusive_mip; for a connection in whole units "
+                         "that is not built and would pay at some size; and in a solve without prices."),
+    "hint_whole_positive": ("The investment value is positive in {periods} ({table}): consistent with a size above the "
+                            "chosen one being the best, but not by a whole unit, or with an upper limit holding the "
+                            "investment back (the entity's own, a group's{groups} or a cumulative one). With "
+                            "capacity_integrality_method integer the value is not expected to be 0."),
+    "hint_whole_negative": ("The investment value is negative in {periods} ({table}): consistent with a smaller size "
+                            "than the chosen one being enough, or with no size paying off where nothing is built (or a "
+                            "minimum investment forcing more than pays off). With capacity_integrality_method integer "
+                            "the value is not expected to be 0."),
     "costs_note": ("Discounted costs, total over the periods and per period; the annualized costs per period are "
                    "in {table}."),
     "prices_note": ("Mean, minimum and maximum of the price over each period's time steps (every solve), "
@@ -588,16 +600,21 @@ def hints(inputs: dict[str, Any], blocks: dict[str, dict], groups: list[str]) ->
     value = blocks.get("investment_value")
     if value is not None:
         positive = [r[0] for r in value["rows"] if r[1] is not None and r[1] > ZERO]
-        # Negative is the ordinary reading only where nothing is built (docs/results.md, invest_marginal): a
-        # non-zero value on a built entity may be a numerical artefact, so no hint there.
+        # Capacity in whole units: any value is an ordinary one, built or not.  Else negative is the ordinary reading
+        # only where nothing is built (docs/results.md, invest_marginal): a non-zero value on a built entity may be a
+        # numerical artefact, so no hint there.
+        whole = inputs.get("capacity_integrality_method") == "integer"
+        kind = "whole" if whole else "value"
         negative = [r[0] for r in value["rows"] if r[1] is not None and r[1] < -ZERO
-                    and r[0] in cells and (cells[r[0]].get("invested") or 0) <= ZERO]
+                    and (whole or (r[0] in cells and (cells[r[0]].get("invested") or 0) <= ZERO))]
         if positive:
             named = f" ({', '.join(groups)})" if groups else ""
-            out.append(TEXTS["hint_value_positive"].format(periods=", ".join(positive), table=value["table"],
-                                                           groups=named))
+            out.append(TEXTS[f"hint_{kind}_positive"].format(periods=", ".join(positive), table=value["table"],
+                                                             groups=named))
         if negative:
-            out.append(TEXTS["hint_value_negative"].format(periods=", ".join(negative), table=value["table"]))
+            out.append(TEXTS[f"hint_{kind}_negative"].format(periods=", ".join(negative), table=value["table"]))
+        if empty := [r[0] for r in value["rows"] if r[1] is None]:
+            out.append(TEXTS["hint_value_empty"].format(periods=", ".join(empty), table=value["table"]))
     return out
 
 

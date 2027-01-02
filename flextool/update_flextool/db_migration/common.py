@@ -382,6 +382,39 @@ def _rename_choices(db, version: int, cls: str, name: str, list_name: str, renam
         db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=kind)
 
 
+def _prepare_list_change(db, changes) -> None:
+    """Let the caller's next write attach (or take away) the value lists of *changes* ``(class, name, list name or
+    None)`` also where the definition has values, which stay in the database byte for byte.
+
+    spinedb_api refuses to change the list of a definition when the session holds values of it ("can't modify the
+    parameter value list of a parameter that already has values", which since 0.36.3 includes a list given by
+    name).  ``import_data`` and ``add_update_item`` only return the refusal, and the
+    definition then stays without its list, default and description.  So the session is committed and forgets what it
+    has read (all of it: an item in memory keeps the items that refer to it); the next reader fetches it again, and
+    item ids that the caller took before are void.  Nulls and values that are not in the list (arrays, old
+    method names) stay too: the steps after it rewrite them.
+
+    A definition that is on another list is left to the caller: its values refer to members of that list and have to
+    be written again (v56 ``yes_no``, v77 ``group_invest_methods``)."""
+    def has_values(cls: str, name: str, list_name: str | None) -> bool:
+        pdef = _pdef_or_none(db, cls, name)
+        if pdef is None or pdef["parameter_value_list_name"] == list_name:
+            return False
+        if list_name is not None and pdef["parameter_value_list_name"] is not None:
+            return False
+        return bool(db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name))
+
+    if any([has_values(*change) for change in changes]):
+        _commit_step(db, "Values kept as they are while their parameter gets its value list")
+        db.reset()
+
+
+def _list_changes(rows) -> list[tuple[str, str, str | None]]:
+    """The changes for :func:`_prepare_list_change` of the definition rows *rows* ``[class, name, default, list, ...]``
+    of an import (a row without the list column changes no list)."""
+    return [(row[0], row[1], row[3]) for row in rows if len(row) > 3]
+
+
 def remove_parameters_manual(db,obj_param_names):
     sq_def = db.object_parameter_definition_sq
     id_list = []
@@ -397,12 +430,16 @@ def remove_parameters_manual(db,obj_param_names):
     return 0
 
 def add_parameters_manual(db,new_parameters):
-    (num,log) = import_data(db, object_parameters = _installed_definition_rows(db, new_parameters))
+    rows = _installed_definition_rows(db, new_parameters)
+    _prepare_list_change(db, _list_changes(rows))
+    (num,log) = import_data(db, object_parameters = rows)
     _commit_step(db,"Added new parameters")
     return 0
 
 def add_relationships_manual(db, new_relationships):
-    (num,log) = import_data(db, relationship_parameters = _installed_definition_rows(db, new_relationships))
+    rows = _installed_definition_rows(db, new_relationships)
+    _prepare_list_change(db, _list_changes(rows))
+    (num,log) = import_data(db, relationship_parameters = rows)
     _commit_step(db,"Added new parameters")
     return 0
 
@@ -483,7 +520,9 @@ def add_new_parameters(db, filepath):
     (num,log) = _import_value_lists_checked(db, template["parameter_value_lists"])
 
     #With objective parameters, no duplicates are created. These will replace the old ones or create new. There will always be imports.
-    (num,log) = import_data(db, object_parameters = _installed_definition_rows(db, template["object_parameters"]))
+    rows = _installed_definition_rows(db, template["object_parameters"])
+    _prepare_list_change(db, _list_changes(rows))
+    (num,log) = import_data(db, object_parameters = rows)
 
     _commit_step(db,"Added new parameters")
     return 0
@@ -624,6 +663,8 @@ def _upsert_definition(db, version: int, cls: str, name: str, **fields) -> None:
     if later is not None:
         _already_applied(version, f"{cls}.{name} is {later[0]}.{later[1]}")
         return
+    if "parameter_value_list_name" in fields:
+        _prepare_list_change(db, [(cls, name, fields["parameter_value_list_name"])])
     db.add_update_item("parameter_definition", entity_class_name=cls, name=name, **fields)
 
 

@@ -55,6 +55,8 @@ from flextool.assistant.model_facts import (
     facts_for,
     render,
 )
+from flextool.input_data._data import MapValue
+
 from tests.assistant.conftest import FIXTURES, make_project, record_run
 from tests.assistant.results_tables import write_result
 from tests.db_utils import b64, new_db
@@ -214,10 +216,15 @@ def test_solves_of_different_periods_give_the_realised_periods(facts_project: Pa
     ]
 
 
+def _map(value):
+    """A dict of dicts as the map that the input loader gives."""
+    return MapValue("x", "str", list(value), [_map(v) for v in value.values()]) if isinstance(value, dict) else value
+
+
 def test_zero_weight_forecasts_are_left_out() -> None:
     """Forecasts a (1), b (0) and c (3) at p1 t1: b is left out as the engine leaves it out of the fan, so a has
     1 / 4 = 0.25 and c 3 / 4 = 0.75; no branch is flagged realized."""
-    fans = model_facts._fans({"p1": {"a": {"t1": {"no": 1.0}}, "b": {"t1": {"no": 0.0}}, "c": {"t1": {"no": 3.0}}}})
+    fans = model_facts._fans(_map({"p1": {"a": {"t1": {"no": 1.0}}, "b": {"t1": {"no": 0.0}}, "c": {"t1": {"no": 3.0}}}}))
     assert fans == (BranchFan("p1", "t1", (("a", 0.25), ("c", 0.75)), None),)
     line = render(ScenarioFacts((_solve("s", branches=fans, realization="within_solve"),), _run())).splitlines()[1]
     assert line == ("Solve s: single solve; stochastic: 2 forecast branches (a 0.25, c 0.75) from p1 t1; no realized "
@@ -234,12 +241,12 @@ def test_a_deterministic_solve_is_not_described_as_stochastic() -> None:
     # An investment solve does not read the method: it solves its forecasts whatever the value.
     assert [model_facts._realization(v, investment=True) for v in (None, "", "deterministic", "separate_dispatch")] \
         == ["within_solve"] * 4
-    fans = model_facts._fans({"p1": {"a": {"t1": {"no": 1.0}}, "r": {"t1": {"yes": 0.0}}}})
+    fans = model_facts._fans(_map({"p1": {"a": {"t1": {"no": 1.0}}, "r": {"t1": {"yes": 0.0}}}}))
     line = render(ScenarioFacts((_solve("s", branches=fans),), _run())).splitlines()[1]
     assert line == ("Solve s: single solve; deterministic (dispatch_realization_method): reads only the realized "
                     "branch r of its stochastic_branches, the forecasts are not solved; period p2020 (1 year "
                     "represented).")
-    line = render(ScenarioFacts((_solve("s", branches=model_facts._fans({"p1": {"a": {"t1": {"no": 1.0}}}})),),
+    line = render(ScenarioFacts((_solve("s", branches=model_facts._fans(_map({"p1": {"a": {"t1": {"no": 1.0}}}}))),),
                                 _run())).splitlines()[1]
     assert "no realized branch: the run stops with an error" in line and "stochastic:" not in line
 
@@ -558,3 +565,21 @@ def test_a_stage_without_solve_mode_rolls(tmp_path: Path) -> None:
     facts = model_facts.input_facts(load_uncached(tmp_path / "tiny.sqlite"), T.SCENARIO)
     assert [(s.name, s.parent, s.mode, s.stage) for s in facts] == [
         ("market", None, "market_design", False), ("rt", "market", "rolling_window", True)]
+
+
+@pytest.mark.parametrize("listed, years, realized, order", [
+    (["p2030", "p2025", "p2020"], ["p2020", "p2025", "p2030"], ["p2020", "p2025"], ["p2020", "p2025", "p2030"]),
+    (["p2030", "p2025", "p2020"], None, ["p2020", "p2025"], ["p2030", "p2025", "p2020"]),       # the run stops: nothing places p2030
+    (["p2030", "p2025", "p2020"], None, ["p2020"], ["p2030", "p2025", "p2020"]),
+    (None, ["p2020", "p2030"], ["p2030", "p2020"], ["p2030", "p2020"])])
+def test_the_periods_are_in_the_order_of_the_run(tmp_path_factory, listed, years, realized, order) -> None:
+    """The arrays of the solve win over the map that they contradict (``flextool.period_order``)."""
+    from flextool.assistant.inputs._db import load_uncached
+    from tests.engine.test_period_order import _given, _solve as given_solve
+    from tests.engine.test_rolling_timeset_weights import _run as toy
+
+    solves = {"s": given_solve(listed, years, realized_periods=realized)}
+    nulls = [("solve", "s", name, None) for name, value in solves["s"].items() if value is None]
+    url = toy(tmp_path_factory, first=2.0, solves=_given(solves), values=[*nulls, ("timeset", "ts_up", "timeset_duration", None)], just_db=True)
+    (facts,) = model_facts.input_facts(load_uncached(Path(url.removeprefix("sqlite:///"))), "s")
+    assert [period for period, _years in facts.periods] == order

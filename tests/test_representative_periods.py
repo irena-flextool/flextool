@@ -163,7 +163,7 @@ class TestWeightMatrix:
 class TestReadTimeSeriesScalarFiltering:
     """Regression: scalar inflows must be dropped, not crash the pipeline.
 
-    ``params_to_dict`` returns a scalar float as ``str(value)`` (a plain
+    ``plain_values`` returns a scalar float as ``str(value)`` (a plain
     string), but ``_build_clustering_matrix`` iterates each entry's
     value as ``for k, v in ts_data:`` — iterating a string yields
     single-character substrings, which then fail to unpack into
@@ -174,42 +174,24 @@ class TestReadTimeSeriesScalarFiltering:
     """
 
     def test_drops_scalar_inflows_keeps_map_inflows(self, tmp_path):
-        from spinedb_api import Map, import_data
-        from flextool.representative_periods.preprocess import (
-            _read_time_series,
-        )
+        from spinedb_api import Map
 
-        db_path = tmp_path / "scalars.sqlite"
-        url = f"sqlite:///{db_path}"
+        from flextool.representative_periods._built_in_storages import built_in_storages
+        from flextool.representative_periods._scenario_input import read_scenario
+        from flextool.representative_periods.preprocess import _read_time_series
+        from tests.db_utils import new_db
 
-        with open_database_mapping(url, create=True) as db:
-            inflow_map = Map(["t1", "t2", "t3"], [1.0, 2.0, 3.0])
-            _, errors = import_data(
-                db,
-                entity_classes=[("node", ()), ("profile", ())],
-                parameter_definitions=[
-                    ("node", "inflow", None, None,
-                     "Negative for demand, positive for supply."),
-                    ("profile", "profile", None, None, "Profile time series."),
-                ],
-                entities=[
-                    ("node", "scalar_demand_node", None),
-                    ("node", "timeseries_inflow_node", None),
-                    ("profile", "wind", None),
-                ],
-                parameter_values=[
-                    ("node", "scalar_demand_node", "inflow", -1500.0),
-                    ("node", "timeseries_inflow_node", "inflow", inflow_map),
-                    ("profile", "wind", "profile", inflow_map),
-                ],
-            )
-            if errors:
-                raise RuntimeError(f"import errors: {errors[:5]}")
-            db.commit_session("scalar-inflow regression fixture")
-
-        with open_database_mapping(url) as db:
-            db.fetch_all("parameter_value")
-            profiles, inflows, demand_scalars = _read_time_series(db)
+        series = Map(["t1", "t2", "t3"], [1.0, 2.0, 3.0])
+        entities = [("node", "scalar_demand_node"), ("node", "timeseries_inflow_node"), ("profile", "wind")]
+        url = new_db(
+            tmp_path / "scalars.sqlite", alternatives=["base"], scenarios=[("s", False)],
+            scenario_alternatives=[("s", "base")], entities=entities,
+            entity_alternatives=[(cls, name, "base", True) for cls, name in entities],
+            parameter_values=[("node", "scalar_demand_node", "inflow", -1500.0, "base"),
+                              ("node", "timeseries_inflow_node", "inflow", series, "base"),
+                              ("profile", "wind", "profile", series, "base")])
+        data = read_scenario(url, "s")
+        profiles, inflows, demand_scalars = _read_time_series(data, built_in_storages(data))
 
         # The Map-valued entries survive as list-of-tuple time series.
         assert "timeseries_inflow_node" in inflows, (

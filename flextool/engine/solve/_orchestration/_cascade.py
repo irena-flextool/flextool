@@ -63,7 +63,6 @@ from flextool.engine.solve._orchestration._guards import (
     _dispatch_realization_raw_guard,
     _invest_branching_raw_guard,
     _spawn_realized_dispatch_siblings,
-    refuse_prices_of_whole_units,
 )
 from flextool.engine.solve._orchestration._lp_solver import LpSolver, SolveSettings
 from flextool.engine.solve._orchestration._n_1_rounds import n_1_rounds, refuse_with_benders
@@ -1176,7 +1175,6 @@ def _drive_cascade(
             )
             if _guard_msg is not None:
                 raise FlexToolConfigError(_guard_msg)
-            refuse_prices_of_whole_units(data, state.solve, base_solve_name)
             # When this solve resolves to decomposition=benders, run it
             # through the Benders region coordinator instead of building
             # and solving a monolithic LP.
@@ -1325,9 +1323,9 @@ def _drive_cascade(
             try:
                 if _n_1 is None:
                     _outcome = self._lp_solver.solve(data, _settings)
-                    _spans = [(_outcome.started, _outcome.ended)]
+                    _spans, _prices_seconds = [(_outcome.started, _outcome.ended)], _outcome.prices_seconds
                 else:
-                    _outcome, _spans, _in_full = solve_until_done(self._lp_solver, _n_1, _settings)
+                    _outcome, _spans, _in_full, _prices_seconds = solve_until_done(self._lp_solver, _n_1, _settings)
                     run_record.active().solve_repeated(len(_spans), _in_full)
                     if _n_1.at_limit is not None:
                         self._n_1_pairs = _n_1.at_limit
@@ -1373,6 +1371,9 @@ def _drive_cascade(
                     seconds=_solver_seconds,
                     t_start=_spans[0][0],
                 )
+                if _prices_seconds:
+                    # A part of the row above: the solves with the integers fixed, for the prices.
+                    _tr.record("per_iter", subphase="solve_for_prices", solve=complete_solve_name, roll_index=_roll_idx, seconds=_prices_seconds)
                 _tr.record(
                     "per_iter",
                     subphase="warm_used",
@@ -1476,8 +1477,9 @@ def _drive_cascade(
             # results (W-0540..W-0542), once per complete solve.  Diagnostic
             # only: a failure in it must not fail a run that has solved.
             try:
+                # The numbers are those of the LP with the integers fixed where there is one.
                 note_solver_outcome(
-                    sol, _acc, solve_name=complete_solve_name, solver=_active_solver_cfg.name,
+                    sol, _acc if _acc.near_optimal or _outcome.prices is None else _outcome.prices, solve_name=complete_solve_name, solver=_active_solver_cfg.name,
                     noted=self.state.__dict__.setdefault("_solver_outcome_noted", set()),
                     pending=self.state.__dict__.setdefault("_solver_outcome_pending", {}),
                     sub_solve=getattr(self.state, "current_scale_solve_name", None),

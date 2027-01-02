@@ -1,17 +1,22 @@
 """Shared fixtures of the migration tests."""
 from __future__ import annotations
 
+import shutil
 import sqlite3
+from pathlib import Path
 
 import pytest
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.initialize_database import initialize_database
 
-from tests.update_flextool._rerun import (ONLINE_STAGES, TEMPLATES, already_applied_records, at_version, copy_db,
+from tests.db_utils import json_to_db
+from tests.update_flextool._rerun import (ONLINE_STAGES, TEMPLATES, V75_SEED_DATA, already_applied_records, at_version, copy_db,
                                           import_v75_seed_data, migrate, online_data, quiet, seed_data, url_of,
                                           version_of)
+from tests.update_flextool._upgrade_routes import OLD, ROUTES
 
 
 @pytest.fixture(scope="session")
@@ -134,3 +139,28 @@ def v25_chain(tmp_path_factory) -> dict:
         migrate(current, up_to=k)
         chain[k] = copy_db(current, folder / f"k{k}.sqlite")
     return chain
+
+
+@pytest.fixture(scope="module")
+def old_databases(tmp_path_factory: pytest.TempPathFactory) -> dict[int, Path]:
+    """The v75 seed as a database at 84 and at the version before the current one (``OLD``)."""
+    folder = tmp_path_factory.mktemp("old_databases")
+    paths = {84: folder / "v84.sqlite", OLD: folder / "old.sqlite"}
+    migrate_database(json_to_db(V75_SEED_DATA, paths[84]), up_to=84, backup=False)
+    shutil.copy2(paths[84], paths[OLD])
+    migrate_database(str(paths[OLD]), up_to=OLD, backup=False)
+    return paths
+
+
+@pytest.fixture(params=ROUTES, ids=lambda route: route.__name__)
+def upgrade(request, capsys):
+    """Upgrade a path by the route: everything that it says, an error that reaches the user as a traceback too."""
+    def route(path: Path) -> str:
+        try:
+            told = request.param(path) or ""
+        except Exception as exc:  # noqa: BLE001
+            told = f"traceback: {exc}"
+        out = capsys.readouterr()
+        return "\n".join((told, out.out, out.err))
+
+    return route

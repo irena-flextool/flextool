@@ -44,6 +44,14 @@ def _normalise_label(n: "str | None") -> "str | None":
     return s
 
 
+def axis_of_label(label: "str | None") -> "str | None":
+    """``period`` or ``time`` for a map level that is named so (``t`` too), ``None`` for a level without a name or with any
+    other one.  For the parameters outside :data:`PARAM_ALLOWED_SHAPES`, which take every index name: a name that is no
+    axis says no more than none, so the level is told by its position and its keys."""
+    label = _normalise_label(label)
+    return "time" if label == "t" else label if label in ("period", "time") else None
+
+
 # Per-shape depth + per-level canonical label, used to disambiguate
 # silent-default ``index_name`` labels by consulting the per-parameter
 # allow-list.  Each entry: shape → tuple of canonical labels per depth

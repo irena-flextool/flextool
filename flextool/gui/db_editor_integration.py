@@ -10,13 +10,14 @@ import tempfile
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 import psutil
 
 from flextool._child_python import child_env
-from flextool.gui.platform_utils import SPINE_DB_EDITOR_MODULE, spine_db_editor_argv, spine_toolbox_available
+from flextool.gui.platform_utils import spine_db_editor_argv, spine_toolbox_available
 from flextool.sqlite_url import SQLITE_PREFIX
+from flextool.update_flextool.open_programs import is_editor_command
 
 logger = logging.getLogger(__name__)
 
@@ -268,10 +269,10 @@ class DbEditorManager:
         1. **Process tracking** -- if we launched an editor for the
            database and it is still running, we conservatively assume
            there *may* be uncommitted changes.
-        2. **SQLite artefact files** -- the presence of a non-empty
-           ``-journal`` or ``-wal`` file alongside the database can
-           indicate an open write transaction (though these can also
-           linger after a crash).
+        2. **SQLite artefact files** -- a ``-journal`` file of a running
+           program, or a non-empty ``-wal`` file alongside the database
+           (which can also linger after a crash), indicates an open write
+           transaction.
 
         Both checks are combined: if either signals a potential issue,
         ``True`` is returned.
@@ -281,16 +282,13 @@ class DbEditorManager:
             return True
 
         # Check 2: SQLite journal / WAL artefacts
-        journal = db_path.parent / (db_path.name + "-journal")
-        wal = db_path.parent / (db_path.name + "-wal")
-        for artefact in (journal, wal):
-            try:
-                if artefact.exists() and artefact.stat().st_size > 0:
-                    return True
-            except OSError:
-                pass
+        from flextool.update_flextool.left_journal import being_written
 
-        return False
+        wal = db_path.parent / (db_path.name + "-wal")
+        try:
+            return being_written(db_path) or (wal.exists() and wal.stat().st_size > 0)
+        except OSError:
+            return False
 
     # ── Internals ─────────────────────────────────────────────────
 
@@ -329,20 +327,6 @@ def _process_alive(process: psutil.Process) -> bool:
         return False
 
 
-def _is_editor_command(cmdline: Sequence[str]) -> bool:
-    """Whether *cmdline* runs the Spine DB editor: ``python -m spinetoolbox.spine_db_editor.main`` (how FlexTool
-    starts it) or the ``spine-db-editor`` script (how a user may)."""
-    for arg in cmdline:
-        if arg == SPINE_DB_EDITOR_MODULE:
-            return True
-        stem = PureWindowsPath(arg).name.lower()  # either separator, so a Windows path reads the same anywhere
-        for suffix in (".exe", "-script.py", ".py"):
-            stem = stem.removesuffix(suffix)
-        if stem == "spine-db-editor":
-            return True
-    return False
-
-
 def _editor_process_name(name: str | None) -> bool:
     """Whether a process called *name* may be an editor (an interpreter or the editor script), so only those
     processes have their command line read."""
@@ -361,7 +345,7 @@ def running_editor_databases() -> list[tuple[psutil.Process, Path]]:
             cmdline = process.cmdline()
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
             continue
-        if not _is_editor_command(cmdline):
+        if not is_editor_command(cmdline):
             continue
         for arg in cmdline:
             if not arg.startswith(SQLITE_PREFIX):

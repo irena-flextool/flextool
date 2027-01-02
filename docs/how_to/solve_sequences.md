@@ -61,22 +61,42 @@ See [Slack and penalty values](../results.md#slack-and-penalty-values).
 
 ### Time that an earlier solve has already realized
 
-A solve of a sequence can hold time that an earlier solve has realized, for example when every solve holds all the
-periods and each realizes one of them. It plans that time again, but this plan is not realized: the results, their
-costs, the quantities bought on a cumulative price ladder and the emissions under `co2_max_cumulative` come from the solve that
-realized the time.
+**Let each solve of a sequence start at the first hour that it realizes.** Time after the realized part (look-ahead) does no harm:
+p2020 and p2025 in the first solve, p2025 and p2030 in the second. Storages that are bound over the periods then go on from the level that the
+earlier solve realized.
 
-**A storage can bring energy out of such a plan that nobody bought.** The later solve can buy fuel in the time it only
-plans, fill a storage with it and use the storage in the time that it does realize. Example: solve 1 holds and
-realizes p1, solve 2 holds p1 and p2 and realizes p2, and fuel is cheap in p1 and expensive in p2. Solve 1 does not see
-p2 and buys what p1 needs. Solve 2 fills the storage in its own p1 and empties it in p2. The results then show less
-purchase than use: the difference is at most what the storages hold where the repeated time ends. You can see it as a
-jump of the storage level between the two solves. This is so for every price, not only for price ladders. On a
-cumulative price ladder it can happen at equal prices too, because the repeated plan buys the cheapest tier without a
-limit.
+A solve can also hold time that an earlier solve has realized, for example when every solve holds all the periods and each
+realizes one of them. The two solves can be in the `solves` of the model or contained in the same solve. The later one plans that time
+again, but this plan is not realized: the results, their costs, the quantities bought on a price ladder and the emissions come from the
+solve that realized the time. What the run does then depends on the model:
 
-**The way out: let each solve start at the first hour that it realizes.** A storage that is bound over the periods then
-starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm.
+- **With a limit per period in the repeated time, the run stops with an error.** This is a finite `co2_max_annual` or
+  `price_ladder_annual`, a `max_cumulative_flow` or `min_cumulative_flow` of a flow group, or a user constraint with
+  `constraint_period_method` *period_total*. (A `co2_max_annual` or a flow limit of 0 does no harm: 0 counted twice is 0.) The limit would count the time twice, once as realized and once as planned, and the later
+  solve could plan more than the limit allows. Example: nothing is emitted in p1 under a `co2_max_annual` of 4380 t, and the next solve
+  plans 8760 t in p1 to fill a storage for p2. The message names the solves, the periods and the limit.
+- **With a storage that is bound over the periods, the run warns** (W-0563). The later solve can buy fuel in the time it only
+  plans, fill the storage with it and use the storage in the time that it does realize. Example: solve 1 holds and realizes p1,
+  solve 2 holds p1 and p2 and realizes p2, and fuel is cheap in p1 and expensive in p2. Solve 2 fills the storage in its own p1 and
+  empties it in p2. The results then show less purchase than use: the difference is at most what the storages hold where the repeated
+  time ends, and the storage level jumps there between the two solves.
+- **Otherwise it does no harm.** Limits over the whole run (`co2_max_cumulative`, `price_ladder_cumulative`) count the repeated
+  time right, and storages that are bound within a period (*bind_within_period*) or a block take nothing out of it.
+
+To change such a sequence, take the periods that an earlier solve has realized out of `period_timeset` and the other period
+parameters of the later solve. This holds for an investment solve after a dispatch solve too: what has been built and retired is carried
+to it, so it does not need the finished periods. An investment solve that holds all periods *before* the dispatch solves is fine, and so
+is a period that a later solve realizes again: the last solve wins.
+
+Look-ahead can repeat realized time too: an investment solve realizes p1 to p3, and a later dispatch solve realizes p2 and looks ahead to p3.
+With a limit per period in p3 the run stops. Let the dispatch solve realize p3 as well. Or take p3 out of the `realized_periods` of the
+investment solve, so that it realizes only the investments there. All its investment periods, p3 too, then have to be in its
+`realized_invest_periods`: without that array `realized_periods` stands for it. If another solve realizes the investments of p3, leave
+p3 out of the array. The results have the dispatch of p3 (energy, costs, CO2) then only if a later solve realizes it.
+
+**List the solves in the order of time.** When a solve for p3 comes before one for p1 and p2, a storage that is bound over the periods
+cannot carry its level from p2 to p3. The run warns (W-0564) where the period arrays of the solves or `periods_available` of the model tell
+that p3 comes later.
 
 ### AC lines that the investment solve decides
 
@@ -112,9 +132,28 @@ one set of weights for the period:
   count as time steps that the later solve adds.
 - Time steps that a later solve adds to the period stand for their own hours, divided between them by the weights of that solve.
 - Steps of different length (`new_stepduration`) are compared by time: a longer step has the mean weight of the time it covers.
-- A solve that only plans the period and realizes nothing of it (an investment solve before a dispatch solve) keeps its own weights.
+- A planning solve, which realizes nothing of the period, always keeps its own weights, and without weights it counts its time steps alike. This
+  holds whether one solve or several realize the period, and whether or not the planning solve hands its plan down.
+    - It stands for the time that it holds and the time that the solves below it (those that it contains, at any depth) realize. Its
+      limits for the period, such as `co2_max_annual`, are what the earlier solves left for that time.
+    - When it holds only a sample of the time steps, give its timeset `timeset_weights` that say how much of the year each step stands for: two
+      time steps that stand for 2 and 6 hours get the weights 2 and 6.
+    - FlexTool cannot know that a sample stands for time that no solve below it realizes. After an earlier part of the period, its limits are then
+      not exact: let the planning solve contain the solves that realize the time it stands for, or hold all of that time.
+    - With `co2_max_nested_method` *cap_from_upper_level*, a planning solve whose weights differ from those of the solves below it can leave the
+      rolls too little CO2 inside the period, although the limit holds. Give both the same weights.
+- The exception is a stage of a market design that fixes decisions for the later stages (`fixes`): it takes the weights of the solves that
+  realize the period, also when it has weights of its own, because its decisions are fixed hour by hour.
+- A planning solve with `representative_period_weights`, or above solves with them, counts only its own time steps.
 - If one of the solves has `representative_period_weights` and another has unequal `timeset_weights` for the same time steps,
   the run stops with an error, because these time steps have no common weight.
+
+The yearly results of a period (energy, costs and CO2 a year, and *Time in use in years* in `summary_solve.csv`) count the time of the
+solves that dispatch it, whatever time a planning solve holds. If several solves dispatch parts of the period, this is the time that they realize
+together. If one solve does, it is all the time that this solve has of the period. So the yearly results are too small when that solve realizes
+only a part of its own time, for example with a `rolling_duration` of 6 of its 8 hours: 65,700 MWh a year instead of 87,600. Give such a solve a
+timeset with only the time that it realizes. A period that no solve dispatches has the length that it has in the solve that realizes its
+investments.
 
 ## How to make an LP investment and a detailed dispatch check
 
@@ -328,14 +367,15 @@ Each solve also needs its `period_timeset` and `realized_periods`, as any solve;
   the 30 MW with free hydro: 20 MWh are left. At hour 3 the intraday fix of 50 MW is more than the reservoir holds: it
   is lowered to 20 MW (note W-0599 in the run log) and 40 MW are short.
 
-The day-ahead stage keeps the units online integer, so it is a MIP and gives no prices; the later stages hold the
-commitment fixed and leave out the integers (`reduce_unit_detail_method` *integers*), so they are LPs with prices.
+The day-ahead stage keeps the units online integer. Its prices are those with the coal unit on or off as it decided
+([Prices of a solve with integers](../results.md#prices-of-a-solve-with-integers)). The later stages hold the commitment fixed, so they leave
+out the integers (`reduce_unit_detail_method` *integers*), which makes them faster.
 
 **Results.** The realization's results are the run's results. The stages add the tables of
 [Market stages](../results.md#market-stages):
 
 - `market_online__dt`: `da`'s coal online, 0, 0, 1, 1, 0, 0, 1, 1; `market_flow__dt`: `id`'s hydro flow;
-- `market_prices__dt` (CUR/MWh): `id` 30, 30, 10 000, 30 | 30, 30, 30 (steps 2–8: gas sets the price, the shortage at
+- `market_prices__dt` (CUR/MWh): `da` 30, 30, 30, 10 000, 30, 30, 30, 30; `id` 30, 30, 10 000, 30 | 30, 30, 30 (steps 2–8: gas sets the price, the shortage at
   step 4); `rt` 0, 30, 30, 10 000, 30, 30, 30, 30 (free hydro at step 1);
 - `market_imbalance_flow__dt`: hydro −30 MW at step 4 (20 MW realized − 50 MW fixed), 0 elsewhere.
 
@@ -389,7 +429,7 @@ The long term storage solve can be implemented using a lower resolution solve. T
 - *fix_usage* does the same but not taking into account the inflow or slacks. Forces the summed usage of the storage during the dispatch solve to be the same as during the same time span in the storage solve. This avoids infeasibilities when modelling inflow stochastics in comparison to the *fix_quantity*. In a rolling dispatch the usage is counted from the start of the period: each roll may use what the storage solve planned up to the end of its horizon less what the earlier rolls already used, so the realised rolls together use no more than the storage solve planned (a storage-solve step that the horizon cuts counts pro rata). A roll whose horizon reaches into the next period is capped in each period it holds: up to the end of the earlier period, and up to its horizon end in the last one. A dispatch solve that is not rolling and holds several periods is capped in each of them by the storage solve's usage in that period.
 
 Where a dispatch horizon ends inside a step of the storage solve, *fix_quantity* takes the storage solve's level interpolated at that moment (its level changes linearly within its step) and *fix_price* the price of that step.
-- *fix_price* takes the storage's state price (`price_t` of its node, the value of one more MWh of stored energy) from the storage solve at the end timestep of the dispatch solve and uses it in the objective function to give a value to the stored energy at the end of the horizon. It carries no level, so the dispatch starts from the level realised before it, not from the storage solve's level. The storage solve must have prices: leave integer start-ups and whole units of connections out of it with `reduce_unit_detail_method` *integers* (else warning W-0669, or an error for the whole units).
+- *fix_price* takes the storage's state price (`price_t` of its node, the value of one more MWh of stored energy) from the storage solve at the end timestep of the dispatch solve and uses it in the objective function to give a value to the stored energy at the end of the horizon. It carries no level, so the dispatch starts from the level realised before it, not from the storage solve's level. A storage solve with integers has such prices too, when HiGHS solves it ([Prices of a solve with integers](../results.md#prices-of-a-solve-with-integers)); a storage solve without prices hands on none (warning W-0669).
 
 The `rolling_solve_jump` and `rolling_solve_horizon` in the storage solve have to be longer than in the dispatch solve. You can set which storages are included as "long term storages" whose value will be transferred to the dispatch solve.
 
@@ -403,15 +443,15 @@ Which solve can contain which (`solve_mode`):
 - **A *rolling_window* solve in a *rolling_window* solve**, over as many levels as you need. Each roll of the containing solve realizes a part of the time: its `rolling_solve_jump`, or less where `rolling_duration` or the end of the timeline cuts the roll. The contained solve rolls over that part, and its horizons end there at the latest. Its rolls continue from each other also from one part to the next: storage levels, units online, ramps, and minimum up and down times.
 - **Either kind in a *single_solve***. The contained solve covers the whole periods that the containing solve realizes or hands down.
 - **Not a *single_solve* in a *rolling_window* solve that has several rolls**: it would run again in each roll, each time over whole periods, and replace its own results. FlexTool stops with an error that names the two solves. Give the contained solve `solve_mode` *rolling_window*, or make the containing solve a *single_solve*.
-- **One dispatch solve in several storage solves** that follow each other in `model`: `solves`: let each storage solve have periods of its own. They can also overlap by whole periods, in the order of time (p1 and p2, then p2 and p3): a *rolling_window* dispatch then runs again over the shared period, continuing from the period before it, and the later results count (warning W-0506). Every period that an earlier storage solve has after the shared one has to be in a later storage solve too. With `storage_nested_method` *fix_usage*, such an overlap can leave a dispatch roll without a solution when the storage solve plans to fill the storage in the shared period: use *fix_quantity*, or one storage solve over all the periods. Storage solves can also each have a part of the time of a period, without an overlap, when the storage solves and the dispatch solve are all *rolling_window* solves. In other cases the dispatch of one time would not continue from the results before it, and FlexTool stops with an error.
+- **One dispatch solve in several storage solves** that follow each other in `model`: `solves`: let each storage solve have periods of its own. They can also overlap by whole periods, in the order of time (p1 and p2, then p2 and p3): a *rolling_window* dispatch then runs over the shared period only below the later storage solve, continuing from the period before it. Below the earlier one it is left out, as its results would be replaced, and the log says so (*Not solved: …*). An earlier storage solve that is a *single_solve* still plans all its periods; of a *rolling_window* one, the rolls that contain only such dispatch are left out too. A dispatch that has a realization solve (`dispatch_realization_method`) is never left out. Every period that an earlier storage solve has after the shared one has to be in a later storage solve too. With a different dispatch solve in each storage solve, the earlier dispatch also runs over the shared period when it has a period after it that no later solve dispatches; with `storage_nested_method` *fix_usage* its rolls in the shared period can then be without a solution: use *fix_quantity*, or one storage solve over all the periods. Storage solves can also each have a part of the time of a period, without an overlap, when the storage solves and the dispatch solve are all *rolling_window* solves. In other cases the dispatch of one time would not continue from the results before it, and FlexTool stops with an error.
 
 A rolling solve can contain one solve only. The timeset of the containing solve must cover the time of the contained solve; its time steps can be longer. Time that a rolling containing solve does not have is not dispatched, and the results lack it. The same holds for a period that no containing solve realizes or hands down. The log and the row of the run in Executed scenarios then say so ([W-0560](../reference/warnings.md#w-0560)).
 
 To create a storage solve:
 
-- `solve` parameter `plans_to_lower_solve_periods`: Array of periods for which the storage solve hands its plans (the planned storage levels) to the dispatch solve it contains. Should be the same as `realized_periods` for the dispatch solve. (Called `fix_storage_periods` before FlexTool 4.8.0.)
+- `solve` parameter `plans_to_lower_solve_periods`: Array of periods for which the storage solve hands its plans (the planned storage levels) to the dispatch solve it contains. Should be the same as `realized_periods` for the dispatch solve. A contained solve with none of these periods runs without a plan, if the storage solve holds its periods (note W-0565); if it does not, the run stops with an error. (Called `fix_storage_periods` before FlexTool 4.8.0.)
 - `storage` parameter `storage_nested_method`: *fix_quantity*, *follow_quantity*, *fix_price* or *fix_usage* (called `storage_nested_fix_method` before FlexTool 4.8.0)
-- `group` parameter `co2_max_nested_method`: *cap_from_upper_level* (optional) for a group with `co2_max_annual` or `co2_max_cumulative`: the storage solve then also hands its planned CO2 emissions for the periods of `plans_to_lower_solve_periods`, and each roll of the dispatch solve may emit what the storage solve planned up to the roll's horizon end, plus the storage solve's unused allowance spread by hours, minus what earlier rolls emitted. Without it (*evenly_over_time*) each roll gets the limit evenly by hours, which can leave the dispatch short of budget in the season when most emissions fall. A storage solve on representative periods, or a rolling one, cannot hand a CO2 plan.
+- `group` parameter `co2_max_nested_method`: *cap_from_upper_level* (optional) for a group with `co2_max_annual` or `co2_max_cumulative`: the storage solve then also hands its planned CO2 emissions for the periods of `plans_to_lower_solve_periods`, and each roll of the dispatch solve may emit what the storage solve planned up to the roll's horizon end, plus the storage solve's unused allowance spread by hours, minus what earlier rolls of the dispatch solve emitted. Without it (*evenly_over_time*) each roll gets the limit evenly by hours, which can leave the dispatch short of budget in the season when most emissions fall. A storage solve on representative periods, or a rolling one, cannot hand a CO2 plan.
 
 To create an investment_solve:
 
@@ -513,6 +553,13 @@ python -m flextool.representative_periods.preprocess <db_url> <scenario> <n_rp> 
 
 The selection writes the representative timeset into an alternative (`--alternative-name`, default from `n_rp` and `period_length`) and points the `period_timeset` of the scenario's investment solves (those with `invest_periods`) at it, so a full-year dispatch solve after the investment keeps its own timeset; `--solves s1,s2` names the solves instead (a scenario without an investment solve gets every solve repointed).  A rerun into the same alternative replaces what the earlier run wrote there.
 
+The alternative has an effect only in a scenario that has it. These options put it there, in the same write as the selection:
+
+- `--add-to-scenario` — put it on top of the scenario, so that its periods are the ones that are used, also when the scenario has it already.
+- `--new-scenario NAME` — make a scenario `NAME` with the same alternatives and the new one on top; the scenario itself stays as it is.
+
+When the scenario has the alternative already, and one of your own above it sets the same (`period_timeset` of these solves, or the values of the timeset), nothing is written and the message names it. Without these options the scenario stays as it is, and the command warns when it has the alternative but another one hides its periods. It also names the other scenarios that have the alternative, as they get the new periods too: give each scenario its own `--alternative-name` to keep them apart.
+
 The force-include options (all off by default):
 
 - `--force-highest-net-load` — force-include the base period with the greatest *sustained* net load (Flag B, energy-adequacy — the main fix; rewards a whole low-VRE / high-demand week rather than one spiky hour).
@@ -544,7 +591,7 @@ python -m flextool.representative_periods.preprocess <db_url> <scenario> <n_rp> 
 - `--netload-clustering` — cluster on `demand − Σ VRE·availability`. VRE is any generation unit whose `unit__node__profile` arc uses `profile_method = upper_limit` (the default). The iteration-0 VRE fleet is sized by a **demand-match** default (each aggregation unit's investable VRE is grown until its energy plus existing VRE energy covers the unit's demand energy). The timeset is written as `netload_{n_rp}rp_{period_length}h`.
 - `--vre-penetration P` — scale the demand-match energy-share target (`1.0` = full-energy match; default `1.0`). Ignored without `--netload-clustering`.
 
-**Per-group vs per-node granularity.** Set the `group.use_for_representative_periods` (`yes_no`) flag to `yes` on one or more region groups to sum each flagged group's member-node net load into a single regional signal; when no group carries the flag, each node is clustered as its own net-load signal.
+**Per-group vs per-node granularity.** Set the `group.use_for_representative_periods` (`yes_no`) flag to `yes` on one or more region groups to sum each flagged group's member-node net load into a single regional signal; when no group carries the flag, each node is clustered as its own net-load signal. The `inflow` of a built-in storage counts in the groups of its node, in the node's unit: a storage in its own unit is converted with its `unit_conversion` (2 t of hydrogen taken in a step at 33.3 MWh/t is a demand of 66.6 MWh). The losses of the storage are not counted. The forced periods of the section above count it in the same way.
 
 **Iterating on solved capacities.** The single-shot mode above sizes VRE with the demand-match default. To instead feed a solve's *realised* investments back into the selection, use the iteration driver, which reselects and re-solves until the representative set stabilises:
 
@@ -552,7 +599,11 @@ python -m flextool.representative_periods.preprocess <db_url> <scenario> <n_rp> 
 python -m flextool.representative_periods.netload_iterate <db_url> <scenario> --n-rp 5 --period-length 168 --iterations 3 [--keep-best]
 ```
 
-Each iteration runs an invest-only solve and feeds its invested capacities into the next net-load selection; the loop stops early once the selected set stops changing. `--keep-best` additionally dispatches each mature iteration over the full year and keeps the representative set with the lowest full-year cost. Run `... netload_iterate --help` for the full flag list (`--invest-solves`, `--dispatch-solves`, `--vre-penetration`, `--work-dir`, `--output-location`, `--alternative-name`, `--warm-start`).
+Each iteration runs an invest-only solve and feeds its invested capacities into the next net-load selection; the loop stops early once the selected set stops changing. `--keep-best` additionally dispatches each mature iteration over the full year and keeps the representative set with the lowest full-year cost. Run `... netload_iterate --help` for the full flag list (`--invest-solves`, `--dispatch-solves`, `--vre-penetration`, `--work-dir`, `--output-location`, `--alternative-name`, `--warm-start`). The iteration puts its alternative on top of the scenario, as `--add-to-scenario` above, and does not start when one of your own above it sets the periods of the investment solves.
+
+While it runs, the scenario also has the alternative `<alternative>_solves`, which chooses the solves of the moment. The iteration removes it at its end. When the iteration is killed, the alternative stays, and a run of the scenario solves only these solves: start the iteration again, which first removes it, or remove it yourself. If the iteration stops because it cannot tell such an alternative from one of yours, remove it or give yours another name.
+
+Do not write to the database while the iteration runs: it waits at most 10 minutes for another program. Ctrl+C stops the iteration, also during such a wait: it then removes `<alternative>_solves`, for which it waits a few seconds when the database is in use, and says so when it could not. When the iteration ends early after its first solve (Ctrl+C, a failed solve, a database that stays in use), it saves what the iterations gave in `netload_reports/<result folder>/iterations_not_finished.csv` under the output location. The next iteration renames that file to `iterations_not_finished_previous.csv`, and one that finishes removes both.
 
 ### How to add an energy margin for investment adequacy
 

@@ -155,75 +155,45 @@ def test_rp_job_streams_and_succeeds(tmp_path: Path, monkeypatch) -> None:
     assert "rp preprocess done" in job.stdout_lines
 
 
-def test_rp_on_success_hook_runs_after_success(tmp_path: Path, monkeypatch) -> None:
-    """The RP ``on_success(scenario)`` hook fires once, with the scenario name,
-    only after the subprocess exits 0."""
-    script = "import sys; print('rp ok'); sys.exit(0)"
-    monkeypatch.setattr(cj, "build_rp_command", lambda *a, **k: _fake_argv(script))
-    mgr = _make_manager(tmp_path)
-    runner = _SerialRunner("test")
-    calls: list[str] = []
+def _rp_then_calibration(tmp_path: Path, monkeypatch, rp_script: str, *, scenario: str = "base", db_url: str = "sqlite:///m.sqlite"):
+    """A selection for the scenario *base* of m.sqlite and, while it waits for its start, a calibration; both jobs at their end."""
+    monkeypatch.setattr(cj, "build_rp_command", lambda *a, **k: _fake_argv(rp_script))
+    monkeypatch.setattr(cj, "build_calibrate_command", lambda *a, **k: _fake_argv(
+        f"import pathlib; print('selection done:', pathlib.Path({str(tmp_path / 'done')!r}).exists())"))
+    mgr, rp_runner, runner = _make_manager(tmp_path), _SerialRunner("rp"), _SerialRunner("calibrate")
+    launch_rp_jobs(mgr, python_exe=sys.executable, project_path=tmp_path, runner=rp_runner, jobs=[
+        RpJobSpec(db_url="sqlite:///m.sqlite", scenario="base", n_rp=4, period_length=24, add_to_scenario=True)])
+    spec = _calib_spec(scenario)
+    spec.db_url = db_url
+    launch_calibration_jobs(mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner, jobs=[spec])
+    rp_runner.wait(timeout=30), runner.wait(timeout=30)
+    return mgr, _find_job(mgr, "rp:base"), _find_job(mgr, f"calibrate:{scenario}_1"), runner
 
-    launch_rp_jobs(
-        mgr, python_exe=sys.executable, project_path=tmp_path,
-        jobs=[RpJobSpec(
-            db_url="sqlite:///m.sqlite", scenario="base", n_rp=4,
-            period_length=24, on_success=calls.append,
-        )],
-        runner=runner,
-    )
+
+def test_a_calibration_waits_for_the_selection_of_its_scenario(tmp_path: Path, monkeypatch) -> None:
+    write = f"import pathlib, time; time.sleep(0.5); pathlib.Path({str(tmp_path / 'done')!r}).touch()"
+    _, rp, calibration, _ = _rp_then_calibration(tmp_path, monkeypatch, write)
+    assert (rp.status, calibration.status) == (JobStatus.SUCCESS, JobStatus.SUCCESS)
+    assert "selection done: True" in calibration.stdout_lines
+
+
+def test_a_calibration_does_not_run_after_a_selection_that_failed(tmp_path: Path, monkeypatch) -> None:
+    """The scenario did not get the periods: the selection failed, and the calibration that was queued with it.  One that is
+    started after that runs: the user has seen it."""
+    mgr, rp, calibration, runner = _rp_then_calibration(tmp_path, monkeypatch, "import sys; sys.exit(1)")
+    assert (rp.status, calibration.status) == (JobStatus.FAILED, JobStatus.FAILED)
+    assert not any("selection done" in line for line in calibration.stdout_lines)
+    assert "Not started: the job 'RP: base'" in calibration.stdout_lines[0]
+    again = _calib_spec("base")
+    again.db_url = "sqlite:///m.sqlite"
+    launch_calibration_jobs(mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner, jobs=[again])
     runner.wait(timeout=30)
-
-    assert _find_job(mgr, "rp:base").status == JobStatus.SUCCESS
-    assert calls == ["base"]
+    assert mgr.get_jobs()[-1].status == JobStatus.SUCCESS
 
 
-def test_rp_on_success_hook_skipped_on_failure(tmp_path: Path, monkeypatch) -> None:
-    """A failed RP subprocess must NOT run the post-success hook."""
-    script = "import sys; sys.exit(1)"
-    monkeypatch.setattr(cj, "build_rp_command", lambda *a, **k: _fake_argv(script))
-    mgr = _make_manager(tmp_path)
-    runner = _SerialRunner("test")
-    calls: list[str] = []
-
-    launch_rp_jobs(
-        mgr, python_exe=sys.executable, project_path=tmp_path,
-        jobs=[RpJobSpec(
-            db_url="sqlite:///m.sqlite", scenario="base", n_rp=4,
-            period_length=24, on_success=calls.append,
-        )],
-        runner=runner,
-    )
-    runner.wait(timeout=30)
-
-    assert _find_job(mgr, "rp:base").status == JobStatus.FAILED
-    assert calls == []
-
-
-def test_rp_on_success_hook_error_surfaces_in_log(tmp_path: Path, monkeypatch) -> None:
-    """A hook that raises is caught and streamed into the job log, and does
-    not flip the recorded success or crash the worker."""
-    script = "import sys; print('rp ok'); sys.exit(0)"
-    monkeypatch.setattr(cj, "build_rp_command", lambda *a, **k: _fake_argv(script))
-    mgr = _make_manager(tmp_path)
-    runner = _SerialRunner("test")
-
-    def _boom(_scenario: str) -> None:
-        raise RuntimeError("wiring exploded")
-
-    launch_rp_jobs(
-        mgr, python_exe=sys.executable, project_path=tmp_path,
-        jobs=[RpJobSpec(
-            db_url="sqlite:///m.sqlite", scenario="base", n_rp=4,
-            period_length=24, on_success=_boom,
-        )],
-        runner=runner,
-    )
-    runner.wait(timeout=30)
-
-    job = _find_job(mgr, "rp:base")
-    assert job.status == JobStatus.SUCCESS
-    assert any("wiring exploded" in line for line in job.stdout_lines)
+def test_a_failed_selection_does_not_stop_the_calibration_of_another_scenario(tmp_path: Path, monkeypatch) -> None:
+    _, rp, calibration, _ = _rp_then_calibration(tmp_path, monkeypatch, "import sys; sys.exit(1)", db_url="sqlite:///other.sqlite")
+    assert (rp.status, calibration.status) == (JobStatus.FAILED, JobStatus.SUCCESS)
 
 
 # --------------------------------------------------------------------------- #

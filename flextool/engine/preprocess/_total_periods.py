@@ -2,7 +2,7 @@
 order they come, and which part of the years behind each total is reached (``_period_reach`` tells it per period)."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 import polars as pl
 
@@ -38,26 +38,6 @@ def co2_totals_given(provider) -> dict[str, dict["str | None", float]]:
         name = pl.lit(None, dtype=pl.Utf8) if period is None else pl.col(period).cast(pl.Utf8)
         for group, at, total in rows.select(pl.col("group").cast(pl.Utf8), at=name, total=pl.col(value).cast(pl.Float64)).iter_rows():
             out.setdefault(group, {})[at] = total
-    return out
-
-
-def period_order(run: Sequence[str], solves: Iterable[Sequence[str]], listed: Iterable[str] = ()) -> list[str]:
-    """The periods *run* in the order of time, as far as the input tells it: the order inside each solve of *solves*;
-    where that does not tell, the order of *listed* (the periods of the limit's own map); last, the order of the run
-    (*run*: the periods as the solves of the run meet them).  Solves that contradict each other tell nothing."""
-    earlier: dict[str, set[str]] = {p: set() for p in run}
-    for periods in solves:
-        own = [p for p in dict.fromkeys(periods) if p in earlier]
-        for before, after in zip(own, own[1:]):
-            earlier[after].add(before)
-    place = {p: k for k, p in enumerate(listed)}
-    rank = {p: (place.get(p, len(place)), k) for k, p in enumerate(earlier)}
-    out: list[str] = []
-    left = sorted(earlier, key=rank.__getitem__)
-    while left:
-        waiting = set(left)
-        out.append(next((p for p in left if not earlier[p] & waiting), left[0]))
-        left.remove(out[-1])
     return out
 
 

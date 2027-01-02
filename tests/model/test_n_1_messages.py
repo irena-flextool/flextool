@@ -54,8 +54,8 @@ def test_unserved_energy_behind_lines_that_are_full_after_an_outage(tmp_path_fac
     """One warning for the solve, also for its two rolls."""
     _write(tmp_path_factory, "n1m_full", triangle(140.0, units=GA, extra=extra))
     [said] = _unserved(coded_log())
-    assert said.startswith(f"solve '{SOLVE}' has unserved energy; N-1 limits may be the cause: 2 steps, worst 40 MW at B in p2020, t0001; to find out, solve with "
-                           "reduce_network_detail_method n_1 or a lower penalty_n_1_overload")
+    assert said == (f"solve '{SOLVE}' has unserved energy; N-1 limits may be the cause: 2 steps, worst 40 MW at B in p2020, t0001; to find out, solve with "
+                    "reduce_network_detail_method n_1 or a lower penalty_n_1_overload ('B') [W-0419]")
 
 
 @pytest.mark.parametrize("demand, extra", [
@@ -75,7 +75,7 @@ def _scarce() -> tuple[list, list]:
 
 
 def _whole_start_ups(model: tuple[list, list]) -> tuple[list, list]:
-    """gA as four units of 100 MW that start whole: the solve has no prices."""
+    """gA as four units of 100 MW that start whole: the prices are those with one of them online, which has nothing to spare."""
     more = {"startup_method": "integer", "existing": 4.0, "virtual_unitsize": 100.0, "startup_cost": 1.0}
     return model[0], [v for v in model[1] if v[:3] != ["unit", "gA", "existing"]] + [["unit", "gA", name, b64(value)] for name, value in more.items()]
 
@@ -89,7 +89,7 @@ def test_power_that_is_scarce_beside_a_network_with_enough(tmp_path_factory, cod
 
 
 @pytest.mark.parametrize("model, nodes", [(_scarce(), []), (triangle(140.0, units=GA), ["B"])], ids=["scarce", "behind full lines"])
-def test_a_solve_without_prices_looks_for_unused_power(tmp_path_factory, coded_log, model, nodes) -> None:
+def test_a_solve_with_integers_looks_for_unused_power(tmp_path_factory, coded_log, model, nodes) -> None:
     _write(tmp_path_factory, "n1m_whole", _whole_start_ups(model))
     said = _unserved(coded_log())
     assert len(said) == len(nodes) and all(f"worst 40 MW at {n} in p2020, t0001;" in line for n, line in zip(nodes, said, strict=True))

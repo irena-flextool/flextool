@@ -28,6 +28,8 @@ import shutil
 from collections.abc import Iterable
 from pathlib import Path, PurePath
 
+from flextool.source_kinds import SourceKind, kind_of_file
+
 logger = logging.getLogger(__name__)
 
 #: Empty on ``main`` and in releases; ``v<NN>test`` on a release-candidate test branch.  ``publish.yml`` refuses to
@@ -46,8 +48,6 @@ PLOT_COMPARISONS = "output_plot_comparisons"
 PARQUET_COMPARISON = "output_parquet_comparison"
 RESULTS_DB = "results.sqlite"
 SETTINGS = "settings.yaml"
-#: The file extensions of an input source (a file of ``input_sources/`` with another one is not listed).
-INPUT_SUFFIXES = frozenset({".xlsx", ".ods", ".sqlite"})
 
 #: A test copy of any test build, or a file made from one (``a.v85test_v85.sqlite``): the mark in the file stem.
 _TEST_COPY = re.compile(r"\.v\d+test(?:[._]|$)")
@@ -131,6 +131,12 @@ def intermediate_db(project_path: Path, source_path: Path) -> Path:
     return project_path / "intermediate" / f"{source_path.stem}{'' if internal else '.external'}.sqlite"
 
 
+def run_database(project_path: Path, source_path: Path, kind: SourceKind) -> Path:
+    """The database that the scenarios of the input source *source_path* of kind *kind* are read from: the file
+    itself, or the one it is converted to (:func:`intermediate_db`, which may not exist yet)."""
+    return intermediate_db(project_path, source_path) if kind.converted_to_run else source_path
+
+
 def settings_file(project_path: Path) -> Path:
     """The project settings file to read and write: while the mode is on ``settings.<tag>.yaml``, seeded once from
     ``settings.yaml`` so the project keeps its settings."""
@@ -170,12 +176,6 @@ def is_listed(path: PurePath) -> bool:
     return not is_test_copy(path) or (active() and is_copy(path))
 
 
-def is_used(path: PurePath) -> bool:
-    """Whether this build reads the project database *path* (input source or its conversion): while the mode is on
-    only its own copies, otherwise everything but test copies."""
-    return is_copy(path) if active() else not is_test_copy(path)
-
-
 def copy_path(original: Path) -> Path:
     return original.with_name(f"{original.stem}.{TEST_BUILD_TAG}{original.suffix}")
 
@@ -193,7 +193,7 @@ def _schema_stale(path: Path) -> bool:
     ``.sqlite`` at the current data version whose entity classes, definitions or list members differ from this
     FlexTool's schema with core and the database's installed extensions (``db_migration.head.schema_differs_ro``).  Read read-only; ``False`` when it cannot be
     read."""
-    if path.suffix.lower() != ".sqlite":
+    if not kind_of_file(path).upgraded:
         return False
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_migration.head import schema_differs_ro

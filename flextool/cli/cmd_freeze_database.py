@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from flextool.run_input import refuse_nodal_file
 from flextool.update_flextool.frozen import (
     MAX_LABEL_LENGTH,
     FreezeError,
@@ -31,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("database", help="The .sqlite file (a path or a sqlite:/// URL)")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--label", help=f"Freeze the database with this label (at most {MAX_LABEL_LENGTH} "
-                                        "characters, no '|'), e.g. \"UAE reference 1.0\"")
+                                        "characters, no '|'), e.g. \"reference 1.0\"")
     action.add_argument("--unfreeze", action="store_true", help="Remove the frozen marker")
     action.add_argument("--status", action="store_true", help="Print the frozen marker and the data version")
     return parser
@@ -39,6 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    refuse_nodal_file(args.database)
     path = sqlite_path_from(args.database)
     if path is None or not path.is_file():
         print(f"No sqlite file at {args.database}", file=sys.stderr)

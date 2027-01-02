@@ -152,7 +152,7 @@ def _windows(tmp_path: Path) -> dict[str, tuple[type, Callable[[tk.Misc], object
         "group picker": (GroupPickerDialog, lambda h: GroupPickerDialog(h, [{"name": "g1"}], [])),
         "file picker": (FilePickerDialog, lambda h: FilePickerDialog(h, initialdir=tmp_path)),
         "update": (UpdateDialog, lambda h: UpdateDialog(
-            h, install_description="a test install", is_git=False, toolbox_installed=False,
+            h, version="1.0", install_description="a test install", is_git=False, blockers_fn=list,
             check_on_startup=False, update_available=None, check_fn=lambda: False,
             post_to_main=lambda *a, **k: None)),
         "add": (AddDialog, lambda h: AddDialog(h, project)),

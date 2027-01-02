@@ -52,9 +52,9 @@ def _co2_annual_cap_with_carry(d) -> Param:
     cap[g,d] = co2_max_annual[g,d]·f_d_k[d] − co2_cum_realized_tonnes[g,α(d)] / period_share[d]
 
     Under ``co2_max_nested_method`` *cap_from_upper_level* with a plan from the containing solve, the first term is
-    Q_per[g,α(d)] / period_share[d] instead (``p_co2_plan_quota_annual``, tonnes: the upper solve's planned CO2 up to
-    this roll's horizon end plus its unused allowance spread by hours; ``solve._run_model._nested_co2``), less the tiers of a
-    fee ladder that a plan above the cap has used (:func:`_used_tiers`).
+    Q_per[g,α(d)] / period_share[d] instead (``p_co2_plan_quota_annual``, tonnes: what was realized in the period before
+    the upper solve, plus the upper solve's planned CO2 up to this roll's horizon end, plus its unused allowance spread by hours;
+    ``solve._run_model._nested_co2``), less the tiers of a fee ladder that a plan above the cap has used (:func:`_used_tiers`).
 
     α(d) is the period label of a forecast branch period d (d itself otherwise): the realization solve carries
     the realized tonnes under the label, and share, f_d_k and the realized tonnes of a forecast come from α(d)
@@ -135,7 +135,8 @@ def _eq_co2_max_annual(b: _Build) -> None:
     #   − f_d_k[d] · Σ_tier vq_co2_max_annual[g,tier,d]   on the left, on the (g,d) with fee_above_co2_max_annual in d
     #   ∀ (g,d) ∈ group_d_co2_capped;   w = step_duration · timestep_weight / period_share
     #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
-    #   Q_per[g,d] = P_U[g,d](h) + M_per[g,d]·f_U[d](h): the containing solve U's cumulative planned tonnes of d at
+    #   Q_per[g,d] = R_U[g,d] + P_U[g,d](h) + M_per[g,d]·f_U[d](h): the tonnes realized in d before the containing
+    #     solve U, plus U's cumulative planned tonnes of d, from its own first step of d, at
     #     this roll's horizon end h (linear by hours inside a U step), plus U's unused allowance
     #     M_per = max(0, RHS_U[g,d]·period_share_U[d] − P_U[g,d](end of d)) times the share of U's hours of d reached
     #   group_d_co2_capped = the capped groups × the periods of dt, without the (g,d) where co2_max_annual = inf

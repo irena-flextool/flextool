@@ -12,11 +12,13 @@ w weighs what a step uses (costs, emissions, purchases), h is what the step coun
 that the run has reached (annual limits, ladders, fees): use and allowance go at the same pace, and the shares of the rolls add
 up to 1.  In a period without unequal weights h is the step's duration, which the readers take by themselves
 (``_period_reach.counted_hours``).  A period that several solves realize parts of has one set of weights, that of the first solve
-that holds a step (:meth:`StepWeights.share`): there the weights of a later solve can have another mean than 1.  A forecast
+that holds a step (:meth:`StepWeights.share`): there the weights of a later solve can have another mean than 1.  A solve that only
+plans such a period keeps its own weights, times one factor that makes its h add up to those of the time it stands for.  A forecast
 branch period has the weights of the period it branches from."""
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from math import isclose
 from typing import Any
 
 import polars as pl
@@ -100,48 +102,88 @@ class StepWeights:
             self._made[solve] = (weights, hours)
         return self._made[solve]
 
-    def share(self, sharers: Mapping[str, Sequence[str]], span: Callable) -> None:
+    def share(self, sharers: Mapping[str, Sequence[str]], span: Callable, planners: "Mapping[str, Mapping[str, Mapping]] | None" = None,
+              fixing: Collection[str] = ()) -> None:
         """One set of weights for each period that several solves realize parts of: *sharers* ``{period: [complete solve]}`` in
         run order.  A step has the w and h of the first of them that holds it, compared by time (*span*,
         ``_realized_overlap.spans_of_time_index``); a step of another length has the mean w and the sum of h of the original
         steps it covers.  The steps that a solve adds to the period stand for their own hours, by the solve's own weights
         (mean 1 over the added original steps).  So the hours of the period are the hours of time in it, whichever solve
         realizes them.  When all the steps that a solve could take weigh 0 in the earlier ones, these do not stand for them, and
-        they count as added.  Nothing changes in a period without unequal weights."""
+        they count as added.
+
+        *planners* ``{period: {solve: {lower solve: [steps]}}}``: the solves that hold the period and realize nothing of it, with the
+        steps that the solves below them realize.  They change no other solve.  A planner stands for the time that it holds and the
+        time that is realized below it.  Its w are its own, times the factor that makes its h add up to those of that time.  The factor cancels in
+        its costs (costs / period share); its limits are what the earlier solves left.  A market stage in *fixing* has its decisions fixed hour by
+        hour in the later stages, so it takes the weights of its steps as a sharer does.  A planner with representative periods, or
+        whose time has its weight from a solve with them, is left as it is: the two kinds have no common weight."""
         for period, solves in sharers.items():
             unequal = {solve for solve in solves if any(p == period for p, _t in self._of_solve(solve)[1])}
-            if not unequal:
-                continue
             held: dict[Any, tuple[float, float, str]] = {}   # original step: w, h, the solve they come from
             for solve in solves:
-                timeset = dict(self._solves.timesets_used_by_solves[solve])[period]
-                steps = self._steps(solve)[period]
-                originals = self._originals(solve, steps)
-                own = self._original_weights(solve, timeset, steps)
-                at = {t: key for step, of in zip(steps, originals) for (t, _h), key in zip(of, _places(span, period, step, of))}
-                lengths = dict(cell for of in originals for cell in of)
-                taken = {t: held[at[t]] for t in at if at[t] in held}
-                if not any(w > 0.0 for w, _h, _source in taken.values()):
-                    taken = {}    # the earlier solves do not stand for these steps
+                at, lengths, own = self._original_steps(solve, period, span)
+                taken, added = self._taken_and_added(solve, held, at, lengths, own)
                 self._check_common_weights(period, solve, {source for _w, _h, source in taken.values()}, unequal)
-                added = _mean_one({t: own.get(t, 1.0) for t in at if t not in taken}, zero=0.0)
-                held.update({at[t]: (added[t], h, solve) for t, h in
-                             zip(added, _counted([(w, lengths[t]) for t, w in added.items()]))})
-                if not taken:
-                    continue
-                w_of, h_of = ({t: held[at[t]][k] for t in at} for k in (0, 1))
-                weights, hours = self._of_solve(solve)
-                weights.update({(period, step.timestep): w for step, w in zip(steps, self._of_steps(solve, steps, w_of))})
-                hours.update({(period, step.timestep): sum(h_of[t] for t, _h in of) for step, of in zip(steps, originals)})
-                self._mean[solve, period] = sum(w_of.values()) / len(w_of)
+                held.update({at[t]: cell for t, cell in added.items()})
+                self._set(solve, period, {**taken, **added})
+            for solve, below in (planners or {}).get(period, {}).items():
+                at, lengths, own = self._original_steps(solve, period, span)
+                if solve in fixing:
+                    taken, added = self._taken_and_added(solve, held, at, lengths, own)
+                    time, cells = list(taken.values()), {**taken, **added}
+                else:
+                    realized = {place for lower, steps in below.items() for step, of in zip(steps, self._originals(lower, steps))
+                                for place in _places(span, period, step, of)}
+                    time = [held[place] for place in realized.union(at.values()) if place in held]
+                    hours = sum(h for _w, h, _source in time)
+                    factor = (hours + sum(lengths[t] for t in at if at[t] not in held)) / sum(lengths.values()) if hours > 0.0 and at else 1.0
+                    w_of = {t: own.get(t, 1.0) * factor for t in at}
+                    cells = {t: (w_of[t], h, solve) for t, h in zip(at, _counted([(w_of[t], lengths[t] * factor) for t in at]))}
+                if not any(self._representative(of, period) for of in {solve, *(source for _w, _h, source in time)}):
+                    self._set(solve, period, cells)
+
+    def _original_steps(self, solve: str, period: str, span: Callable) -> tuple[dict, dict, dict]:
+        """Of the original steps of *period* in *solve*: the places (:func:`_places`), the hours, and w by its own weights (empty without)."""
+        steps = self._steps(solve)[period]
+        originals = self._originals(solve, steps)
+        return ({t: place for step, of in zip(steps, originals) for (t, _h), place in zip(of, _places(span, period, step, of))},
+                dict(cell for of in originals for cell in of),
+                self._original_weights(solve, dict(self._solves.timesets_used_by_solves[solve])[period], steps))
+
+    @staticmethod
+    def _taken_and_added(solve: str, held: dict, at: dict, lengths: dict, own: dict) -> tuple[dict, dict]:
+        """``{original step: (w, h, source)}`` of the steps that *solve* takes from *held*, and of those that it adds."""
+        taken = {t: held[at[t]] for t in at if at[t] in held}
+        if not any(w > 0.0 for w, _h, _source in taken.values()):
+            taken = {}    # the earlier solves do not stand for these steps
+        added = _mean_one({t: own.get(t, 1.0) for t in at if t not in taken}, zero=0.0)
+        return taken, {t: (added[t], h, solve) for t, h in zip(added, _counted([(w, lengths[t]) for t, w in added.items()]))}
+
+    def _set(self, solve: str, period: str, cells: dict) -> None:
+        """Give the steps of *period* in *solve* the w and h of *cells* ``{original step: (w, h, source)}``, unless it has them."""
+        weights, hours = self._of_solve(solve)
+        steps = self._steps(solve)[period]
+        w_of = self._of_steps(solve, steps, {t: cells[t][0] for of in self._originals(solve, steps) for t, _h in of})
+        h_of = [sum(cells[t][1] for t, _h in of) for of in self._originals(solve, steps)]
+        if all(isclose(w, weights.get((period, step.timestep), 1.0), rel_tol=1e-9) and isclose(h, self.hours(solve, period, step), rel_tol=1e-9)
+               for step, w, h in zip(steps, w_of, h_of)):
+            return
+        weights.update({(period, step.timestep): w for step, w in zip(steps, w_of)})
+        hours.update({(period, step.timestep): h for step, h in zip(steps, h_of)})
+        self._mean[solve, period] = sum(w for w, _h, _source in cells.values()) / len(cells)
+
+    def _representative(self, solve: str, period: str) -> bool:
+        """Whether the timeset of *period* in *solve* has representative periods."""
+        return dict(self._solves.timesets_used_by_solves[solve])[period] in self._timeline.rp_weights
 
     def _check_common_weights(self, period: str, solve: str, earlier: set[str], unequal: set[str]) -> None:
         """Stop the run where a step of a shared period has the weight of a representative period in *solve* or in one of the
         *earlier* solves that hold it and *unequal* ``timeset_weights`` in another: the two do not say the same about it."""
         for other in sorted(earlier):
             for rp, weighted in ((other, solve), (solve, other)):
-                timeset = dict(self._solves.timesets_used_by_solves[rp])[period]
-                if weighted in unequal and timeset in self._timeline.rp_weights:
+                if weighted in unequal and self._representative(rp, period):
+                    timeset = dict(self._solves.timesets_used_by_solves[rp])[period]
                     raise FlexToolConfigError(
                         f"Solves '{other}', '{solve}' realize parts of period '{period}' and hold the same time steps, but "
                         f"timeset '{timeset}' of solve '{rp}' has representative_period_weights and that of solve '{weighted}' "
@@ -149,7 +191,7 @@ class StepWeights:
                         "(realized_periods), or use the same kind of weights in the timesets of both solves.")
 
     def period_hours(self, solve: str) -> dict[str, float]:
-        """``{period: Σ h}`` of the periods in which *solve* has the weights of earlier solves (:meth:`share`)."""
+        """``{period: Σ h}`` of the periods in which *solve* has other hours than its own weights give (:meth:`share`)."""
         hours = self._of_solve(solve)[1]
         return {period: sum(h for (p, _t), h in hours.items() if p == period) for s, period in self._mean if s == solve}
 

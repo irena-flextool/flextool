@@ -81,6 +81,34 @@ def test_a_template_chosen_as_reference_is_copied(dialog: _Dialog):
     assert dialog.asked == []
 
 
+def test_a_new_workbook_has_the_groups_that_the_user_chooses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The picker gets FlexTool's parameter groups with their order and color; the workbook has the chosen ones."""
+    from openpyxl import load_workbook
+
+    from flextool.gui.dialogs import extensions_dialog, group_picker
+
+    shown: list[dict] = []
+    monkeypatch.setattr(extensions_dialog, "ask_new_database_extensions", lambda *_a: [])
+    monkeypatch.setattr(group_picker, "GroupPickerDialog",
+                        lambda _parent, groups, _required: shown.extend(groups) or SimpleNamespace(result=["basics"]))
+    said: list[str] = []
+    dialog = object.__new__(add_dialog.AddDialog)
+    dialog._input_dir = tmp_path
+    dialog._xlsx_name_var = SimpleNamespace(get=lambda: "new")
+    dialog._say = said.append
+    dialog._on_add_xlsx()
+
+    assert said == ["'new.xlsx' is now in the input sources."] and dialog.result is True
+    by_name = {group["name"]: group for group in shown}
+    assert {"basics", "model", "timeline", "solve_basics"} <= set(by_name)
+    assert all(isinstance(group["priority"], int) and group["color"] for group in shown)
+    book = load_workbook(tmp_path / "new.xlsx", read_only=True)
+    try:
+        assert book.sheetnames[0] == "navigate" and "node_c" in book.sheetnames
+    finally:
+        book.close()
+
+
 def test_several_templates_get_one_notice(dialog: _Dialog):
     second = dialog.template.with_name("second.sqlite")
     second.write_bytes(b"time")

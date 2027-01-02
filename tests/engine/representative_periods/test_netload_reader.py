@@ -13,12 +13,24 @@ from pathlib import Path
 import pytest
 from spinedb_api import Array, Map
 
-from flextool.representative_periods.netload_inputs import VreUnit, _print_unit_count_capacity_note, read_netload_inputs
+from flextool.input_data import load_input
+from flextool.representative_periods._built_in_storages import built_in_storages
+from flextool.representative_periods.netload_inputs import (
+    NetloadInputs,
+    VreUnit,
+    _print_unit_count_capacity_note,
+    read_netload_inputs,
+)
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import new_db
 
 _KEYS = ["t01", "t02", "t03", "t04"]
+
+
+def _inputs(url: str) -> NetloadInputs:
+    data = load_input(url, alternatives="all")
+    return read_netload_inputs(data, built_in_storages(data))
 
 
 @pytest.fixture
@@ -93,8 +105,7 @@ def netload_db(tmp_path: Path) -> str:
 
 def test_reader_node_granularity_fallback(netload_db: str):
     """No group flag exists yet → per-node granularity, each node its own unit."""
-    with open_database_mapping(netload_db) as db:
-        inputs = read_netload_inputs(db)
+    inputs = _inputs(netload_db)
 
     assert inputs.granularity == "node"
     # Every node is its own aggregation unit (sorted).
@@ -110,8 +121,7 @@ def test_reader_vre_set_and_default_upper_limit(netload_db: str, capsys):
     With virtual_unitsize, existing is the number of units: wind's capacity is 3 × 1.5 = 4.5.  solar has no
     virtual_unitsize, so its existing 2.0 is the capacity.  The reader names wind (virtual_unitsize ≠ 1) in a note.
     """
-    with open_database_mapping(netload_db) as db:
-        inputs = read_netload_inputs(db)
+    inputs = _inputs(netload_db)
     notes = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("Note: net-load clustering")]
     assert len(notes) == 1, notes
     assert "wind (3 × 1.5 = 4.5 MW)" in notes[0]
@@ -135,8 +145,7 @@ def test_reader_vre_set_and_default_upper_limit(netload_db: str, capsys):
 
 
 def test_reader_demand_and_profiles(netload_db: str):
-    with open_database_mapping(netload_db) as db:
-        inputs = read_netload_inputs(db)
+    inputs = _inputs(netload_db)
 
     # Demand: time-varying inflow on n_load, no scalar demand.
     assert inputs.demand_ts["n_load"] == [
@@ -168,8 +177,7 @@ def test_reader_end_to_end_builds_matrix(netload_db: str):
         demand_match_default_caps,
     )
 
-    with open_database_mapping(netload_db) as db:
-        inputs = read_netload_inputs(db)
+    inputs = _inputs(netload_db)
 
     default_caps = demand_match_default_caps(inputs, _KEYS)
     # Only the investable VRE unit (wind) is sized by the demand-match default.
@@ -201,8 +209,7 @@ def test_a_split_unit_gives_each_node_its_share(tmp_path: Path) -> None:
                  parameter_values=[*(["node", n, "inflow", Map(keys, [-100.0, -mw]), "base"] for n, mw in (("A", 130.0), ("B", 120.0))), ["profile", "p", "profile", Map(keys, [0.5, 1.0]), "base"],
                                    ["timeline", "main", "timestep_duration", Map(keys, [1.0, 1.0]), "base"], ["unit", "wind", "existing", 100.0, "base"],
                                    *(["unit__outputNode", ["wind", n], "fixed_flow_share", share, "base"] for n, share in (("A", 0.6), ("B", 0.4)))])
-    with open_database_mapping(url) as db:
-        inputs = read_netload_inputs(db)
+    inputs = _inputs(url)
     wind = inputs.vre["wind"]
     assert (wind.share_at({"A"}), wind.share_at({"B"}), wind.share_at({"A", "B"})) == pytest.approx((0.6, 0.4, 1.0))
     matrix, _periods, names = build_netload_matrix(inputs, {"wind": 100.0}, keys, 1)
@@ -221,7 +228,7 @@ def test_unit_count_note_skips_unset_virtual_unitsize(capsys):
 def test_reader_array_inflow_skipped(tmp_path, capsys):
     """An Array-typed inflow (keyless value list) is skipped, not crashed on.
 
-    ``params_to_dict`` returns an ``Array`` as a bare list of values (no keys),
+    ``plain_values`` returns an ``Array`` as a bare list of values (no keys),
     which the downstream ``for key, value in ts`` unpack cannot consume. The
     reader must detect the non-``(key, value)`` shape and skip it with a warning.
     """
@@ -238,8 +245,7 @@ def test_reader_array_inflow_skipped(tmp_path, capsys):
                      ["node", "n_array", "inflow", Array([-1.0, -2.0, -3.0, -4.0]), "base"],
                  ])
 
-    with open_database_mapping(url) as db:
-        inputs = read_netload_inputs(db)  # must not raise
+    inputs = _inputs(url)  # must not raise
 
     out = capsys.readouterr().out
     assert "Skipping the inflow of 'n_array': an Array" in out
@@ -291,8 +297,7 @@ def test_reader_group_granularity(tmp_path: Path, capsys):
     """Flagged groups become aggregation units; 'no' groups are excluded, a
     shared node is counted in each flagged group and triggers a warning."""
     url = _build_grouped_db(tmp_path)
-    with open_database_mapping(url) as db:
-        inputs = read_netload_inputs(db)
+    inputs = _inputs(url)
 
     # (a) granularity flips to group.
     assert inputs.granularity == "group"
@@ -325,8 +330,7 @@ def test_reader_flag_present_but_all_no_falls_back(tmp_path: Path):
                      ["group", "r_off", "use_for_representative_periods", "no", "base"],
                  ])
 
-    with open_database_mapping(url) as db:
-        inputs = read_netload_inputs(db)
+    inputs = _inputs(url)
 
     # (d) no flagged group → per-node; every node is its own unit.
     assert inputs.granularity == "node"
@@ -334,18 +338,12 @@ def test_reader_flag_present_but_all_no_falls_back(tmp_path: Path):
 
 
 def test_reader_flag_undefined_falls_back(tmp_path: Path):
-    """A pre-v68 DB (flag definition absent) still falls back to per-node.
-
-    Simulates the un-migrated schema window by removing the
-    ``use_for_representative_periods`` parameter definition after building a
-    current-schema DB: the reader's definition-probe must detect the genuine
-    absence and use the per-node fallback without raising.
-    """
+    """A database without the extension *complex solves*, which has ``use_for_representative_periods``, is read per
+    node."""
     url = new_db(tmp_path / "no_flag_def.sqlite", alternatives=[["base", ""]],
                  entities=[["node", ["n_p"], None], ["node", ["n_q"], None]])
 
     with open_database_mapping(url) as db:
-        # Remove the flag definition to emulate a pre-v68 database.
         pdef = db.get_parameter_definition_item(
             entity_class_name="group",
             name="use_for_representative_periods",
@@ -355,12 +353,11 @@ def test_reader_flag_undefined_falls_back(tmp_path: Path):
         db.commit_session("drop rp flag definition")
 
     with open_database_mapping(url) as db:
-        # Definition gone → probe returns falsy → per-node, no raise.
         assert not db.get_parameter_definition_item(
             entity_class_name="group",
             name="use_for_representative_periods",
         )
-        inputs = read_netload_inputs(db)
+    inputs = _inputs(url)
 
     assert inputs.granularity == "node"
     assert inputs.units_by_group == {"n_p": ["n_p"], "n_q": ["n_q"]}

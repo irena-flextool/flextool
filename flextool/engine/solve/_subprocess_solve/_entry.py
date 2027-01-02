@@ -34,6 +34,7 @@ def solve_via_subprocess(
     run_options: "RunOptions | None" = None,
     option_layers: Mapping[str, str] | None = None,
     pre_run_check: Any = None,
+    second_solve: Any = None,
 ) -> "Solution":
     """Solve *problem* via the appropriate CLI subprocess; return a Solution.
 
@@ -81,6 +82,9 @@ def solve_via_subprocess(
         :meth:`Problem.write_mps` on the LP before the file is written (a raise
         leaves no file and no child); the options it returns are added to the
         child's option file.
+    second_solve
+        HiGHS only, of a problem with integers: ``(variables, constraints) -> dict``, what the child
+        needs to solve it once more with the integers fixed (:class:`~._highs_subprocess.SecondSolve`).
 
     Returns
     -------
@@ -104,7 +108,7 @@ def solve_via_subprocess(
         return _solve_highs_subprocess(
             problem, options, solve_name=solve_name, logger=logger,
             work_folder=work_folder, run_options=run_options,
-            pre_run_check=pre_run_check,
+            pre_run_check=pre_run_check, second_solve=second_solve,
         )
     if solver_name in _SCRIPTS:
         return _solve_commercial_subprocess(

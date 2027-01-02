@@ -1180,7 +1180,8 @@ def _push_unscaled_to_highs(
     # And the HiGHS info + tolerances the solver-outcome note reads.
     from flextool.engine.solve._solver_outcome import snapshot_highs_outcome
     try:
-        sol.pre_unscale_highs_outcome = snapshot_highs_outcome(h)
+        if getattr(sol, "pre_unscale_highs_outcome", None) is None:     # an integer solution whose model was solved again has its own
+            sol.pre_unscale_highs_outcome = snapshot_highs_outcome(h)
     except Exception:  # pragma: no cover — Solution may forbid setattr
         pass
     # The basis of the solve that ran (statuses of the scaled LP on the

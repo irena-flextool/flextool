@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, NamedTuple, TYPE_CHECKING
 
+from flextool._errors import FlexToolConfigError, FlexToolError
+
 if TYPE_CHECKING:
     import polars as pl
 
@@ -28,14 +30,6 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # Exception types
 # ---------------------------------------------------------------------------
-
-
-class FlexToolError(Exception):
-    """Base exception for FlexTool runner errors."""
-
-
-class FlexToolConfigError(FlexToolError):
-    """Raised for configuration / input data errors."""
 
 
 class FlexToolSolveError(FlexToolError):

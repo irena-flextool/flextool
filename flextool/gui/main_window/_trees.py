@@ -366,6 +366,7 @@ class TreesMixin:
             if values and values[0] == CHECK_ON:
                 key = f"{values[1]}|{values[2]}"
                 checked.append(key)
+        checked += self._keys_not_listed_now(self.project_settings.checked_available_scenarios)
         self.project_settings.checked_available_scenarios = checked
 
     def _save_checked_available_scenarios(self) -> None:

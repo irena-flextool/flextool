@@ -38,6 +38,8 @@ Modules
   them in a lower level.
 * ``_nested_co2`` — the CO2 limits of a roll from the plan of the solve that contains it (co2_max_nested_method),
   its checks before solving and the exemption from seeing every period under co2_max_cumulative.
+* ``_sequence_checks`` — what a run says before solving of a sequence of solves that holds realized time again or goes back in time,
+  and what the model carries over the periods.
 * ``_run_timelines`` — run-scoped timelines: the realization-roll plans, the realized-branch projection, the run's
   time steps and existing cohorts.
 * ``_market_clock`` — the stage clock of a market design: the rolls of its stages merged by (decision time, rank in

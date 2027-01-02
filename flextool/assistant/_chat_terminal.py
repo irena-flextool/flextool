@@ -23,6 +23,7 @@ from flextool.assistant.llm_adapter import (
     ToolWaiting,
     Waiting,
 )
+from flextool.cli._console import ask, let_ctrl_c_end_a_read
 
 
 # --- what the chat says (plain English, no abbreviations, no links) -------------------------------------------------
@@ -229,7 +230,7 @@ class Terminal:
         """One line typed after *text*; ``None`` at the end of the input.  Ctrl-C raises KeyboardInterrupt."""
         if self._is_console():
             try:
-                return input(text)
+                return ask(text)
             except EOFError:
                 return None
         self.stdout.write(text)
@@ -245,6 +246,7 @@ class Terminal:
             return self.secret_reader(text)
         import getpass
 
+        let_ctrl_c_end_a_read()
         try:
             return getpass.getpass(text)
         except EOFError:

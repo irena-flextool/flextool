@@ -30,9 +30,10 @@ from flextool.run_record import (
     now_iso,
     read_status_file,
 )
+from flextool.run_input import input_address
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.execution_manager._helpers import logger
-from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobType
+from flextool.gui.execution_manager._jobs import PIP_JOBS, ExecutionJob, JobStatus, JobType
 from flextool.gui.execution_manager._memory_guard import MemoryWatchdog, _is_solver_warm_marker, scope_command
 from flextool.gui.execution_manager._aux_stop import AUX_RESTORE_GRACE_S, stop_aux_tree
 from flextool.gui.execution_manager._commands import _JobCommands
@@ -310,14 +311,9 @@ class ExecutionManager(_JobCommands):
                 if reason is not None:
                     logger.warning("Scenario %s is not run: its name %s.", describe_name(scenario.name), reason)
                     continue
-                is_xlsx = scenario.source_name.lower().endswith(
-                    (".xlsx", ".xls", ".ods")
-                )
                 source_path = scenario.source_path
-                if is_xlsx:
-                    input_db_url = sqlite_url_string(project_paths.intermediate_db(self.project_path, source_path))
-                else:
-                    input_db_url = sqlite_url_string(source_path)
+                input_db_url = input_address(
+                    project_paths.run_database(self.project_path, source_path, scenario.kind))
 
                 output_subdir = format_subdir(scenario.source_number, scenario.name)
 
@@ -328,7 +324,7 @@ class ExecutionManager(_JobCommands):
                     source_number=scenario.source_number,
                     output_subdir=output_subdir,
                     input_db_url=input_db_url,
-                    is_xlsx_source=is_xlsx,
+                    is_xlsx_source=scenario.kind.converted_to_run,
                     source_path=source_path,
                 )
                 self._next_id += 1
@@ -338,18 +334,20 @@ class ExecutionManager(_JobCommands):
         # Upfront seeding of input-DB entity colors into the project plot_settings.yaml (Stage 5), from ALL the
         # project's input sources (a batch over one source must not prune the colors of another's entities).
         # This runs ONCE here in the GUI thread (the single writer) — scenarios themselves run as parallel
-        # subprocesses, so per-scenario writes would race.  We seed OUTSIDE self._lock: the DB fetch + file splice
-        # is slow I/O that must not hold the manager lock and block other job operations.  A workbook source whose
-        # intermediate database does not exist yet is skipped, and then nothing is pruned.  Best-effort /
+        # subprocesses, so per-scenario writes would race.  We seed OUTSIDE self._lock: the reads + file splice
+        # are slow I/O that must not hold the manager lock and block other job operations.  A source that cannot be
+        # read (a workbook not converted yet, a locked file) is skipped, and then nothing is pruned.  Best-effort /
         # non-fatal: any failure is logged and never breaks job queuing.  GUI-execution path only.
         if new_jobs:
             try:
+                from flextool.gui import input_facts
                 from flextool.gui.input_sources import InputSourceManager
                 from flextool.scenario_comparison.input_entity_colors import (
                     seed_input_entity_colors,
                 )
-                source_dbs = InputSourceManager(self.project_path, self.settings).database_paths()
-                seed_input_entity_colors(self.project_path, [sqlite_url_string(p) for p in source_dbs])
+                sources = InputSourceManager(self.project_path, self.settings).database_paths()
+                names = [input_facts.plot_names(path) for path in sources]
+                seed_input_entity_colors(self.project_path, [found and found.entities for found in names])
             except Exception:
                 logger.warning(
                     "Upfront input-DB color seeding failed (non-fatal)",
@@ -589,8 +587,8 @@ class ExecutionManager(_JobCommands):
         """
         self._thread_limited = False
         self._memory_limited = False
-        if self._wind_down:
-            return None
+        if self._wind_down or self._pip_running_locked():
+            return None             # a run that starts while pip changes the packages can find them incomplete
 
         candidate: ExecutionJob | None = None
         forced: ExecutionJob | None = None
@@ -1260,6 +1258,15 @@ class ExecutionManager(_JobCommands):
                 return []
             return list(job.stdout_lines)
 
+    def pip_running(self, before: int | None = None) -> bool:
+        """Whether a job changes FlexTool's Python packages now (with *before*: a job listed before that job id)."""
+        with self._lock:
+            return self._pip_running_locked(before)
+
+    def _pip_running_locked(self, before: int | None = None) -> bool:
+        return any(j.job_type in PIP_JOBS and j.status is JobStatus.RUNNING and (before is None or j.job_id < before)
+                   for j in self._jobs)
+
     def has_pending_or_running(self) -> bool:
         """Check if there are any pending or running jobs (any type)."""
         with self._lock:
@@ -1274,6 +1281,7 @@ class ExecutionManager(_JobCommands):
             running          int  — number of currently running scenario jobs
             max_threads      int  — current ``max_workers`` setting
             pending          int  — number of queued scenario jobs
+            pip_running      bool — pending jobs wait until pip has changed FlexTool's packages
             used_gb          float — system RAM in use (total - available)
             total_gb         float — system RAM total
             thread_limited   bool  — pending jobs are being held by max_workers
@@ -1302,6 +1310,7 @@ class ExecutionManager(_JobCommands):
             "running": running,
             "max_threads": max_threads,
             "pending": pending,
+            "pip_running": self.pip_running(),
             "used_gb": used_gb,
             "total_gb": total_gb,
             "thread_limited": thread_limited,

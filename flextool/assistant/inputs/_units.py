@@ -27,6 +27,7 @@ from typing import Any
 from flextool import units_of_measure as uom
 from flextool.units_of_measure import NOT_UNITS, bracket
 from flextool.update_flextool.shipped_schema import shipped_schema
+from flextool.assistant.inputs._values import readable
 from flextool.assistant.unit_wording import DIMENSIONLESS
 
 _COUNT_FORMS = {"[MW or count]": "MW"}
@@ -166,9 +167,9 @@ def node_topology(view) -> NodeTopology:
                 yield item.elements or byname
 
     node_units = uom.node_units_from_rows(
-        (byname[0], item.parsed()) for byname in db.entities.get("node", {})
+        (byname[0], readable(item.parsed())) for byname in db.entities.get("node", {})
         if view.active("node", byname)[0] and (item := view.value("node", byname, "unit_of_measure")) is not None)
-    storage_units = {byname[0]: uom.normalise(item.parsed()) for byname in db.entities.get("storage", {})
+    storage_units = {byname[0]: uom.normalise(readable(item.parsed())) for byname in db.entities.get("storage", {})
                      if view.active("storage", byname)[0]
                      and (item := view.value("storage", byname, "unit_of_measure")) is not None}
     if not node_units and not storage_units:

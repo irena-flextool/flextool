@@ -286,8 +286,8 @@ def test_a_nesting_that_cannot_give_results_is_an_input_error(tmp_path, solves, 
 # ---------------------------------------------------------------------------
 # The whole run, with values by hand
 #
-# west needs 0, 10, 60, 10, 10, 10, 10, 10 MWh in t0001..t0008.  coal_plant is one unit of 100 MW, on or off, at least 50 MW
-# and 4 h; its coal costs 20 / 0.4 = 50 CUR/MWh.  The battery (60 MWh, half full, no losses) gives or takes 10 MW, and a MWh in it
+# west needs 0, 10, 60, 10, 10, 10, 10, 10 MWh in t0001..t0008.  coal_plant has units of 100 MW, on or off, at least 50 MW
+# and 4 h (100 units, as `existing` counts units here; one is enough); its coal costs 20 / 0.4 = 50 CUR/MWh.  The battery (60 MWh, half full, no losses) gives or takes 10 MW, and a MWh in it
 # is worth 200 CUR at the end of a horizon.  Spilling costs 800, not serving 900 CUR/MWh.  A dispatch roll is one hour:
 #
 #   t0001:               nothing to serve; charging would need the unit, 50 MW of which 40 are spilled
@@ -313,31 +313,35 @@ def _hours(values, rest: float = 0.0) -> list:
 
 
 def _run(tmp_path_factory, solves: dict[str, dict], top: list[str], timesets: dict[str, tuple[str, float]], *,
-         demand=DEMAND, battery: dict = BATTERY, coal: dict = ONE_UNIT):
-    """``(steps, work folder)`` of the model above with *solves*: ``{solve: its parameters}``, ``timeset`` (all) and
-    ``periods`` (p2020) among them."""
+         demand=DEMAND, battery: "dict | None" = BATTERY, coal: dict = ONE_UNIT, more: tuple = ()):
+    """``(steps, work folder)`` of the model above with *solves*: ``{solve: its parameters}``, ``timeset`` (all; one name or
+    ``{period: timeset}``) and ``periods`` (p2020) among them.  *battery* ``None``: the model without it.  *more*: values to add."""
     from flextool.engine import run_chain_from_db
 
     vals = [["model", "flexTool", "solves", b64(top)], inactive("unit", "coal_chp"),
-            ["node", "west", "inflow", _hours([-mwh for mwh in demand])], ["connection", "battery_inverter", "efficiency", b64(1.0)],
-            ["storage", "battery", "self_discharge_loss", b64(0.0)]]
-    vals += [["storage", "battery", p, b64(v)] for p, v in battery.items()]
-    vals += [["unit", "coal_plant", p, _hours(v) if isinstance(v, tuple) else b64(v)] for p, v in coal.items()]
+            ["node", "west", "inflow", _hours([-mwh for mwh in demand])], *more]
+    if battery is not None:
+        vals += [["connection", "battery_inverter", "efficiency", b64(1.0)], ["storage", "battery", "self_discharge_loss", b64(0.0)]]
+        vals += [["storage", "battery", p, b64(v)] for p, v in battery.items()]
+    packed = {tuple: _hours, dict: b64_map}
+    vals += [["unit", "coal_plant", p, packed.get(type(v), b64)(v)] for p, v in coal.items()]
     entities = [["timeset", ts, None] for ts in timesets] + [["solve", s, None] for s in solves]
     for ts, (first, hours) in timesets.items():
         vals += [["timeset", ts, "timeline", b64("y2020")],
                  ["timeset", ts, "timeset_duration", b64_map({first: hours}, "time")]]
     for name, given in solves.items():
         parameters = {"solve_mode": "single_solve", **given}
-        periods = parameters.pop("periods", ["p2020"])
-        vals += [["solve", name, "period_timeset", b64_map(dict.fromkeys(periods, parameters.pop("timeset", "all")))],
+        timeset = parameters.pop("timeset", "all")
+        timeset = timeset if isinstance(timeset, dict) else dict.fromkeys(parameters.pop("periods", ["p2020"]), timeset)
+        periods = list(timeset)
+        vals += [["solve", name, "period_timeset", b64_map(timeset)],
                  ["solve", name, "years_represented", b64_map(dict.fromkeys(periods, 5.0))]]
         inner = parameters.pop("contains", None)
         parameters |= {"realized_periods": periods} if inner is None else {
-            "plans_to_lower_solve_periods": periods, "contains_solves": [inner]}
+            "plans_to_lower_solve_periods": periods, "contains_solves": [inner] if isinstance(inner, str) else list(inner)}
         vals += [["solve", name, p, b64(v)] for p, v in parameters.items()]
     url, scenario = make_db(tmp_path_factory, alt="rolls", values=vals, entities=entities,
-                            base_chain=["init", "west", "coal", "battery", "bind_battery_forward"])
+                            base_chain=["init", "west", "coal", *(["battery", "bind_battery_forward"] if battery is not None else [])])
     work = tmp_path_factory.mktemp("rolls_w")
     return run_chain_from_db(url, scenario, work_folder=work, keep_solutions=True), work
 
@@ -391,7 +395,8 @@ def test_a_shared_period_runs_again_from_the_period_before_it(tmp_path_factory) 
     would spill 30 MWh, 24 000).  In the 7th hour the unit starts, 60 to west and 10 to the battery, and it has to stay on in
     the 8th, 10 to each.  So a period adds 20 MWh at its end, and what it starts with shows in its first hours:
     70 MWh in p2020, the 30 left by it in p2025, the 20 left by that in p2030.
-    Below the second storage solve p2025 starts from the 30 MWh again, not from the 20 of its own first run."""
+    Below the second storage solve p2025 starts from the 30 MWh.  Below the first one it is not dispatched: those results would be
+    replaced.  So each of the three periods has its 8 rolls once."""
     steps, _work = _run(tmp_path_factory, {
         "s1": {"contains": "dp", "periods": ["p2020", "p2025"]}, "s2": {"contains": "dp", "periods": ["p2025", "p2030"]},
         "dp": rolling(1, periods=["p2020", "p2025", "p2030"])}, ["s1", "s2"], {"all": ("t0001", 8.0)},
@@ -401,7 +406,7 @@ def test_a_shared_period_runs_again_from_the_period_before_it(tmp_path_factory) 
               10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 20.0]
     online = ([0.0] * 6 + [1.0] * 2) * 3
     dispatch = [step for name, step in steps.items() if name.startswith("dp")]
-    assert len(dispatch) == 32
+    assert len(dispatch) == 24
 
     def last(variable: str, size: float, **keys) -> list[float]:
         found = {}
@@ -460,6 +465,136 @@ def test_a_plan_that_keeps_energy_for_later_binds_the_rolling_storage_solve_belo
     assert _usage_caps(steps, "dp") == pytest.approx([10.0, 10.0, 0.0, 0.0, 20.0, 20.0], abs=1e-6)
 
 
+# Three periods of 8 h and two storage solves over a rolling dispatch of 2 h: s1 has p2020 and p2025, s2 p2025 and p2030.  All
+# demand is 10 MW.  A MWh of coal costs 50 CUR, a MWh in the battery is worth 200 at the end, one not served costs 900.
+#   fills: coal has no limit that binds, the inverter 10 MW.  So the battery (300 MWh, 10 at the start) takes 10 MWh each hour:
+#          90, 170 and 250 MWh at the period ends; each roll may use −20 MWh.
+#   draws: coal has 10 MW, but none in the 3rd, 4th and 7th hour, where the battery (140 MWh, full) gives 10 MWh: 110, 80 and 50 MWh at
+#          the period ends; the rolls of a period may use 0, 20, 0 and 10 MWh.
+# Before, the dispatch of p2025 below s1 ran too.  What it used did not count, as the one below s2 realizes the hours, and each of its rolls
+# started at the end of p2020.  So its rolls could use −20, −40, −60 and −80 MWh (no solution with 10 MW), or 0, 20, 20 and 30.
+
+PERIODS = ["p2020", "p2025", "p2030"]
+FILLS = {"coal": {"existing": 100.0}, "battery": {
+    **BATTERY, "unit_size_energy": 300.0, "storage_state_start": 10.0 / 300.0, "storage_nested_method": "fix_usage"}}
+DRAWS = {"coal": {"existing": 10.0, "availability": tuple(float(i not in (3, 4, 7)) for i in range(1, 9))},
+         "battery": {**BATTERY, "unit_size_energy": 140.0, "storage_state_start": 1.0, "storage_nested_method": "fix_usage"}}
+FILLED = [10.0 * k for k in range(2, 26)]
+DRAWN = [start - used for start in (140, 110, 80) for used in (0, 0, 10, 20, 20, 20, 30, 30)]
+
+
+def _overlap_warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "W-0506" in r.getMessage() or "W-0500" in r.getMessage()]
+
+
+def _two_storage_solves(tmp_path_factory, above: dict, model: dict, *, first=PERIODS[:2], second=PERIODS[1:], jump=2, top=None):
+    """``(steps, level of the battery in the 24 hours)`` with s1 over *first* and s2 over *second*, each *above* the dispatch."""
+    top = top or {}
+    steps, work = _run(tmp_path_factory, {
+        **top, "s1": {"contains": "dp", "periods": first, **above}, "s2": {"contains": "dp", "periods": second, **above},
+        "dp": rolling(jump, periods=PERIODS)}, list(top) or ["s1", "s2"], {"all": ("t0001", 8.0)}, demand=(10.0,) * 8, **model)
+    assert _realized_hours(work) == sorted(HOUR[:8] * 3)
+    level = {}
+    for name, step in steps.items():
+        if name.startswith("dp"):
+            frame = utf8(step.solution.value("v_state")).filter(pl.col("n") == "battery")
+            level.update({(d, t): value * model["battery"]["unit_size_energy"] for d, t, value in frame.select("d", "t", "value").iter_rows()})
+    return steps, [level[at] for at in sorted(level)]
+
+
+_ABOVE = [pytest.param({}, id="single"), pytest.param(rolling(8), id="rolling"), pytest.param(rolling(4), id="rolling_half_periods")]
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("above", _ABOVE)
+@pytest.mark.parametrize(("model", "levels", "caps"), [
+    pytest.param(FILLS, FILLED, [-20.0] * 4, id="fills"), pytest.param(DRAWS, DRAWN, [0.0, 20.0, 0.0, 10.0], id="draws")])
+def test_a_period_of_two_storage_solves_uses_its_plan_once(tmp_path_factory, above, model, levels, caps) -> None:
+    """The plan that fills had no solution before; the plan that draws had the same results."""
+    steps, found = _two_storage_solves(tmp_path_factory, above, model)
+    assert found == pytest.approx(levels, abs=1e-6)
+    assert _usage_caps(steps, "dp") == pytest.approx(caps * 3, abs=1e-6)
+
+
+@pytest.mark.solver
+def test_the_end_of_the_model_reaches_the_level_of_the_dispatch_that_counts(tmp_path_factory, capsys, caplog) -> None:
+    """A free start: the battery (20 MWh) has to end the model with the level it began it with.  Coal has 10 MW in the first two
+    hours, none in the next two and 20 MW after them, for a demand of 10 MW.
+
+    s1 rolls over p2020 by 4 h, s2 over all periods by 8 h; no roll looks further.  The first dispatch roll below s2 sees 8 h:
+    it begins with 20 MWh for the 3rd and 4th hour.  After them the battery is empty, and no roll fills it for the next
+    period, as none sees that.  Only the end of the model makes the last rolls store the 20 MWh of the beginning.
+    Below s1 the first roll sees 4 h, in which coal has nothing to spare, and it began with 0: that start was kept when those rolls
+    still ran, and the model ended with 0."""
+    with caplog.at_level(logging.WARNING, logger="flextool.warnings"):
+        steps, _work = _run(tmp_path_factory, {
+            "s1": rolling(4, contains="dp"), "s2": rolling(8, contains="dp", periods=PERIODS), "dp": rolling(2, 8, periods=PERIODS)},
+            ["s1", "s2"], {"all": ("t0001", 8.0)}, demand=(10.0,) * 8,
+            coal={"existing": 20.0, "availability": (0.5, 0.5, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0)},
+            battery={"unit_size_energy": 20.0, "storage_start_end_method": "fix_nothing", "storage_solve_horizon_method": "free",
+                     "storage_nested_method": "fix_nothing"})
+    level = [20.0 * value for name, step in steps.items() if name.startswith("dp")
+             for value in utf8(step.solution.value("v_state")).filter(pl.col("n") == "battery").sort("d", "t")["value"][:2]]
+    assert level[:4] == pytest.approx([20.0, 20.0, 10.0, 0.0], abs=1e-6)
+    assert level[7::8] == pytest.approx([0.0, 0.0, 20.0], abs=1e-6)
+    assert [line for line in capsys.readouterr().out.splitlines() if line.startswith("Not solved")] == [
+        "Not solved: 4 rolls of solve 'dp' in 's1' (p2020), because solve 'dp' in 's2' dispatches the same time later",
+        "Not solved: 2 rolls of solve 's1', because all the rolls in it are left out"]
+    assert not _overlap_warnings(caplog)
+
+
+@pytest.mark.solver
+def test_a_roll_into_the_shared_period_stays(tmp_path_factory, capsys, caplog) -> None:
+    """Rolls of 3 h: the third one has the last 2 h of p2020, which no other run realizes, and the first hour of p2025.  The log
+    names the other 3 that share p2025; the warning is about the hour of the third one."""
+    with caplog.at_level(logging.WARNING, logger="flextool.warnings"):
+        steps, found = _two_storage_solves(tmp_path_factory, {}, FILLS, jump=3)
+    assert "Not solved: 3 rolls of solve 'dp' in 's1' (p2025), because solve 'dp' in 's2' dispatches the same time later" in (
+        capsys.readouterr().out.splitlines())
+    assert _overlap_warnings(caplog) == [
+        "Warning: rolls of solve 'dp' realize the same 1 time steps (1 period); the later is kept [W-0506]"]
+    assert found == pytest.approx(FILLED, abs=1e-6)
+    assert [name for name in steps if name.startswith("dp")] == [f"dp_roll_{k}" for k in (0, 1, 2, 6, 7, 8, 9, 10, 11)]
+
+
+@pytest.mark.solver
+def test_storage_solves_without_a_shared_period_run_every_roll(tmp_path_factory) -> None:
+    """Below s2, which has one period, the rolls carry its name."""
+    steps, found = _two_storage_solves(tmp_path_factory, {}, FILLS, second=PERIODS[2:])
+    assert found == pytest.approx(FILLED, abs=1e-6)
+    assert [name for name in steps if name.startswith("dp")] == [
+        *(f"dp_roll_{k}" for k in range(8)), *(f"dp_p2030_roll_{k}" for k in range(8, 12))]
+    assert _usage_caps(steps, "dp") == pytest.approx([-20.0] * 12)
+
+
+@pytest.mark.solver
+def test_a_solve_above_both_storage_solves_counts_a_shared_period_once(tmp_path_factory, monkeypatch) -> None:
+    """One solve over all three periods above s1 and s2, which roll by 4 h: −40 MWh for each of their rolls.
+
+    What the dispatch used, −80 MWh a period, counts once for the solve above, also in p2025.  s1 counts p2020, s2 the other two."""
+    from flextool.engine.solve._run_model import _native_run_model
+
+    made = []
+
+    class Kept(_native_run_model.RealizedTimeline):
+        def __init__(self, *args, **more) -> None:
+            super().__init__(*args, **more)
+            made.append(self)
+
+    monkeypatch.setattr(_native_run_model, "RealizedTimeline", Kept)
+    steps, found = _two_storage_solves(tmp_path_factory, rolling(4), FILLS, top={"a": {"contains": ("s1", "s2"), "periods": PERIODS}})
+    assert found == pytest.approx(FILLED, abs=1e-6)
+    assert _usage_caps(steps, "s1") == pytest.approx([-40.0] * 2)
+    assert _usage_caps(steps, "s2") == pytest.approx([-40.0] * 4)
+    assert _usage_caps(steps, "dp") == pytest.approx([-20.0] * 12)
+    (timeline,) = made
+    used = {scope: {period: value for _node, period, value in timeline.total("storage_usage", scope=scope).iter_rows()}
+            for scope in (("a", None), ("s1", "a"), ("s2", "a"))}
+    assert used[("a", None)] == pytest.approx(dict.fromkeys(PERIODS, -80.0))
+    assert used[("s1", "a")] == pytest.approx({"p2020": -80.0})
+    assert used[("s2", "a")] == pytest.approx({"p2025": -80.0, "p2030": -80.0})
+
+
 @pytest.mark.solver
 def test_hours_that_no_solve_realizes_are_in_the_log(tmp_path_factory, caplog) -> None:
     """The storage solve starts at t0003, so nobody dispatches t0001 and t0002: the run says so."""
@@ -469,3 +604,116 @@ def test_hours_that_no_solve_realizes_are_in_the_log(tmp_path_factory, caplog) -
     assert _realized_hours(work) == ["t0003", "t0004"]
     assert [r.getMessage() for r in caplog.records if "W-0560" in r.getMessage()] == [
         "Warning: the results lack 2 time steps of solve 'dp' (1 period) [W-0560]"]
+
+
+# ---------------------------------------------------------------------------
+# A roll or solve that ends just before the position at which it starts, in a later period
+#
+# The last half of p2020 (t0005-t0008) and then the first half of p2025 (t0001-t0004): as one solve, or as the second roll where
+# the rolls of two periods of 8 h jump 4 h and look 8 h ahead.  t0004 stands just before t0005 on the timeline, but it is the end
+# of the solve.  The first step of the roll continues p2020 t0004, which the roll before it realized; that of a solve is free.
+
+HALVES = {"first": ("t0001", 4.0), "second": ("t0005", 4.0)}
+TURN = {"timeset": {"p2020": "second", "p2025": "first"}}
+ALL = {"all": ("t0001", 8.0)}
+WEST = ["coal_plant", "west"]
+#: 10 MW per hour, of 100 MW.
+RAMP = (["unit__outputNode", WEST, "ramp_method", b64("ramp_limit")],
+        *(["unit__outputNode", WEST, f"ramp_speed_{way}", b64(0.1 / 60.0)] for way in ("up", "down")))
+LAST_MW = {"existing": {"p2020": 1.0, "p2025": 0.1}, "virtual_unitsize": 100.0}
+
+
+def _coal(step) -> list[float]:
+    """The MW of coal_plant in the steps of *step*, in solve order."""
+    flow = utf8(step.solution.value("v_flow")).filter(pl.col("p") == "coal_plant")
+    return [100.0 * mw for mw in utf8(step.flex_data.dt).join(flow, on=["d", "t"], how="left", maintain_order="left")["value"]]
+
+
+def _follows(step) -> list[tuple]:
+    """The links to p2020 t0005."""
+    link = utf8(step.flex_data.dt_ramp_link)
+    return link.filter((pl.col("d") == "p2020") & (pl.col("t") == "t0005")).rows()
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize(("solve", "timesets", "timeline", "steps_in_half", "up"), [
+    pytest.param({"periods": PERIODS[:2], **rolling(4, 8)}, ALL, None, 4, 10.0, id="rolls"),
+    # Steps of 2 h: 20 MW from one to the next.  Before: 30 and 40 MW.
+    pytest.param({"periods": PERIODS[:2], "new_stepduration": 2.0, **rolling(4, 8)}, ALL, None, 2, 20.0, id="rolls_of_steps_of_2_h"),
+    # t0001-t0004 of 1 h and t0005-t0008 of 2 h: 15 MW from t0004 to t0005.  The second roll has the 8 h of p2020 and 4 h of p2025.
+    # Before: 25, 40, 40, 40 MW.
+    pytest.param({"periods": PERIODS[:2], "rolling_solve_horizon": 12.0, "rolling_solve_jump": 4.0, "solve_mode": "rolling_window"}, ALL,
+                 (1.0,) * 4 + (2.0,) * 4, 4, 15.0, id="rolls_of_unequal_steps"),
+    pytest.param(TURN, HALVES, None, 4, None, id="single_solve"),
+])
+def test_a_ramp_starts_from_the_hour_before_and_not_from_the_end_of_the_look_ahead(
+        tmp_path_factory, solve, timesets, timeline, steps_in_half, up) -> None:
+    """West needs 40 MW.  Coal has 100 MW in p2020 and 10 MW in p2025, and may change by 10 MW per hour: 40 MW in all of p2020,
+    10 MW in p2025.
+
+    Before, t0005 of p2020 could be at most 10 MW above t0004 of p2025, the last hour of the solve: 20, 30, 40 and 40 MW, although
+    the roll before had 40 MW in t0004.  Nothing said so."""
+    hours = timeline or (1.0,) * 8
+    lengths = (["timeline", "y2020", "timestep_duration", _hours(hours, 1.0)],)
+    steps, _work = _run(tmp_path_factory, {"dp": solve}, ["dp"], timesets, demand=tuple(40.0 * h for h in hours), battery=None, coal=LAST_MW,
+                        more=(*RAMP, *lengths))
+    solved = list(steps.values())
+    turn = solved[0] if up is None else solved[1]
+    assert _coal(turn) == pytest.approx([40.0] * steps_in_half + [10.0] * steps_in_half, abs=1e-6)
+    assert _follows(turn) == []
+    rows = row_bounds(build(turn.flex_data), "ramp_sink_up_constraint", "coal_plant,coal_market,west,p2020,t0005")
+    # In units of 100 MW: the 40 MW of p2020 t0004 and the ramp from there.
+    assert [limit for _low, limit in rows.values()] == pytest.approx([] if up is None else [(40.0 + up) / 100.0])
+
+
+@pytest.mark.solver
+def test_the_units_online_of_a_solve_do_not_follow_its_last_hour(tmp_path_factory) -> None:
+    """West needs 60, 60, 10 and 10 MW in p2020 and 10 MW in the 4 h of p2025; one unit of 100 MW, a start costs 1000 CUR.
+
+    Whether the unit ran before the solve is open, so it is on for 2 h without a start and then off: 120 MWh of coal for 6000 CUR and
+    60 MWh not served for 54000.  Before, t0005 followed the last hour of the solve, so the unit had to start and to stay on for 4 h:
+    1000, 220 MWh of coal for 11000, 80 MWh spilled for 64000 and 40 not served for 36000, 112000 CUR."""
+    steps, _work = _run(tmp_path_factory, {"dp": TURN}, ["dp"], HALVES, demand=(10.0,) * 4 + (60.0, 60.0, 10.0, 10.0), battery=None,
+                        coal={**ONE_UNIT, "existing": 1.0, "startup_cost": 10.0})
+    (step,) = steps.values()
+    assert _coal(step) == pytest.approx([60.0, 60.0] + [0.0] * 6, abs=1e-6)
+    assert utf8(step.solution.value("v_startup_integer"))["value"].sum() == pytest.approx(0.0, abs=1e-6)
+    # 5 years of 8760 h for the 4 h of each period.
+    assert step.solution.obj == pytest.approx(60_000.0 * 5 * 8760 / 4, rel=1e-6)
+
+
+@pytest.mark.solver
+def test_a_storage_solve_looks_from_one_period_into_the_next(tmp_path_factory) -> None:
+    """The storage solve rolls over both periods by 4 h and looks 8 h ahead.  Before, its second roll stopped the run.
+
+    p2020 as with one period.  p2025 begins with the 40 MWh that it ends with: the battery holds them in t0001, gives 10 in
+    t0002 and takes 10 in t0003 to t0005, until it is full; in t0006 the unit spills 40.
+
+    The second storage roll has the unit on for 2 h more: 100 MWh of coal, 60 spilled and 20 into the battery (60 MWh).  The battery
+    serves t0007, t0008 and t0002 of p2025 (30 MWh); then the unit gives 70 and 50 MWh, 30 of them spilled and 20 stored (50 MWh).
+    11000 CUR for 220 MWh of coal, 72000 for 90 MWh spilled, and 10000 for the 50 MWh in the battery at the end: 73000."""
+    steps, work = _run(tmp_path_factory, {"st": rolling(4, 8, contains="dp", periods=PERIODS[:2]), "dp": rolling(2, periods=PERIODS[:2])},
+                       ["st"], ALL)
+    assert _realized_hours(work) == sorted(HOUR[:8] * 2)
+    at_end = (40.0, 30.0, 40.0, 50.0, 60.0, 60.0, 50.0, 40.0)
+    for period, level in (("p2020", LEVEL), ("p2025", at_end)):
+        assert _by_hour(steps, "v_state", 60.0, n="battery", d=period) == pytest.approx(level, abs=1e-6)
+        assert _by_hour(steps, "v_online_integer", p="coal_plant", d=period) == pytest.approx(ONLINE, abs=1e-6)
+        assert _by_hour(steps, "v_flow", 100.0, p="coal_plant", d=period) == pytest.approx(COAL, abs=1e-6)
+    above = [step for name, step in steps.items() if name.startswith("st")]
+    assert len(above) == 4
+    assert _follows(above[1]) == []
+    # 5 years of 8760 h for the 8 h of each period.
+    assert above[1].solution.obj == pytest.approx(73_000.0 * 5 * 8760 / 8, rel=1e-6)
+
+
+@pytest.mark.solver
+def test_linear_units_online_go_on_over_the_turn_of_a_period(tmp_path_factory) -> None:
+    """One level and units that are online in part.  Before, the second roll stopped the run: p2020 t0005 had the units of the
+    roll before and followed the last step of its own roll too."""
+    steps, _work = _run(tmp_path_factory, {"dp": rolling(4, 8, periods=PERIODS[:2])}, ["dp"], ALL,
+                        coal={**ONE_UNIT, "startup_method": "linear"})
+    assert len(steps) == 4
+    turn = steps["dp_roll_1"]
+    assert _follows(turn) == []
+    assert utf8(turn.flex_data.dt_online_carry).select("d", "t").unique().rows() == [("p2020", "t0005")]

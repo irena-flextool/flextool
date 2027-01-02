@@ -31,6 +31,7 @@ from flextool.calibrate._final_outputs import (
 from flextool.calibrate._report import format_summary, remaining_by_cause, write_report
 from flextool.calibrate._sizing import DEFAULT_SIZING, SIZING_MODES
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.run_input import refuse_nodal_file
 
 DEFAULT_WORK_DIR = Path("calib_work")
 DEFAULT_OUT_ROOT = Path("calib_out")
@@ -41,8 +42,8 @@ DEFAULT_SLACK_THRESHOLD_MWH = 1.0
 #: Exit codes of ``python -m flextool.calibrate``.  0: the calibration converged; energy that no margin of the
 #: calibration can remove may stay unserved (the last line and the report say how much).
 EXIT_OK = 0
-#: An iteration's solve failed (or was not trusted), the calibration was stopped, or a name was refused; the
-#: database keeps the latest calibration that finished.
+#: An iteration's solve failed (or was not trusted), its margins could not be written, the calibration was stopped, or a
+#: name was refused; the database keeps the latest calibration that finished (the message says when it does not).
 EXIT_FAILED = 1
 #: The requested final outputs (csv, excel, plots, ...) could not be regenerated; the parquet results are intact.
 EXIT_OUTPUT_FAILED = 3
@@ -62,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Exit codes: 0 converged, also when unserved energy stays that no margin can remove (the last line "
-            "and the report say how much and where); 1 a solve failed or the calibration was stopped; 3 the final "
+            "and the report say how much and where); 1 a solve failed, the database could not be written or the calibration was stopped; 3 the final "
             "outputs could not be made; 4 not converged: out of iterations, or no time step to place a margin at."
         ),
     )
@@ -327,13 +328,14 @@ def main(argv: list[str] | None = None) -> int:
 
     Returns :data:`EXIT_OK` for a converged calibration (a stalled one ends with a
     line that gives the energy that stays unserved); :data:`EXIT_FAILED` on a
-    fail-closed solve or a stop (:class:`CalibError`, the reason on stderr);
+    fail-closed solve, a stop or Ctrl+C (:class:`CalibError`, the reason on stderr);
     :data:`EXIT_OUTPUT_FAILED` when the final outputs could not be regenerated;
     :data:`EXIT_NOT_CONVERGED` when it ran out of iterations or could place no
     margin.  Each non-zero exit says why on stderr.
     """
     parser = build_parser()
     args = parser.parse_args(argv)
+    refuse_nodal_file(args.db)
     # The scenario name (or --output-subdir) becomes folder names (output_parquet/<folder>/,
     # calibration_reports/<folder>/).
     from flextool.safe_names import UnsafeNameError, check_output_name
@@ -351,12 +353,15 @@ def main(argv: list[str] | None = None) -> int:
     except (CalibError, FlexToolConfigError) as exc:    # the second: a database that cannot be run
         print(f"calibration failed: {exc}", file=sys.stderr)
         return EXIT_FAILED
+    except KeyboardInterrupt:
+        print("calibration failed: stopped with Ctrl+C before it changed the database", file=sys.stderr)
+        return EXIT_FAILED
 
     # Namespace the report CSVs by the result folder (matching output_parquet/<folder>/)
     # so calibrating several scenarios (or one scenario of several sources) into one
     # shared output-location root does not overwrite one report with the next.
     folder = config.folder(args.scenario)
-    report_dir = Path(config.out_root) / "calibration_reports" / folder
+    report_dir = config.report_dir(args.scenario)
     write_report(result, out_dir=report_dir)
     print(format_summary(result))
     print(f"\nReport CSVs written under {report_dir}/")
@@ -377,6 +382,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"Final outputs ({', '.join(written)}) regenerated from parquet "
                 f"under {config.out_root}/"
             )
+        except KeyboardInterrupt:
+            print("calibration outputs failed: stopped with Ctrl+C.  The calibration had finished: its margins are in the "
+                  "database.", file=sys.stderr)
+            return EXIT_OUTPUT_FAILED
         except Exception as exc:  # noqa: BLE001 — any failure of the regeneration fails the run, said
             print(
                 f"calibration outputs failed: could not regenerate "

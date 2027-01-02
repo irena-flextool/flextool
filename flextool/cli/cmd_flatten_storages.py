@@ -18,6 +18,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from flextool.run_input import refuse_nodal_file
+
 PROG = "flextool-flatten-storages"
 EXIT_OK, EXIT_ERROR = 0, 1
 
@@ -47,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    refuse_nodal_file(args.database)
     from flextool.update_flextool.flatten_storages import NewerDatabaseError, flatten_database, report_paths
 
     source = args.database

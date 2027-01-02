@@ -108,10 +108,13 @@ python -m flextool.cli.cmd_export_to_tabular \
 ```
 
 The workbook holds every value of the database (with `--groups`, of the listed groups). When a value has no place in
-it, no workbook is written and the message names the value and the reason: the parameter has another name since the
-data version of the database ([upgrade it](terminal_workflow.md#migrate-database-schema) first), the parameter does
-not take a value of that type, or a cell cannot keep the value (a text with a space at its start or end). Only a
+it, no workbook is written and the message names the value and the reason: the parameter does not take a value of that
+type, a cell cannot keep the value (a text with a space at its start or end), or the value cannot be read. Only a
 Spine time series that repeats or ignores the year, which FlexTool cannot read, is left out with a warning.
+
+The database must be one that this FlexTool can run. [Upgrade](terminal_workflow.md#migrate-database-schema) an older
+one first, and set changed parameter defaults back (the message names them and the command that does it). The whole
+database is exported: an address with a scenario or alternative filter is refused.
 
 Useful flags:
 
@@ -268,9 +271,28 @@ version…* in the FlexTool window).
 
 Sheets of your own (calculations, notes) can stay in the workbook: the import leaves out every sheet that is not a
 FlexTool sheet and names them in one line of its log.  If a sheet you meant to import is named there, its
-definition rows (the rows above the data that the export wrote) were changed.  When the database
-refuses a value (a parameter name it does not have, say after a header was edited, or a row without an
-alternative), the import writes everything else and then ends with an error that lists each refused value.
+definition rows (the rows above the data that the export wrote) were changed.
+
+The import checks the whole workbook before it writes anything.  When the database refuses some items (a parameter name it
+does not have, say after a header was edited, a row without an alternative, a time step that stands twice in a series, a constant that
+stands on two rows with different values, or a `NaN`), it lists them with their sheets and cells and says how much the rest is:
+
+```text
+The database refuses 12 items of the workbook:
+  - sheet 'node_c', cells H5 to H14, H29: node has no parameter 'penalty_upp' (did you mean 'penalty_up'?) (11 items)
+  - sheet 'node_c', cell F7: node 'west', parameter 'node_type' (alternative 'base'): 'ballance' is not in the list of node_type: balance, balance_within_period, commodity
+The rest that can be written: 585 values, 226 entities, 22 alternatives and 40 scenarios.
+Write the rest, without the refused items?  Otherwise nothing is written. [y/N]
+```
+
+What needs a refused item, such as the values of an entity that is refused, is listed below the refused items and left out with
+them.  A long list is shortened in a terminal; the whole one is then in the file `<workbook>.refused.txt` beside the workbook.
+
+Only `y` writes the rest.  Otherwise, also after Ctrl+C, the database stays as it was, also with its old data.  In the FlexTool
+window a dialog asks the same.  Where nobody can answer (Spine Toolbox, a script), nothing is written and the command ends with
+the list and exit status 3 (so do `flextool-read-tabular-input` and `flextool-execute-workflow`); the option `--skip-refused`
+writes the rest without asking.  With `--no-purge` the rest counts only what the database does not have yet.  A frozen
+database is refused.
 
 For a workbook of any format — v2 of any version, v1 specification-driven, or a FlexTool 2.x `.xlsm` —
 `cmd_read_tabular_input` does what the FlexTool window does: it builds the database from the matching template,

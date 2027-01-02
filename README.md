@@ -107,7 +107,8 @@ pip install "flextool[toolbox,viewer]"
 The `[toolbox,viewer]` extras add the Spine Toolbox database editor (for editing
 and viewing input and result databases) and the network-graph result view. To
 install without Spine Toolbox (edit/view data in a spreadsheet only), you can
-use plain `pip install flextool`.
+use plain `pip install flextool`. The extra `nodal` (experimental) is for running
+[nodal-db files](https://irena-flextool.github.io/flextool/how_to/nodal_db/).
 
 On a processor without AVX2 (for example a Celeron/Pentium laptop up to about 2021, an
 Intel Core from before 2013 or an AMD FX), add the `compat` extra:

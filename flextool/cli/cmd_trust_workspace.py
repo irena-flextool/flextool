@@ -31,6 +31,7 @@ import sys
 from pathlib import Path
 
 from flextool._safe_text import printable
+from flextool.cli._console import ask
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -173,8 +174,9 @@ def main(argv: list[str] | None = None) -> int:
               "option files you put there later are trusted when your account writes them and no other account "
               "can change them.")
     try:
-        answer = input(f"Trust the solver option files of {_p(folder)} on this computer? [y/N] ")
-    except EOFError:
+        answer = ask(f"Trust the solver option files of {_p(folder)} on this computer? [y/N] ")
+    except (EOFError, KeyboardInterrupt):
+        print()
         answer = ""
     if answer.strip().casefold() not in ("y", "yes"):
         print("Nothing changed.")

@@ -37,6 +37,7 @@ import highspy
 import polars as pl
 import pytest
 
+from flextool.engine.solve._solver_dispatch import integer_variables
 from flextool.engine.model._reserve import _group_nodes, _n_1_failing, reserve_shortfall_scale
 from tests.db_utils import named_apart
 from tests.engine._lp_rows import assert_same_lp, lp_by_name
@@ -86,7 +87,7 @@ def _binaries(step, case: str = "") -> int:
     """The number of columns that say whether a full unit fails, of the plants of *case*."""
     if BINARY not in step.solution._vars:
         return 0
-    assert step.solution._vars[BINARY].integer
+    assert BINARY in integer_variables(step.solution)
     return utf8(step.solution._vars[BINARY].frame.select("p")).filter(pl.col("p").str.ends_with(f"_{case}") | pl.lit(not case)).height
 
 

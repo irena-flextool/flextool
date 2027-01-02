@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from flextool import project_paths
+from flextool.source_files import file_behind
+from flextool.source_kinds import kind_of_file
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +63,7 @@ def after_upgrade(upgrade, mode: str) -> Offer | None:
 
     if project_paths.active() or mode != "plain" or not crossed_storage_class(upgrade):
         return None
-    path = Path(upgrade.path)
+    path = file_behind(Path(upgrade.path))
     try:
         plan = flatten_in_place(path, dry_run=True)
     except Exception as exc:
@@ -83,7 +85,7 @@ def pending_test_copies(paths: Iterable[Path]) -> list[Path]:
 
     pending: list[Path] = []
     for path in paths:
-        if path.suffix.lower() != ".sqlite" or not project_paths.is_copy(path) or not path.is_file():
+        if not kind_of_file(path).spine_database or not project_paths.is_copy(path) or not path.is_file():
             continue
         try:
             if (read_db_version_ro(path) == FLEXTOOL_DB_VERSION and read_frozen(path) is None

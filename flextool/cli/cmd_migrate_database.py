@@ -12,7 +12,9 @@ import sys
 
 from spinedb_api import SpineDBAPIError
 
+from flextool._errors import InputInUseError
 from flextool._file_lock import FileLockError
+from flextool.run_input import refuse_nodal_file
 from flextool.update_flextool.data_version import DataVersionError
 from flextool.update_flextool.db_handle import database_url
 from flextool.update_flextool.db_migration import migrate_database
@@ -46,6 +48,7 @@ def _print_step(current: int, target: int, step: int) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    refuse_nodal_file(args.filepath, also=" There is no upgrade of a nodal-db file: upgrade that database and convert it again.")
     # Spine Toolbox gives the address of a Spine DB server: the file behind it has a frozen marker, a lock and a copy.
     try:
         database = database_url(args.filepath)
@@ -77,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     except FrozenDatabaseError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_FROZEN
-    except FileLockError as exc:
+    except (FileLockError, InputInUseError) as exc:
         print(f"The database was not migrated: {exc}", file=sys.stderr)
         return 1
     except (MigrationBackupError, MigrationRestoreError) as exc:

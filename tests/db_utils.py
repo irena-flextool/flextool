@@ -22,6 +22,7 @@ import base64
 import datetime
 import functools
 import json
+import shutil
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -311,6 +312,54 @@ def stored_values(url: str) -> dict:
     with open_database_mapping(url) as db:
         return {(v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"],
                  v["alternative_name"]): from_database(v["value"], v["type"]) for v in db.get_items("parameter_value")}
+
+
+def database_rows(path: Path | str) -> dict[str, dict | list]:
+    """All rows of the database file *path* by name, the values as they are stored, to compare two databases: without
+    ids and commits, a scenario as its alternatives in order (the ranks themselves left out)."""
+    connection = sqlite3.connect(path)
+    try:
+        def rows(query: str) -> list[tuple]:
+            return connection.execute(query).fetchall()
+
+        def in_order(query: str) -> dict:
+            out: dict = {}
+            for owner, name in rows(query):
+                out[owner] = (*out.get(owner, ()), name)
+            return out
+
+        classes = dict(rows("SELECT id, name FROM entity_class"))
+        dimensions = in_order("SELECT entity_class_id, dimension_id FROM entity_class_dimension ORDER BY entity_class_id, position")
+        elements = in_order("SELECT p.entity_id, e.name FROM entity_element p JOIN entity e ON e.id = p.element_id ORDER BY p.entity_id, p.position")
+        entities = {id_: (classes[cls], elements.get(id_, (name,))) for id_, cls, name in rows("SELECT id, class_id, name FROM entity")}
+        alternatives = dict(rows("SELECT id, name FROM alternative"))
+        stack = in_order("SELECT s.scenario_id, a.name FROM scenario_alternative s JOIN alternative a ON a.id = s.alternative_id ORDER BY s.scenario_id, s.rank")
+        lists = dict(rows("SELECT id, name FROM parameter_value_list"))
+        members = {id_: (type_, value) for id_, type_, value in rows("SELECT id, type, value FROM list_value")}
+        parameters = {id_: (classes[cls], name) for id_, cls, name in rows("SELECT id, entity_class_id, name FROM parameter_definition")}
+
+        def stored(type_: str | None, value: bytes | None) -> tuple:
+            return members[int(value)] if type_ == "list_value_ref" else (type_, value)
+
+        return {
+            "classes": {name: tuple(classes[of] for of in dimensions.get(id_, ())) for id_, name in classes.items()},
+            "definitions": {parameters[id_]: (lists.get(list_), *stored(type_, value), text) for id_, list_, type_, value, text in rows(
+                "SELECT id, parameter_value_list_id, default_type, default_value, description FROM parameter_definition")},
+            "types": sorted((*parameters[id_], type_, rank) for id_, type_, rank in rows("SELECT parameter_definition_id, type, rank FROM parameter_type")),
+            "list members": sorted((lists[id_], value) for id_, value in rows("SELECT parameter_value_list_id, value FROM list_value")),
+            "alternatives": dict(rows("SELECT name, description FROM alternative")),
+            "scenarios": {name: (text, stack.get(id_, ())) for id_, name, text in rows("SELECT id, name, description FROM scenario")},
+            "entities": {entities[id_]: (name, text) for id_, name, text in rows("SELECT id, name, description FROM entity")},
+            "locations": {entities[id_]: tuple(at) for id_, *at in rows("SELECT entity_id, lat, lon, alt, shape_name, shape_blob FROM entity_location")},
+            "activity": {(*entities[id_], alternatives[alternative]): bool(active)
+                         for id_, alternative, active in rows("SELECT entity_id, alternative_id, active FROM entity_alternative")},
+            "values": {(*entities[id_], parameters[parameter][1], alternatives[alternative]): stored(type_, value)
+                       for id_, parameter, alternative, type_, value in rows(
+                           "SELECT entity_id, parameter_definition_id, alternative_id, type, value FROM parameter_value")},
+            "metadata": sorted(rows("SELECT name, value FROM metadata")),
+        }
+    finally:
+        connection.close()
 
 
 def plain(value):
@@ -750,3 +799,24 @@ def add_storage(db, node: str, alternative: str, *, unit_size_energy: float, num
         raw, typ = to_database(value)
         db.add_item("parameter_value", entity_class_name=cls, entity_byname=(name,), parameter_definition_name=parameter,
                     alternative_name=alternative, value=raw, type=typ)
+
+
+def leave_unfinished_commit(path: Path) -> None:
+    """Bring the database file *path* into the state that a program killed in the middle of a large commit leaves: changed pages in
+    the file, and beside it the journal with the old ones.  (Both are copied from under a running transaction.)"""
+    work, journal = path.with_name(f"work-{path.name}"), path.with_name(f"{path.name}-journal")
+    shutil.copy(path, work)
+    connection = sqlite3.connect(work, isolation_level=None)
+    try:
+        connection.execute("PRAGMA cache_size = 5")          # (pages; so SQLite writes to the file before the commit)
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("UPDATE entity SET name = name || '_unfinished'")
+        connection.execute("CREATE TABLE unfinished AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) "
+                           "SELECT i, hex(zeroblob(500)) AS filler FROM n")
+        shutil.copy(work, path)
+        shutil.copy(work.with_name(f"{work.name}-journal"), journal)
+        connection.execute("ROLLBACK")
+    finally:
+        connection.close()
+    work.unlink()
+    assert journal.read_bytes()[:4] == b"\xd9\xd5\x05\xf9"      # (SQLite's mark of a journal that counts)

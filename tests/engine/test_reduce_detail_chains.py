@@ -3,7 +3,7 @@
 Two-solve sequence on ``tests/fixtures/tests.json`` (alternative ``init`` only; never a checked-in ``.sqlite``):
 solve ``sA`` dispatches p2020 steps t0001-t0002 and ``sB`` the next steps t0003-t0004 (timesets ``tsA`` / ``tsB``
 of 2 h on timeline y2020); ``sB`` continues ``sA``'s realised end (ramp flow, units online).  Node ``elec`` has
-a demand of 50 MW and an upward reserve ``rsv`` of 10 MW (g1 provides it); unit ``g1`` fuel -> elec (one 100 MW
+a demand of 50 MW and an upward reserve ``rsv`` of 10 MW (g1 provides it, and no more: ``max_share`` 0.1 of its 100 MW); unit ``g1`` fuel -> elec (one 100 MW
 unit, binary startup, min_load 0.5, ``min_load_efficiency`` with efficiency 0.5 and efficiency_at_min_load 0.4, a
 ramp limit) burns fuel at 20 CUR/MWh.
 
@@ -71,7 +71,7 @@ def _values(levels: dict[str, tuple[str, str]], *, periods: dict[str, str] = PER
             ["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only")],
             ["reserve__upDown__group", grp, "reservation", b64(10.0)],
             ["reserve__upDown__group", grp, "penalty_reserve", b64(1000.0)],
-            ["reserve__upDown__unit__node", key, "max_share", b64(1.0)],
+            ["reserve__upDown__unit__node", key, "max_share", b64(0.1)],
             ["reserve__upDown__unit__node", key, "reliability", b64(1.0)]]
     if inertia:
         vals += [["group", "electricity", "has_inertia", b64("yes")],
@@ -381,7 +381,7 @@ def test_left_out_cells_are_empty_after_a_full_solve(tmp_path_factory) -> None:
     limit of 50 on group electricity and a non-synchronous limit of 0.8 with g1 non-synchronous: the online,
     start-up, reserve, inertia and non-synchronous tables keep sA's values and leave sB's cells empty, per step and
     per period.  sA: 1 unit online, 0 start-ups (its first step links to its last, units.md, and 1 unit is online
-    throughout); 10 MW of reserve, 0 reserve shortfall; no reserve price either, as its units online are whole numbers (a MIP has no prices); largest
+    throughout); 10 MW of reserve, 0 reserve shortfall; a reserve price, somewhere from 0 to the penalty of 1000, as g1 gives exactly what is asked; largest
     flow 50 MW, inertia 2 s · 100 MW online = 200 MWs (all of it g1's) and 0 inertia shortfall; non-synchronous
     shortfall 50 − 0.8 · 50 = 10 MW per step, per period 10 MW · 2 h · 8760 h / 2 h = 87600 MWh.  Fuel of the min_load_efficiency unit in p2025 is output / 0.5 = 100 MW (125 MW in p2020)."""
     steps, wf, scen = _run(tmp_path_factory, "rdc_cells",
@@ -396,7 +396,8 @@ def test_left_out_cells_are_empty_after_a_full_solve(tmp_path_factory) -> None:
     _assert_cells(out, "slack__reserve__upDown__group__dt.csv", "rsv", "sA", "sB", 0.0)
     _assert_cells(out, "group_inertia_largest_flow__dt.csv", "electricity", "sA", "sB", 50.0)
     _assert_cells(out, "slack__inertia_group__dt.csv", "electricity", "sA", "sB", 0.0)
-    assert _raw(out, "reserve_price__upDown__group__dt.csv", "rsv") == dict.fromkeys(DT["sA"] + DT["sB"], "")
+    price = _raw(out, "reserve_price__upDown__group__dt.csv", "rsv")
+    assert all(-1e-6 <= float(price[step]) <= 1000.0 + 1e-6 for step in DT["sA"]) and [price[step] for step in DT["sB"]] == ["", ""]
     _assert_cells(out, "slack__reserve__upDown__group__d.csv", "rsv", "sA", "sB", 0.0, per_period=True)
     _assert_cells(out, "slack__inertia_group__d.csv", "electricity", "sA", "sB", 0.0, per_period=True)
     _assert_cells(out, "group_inertia__dt.csv", "electricity", "sA", "sB", 200.0)

@@ -26,7 +26,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Sequence
 
 #: The interpreter flag that keeps the current folder off ``sys.path``.
 SAFE_PATH_FLAG = "-P"
@@ -76,6 +76,20 @@ def quoted_for(argument: str | os.PathLike[str], shell: str | None = None) -> st
     return _quote(text, shell)
 
 
+def _console_python(python: str) -> str:
+    """*python* for a command that the user types: the ``python.exe`` next to a ``pythonw.exe``, which has no console."""
+    if Path(python).name.lower() == "pythonw.exe" and (console := Path(python).with_name("python.exe")).exists():
+        return str(console)
+    return python                      # kept as given: Path() turns "/" into a backslash on Windows
+
+
+def command_line(argv: Sequence[str], shell: str | None = None) -> str:
+    """The Python command *argv* as one line that the user can copy into *shell* (default :func:`user_shell`)."""
+    shell = shell or user_shell()
+    words = [quoted_for(word, shell) for word in (_console_python(argv[0]), *argv[1:])]
+    return ("& " if shell == "powershell" and words[0].startswith("'") else "") + " ".join(words)
+
+
 def database_command(module: str, db_path: str | Path, *, python: str | None = None, shell: str | None = None) -> str:
     """The command that runs the command line tool *module* on the database *db_path* (made absolute), as one line for
     *shell*: ``"posix"`` (``shlex``), ``"cmd"`` (every argument in double quotes, so ``&``, ``^``, ``|``, ``<`` and ``>`` stay text; a
@@ -84,10 +98,7 @@ def database_command(module: str, db_path: str | Path, *, python: str | None = N
     quotes).  Default: ``"cmd"`` on Windows, ``"posix"`` elsewhere.  *python* defaults to
     :data:`sys.executable`; a ``pythonw.exe`` is swapped for the ``python.exe`` next to it (a pythonw process has no
     console)."""
-    exe = python or sys.executable        # kept as given: Path() turns "/" into a backslash on Windows
-    if Path(exe).name.lower() == "pythonw.exe" and (console := Path(exe).with_name("python.exe")).exists():
-        exe = str(console)
-    argv = python_module_argv(module, str(Path(db_path).resolve()), python=exe)
+    argv = python_module_argv(module, str(Path(db_path).resolve()), python=_console_python(python or sys.executable))
     shell = shell or ("cmd" if os.name == "nt" else "posix")
     return ("& " if shell == "powershell" else "") + " ".join(_quote(a, shell) for a in argv)
 
@@ -117,7 +128,8 @@ def pip_env(base: Mapping[str, str] | None = None, **extra: str) -> dict[str, st
 
 
 __all__ = [
-    "ARENA_CAP_ENV", "ARENA_CAP_VALUE", "SAFE_PATH_ENV", "SAFE_PATH_FLAG", "child_env", "database_command",
+    "ARENA_CAP_ENV", "ARENA_CAP_VALUE", "SAFE_PATH_ENV", "SAFE_PATH_FLAG", "child_env", "command_line",
+    "database_command",
     "engine_env",
     "pip_env", "python_argv", "python_module_argv", "quoted_for", "user_shell",
 ]

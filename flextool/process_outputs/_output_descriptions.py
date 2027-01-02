@@ -82,7 +82,7 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                               "steps of the design solve.",
     "market_prices_dt_e": "Node prices of each stage of a market design over its delivery windows (the shadow price "
                           "of the stage's node balance; a later stage's price is a re-dispatch cost, not an "
-                          "imbalance price; empty for a stage with integer variables).",
+                          "imbalance price; empty for a stage without prices: integer variables with a commercial solver, or a failed second solve).",
     "market_imbalance_online_dt_e": "Units online the realization of a market design ran minus the last units online "
                                     "a stage fixed, at each realized time step.",
     "market_imbalance_flow_dt_eee": "Flows the realization of a market design ran minus the last flows a stage fixed "

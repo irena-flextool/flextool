@@ -167,7 +167,7 @@ python tools/message_snapshot.py snapshot _audit_reports/msg_base -j 4          
 python tools/message_snapshot.py tally _audit_reports/msg_base -v               # which codes, raise statements and texts no case reached
 ```
 
-- **A message changed on purpose** goes into `tools/message_snapshot_cases/accepted.toml` with its reason. An entry that matches no difference any more fails the comparison: delete it once the change is in both snapshots.
+- **A message changed on purpose** goes into `tools/message_snapshot_cases/accepted.toml` with its reason. An entry that matches no difference any more fails the comparison: delete it once the change is in both snapshots. An exception class that only moved to another module needs none.
 - **A new check or message** gets a case in the error corpus. `tally` fails for a `raise` or a code of these packages that no case reaches, unless `not_reached.toml` gives the reason.
 - **Not covered**: messages of the LP build, of later solves and of the outputs; and a wrong value that no message shows, which `lp_snapshot` is for.
 
@@ -217,7 +217,7 @@ When the FlexTool database schema needs to change (new parameters, renamed entit
 
 1. **Add the step to `flextool/update_flextool/db_migration/`** — a new module `v<N>.py` with `_migrate_v<N>_schema_batch(db)`, and its `elif next_version == N:` at the end of the chain in `runner._apply_step` (shared helpers are in `common.py`). Increment the version number in `flextool/update_flextool/__init__.py`.
 
-   While a version is unreleased, schema entries (definitions, value lists and members, descriptions) may be appended to the tables of its step instead of a new version: `sync_master_json_template` reruns the unreleased steps (`RERUNNABLE_HEAD_STEP`; now version 91, until the release of 4.9.0), and the repository databases are regenerated from their sources (`materialize` rebuilds a canonical file whose schema differs). A database already stamped with that version by a development build is not repaired: only copies are migrated with branch code (below).
+   While a version is unreleased, schema entries (definitions, value lists and members, descriptions) may be appended to the tables of its step instead of a new version: `sync_master_json_template` reruns the unreleased steps (`RERUNNABLE_HEAD_STEP`; empty now, as 91 was released with 4.9.0: the next schema change is version 92, which stands there until its release), and the repository databases are regenerated from their sources (`materialize` rebuilds a canonical file whose schema differs). A database already stamped with that version by a development build is not repaired: only copies are migrated with branch code (below).
 
    **Unreleased versions never touch real databases.** While a data version is being implemented, only copies made in
    a temporary folder are migrated with branch code: never open a real database with a development build (use a
@@ -281,7 +281,12 @@ When the FlexTool database schema needs to change (new parameters, renamed entit
    from `spinedb_schema.json`.  `python tools/make_release_seeds.py --check` confirms that the committed release
    seeds of the migration tests (`tests/update_flextool/data/release_seeds/`) still match their tags.
 
-8. **Commit all files together** — the migration code, the regenerated master template, and any canonical-database / test-fixture JSON diffs should land in the same commit or pull request.
+8. **Make the stored nodal-db file again** — `tests/input_data/nodal_files/case.duckdb.xz`.  First the head template of the converter has to be brought
+   to the new data version (its `sync_head_template.py`), then `tests/input_data/nodal_files/make_case.py` makes the file; its first lines say
+   how.  CI cannot do this, and the converter is not public yet: without it, ask the maintainers.  `tests/input_data/test_nodal_loader.py` fails
+   until it is done.  The same holds when a new version of the package `nodal-db` reads another version of its format.
+
+9. **Commit all files together** — the migration code, the regenerated master template, the stored nodal-db file, and any canonical-database / test-fixture JSON diffs should land in the same commit or pull request.
 
 ### Adding a new scenario via YAML delta
 

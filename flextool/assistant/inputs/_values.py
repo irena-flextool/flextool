@@ -1,7 +1,12 @@
 """A stored value as the tools show it: the value itself or a summary, and its shape.
 
+**The value** (:func:`shown`): what the input loader gives, a constant, :class:`~flextool.input_data._data.MapValue` or
+``ArrayValue``.  A map that is more than that is a :class:`ShownMap`: one stored as a time series, or one in which a key
+stands twice (a run refuses it; every row is shown).  What no parameter takes (a repeating series, a time pattern, a
+duration) is shown as it is stored, and a value that cannot be read is an :class:`Unreadable` with the reason.
+
 **Summary** (:func:`summarize`): a constant or a string (≤ 500 characters) is shown as it is; a map, a time series
-or an array becomes rows ``[index…, value]`` (maps through ``spinedb_api.convert_map_to_table``).  Up to
+or an array becomes rows ``[index…, value]``.  Up to
 ``max_rows`` rows are shown as a table; a longer value as ``{index_names, n, min, mean, max, first, last,
 distinct_first_level}``.
 
@@ -16,10 +21,12 @@ from __future__ import annotations
 import datetime
 import json
 import math
+from dataclasses import dataclass
 from typing import Any
 
 from flextool.assistant.caps import cap_text
 from flextool.assistant.errors import ToolError
+from flextool.input_data._data import TIME_SERIES, ArrayValue, MapValue, UnreadValue
 
 STRING_MAX = 500
 DISTINCT_MAX = 20
@@ -27,46 +34,73 @@ RUN_TIME_NOTE = ("The index levels are not named; FlexTool decides period or tim
                  "runs.")
 
 
-def _plain(x: Any) -> Any:
-    """A JSON-friendly copy of one index or leaf; a datetime (a time series index, a spinedb ``DateTime``) in ISO
-    form, ``2020-01-01T00:00:00``."""
-    try:
-        import numpy as np
+@dataclass(frozen=True)
+class ShownMap(MapValue):
+    """A map of the *kind* ``map``, ``time_series`` or ``time_pattern``; *problem*: why a run refuses it."""
 
-        if isinstance(x, np.generic):
-            x = x.item()
-    except ImportError:
-        pass
+    kind: str = "map"
+    problem: str | None = None
+
+
+@dataclass(frozen=True)
+class Unreadable:
+    """A stored value that cannot be read, and the reason."""
+
+    problem: str
+
+    def __str__(self) -> str:
+        return self.problem
+
+
+def readable(value: Any) -> Any:
+    """*value*, ``None`` for one that cannot be read: for a reader that works on the value (get_parameter says that it is
+    unreadable)."""
+    return None if isinstance(value, Unreadable) else value
+
+
+def shown(value: Any, type_: str | None, origin: str | None = None) -> Any:
+    """The *value* of the input loader, stored with *type_* and *origin*, as the tools take it (module docstring)."""
+    kind, problem = type_, None
+    if isinstance(value, UnreadValue):
+        from flextool.input_data.spine import as_stored, map_with_repeats
+
+        problem = value.problem
+        if problem is None:
+            value = as_stored(value, type_)
+        else:
+            value = map_with_repeats(value) if type_ == "map" else None
+            if value is None:
+                return Unreadable(problem)
+    elif origin == TIME_SERIES:
+        kind = TIME_SERIES
+    else:
+        return value
+    return ShownMap(value.index_name, value.key_type, value.indexes, value.values, kind, problem) if isinstance(
+        value, MapValue) else value
+
+
+def _plain(x: Any) -> Any:
+    """A JSON-friendly copy of one index or leaf (an array inside a map: its entries)."""
+    if isinstance(x, ArrayValue):
+        return [_plain(entry) for entry in x.values]
     if isinstance(x, float) and not math.isfinite(x):
         return str(x)
-    if isinstance(x, (str, int, float, bool)) or x is None:
-        return x
-    if isinstance(x, (datetime.date, datetime.time)):
-        return x.isoformat()
-    from spinedb_api import DateTime
-
-    if isinstance(x, DateTime):
-        return x.value.isoformat()
-    return str(x)
+    return x if isinstance(x, (str, int, float, bool)) or x is None else str(x)
 
 
 def is_indexed(value: Any) -> bool:
-    from spinedb_api.parameter_value import IndexedValue
-
-    return isinstance(value, IndexedValue)
+    return isinstance(value, (MapValue, ArrayValue))
 
 
 def kind_of(value: Any) -> str:
-    from spinedb_api import Array, Map, TimePattern, TimeSeries
-
-    if isinstance(value, Map):
+    if isinstance(value, ShownMap):
+        return value.kind
+    if isinstance(value, MapValue):
         return "map"
-    if isinstance(value, TimeSeries):
-        return "time_series"
-    if isinstance(value, TimePattern):
-        return "time_pattern"
-    if isinstance(value, Array):
+    if isinstance(value, ArrayValue):
         return "array"
+    if isinstance(value, Unreadable):
+        return "unreadable"
     if isinstance(value, str):
         return "text"
     if value is None:
@@ -76,13 +110,11 @@ def kind_of(value: Any) -> str:
 
 def index_names(value: Any) -> list[str | None]:
     """The ``index_name`` of each level of an indexed value, outermost first (``[]`` for a constant)."""
-    from spinedb_api import Map
-
     if not is_indexed(value):
         return []
     names: list[str | None] = [value.index_name]
-    if isinstance(value, Map):
-        nested = next((v for v in value.values if isinstance(v, Map)), None)
+    if isinstance(value, MapValue):
+        nested = next((v for v in value.values if isinstance(v, MapValue)), None)
         if nested is not None:
             names += index_names(nested)
     return names
@@ -90,14 +122,18 @@ def index_names(value: Any) -> list[str | None]:
 
 def rows_of(value: Any) -> list[list[Any]]:
     """``[[index…, leaf]]`` of an indexed value (ragged maps padded with ``None`` at the end of the indexes)."""
-    from spinedb_api import Map
-    from spinedb_api.parameter_value import convert_map_to_table
+    rows: list[list[Any]] = []
 
-    if isinstance(value, Map):
-        rows = convert_map_to_table(value, make_square=False)
-        depth = max((len(r) for r in rows), default=0)
-        return [[_plain(x) for x in r[:-1]] + [None] * (depth - len(r)) + [_plain(r[-1])] for r in rows]
-    return [[_plain(i), _plain(v)] for i, v in zip(value.indexes, value.values)]
+    def add(node: MapValue | ArrayValue, path: list[Any]) -> None:
+        for index, leaf in zip(node.indexes, node.values):
+            if isinstance(leaf, MapValue):
+                add(leaf, [*path, _plain(index)])
+            else:
+                rows.append([*path, _plain(index), _plain(leaf)])
+
+    add(value, [])
+    depth = max((len(r) for r in rows), default=0)
+    return [r if len(r) == depth else [*r[:-1], *[None] * (depth - len(r)), r[-1]] for r in rows]
 
 
 def _is_number(x: Any) -> bool:
@@ -158,7 +194,10 @@ def parse_time_range(time_range: Any) -> tuple[str, str] | None:
 
 
 def summarize(value: Any, *, max_rows: int, time_range: tuple[str, str] | None = None) -> dict:
-    """``{"value": …}`` for a constant or a short string; for an indexed value its rows as a table or a summary."""
+    """``{"value": …}`` for a constant or a short string; for an indexed value its rows as a table or a summary.
+    ``problem``: why a run refuses the value, also when it cannot be read (``value`` is then null)."""
+    if isinstance(value, Unreadable):
+        return {"value": None, **compact(value)}
     if not is_indexed(value):
         out = _plain(value)
         if isinstance(out, str):
@@ -166,7 +205,7 @@ def summarize(value: Any, *, max_rows: int, time_range: tuple[str, str] | None =
         return {"value": out}
     names = index_names(value)
     rows = rows_of(value)
-    out: dict[str, Any] = {"kind": kind_of(value), "index_names": names}
+    out: dict[str, Any] = {"kind": kind_of(value), "index_names": names, **_problem(value)}
     if time_range is not None:
         level = _time_level(names)
         lo, hi = time_range
@@ -191,14 +230,22 @@ def summarize(value: Any, *, max_rows: int, time_range: tuple[str, str] | None =
     return out
 
 
+def _problem(value: Any) -> dict[str, str]:
+    problem = getattr(value, "problem", None)
+    return {} if problem is None else {"problem": cap_text(problem, STRING_MAX)}
+
+
 def compact(value: Any) -> Any:
     """A one-line form for listings: the constant itself, else ``{kind, index_names, n, min, mean, max}``."""
+    if isinstance(value, Unreadable):
+        return {"kind": kind_of(value), **_problem(value)}
     if not is_indexed(value):
         out = _plain(value)
         return cap_text(out, STRING_MAX) if isinstance(out, str) else out
     rows = rows_of(value)
     numbers = [float(r[-1]) for r in rows if _is_number(r[-1])]
-    out: dict[str, Any] = {"kind": kind_of(value), "index_names": index_names(value), "n": len(rows)}
+    out: dict[str, Any] = {"kind": kind_of(value), "index_names": index_names(value), "n": len(rows),
+                           **_problem(value)}
     if numbers:
         out.update(min=min(numbers), mean=sum(numbers) / len(numbers), max=max(numbers))
     elif rows:
@@ -278,6 +325,8 @@ def stored_shape(value: Any) -> str:
 
 def shape_of(entity_class: str, parameter: str, entity: str, value: Any) -> tuple[str, str | None]:
     """``(shape, shape_note)`` of a stored value (P0 §4.3, in order)."""
+    if isinstance(value, Unreadable):
+        return "unreadable", None
     from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
     from flextool.engine.input._param_shapes import (
         PARAM_ALLOWED_SHAPES,

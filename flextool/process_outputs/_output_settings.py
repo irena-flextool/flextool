@@ -5,6 +5,8 @@ import logging
 import os
 
 from spinedb_api import from_database, Array
+from flextool.input_data._request import LONGEST_WAIT
+from flextool.input_data._when_free import when_free
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool._yaml_file import load_yaml_file
 
@@ -101,6 +103,21 @@ def _refuse_settings_server_url(results_db_url, write_methods, warn=logging.warn
     return None
 
 
+def _settings_in(settings_db_url: str, lock_timeout: float) -> dict | None:
+    """The values of the settings database, ``None`` when it does not have exactly one ``settings`` entity.  One that another
+    program has locked is waited for *lock_timeout* seconds."""
+    with open_database_mapping(settings_db_url, sqlite_timeout=lock_timeout) as settings_db:
+        settings_entities = settings_db.get_entity_items(entity_class_name="settings")
+        if len(settings_entities) != 1:
+            return None
+        settings_name = settings_entities[0]["name"]
+        settings_params = {pv["parameter_definition_name"]: from_database(pv["value"], pv["type"])
+                           for pv in settings_db.get_parameter_value_items(entity_class_name="settings")
+                           if pv["entity_byname"] == (settings_name,)}
+    logging.debug(f"Settings DB parameters: {settings_params}")
+    return settings_params
+
+
 def _resolve_settings(write_methods, output_config_path, active_configs, plot_rows,
                       output_location, plot_file_format, settings_db_url,
                       fallback_output_location, results_db_url=None, warn=logging.warning):
@@ -128,56 +145,48 @@ def _resolve_settings(write_methods, output_config_path, active_configs, plot_ro
         else:
             db_reachable = True  # HTTP or other remote URLs — let DatabaseMapping handle errors
     if db_reachable:
-        with open_database_mapping(settings_db_url) as settings_db:
-            settings_entities = settings_db.get_entity_items(entity_class_name="settings")
-            if len(settings_entities) == 1:
-                settings_name = settings_entities[0]["name"]
-                settings_params: dict = {}
-                for pv in settings_db.get_parameter_value_items(entity_class_name="settings"):
-                    if pv["entity_byname"] == (settings_name,):
-                        settings_params[pv["parameter_definition_name"]] = from_database(pv["value"], pv["type"])
-                logging.debug(f"Settings DB parameters: {settings_params}")
+        settings_params = when_free(settings_db_url, LONGEST_WAIT, lambda seconds: _settings_in(settings_db_url, seconds))
+        if settings_params is not None:
+            if write_methods is None:
+                method_keys = [f'output-{m}' for m in ['plot', 'parquet', 'csv', 'excel', 'spinedb']]
+                if any(k in settings_params for k in method_keys):
+                    write_methods = [m for m in ['plot', 'parquet', 'csv', 'excel', 'spinedb']
+                                     if settings_params.get(f'output-{m}', False)]
 
-                if write_methods is None:
-                    method_keys = [f'output-{m}' for m in ['plot', 'parquet', 'csv', 'excel', 'spinedb']]
-                    if any(k in settings_params for k in method_keys):
-                        write_methods = [m for m in ['plot', 'parquet', 'csv', 'excel', 'spinedb']
-                                         if settings_params.get(f'output-{m}', False)]
+            # CLI-supplied results_db_url wins; otherwise honor the
+            # optional settings value (mirrors the write_methods
+            # CLI-vs-settings precedence above).
+            # A blank or None value (blanked in Toolbox rather than removed) is "not set": the default
+            # ``<output_location>/results.sqlite`` is used.
+            settings_results_url = settings_params.get('output-results-db-url')
+            if results_db_url is None and settings_results_url is not None and str(settings_results_url).strip():
+                results_db_url = str(settings_results_url)
+                results_db_url_from_settings = True
 
-                # CLI-supplied results_db_url wins; otherwise honor the
-                # optional settings value (mirrors the write_methods
-                # CLI-vs-settings precedence above).
-                # A blank or None value (blanked in Toolbox rather than removed) is "not set": the default
-                # ``<output_location>/results.sqlite`` is used.
-                settings_results_url = settings_params.get('output-results-db-url')
-                if results_db_url is None and settings_results_url is not None and str(settings_results_url).strip():
-                    results_db_url = str(settings_results_url)
-                    results_db_url_from_settings = True
+            if output_config_path is None and 'output-config-path' in settings_params:
+                output_config_path = str(settings_params['output-config-path'])
+                config_given_by = "output-config-path of the settings database"
 
-                if output_config_path is None and 'output-config-path' in settings_params:
-                    output_config_path = str(settings_params['output-config-path'])
-                    config_given_by = "output-config-path of the settings database"
+            if active_configs is None and 'active-output-configs' in settings_params:
+                val = settings_params['active-output-configs']
+                if isinstance(val, str):
+                    active_configs = [val]
+                elif isinstance(val, Array):
+                    active_configs = list(val.values)
+                else:
+                    active_configs = list(val)
 
-                if active_configs is None and 'active-output-configs' in settings_params:
-                    val = settings_params['active-output-configs']
-                    if isinstance(val, str):
-                        active_configs = [val]
-                    elif isinstance(val, Array):
-                        active_configs = list(val.values)
-                    else:
-                        active_configs = list(val)
+            if plot_rows is None:
+                first = settings_params.get('plot_first_timestep')
+                duration = settings_params.get('plot_duration')
+                if first is not None and duration is not None:
+                    plot_rows = (int(first), int(first) + int(duration))
 
-                if plot_rows is None:
-                    first = settings_params.get('plot_first_timestep')
-                    duration = settings_params.get('plot_duration')
-                    if first is not None and duration is not None:
-                        plot_rows = (int(first), int(first) + int(duration))
+            if output_location is None and 'output-location' in settings_params:
+                output_location = str(settings_params['output-location'])
 
-                if output_location is None and 'output-location' in settings_params:
-                    output_location = str(settings_params['output-location'])
-
-                if plot_file_format is None and 'plot-file-format' in settings_params:
-                    plot_file_format = str(settings_params['plot-file-format'])
+            if plot_file_format is None and 'plot-file-format' in settings_params:
+                plot_file_format = str(settings_params['plot-file-format'])
 
     # Apply hardcoded defaults for anything still unset
     if write_methods is None:

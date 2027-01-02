@@ -112,22 +112,14 @@ def test_the_storage_plots_colour_by_the_storage_class() -> None:
 
 
 def test_the_colour_seeding_reads_the_storages(tmp_path) -> None:
-    from spinedb_api import DatabaseMapping
-
-    from flextool.scenario_comparison.input_entity_colors import RELEVANT_ENTITY_CLASSES, fetch_entities_by_class
+    from flextool.gui.input_facts import plot_names
+    from flextool.scenario_comparison.input_entity_colors import RELEVANT_ENTITY_CLASSES
+    from tests.db_utils import new_db
 
     assert "storage" in RELEVANT_ENTITY_CLASSES
-    url = "sqlite:///" + (tmp_path / "in.sqlite").as_posix()
-    db = DatabaseMapping(url, create=True)
-    try:
-        for cls in ("node", "storage"):
-            db.add_entity_class(name=cls)
-        db.add_entity(entity_class_name="node", name="bat")
-        db.add_entity(entity_class_name="storage", name="bat_store")
-        db.commit_session("storage colours")
-    finally:
-        db.close()
-    assert fetch_entities_by_class(url) == {"node": ["bat"], "storage": ["bat_store"]}
+    new_db(tmp_path / "in.sqlite", entities=[("node", "bat", None), ("storage", "bat_store", None)])
+    names = plot_names(tmp_path / "in.sqlite").entities
+    assert (names["node"], names["storage"]) == (("bat",), ("bat_store",))
 
 
 # ---------------------------------------------------------------------------------------------------------

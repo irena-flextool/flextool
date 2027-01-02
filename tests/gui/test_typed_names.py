@@ -67,5 +67,5 @@ def test_a_picked_file_of_another_kind_is_refused(monkeypatch: pytest.MonkeyPatc
     told: list[str] = []
     monkeypatch.setattr(add_dialog.message_box, "tell", lambda _p, _t, *text, **_k: told.append(" ".join(text)))
     assert not add_dialog._supported_or_tell(None, Path("/x/model.xlsm"))
-    assert "FlexTool reads .xlsx, .ods and .sqlite files" in told[0]
-    assert all(add_dialog._supported_or_tell(None, Path(f"/x/m{ext}")) for ext in (".xlsx", ".ods", ".sqlite"))
+    assert "FlexTool reads .xlsx, .ods, .sqlite and .duckdb files" in told[0]
+    assert all(add_dialog._supported_or_tell(None, Path(f"/x/m{ext}")) for ext in (".xlsx", ".ods", ".sqlite", ".duckdb"))

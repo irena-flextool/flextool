@@ -3,10 +3,9 @@
 Hand-derived expectations:
 - ``tests.json`` holds 11 ``node.penalty_up`` values (battery, csp_heat, desal_heat and eight more nodes, one each).
   Exported, with the header ``penalty_up`` renamed ``penalty_upp`` on the node sheet, the self-describing import
-  writes everything else and then raises :class:`IncompleteImport` with one line for that column (the schema has
-  no such parameter of ``node``; the closest is ``penalty_up``): "sheet 'node_c' column 'penalty_upp' is not a
-  parameter of node (did you mean 'penalty_up'?); 11 values not imported"; the command exits with that message,
-  and ``flextool-read-tabular-input`` leaves its target unchanged.  The unchanged export imports without a problem.
+  writes nothing and raises an error with one line for that column (the schema has no such parameter of ``node``; the closest
+  is ``penalty_up``): "node has no parameter 'penalty_upp' (did you mean 'penalty_up'?) (11 items)"; the command prints
+  it, and ``flextool-read-tabular-input`` leaves its target unchanged.  (What the user is asked: ``test_refused_items.py``.)  The unchanged export imports without a problem.
 - A second import of the same workbook with ``purge_first=False`` (``--no-purge``) finds every item already
   there: kept, no problem (``docs/how_to/outputs.md``).
 - A sheet ``notes`` with a text cell is no FlexTool sheet (a user's own sheet): the reader leaves it out and prints
@@ -21,6 +20,7 @@ Hand-derived expectations:
 """
 from __future__ import annotations
 
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -29,6 +29,7 @@ import openpyxl
 import pytest
 
 from flextool.export_to_tabular.export_to_excel import export_to_excel
+from flextool.input_writer import InputWriteError
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
@@ -80,19 +81,28 @@ def _write(xlsx: Path, target: Path, *, purge: bool = True) -> None:
 
 
 #: The one line of the misspelled column (the module docstring).
-TYPO_LINE = ("sheet 'node_c' column 'penalty_upp' is not a parameter of node (did you mean 'penalty_up'?); "
-             "11 values not imported")
+CELL = r"[A-Z]+\d+(?: to [A-Z]+\d+)?"
+TYPO_LINE = rf"  - sheet 'node_c', cells ({CELL}(?:, {CELL})*): node has no parameter 'penalty_upp' \(did you mean 'penalty_up'\?\) \(11 items\)"
 
 
 def test_a_renamed_parameter_header_fails_the_import_with_one_line_for_the_column(exported, template_db, tmp_path):
     typo = _renamed_header(exported, tmp_path / "typo.xlsx")
     target = tmp_path / "typo.sqlite"
     shutil.copyfile(template_db, target)
-    with pytest.raises(IncompleteImport) as raised:
+    with pytest.raises(InputWriteError) as raised:
         _write(typo, target)
-    lines = [line for line in str(raised.value).splitlines() if line.startswith("  - ")]
-    assert lines == [f"  - {TYPO_LINE}"]
-    assert str(raised.value).startswith("1 item(s) of the input could not be written to the database")
+    (line,) = [line for line in str(raised.value).splitlines() if line.startswith("  - ")]
+    found = re.fullmatch(TYPO_LINE, line)
+    assert found
+    named = set()
+    for first, _, last in (cells.partition(" to ") for cells in found[1].split(", ")):
+        column, row = re.fullmatch(r"([A-Z]+)(\d+)", first).groups()
+        named |= {f"{column}{at}" for at in range(int(row), int((last or first).removeprefix(column)) + 1)}
+    sheet = openpyxl.load_workbook(typo)["node_c"]
+    header = next(cell for row in sheet.iter_rows() for cell in row if cell.value == "penalty_upp")
+    assert named == {cell.coordinate for cell in sheet[header.column_letter][header.row:] if cell.value is not None}
+    assert str(raised.value).startswith("The database refuses 11 items of the workbook:")
+    assert target.read_bytes() == template_db.read_bytes()
 
 
 def test_the_unchanged_export_imports_and_reimports_without_a_problem(exported, template_db, tmp_path):
@@ -102,7 +112,7 @@ def test_the_unchanged_export_imports_and_reimports_without_a_problem(exported, 
     _write(exported, target, purge=False)      # everything is there: kept
 
 
-def test_the_command_exits_with_the_list(exported, template_db, tmp_path, monkeypatch):
+def test_the_command_exits_with_the_list(exported, template_db, tmp_path, monkeypatch, capsys):
     from flextool.cli import cmd_read_self_describing_tabular_input
 
     typo = _renamed_header(exported, tmp_path / "typo.xlsx")
@@ -111,10 +121,11 @@ def test_the_command_exits_with_the_list(exported, template_db, tmp_path, monkey
     monkeypatch.setattr(sys, "argv", ["import", str(typo), f"sqlite:///{target.as_posix()}", "--keep-entities"])
     with pytest.raises(SystemExit) as exited:
         cmd_read_self_describing_tabular_input.main()
-    assert TYPO_LINE in str(exited.value.code)
+    assert exited.value.code == 3
+    assert re.search(TYPO_LINE, capsys.readouterr().err)
 
 
-def test_the_workbook_import_leaves_the_target_unchanged(exported, tmp_path, monkeypatch):
+def test_the_workbook_import_leaves_the_target_unchanged(exported, tmp_path, monkeypatch, capsys):
     from flextool.cli import cmd_read_tabular_input
 
     typo = _renamed_header(exported, tmp_path / "typo.xlsx")
@@ -125,7 +136,8 @@ def test_the_workbook_import_leaves_the_target_unchanged(exported, tmp_path, mon
                                       "--tabular-file-path", str(typo)])
     with pytest.raises(SystemExit) as exited:
         cmd_read_tabular_input.main()
-    assert "was not changed" in str(exited.value.code)
+    assert exited.value.code == 3
+    assert capsys.readouterr().err == "target.sqlite was not changed.\n"
     assert target.read_bytes() == before
 
 

@@ -304,6 +304,8 @@ def dtttdt_with_jump_from_source(source: "InputSource",
                 d_prev = prev_p
                 jump = (_jump(period, t_cur, rk_cur, prev_p, prev_p_steps[-1][0], prev_p_steps[-1][1])
                         if prev_p_steps else 0)
+                if period_order.index(prev_p) > pi:   # the end of the solve, never the step just before this one
+                    jump = min(jump, 0)
             else:
                 t_prev, rk_prev = steps[j - 1]
                 prev_t = t_prev

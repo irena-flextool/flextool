@@ -225,8 +225,9 @@ With *integer* a line that is not built is not there. Warning W-0405 names the *
 
 *Linear* is right for reinforcing a line that exists, and for connections without a DC power flow.
 
-**The price of *integer*:** the solve is an integer problem. It is slower and has no node prices. Set a small
-`solver_mip_gap` on the solve when single lines matter (the example has 0.0001).
+**The price of *integer*:** the solve is an integer problem, which is slower. Set a small
+`solver_mip_gap` on the solve when single lines matter (the example has 0.0001). Its node prices are those with the lines
+as the solve chose them ([Prices of a solve with integers](../results.md#prices-of-a-solve-with-integers)).
 
 ### Let N-1 security decide
 
@@ -342,7 +343,7 @@ The times below are for the IEEE 118-node network with 177 lines, on one compute
 | Case | Time |
 |---|---|
 | A day of hours, all lines as outages | 4 seconds in the solver (79 with every row at once) |
-| The same with ten plants as outages | about 10 seconds |
+| The same with ten plants as outages | about 6 seconds in all |
 | A day with *integer* start-ups, gap 0.2 % | under three minutes |
 | A year in weekly rolls, all lines | about 7 minutes |
 | A year in weekly rolls, with ten plants | about 14 minutes, without writing the results |

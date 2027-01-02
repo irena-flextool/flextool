@@ -67,6 +67,7 @@ def _base_v(periods):
     v.dual_maxInvest_total = pd.DataFrame(index=pd.RangeIndex(0))
     v.dual_maxInvest_total.columns.name = 'entity'
     v.dual_maxInvest_units = _empty_entity(periods)
+    v.dual_wholeInvest = _empty_entity(periods)
     v.dual_maxCumulative = _empty_entity(periods)
     v.dual_maxInvestGroup_period = _empty_group(periods)
     # solve-only collapsed shape (RangeIndex) — populated per test.

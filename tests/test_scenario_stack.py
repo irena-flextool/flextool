@@ -1,109 +1,76 @@
-"""Tests for :func:`add_alternative_to_scenario`.
+"""Tests of :mod:`flextool.representative_periods.scenario_stack`: the place of a selection among the alternatives of a scenario.
 
-Appending an alternative onto a scenario's ordered alternative stack at the
-TOP rank (highest = applied last, so it overrides the baseline). The database
-is built once, on a copy of the session's schema database; each test gets a copy.
+The database is built once, on a copy of the session's schema database; each test gets a copy.
 """
 
 from __future__ import annotations
 
+import logging
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
-from spinedb_api import import_data
 
-from flextool.representative_periods.scenario_stack import (
-    add_alternative_to_scenario,
-    create_scenario_with_alternative,
-    dedup_alternative_name,
-    existing_alternative_names,
+from flextool._errors import FlexToolConfigError
+from flextool.input_data import MapValue, load_input
+from flextool.input_writer import (
+    AddAlternative,
+    AddEntity,
+    Change,
+    SetScenario,
+    SetValue,
+    write_input,
 )
-from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.representative_periods import preprocess
+from flextool.representative_periods.scenario_stack import (
+    dedup_alternative_name,
+    place_on_top,
+)
+from tests.db_utils import database_rows
+from tests.engine.representative_periods.test_netload_iterate import _build_iter_db
 
-SCENARIO = "stack_scen"
-BASE_ALT = "base_alt"
-MID_ALT = "mid_alt"
-RP_ALT = "rp_alt"
+INVEST = ["invest"]
+
+
+def _periods_of(alternative: str, timeset: str | None = None, solve: str = "invest") -> SetValue:
+    """The solve gets the *timeset* (that of the alternative's own name) in the *alternative*."""
+    return SetValue("solve", (solve,), "period_timeset", alternative, MapValue("x", "str", ["y1"], [timeset or alternative]))
+
+
+def _selection(alternative: str) -> list[Change]:
+    """What the tools write into the *alternative*."""
+    weights = MapValue("base_period", "str", ["t1"], [MapValue("representative_period", "str", ["t1"], [1.0])])
+    return [AddAlternative(alternative), AddEntity("timeset", (alternative,)),
+            SetValue("timeset", (alternative,), "representative_period_weights", alternative, weights), _periods_of(alternative)]
 
 
 @pytest.fixture(scope="module")
 def stack_db(schema_db_url: str, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Schema-complete DB: one scenario with two ranked alternatives plus a
-    separate RP-style alternative NOT yet in the stack."""
-    db_path = tmp_path_factory.mktemp("stack") / "stack.sqlite"
-    shutil.copy(schema_db_url.removeprefix("sqlite:///"), db_path)
-    with open_database_mapping(f"sqlite:///{db_path}") as db:
-        _, errors = import_data(
-            db,
-            alternatives=[
-                (BASE_ALT, "baseline"),
-                (MID_ALT, "override layer"),
-                (RP_ALT, "representative periods"),
-            ],
-            scenarios=[(SCENARIO, True, "stack scenario")],
-            # base_alt at rank 1, mid_alt at rank 2 (mid overrides base).
-            scenario_alternatives=[
-                (SCENARIO, BASE_ALT, MID_ALT),
-                (SCENARIO, MID_ALT),
-            ],
-        )
-        if errors:
-            raise RuntimeError(f"fixture import errors: {errors[:5]}")
-        db.commit_session("scenario stack fixture")
-    return db_path
+    """The scenario ``s`` has the selection ``rp`` below: another selection, a user's periods of another solve, a user's margins, and
+    ``rp_solves``.  ``t`` has it below a user's periods of the investment solve, ``u`` below a user's weights of its timeset."""
+    path = tmp_path_factory.mktemp("stack") / "stack.sqlite"
+    shutil.copy(schema_db_url.removeprefix("sqlite:///"), path)
+    write_input(path, [
+        AddAlternative("base"), *(AddEntity("solve", (name,)) for name in ("invest", "dispatch")), AddEntity("node", ("n",)),
+        *_selection("rp"), *_selection("rp2"), *(AddAlternative(name) for name in ("full", "margins", "rp_solves", "mine", "weights", "x")),
+        _periods_of("full", "whole", "dispatch"), SetValue("node", ("n",), "energy_margin_adder", "margins", 1.0),
+        _periods_of("mine", "whole"), SetValue("timeset", ("rp",), "timeline", "weights", "tl"),
+        SetScenario("s", ["base", "rp", "rp2", "full", "margins", "rp_solves"]), SetScenario("t", ["base", "rp", "mine"]),
+        SetScenario("u", ["base", "rp", "weights"]), SetScenario("without", ["base", "mine"])], "fixture", extensions=["complex_solves"])
+    return path
 
 
 @pytest.fixture
-def url(stack_db: Path, tmp_path: Path) -> str:
-    """A copy of the database for one test."""
-    return f"sqlite:///{shutil.copy(stack_db, tmp_path / 'stack.sqlite')}"
+def db(stack_db: Path, tmp_path: Path) -> Path:
+    return Path(shutil.copy(stack_db, tmp_path / "stack.sqlite"))
 
 
-def _stack(url: str, scenario: str) -> list[str]:
-    """Return the scenario's alternative names ordered by rank (ascending)."""
-    with open_database_mapping(url) as db:
-        items = db.get_scenario_alternative_items(scenario_name=scenario)
-        return [sa["alternative_name"] for sa in sorted(items, key=lambda x: x["rank"])]
-
-
-def _ranks(url: str, scenario: str) -> list[int]:
-    with open_database_mapping(url) as db:
-        items = db.get_scenario_alternative_items(scenario_name=scenario)
-        return sorted(sa["rank"] for sa in items)
-
-
-def test_appends_rp_alt_at_top(url):
-    assert _stack(url, SCENARIO) == [BASE_ALT, MID_ALT]
-
-    add_alternative_to_scenario(url, SCENARIO, RP_ALT)
-
-    # RP alt lands at the TOP (highest rank / last in ascending order); the
-    # pre-existing alternatives keep their relative order.
-    assert _stack(url, SCENARIO) == [BASE_ALT, MID_ALT, RP_ALT]
-    # Ranks stay contiguous 1..N.
-    assert _ranks(url, SCENARIO) == [1, 2, 3]
-
-
-def test_idempotent(url):
-    add_alternative_to_scenario(url, SCENARIO, RP_ALT)
-    stack_after_first = _stack(url, SCENARIO)
-    ranks_after_first = _ranks(url, SCENARIO)
-
-    # Second call: no duplicate, no rank churn.
-    add_alternative_to_scenario(url, SCENARIO, RP_ALT)
-    assert _stack(url, SCENARIO) == stack_after_first
-    assert _ranks(url, SCENARIO) == ranks_after_first
-    assert stack_after_first.count(RP_ALT) == 1
-
-    # An alternative already present but NOT at the top is also left untouched.
-    add_alternative_to_scenario(url, SCENARIO, BASE_ALT)
-    assert _stack(url, SCENARIO) == stack_after_first
-
-
-def test_existing_alternative_names(url):
-    # ``base`` comes with the schema.
-    assert existing_alternative_names(url) == {"base", BASE_ALT, MID_ALT, RP_ALT}
+def _placed(db: Path, scenario: str, alternative: str, new_scenario: str | None = None) -> tuple[str, ...]:
+    """The alternatives of the scenario that got the selection *alternative*."""
+    scenarios = load_input(db, alternatives="all", parameters="names", classes=[]).whole.scenarios
+    write_input(db, [place_on_top(str(db), scenarios, scenario, alternative, INVEST, wait=1, new_scenario=new_scenario)], "place")
+    return database_rows(db)["scenarios"][new_scenario or scenario][1]
 
 
 def test_dedup_alternative_name():
@@ -122,48 +89,76 @@ def test_dedup_alternative_name():
     )
 
 
-def test_create_scenario_clones_stack_and_appends(url):
-    new_scen = f"{SCENARIO}_{RP_ALT}"
-
-    create_scenario_with_alternative(url, SCENARIO, new_scen, RP_ALT)
-
-    # The base scenario is left completely untouched.
-    assert _stack(url, SCENARIO) == [BASE_ALT, MID_ALT]
-    # The new scenario clones the base stack and appends the RP alt on top.
-    assert _stack(url, new_scen) == [BASE_ALT, MID_ALT, RP_ALT]
-    assert _ranks(url, new_scen) == [1, 2, 3]
+def test_a_selection_in_the_scenario_goes_on_top_below_its_solves_only(db):
+    placed = ("base", "rp2", "full", "margins", "rp", "rp_solves")
+    assert _placed(db, "s", "rp") == placed
+    assert _placed(db, "s", "rp") == placed
 
 
-def test_create_scenario_idempotent(url):
-    new_scen = f"{SCENARIO}_{RP_ALT}"
-    create_scenario_with_alternative(url, SCENARIO, new_scen, RP_ALT)
-    stack_after_first = _stack(url, new_scen)
-
-    # Second call: no duplicate rows, no rank churn.
-    create_scenario_with_alternative(url, SCENARIO, new_scen, RP_ALT)
-    assert _stack(url, new_scen) == stack_after_first
-    assert stack_after_first.count(RP_ALT) == 1
+def test_a_new_alternative_goes_on_top_of_the_users(db):
+    assert _placed(db, "without", "rp") == ("base", "mine", "rp")
 
 
-def test_create_scenario_missing_base_raises(url):
-    with pytest.raises(ValueError, match="no_such_scenario"):
-        create_scenario_with_alternative(
-            url, "no_such_scenario", "whatever", RP_ALT
-        )
+@pytest.mark.parametrize("scenario, names", [("t", "'mine' (solve invest: period_timeset)"), ("u", "'weights' (timeset rp: timeline)")])
+@pytest.mark.parametrize("copy", [None, "copy"])
+def test_what_the_user_set_above_the_selection_is_not_overruled(db, scenario, names, copy):
+    with pytest.raises(FlexToolConfigError) as error:
+        _placed(db, scenario, "rp", copy)
+    assert names in str(error.value) and f"Scenario '{scenario}'" in str(error.value)
 
 
-def test_create_scenario_missing_alt_raises(url):
-    with pytest.raises(ValueError, match="no_such_alt"):
-        create_scenario_with_alternative(
-            url, SCENARIO, f"{SCENARIO}_x", "no_such_alt"
-        )
+def test_a_copy_has_the_selection_on_top_and_the_scenario_stays(db):
+    before = database_rows(db)["scenarios"]["s"]
+    copied = ("base", "rp2", "full", "margins", "rp_solves", "rp")
+    assert _placed(db, "s", "rp", "copy") == copied
+    assert database_rows(db)["scenarios"]["s"] == before
+    assert _placed(db, "s", "rp", "copy")[:4] == copied[:4]         # (again: the same scenario)
+    assert _placed(db, "s", "x", "with x") == (*before[1], "x")
 
 
-def test_missing_scenario_raises(url):
-    with pytest.raises(ValueError, match="no_such_scenario"):
-        add_alternative_to_scenario(url, "no_such_scenario", RP_ALT)
+def test_a_scenario_that_is_no_copy_is_not_changed(db):
+    with pytest.raises(FlexToolConfigError, match="There is a scenario 'without' already"):
+        _placed(db, "s", "rp", "without")
 
 
-def test_missing_alternative_raises(url):
-    with pytest.raises(ValueError, match="no_such_alt"):
-        add_alternative_to_scenario(url, SCENARIO, "no_such_alt")
+# -- the command -----------------------------------------------------------------------------------------------
+
+
+def _select(monkeypatch, url: str, *options: str) -> None:
+    monkeypatch.setattr(sys, "argv", ["preprocess", url, "base", "2", "2", *options])
+    preprocess.main()
+
+
+def test_the_command_writes_the_selection_and_its_place_in_one_commit(tmp_path, monkeypatch):
+    url, path = _build_iter_db(tmp_path / "m.sqlite"), tmp_path / "m.sqlite"
+    _select(monkeypatch, url, "--alternative-name", "a", "--add-to-scenario")
+    _select(monkeypatch, url, "--alternative-name", "b", "--add-to-scenario")
+    _select(monkeypatch, url, "--alternative-name", "a", "--add-to-scenario")
+    _select(monkeypatch, url, "--new-scenario", "copy")             # (the default name)
+    rows = database_rows(path)
+    assert {name: stack for name, (_, stack) in rows["scenarios"].items()} == {
+        "base": ("base", "b", "a"), "copy": ("base", "b", "a", "hull_2rp_2h")}
+
+
+def test_a_refused_place_leaves_no_selection_behind(tmp_path, monkeypatch, capsys):
+    url, path = _build_iter_db(tmp_path / "m.sqlite"), tmp_path / "m.sqlite"
+    write_input(path, [SetScenario("other", ("base",)), AddAlternative("more"), SetScenario("taken", ("base", "more"))], "scenarios")
+    before = database_rows(path)
+    with pytest.raises(SystemExit):
+        _select(monkeypatch, url, "--alternative-name", "a", "--new-scenario", "taken")
+    assert "There is a scenario 'taken' already" in capsys.readouterr().err
+    assert database_rows(path) == before
+
+
+def test_the_command_warns_of_other_scenarios_and_of_a_hidden_selection(tmp_path, monkeypatch, caplog):
+    url, path = _build_iter_db(tmp_path / "m.sqlite"), tmp_path / "m.sqlite"
+    for name in "ab":
+        _select(monkeypatch, url, "--alternative-name", name, "--add-to-scenario")
+    write_input(path, [SetScenario("other", ("base", "a"))], "another scenario")
+    assert not caplog.records
+    with caplog.at_level(logging.WARNING):
+        _select(monkeypatch, url, "--alternative-name", "a")
+    shared, hidden = [record.getMessage() for record in caplog.records]
+    assert "other scenarios" in shared and shared.count("other.") == 1
+    assert "'base'" in hidden and "'b'" in hidden and "--add-to-scenario" in hidden
+    assert database_rows(path)["scenarios"]["base"][1] == ("base", "a", "b")

@@ -4,9 +4,11 @@ defaults and the ``active_by_default`` of the entity classes.
 FlexTool runs only a database with its own defaults (``input_data/_database_checks.check_defaults``): some readers take the
 database's default, some take it only while no entity of the class has a value, and some have FlexTool's in Python.
 
-:func:`default_differences` is the comparison over an open ``DatabaseMapping``: one read of all parameter definitions
-and one of the classes, then memory only (never a query per parameter: Spine databases are slow when asked one by
-one).  :func:`differences` is the same over rows already read; :func:`differences_message` says it to the user.
+:func:`input_differences` is the comparison of what the input loader has read; :func:`default_differences` the one over an
+open ``DatabaseMapping`` (of the loader itself, which checks before it reads a value, and of the reset tool): one read of
+all parameter definitions and one of the classes, then memory only (never a query per parameter: Spine databases are slow
+when asked one by one).  :func:`differences` is the same over rows already read; :func:`differences_message` says it to the
+user.
 
 Two defaults are the same when their :func:`normal_default` is: numbers as floats (``1`` is ``1.0``); SQL ``NULL`` and
 JSON ``null`` are both "no default"; a list default by its member's text (the text stored in place of the member's
@@ -18,16 +20,20 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
-from spinedb_api import to_database
+from spinedb_api import from_database, to_database
 
 from flextool._child_python import quoted_for
 from flextool.sqlite_url import sqlite_url_string
 from flextool.update_flextool.extensions import shipped_definition_default, shipped_definitions
 from flextool.update_flextool.shipped_schema import shipped_schema
+
+if TYPE_CHECKING:
+    from flextool.input_data._data import Definition, InputData
+    from flextool.input_data._request import Purpose
 
 #: The data version is stored in this definition's default.
 VERSION_DEFINITION = ("model", "version")
@@ -50,7 +56,7 @@ UNREADABLE = _Unreadable()
 class DefaultDifference(NamedTuple):
     """A definition whose default is not FlexTool's (``None``: no default), or a class (*parameter* ``None``) whose
     ``active_by_default`` is not.  *lacking_list*: the database's value list of the definition, when it does not have
-    FlexTool's default, so that the default cannot be set back (:func:`default_differences`)."""
+    FlexTool's default, so that the default cannot be set back (:func:`_with_lacking_lists`)."""
 
     entity_class: str
     parameter: str | None
@@ -99,35 +105,33 @@ def default_differences(db) -> list[DefaultDifference]:
         ((d["entity_class_name"], d["name"], d["default_value"], d["default_type"], lambda d=d: d["parsed_value"])
          for d in definitions),
         ((c["name"], c["active_by_default"]) for c in db.find_entity_classes()))
+
+    def stored_members() -> dict[str, list]:
+        members: dict[str, list] = {}
+        for value in db.find_list_values():
+            members.setdefault(value["parameter_value_list_name"], []).append(value["value"])
+        return members
+
+    return _with_lacking_lists(
+        found, {(d["entity_class_name"], d["name"]): d["parameter_value_list_name"] for d in definitions},
+        stored_members, lambda shipped: to_database(shipped)[0])
+
+
+def _with_lacking_lists(found: list[DefaultDifference], lists: Mapping[tuple[str, str], str | None],
+                        members: Callable[[], Mapping[str, Collection]], as_member: Callable[[str], Any]
+                        ) -> list[DefaultDifference]:
+    """*found* with their ``lacking_list``: *lists* are the value lists of the definitions, *members* gives those of each
+    list (called only when a method parameter differs) and *as_member* a shipped default in the form of the members."""
     if not any((d.entity_class, d.parameter) in shipped_method_defaults() for d in found):
         return found
-    lists = {(d["entity_class_name"], d["name"]): d["parameter_value_list_name"] for d in definitions}
-    members: dict[str, set] = {}
-    for value in db.find_list_values():
-        members.setdefault(value["parameter_value_list_name"], set()).add(value["value"])
+    of_list = members()
 
     def lacking(d: DefaultDifference) -> str | None:
         key = (d.entity_class, d.parameter)
         name = lists.get(key) if key in shipped_method_defaults() else None
-        return name if name is not None and to_database(d.shipped)[0] not in members.get(name, ()) else None
+        return name if name is not None and as_member(d.shipped) not in of_list.get(name, ()) else None
 
     return [d._replace(lacking_list=lacking(d)) for d in found]
-
-
-def file_differences(path: Path) -> list[DefaultDifference]:
-    """:func:`default_differences` of the database file *path*; ``[]`` when it is not at this FlexTool's data version or
-    Spine schema (a run then says so).  Raises when the file cannot be read now, also after a short wait for a program
-    that writes to it."""
-    from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.data_version import read_data_version_ro
-    from flextool.update_flextool.frozen import schema_outdated_ro
-
-    if read_data_version_ro(path) != FLEXTOOL_DB_VERSION or schema_outdated_ro(path):
-        return []
-    # Spine's own wait for a locked file is half an hour.
-    with open_database_mapping(sqlite_url_string(path), create=False, upgrade=False, sqlite_timeout=1) as db:
-        return default_differences(db)
 
 
 def differences(definitions: Iterable[tuple[str, str, bytes | None, str | None, Callable[[], Any]]],
@@ -155,6 +159,34 @@ def differences(definitions: Iterable[tuple[str, str, bytes | None, str | None, 
         if not same:
             out.append(DefaultDifference(cls, name, parsed, default))
     return sorted(out, key=lambda d: (d.entity_class, d.parameter or ""))
+
+
+class _Kind(NamedTuple):
+    """A map, series or array of the input loader as a default: FlexTool ships none, so only its *kind* is told."""
+
+    kind: str
+
+    def type_(self) -> str:
+        return self.kind
+
+
+def input_differences(data: InputData) -> list[DefaultDifference]:
+    """:func:`default_differences` of a database that the input loader has read with every alternative."""
+    from flextool.input_data._data import ArrayValue, MapValue, UnreadValue
+
+    def row(d: Definition) -> tuple[str, str, bytes | None, str | None, Callable[[], Any]]:
+        value, type_ = d.default, d.default_type
+        if isinstance(value, UnreadValue):
+            return d.entity_class, d.name, value.stored, type_, lambda: from_database(value.stored, type_)
+        if isinstance(value, (MapValue, ArrayValue)):
+            return d.entity_class, d.name, b"null", type_, lambda: _Kind(d.default_origin or type_)
+        return d.entity_class, d.name, None if value is None else b"", type_, lambda: value
+
+    definitions = [d for d in data.definitions.values() if d.installed]
+    found = differences(map(row, definitions),
+                        ((c.name, c.active_by_default) for c in data.classes.values() if c.installed))
+    return _with_lacking_lists(found, {(d.entity_class, d.name): d.value_list for d in definitions},
+                               lambda: data.value_lists, lambda shipped: shipped)
 
 
 def _shown(value: Any, shipped: Any = None) -> str:
@@ -186,14 +218,15 @@ def difference_line(difference: DefaultDifference) -> str:
 
 
 def differences_message(found: list[DefaultDifference], overwritten: Collection[str] = (),
-                        path: str | Path | None = None) -> str:
+                        path: str | Path | None = None, purpose: Purpose = "run") -> str:
     """The message for a database with the differences *found*: at most :data:`MESSAGE_LINES` of them, and what to do.
 
     *overwritten*: the parameters (``class.parameter``) among them that an old Spine library probably changed
     (``value_list_history.overwritten_defaults``).  Their values must not go to the entities: the repair tool puts them
     right, and the general advice is for the other differences only.  *path*: the database file; with it, and nothing
     *overwritten*, the message ends with the command that resets the defaults.  When that command cannot help
-    (:func:`not_flextools_lists`), the message says so and names what works."""
+    (:func:`not_flextools_lists`), the message says so and names what works.  *purpose*: what the database was to be used
+    for; an export has a reason of its own, and its message has the command of the repair tool too."""
     lines = [f"  {difference_line(d)}" for d in found[:MESSAGE_LINES]]
     if len(found) > MESSAGE_LINES:
         lines.append(f"  and {len(found) - MESSAGE_LINES} more")
@@ -202,17 +235,22 @@ def differences_message(found: list[DefaultDifference], overwritten: Collection[
     # Only empty ones: nobody chose them, and there is no value to give.
     advice = ("give the value to the entities that should have it and set the default back to FlexTool's." if changed
               else "set the defaults to FlexTool's." if others else "")
-    refusal = "FlexTool does not run such a database"
-    if changed:
+    refusal = f"FlexTool does not {purpose} such a database"
+    if purpose == "export":
+        what = ["A workbook does not carry changed defaults, so the imported model would give other results."]
+    elif changed:
         what = [f"{refusal}: a changed default would count for some entities and not for others."]
     else:
         what = [f"{refusal}."]
     if not overwritten and (lists := not_flextools_lists(found)):
         return "\n".join([_first_line(found), *lines, *what, lists, _what_works(path)])
     if overwritten:
+        repair = "flextool-repair-value-list"
         what.append(f"An old fault in a Spine library has probably changed {listed(overwritten)} to cumulative_limits "
-                    "(warning W-0490). Do not give this value to the entities. The command flextool-repair-value-list "
-                    "writes a repaired copy of the database.")
+                    "(warning W-0490). Do not give this value to the entities. "
+                    + (f"This command writes a repaired copy of the database, to export instead:  {repair} {quoted_for(path)}"
+                       if purpose == "export" and path is not None else
+                       f"The command {repair} writes a repaired copy of the database."))
         if advice:
             what.append(f"For the others, in the repaired copy: {advice}")
     elif changed:

@@ -49,11 +49,11 @@ def test_total_only_model_emitting_flows_present() -> None:
         flow_from_co2_priced_noEff=None,
         flow_from_co2_capped=None,
         flow_from_co2_capped_noEff=None,
-        flow_from_co2_capped_cumulative=_flow("Medupi", "Coal_Medupi", "Coal_Medupi_node"),
+        flow_from_co2_capped_cumulative=_flow("coal_plant", "coal", "coal_node"),
         flow_from_co2_capped_cumulative_noEff=None,
     )
     idx = _process_commodity_node_from_flex(fd, attrs=_CO2_EMISSION_FLOW_ATTRS)
-    assert idx.rows() == [("Medupi", "Coal_Medupi", "Coal_Medupi_node")]
+    assert idx.rows() == [("coal_plant", "coal", "coal_node")]
 
 
 def test_overlapping_co2_groups_counted_once() -> None:

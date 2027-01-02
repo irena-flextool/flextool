@@ -10,6 +10,7 @@ from flextool.update_flextool.db_migration.common import (
     _detach_list_defaults,
     _later_definition,
     _pdef_or_none,
+    _prepare_list_change,
     _unless_renamed,
     add_value_list_manual,
     plan_scenario_writes,
@@ -634,6 +635,7 @@ def _migrate_v53_storage_binding_value_list(db) -> None:
     (``flextool.input_data.load_input``), so no run reads the array
     values without this migration.
     """
+    _prepare_list_change(db, [("node", "storage_binding_method", "storage_binding_methods")])
     sbm_list = db.get_item("parameter_value_list", name="storage_binding_methods")
     if not sbm_list:
         # Pre-v30 DB that somehow skipped the value-list creation —
@@ -745,10 +747,9 @@ def _migrate_v54_storage_binding_arrays_to_scalar(db) -> None:
       the entity and the unknown contents.  We refuse to guess.
 
     Post-migration assertion: every remaining row for
-    ``node.storage_binding_method`` is verified to have ``type == "str"``.
+    ``node.storage_binding_method`` is verified to be a string or a null
+    (a null cancels the value of a lower alternative and stays).
     """
-    set(_STORAGE_BINDING_PRIORITY)
-
     updated: list[tuple[tuple[str, ...], str, list, str]] = []
     for pv in list(db.find_parameter_values(
         entity_class_name="node",
@@ -793,12 +794,12 @@ def _migrate_v54_storage_binding_arrays_to_scalar(db) -> None:
         )
         updated.append((entity_byname, alt_name, members, picked))
 
-    # Post-write verification: every remaining row must be scalar str.
+    # Post-write verification: every remaining row must be a scalar str or a null.
     for pv in db.find_parameter_values(
         entity_class_name="node",
         parameter_definition_name="storage_binding_method",
     ):
-        if pv["type"] != "str":
+        if pv["type"] != "str" and pv["parsed_value"] is not None:
             raise SpineDBAPIError(
                 "v54 migration: post-write verification failed — "
                 "node.storage_binding_method row for entity "
@@ -1009,8 +1010,11 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
         entity_class_name="node",
         parameter_definition_name="storage_binding_method",
     )):
+        if pv["parsed_value"] is None:
+            # A null cancels the value of a lower alternative; it stays.
+            continue
         if pv["type"] != "str":
-            # v54 left every row scalar-str; anything else is a
+            # v54 left every other row scalar-str; anything else is a
             # surprise we refuse to mutate silently.
             raise SpineDBAPIError(
                 "v55 migration: node.storage_binding_method row for "

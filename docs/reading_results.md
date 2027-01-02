@@ -47,7 +47,7 @@ See [Costs](results.md#costs) and [Discounting between milestone years](advanced
 ### 4. What capacity is there?
 
 - `unit_capacity__d` and `connection_capacity__d` [MW], `storage_capacity__d` [MWh, storage energy; empty when the model has no storage]: the *existing* capacity, the capacity *invested* (coming online in the period), *divested* and the *total* in service.
-- `unit_invest_marginal__d`, `connection_invest_marginal__d` and `storage_invest_marginal__d` *(when used: with an investment)*: the value of one more kW of capacity (CUR/kW; CUR/kWh for a storage), in the units of `invest_cost`. Negative for a technology the model does not build: it does not pay off. In the results database the same value is the parameter `invest_marginal` of the unit, connection or storage.
+- `unit_invest_marginal__d`, `connection_invest_marginal__d` and `storage_invest_marginal__d` *(when used: with an investment)*: the value of one more kW of capacity (CUR/kW; CUR/kWh for a storage), in the units of `invest_cost`. Negative for a technology the model does not build: it does not pay off. A connection in whole units has a value other than 0 also where it is built ([Results](results.md#capacity-and-investment-results)). In the results database the same value is the parameter `invest_marginal` of the unit, connection or storage.
 
 See [Capacity and investment results](results.md#capacity-and-investment-results).
 
@@ -66,7 +66,7 @@ See [Energy flows](results.md#energy-flows) and [Energy balance in nodes](result
 
 ### 6. Prices and emissions
 
-- `node_prices__dt` [CUR/MWh]: the price of energy at each node and time step, the cost of one more MWh of demand there. A price at the level of the penalty means there was a slack.
+- `node_prices__dt` [CUR/MWh]: the price of energy at each node and time step, the cost of one more MWh of demand there. A price at the level of the penalty means there was a slack. In a solve with integers, start-up costs are not in the price ([Prices of a solve with integers](results.md#prices-of-a-solve-with-integers)).
 - `node_prices__d` *(when used: `balance_within_period` nodes)* [CUR/MWh]: the price of energy at each such node per solve and period, the cost of one more MWh of demand in the period.
 - `group_CO2__d` [t per year]: the CO2 of each CO2 group; `co2.csv` [Mt]: the CO2 total over the years the periods represent. The CO2 price of a binding cap is in `group_CO2_price_annual__d` [CUR/t] for an annual cap, and in `group_CO2_price_cumulative__d` [CUR/t, discounted] for a cumulative cap over all periods.
 

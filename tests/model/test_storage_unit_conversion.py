@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from tests.engine._unit_db import RunCache, b64
-from tests.model.test_round_trip_storage import R3_BASE, _base, _capacity, _flows, _obj, _value
+from tests.model.test_round_trip_storage import R3_BASE, _base, _capacity, _flows, _obj, _tmap, _value
 
 _RUNS = RunCache()
 C = 1.0 / 30.0
@@ -52,6 +52,20 @@ def test_u2_round_trip_hydrogen_tank(tmp_path_factory) -> None:
     assert flows[("S|flow", "S|state", "elec")] == pytest.approx([0.0, 0.03], abs=1e-9)
     assert flows[("peak", "peak", "elec")] == pytest.approx([0.0, 0.97], abs=1e-9)
     assert _value(step, "v_state", n="S|state")[0] * (10.0 * C) == pytest.approx(C, abs=1e-9)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("own_unit", [True, False])
+def test_a_null_in_the_inflow_series_is_no_inflow(tmp_path_factory, own_unit) -> None:
+    """No cheap power; the tank gets nothing in t1 (a null) and 0.6 kg = 0.02 MWh in t2, of which 0.02 x 0.9 = 0.018 MWh reaches
+    elec.  The same tank in MWh, which nothing is converted for, gives the same."""
+    c, unit = (1.0, KG) if own_unit else (C, {})
+    tank = dict(unit_size_energy=10.0 * c, unit_size_flow=1.0 * c, number_of_existing_storages=1.0, efficiency=0.81,
+                inflow=_tmap([None, 0.6 * c]))
+    step = _run(tmp_path_factory, _base(**{**U1_BASE, "cheap_avail": None}), _storage("round_trip_combined_limit", **tank, **unit),
+                f"null_{own_unit}")
+    assert _flows(step)[("S|flow", "S|state", "elec")] == pytest.approx([0.0, 0.018], abs=1e-9)
+    assert _flows(step)[("peak", "peak", "elec")] == pytest.approx([0.0, 0.982], abs=1e-9)
 
 
 #: The round_trip twin's storage values in kg and, by hand, in MWh (amounts × c, prices ÷ c); c = 0.25 MWh/kg.

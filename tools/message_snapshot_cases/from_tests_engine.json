@@ -1741,7 +1741,7 @@
   "entity_alternatives": [["unit", ["coal,plant"], "bad_names", true], ["node", ["'quoted"], "bad_names", true]],
   "rows": []},
  {"name": "nested_prices.1",
-  "from": "tests/engine/test_nested_prices.py::test_whole_units_in_the_solve_above_are_an_error", "base": "",
+  "from": "tests/engine/test_nested_prices.py::test_whole_units_in_the_solve_above_give_its_prices", "base": "",
   "chain": ["a"], "entities": [
    ["model", "flextool"],
    ["timeline", "tl"],
@@ -3836,7 +3836,7 @@
    ["solve", "inv", "solver_mip_gap", 0.2],
    ["solve", "inv", "solver_precommand", "echo"],
    ["solve", "inv", "stochastic_branches", {"type": "map", "value": {"index_type": "str", "data": [["p1", {"type": "map", "index_type": "str", "data": [["high", {"type": "map", "index_type": "str", "data": [["t01", {"type": "map", "index_type": "str", "data": [["no", 1.0]]}]]}], ["low", {"type": "map", "index_type": "str", "data": [["t01", {"type": "map", "index_type": "str", "data": [["no", 3.0]]}]]}]]}], ["p2", {"type": "map", "index_type": "str", "data": [["high", {"type": "map", "index_type": "str", "data": [["t03", {"type": "map", "index_type": "str", "data": [["no", 1.0]]}]]}], ["low", {"type": "map", "index_type": "str", "data": [["t03", {"type": "map", "index_type": "str", "data": [["no", 3.0]]}]]}]]}]]}}]]},
- {"name": "solve_reader.1", "from": "tests/test_solve_reader.py::test_enumerates_solves_in_order_with_invest_flags",
+ {"name": "solve_reader.1", "from": "tests/test_scenario_solves.py::test_enumerates_solves_in_order_with_invest_flags",
   "fast": true, "base": "", "chain": ["calib_base"],
   "entities": [["model", "flexModel"], ["solve", "invest_solve"], ["solve", "dispatch_solve"]], "rows": [
    ["model", "flexModel", "solves", {"type": "array", "value": {"value_type": "str", "data": ["invest_solve", "dispatch_solve"]}}],

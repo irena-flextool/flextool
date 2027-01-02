@@ -14,10 +14,9 @@ Per-period DISPATCH outputs are annualized as::
 
 Both sub-solves persist a realized-slice row for the period, and
 ``process_outputs/drop_levels.py`` deduplicates the unioned
-``complete_period_share_of_year`` by period.  The dispatch VARIABLES are
-deduped ``keep='last'`` (the dispatch sub-solve unions after the invest
-sub-solve), so the annualization PARAMETER must be deduped ``keep='last'``
-too — sourced from the SAME (realized-dispatch) sub-solve.  The bug was that
+``complete_period_share_of_year`` by period.  The dispatch variables are
+those of the dispatch sub-solve, so the annualization parameter must be that
+of the same sub-solve.  The bug was that
 ``complete_period_share_of_year`` lived in the ``keep='first'`` bucket, so the
 dispatch flows got annualized with the invest window's tiny share, inflating
 every period total by ``8760 / (sampled hours)`` (a 121.7× over-count on the

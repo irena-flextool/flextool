@@ -24,6 +24,10 @@ from flextool.gui.check_tree import CHECK_ON
 from flextool.gui.main_window._helpers import STATUS_EDITING, _DOCS_MIGRATION, logger
 
 
+#: The reason of :meth:`ExecutionMixin._sqlite_sources_not_current` for a source that another program has locked.
+_LOCKED = "being written by another program"
+
+
 def run_button_text(checked: int) -> str:
     """The label of the run button with *checked* scenarios checked."""
     if checked == 0:
@@ -107,6 +111,8 @@ class ExecutionMixin:
         """Shared logic for adding scenarios to the execution queue."""
         if not self.avail_scenario_mgr or not self.current_project:
             return
+        if self._pip_runs():
+            return
 
         if self._xlsx_converting_sources:
             message_box.tell(
@@ -142,7 +148,7 @@ class ExecutionMixin:
                 continue
             # Enhanced check: sqlite sources with a running editor process
             source = self._source_for_iid(item)
-            if source is not None and source.name.lower().endswith(".sqlite"):
+            if source is not None and source.kind.editor == "database editor":
                 if self.db_editor_mgr.has_uncommitted_changes(self.input_source_mgr.resolve_path(source)):
                     editing_source_numbers.add(source.number)
 
@@ -185,10 +191,9 @@ class ExecutionMixin:
         names = [s.name for s in new_scenarios]
         logger.info("Scenarios queued for execution: %s", names)
 
-        # Partition into xlsx and sqlite scenarios
-        xlsx_scenarios = [s for s in new_scenarios
-                          if s.source_name.lower().endswith((".xlsx", ".xls", ".ods"))]
-        sqlite_scenarios = [s for s in new_scenarios if s not in xlsx_scenarios]
+        # Partition into the scenarios of workbooks, converted first, and the ones that run from their source
+        xlsx_scenarios = [s for s in new_scenarios if s.kind.converted_to_run]
+        sqlite_scenarios = [s for s in new_scenarios if not s.kind.converted_to_run]
 
         # Dispatch sqlite scenarios immediately
         if sqlite_scenarios:
@@ -253,20 +258,35 @@ class ExecutionMixin:
 
     def _sqlite_sources_not_current(self, scenarios: list[ScenarioInfo]) -> dict[Path, str]:
         """The sqlite input sources (their files) of *scenarios* that are not current, each with the reason
-        (read-only probe).
+        (read-only probe; :data:`_LOCKED` for one that another program has locked, after a short wait).
 
         Not current: a FlexTool data version other than this FlexTool's, an
         older SpineDB schema, or a version that cannot be read.
         """
         from flextool.gui.db_version_check import get_target_flextool_version
+        from flextool.gui import input_facts
         from flextool.update_flextool.frozen import read_db_version_ro, schema_outdated_ro
 
         if self.input_source_mgr is None:
             return {}
         target = get_target_flextool_version()
         stale: dict[Path, str] = {}
-        for path in dict.fromkeys(s.source_path for s in scenarios):
-            if path.suffix.lower() != ".sqlite":
+        for path in dict.fromkeys(s.source_path for s in scenarios if s.kind.only_read):
+            try:  # (read again if it changed since the last refresh)
+                if input_facts.locked(path, input_facts.PROBE_WAIT_S):
+                    stale[path] = _LOCKED
+                else:
+                    input_facts.scenarios(path)
+            except input_facts.DatabaseBusy as exc:
+                if not exc.by_flextool:  # (the run, a program of its own, reads beside FlexTool and checks the file itself)
+                    stale[path] = _LOCKED
+            except FileNotFoundError:
+                stale[path] = f"{path.name} is not there any more."
+            except Exception as exc:  # noqa: BLE001 - whatever is wrong with the file, its scenarios do not run
+                stale[path] = str(exc)
+        for path in dict.fromkeys(s.source_path for s in scenarios if s.kind.upgraded):
+            if input_facts.locked(path, input_facts.PROBE_WAIT_S):
+                stale[path] = _LOCKED
                 continue
             version = read_db_version_ro(path)
             if version is None:
@@ -282,30 +302,37 @@ class ExecutionMixin:
     def _migrate_sources_before_run(self, scenarios: list[ScenarioInfo]) -> list[ScenarioInfo]:
         """Migrate the sqlite sources of *scenarios* that are not current; returns the scenarios that can run.
 
-        A source changed after the last refresh (a file copied in, an external
-        source whose migration was cancelled) is migrated here through the
-        refresh, with its consent dialogs.  Scenarios of a source that is still
+        A source changed after the last refresh (an older file copied over it) is
+        migrated here through the refresh, with its consent dialogs.  Scenarios of a source that is still
         not current (declined, frozen, failed, unreadable) are left out with a
-        message.
+        message; so are those of a source that another program has locked.
         """
-        stale = self._sqlite_sources_not_current(scenarios)
-        if not stale:
-            return scenarios
-        self._refresh_input_sources()
-        still = self._sqlite_sources_not_current(scenarios)
+        stale = still = self._sqlite_sources_not_current(scenarios)
+        if any(why != _LOCKED for why in stale.values()):
+            self._refresh_input_sources()
+            still = self._sqlite_sources_not_current(scenarios)
         if not still:
             return scenarios
         from flextool.gui.db_version_check import get_target_flextool_version
         from flextool.update_flextool.frozen import read_db_version_ro
 
         target = get_target_flextool_version()
-        newer = {path for path in still if (version := read_db_version_ro(path)) is not None and version > target}
-        older = [path for path in sorted(still) if path not in newer]
+        locked = [path for path in sorted(still) if still[path] == _LOCKED]
+        newer = {path for path in still if path not in locked
+                 and (version := read_db_version_ro(path)) is not None and version > target}
+        only_read = {s.source_path for s in scenarios if s.kind.only_read and s.source_path in still} - set(locked)
+        older = [path for path in sorted(still) if path not in newer | only_read and path not in locked]
         text: list[str] = []
+        if locked:
+            text += ["Another program is writing their input sources:",
+                     message_box.name_list([path.name for path in locked]),
+                     "Run them again when it is done."]
         if older:
             text += ["Their input sources are not up to date and were not upgraded:",
                      message_box.name_list([f"{path.name} ({still[path]})" for path in older]),
                      "Upgrade them (for a frozen one: upgrade a copy), then run again."]
+        if only_read:
+            text += ["These nodal-db files cannot be run:", "\n\n".join(still[path] for path in sorted(only_read))]
         if newer:
             # The docs: running a source newer than FlexTool asks you to update FlexTool.
             text += ["These input sources were made by a newer FlexTool:",
@@ -343,7 +370,8 @@ class ExecutionMixin:
 
     @safe_callback
     def _open_calibrate_dialog(self) -> None:
-        """Open (or raise) the non-modal 'Calibrate investments' dialog.
+        """Open the non-modal 'Calibrate investments' dialog, or raise the open one, which then takes the scenarios
+        checked now and reads their solves again.
 
         Operates on the checked available scenarios. The button is gated on
         the checked count by ``_update_add_to_execution_style`` (mirroring the
@@ -359,7 +387,8 @@ class ExecutionMixin:
             existing.deiconify()
             existing.lift()
             existing.focus_force()
-            return
+        else:
+            existing = None
 
         checked = self.avail_scenario_mgr.get_checked_scenarios(self.available_tree)
         if not checked:
@@ -375,31 +404,29 @@ class ExecutionMixin:
         mgr = self.execution_mgr
         project_path = get_projects_dir() / self.current_project
 
-        def _is_xlsx(source_name: str) -> bool:
-            return source_name.lower().endswith((".xlsx", ".xls", ".ods"))
-
         def _resolve_db_url(scenario: Any) -> str:
-            # Mirrors ExecutionManager.add_jobs: xlsx sources run against the
-            # regenerated intermediate sqlite, sqlite sources against the
-            # source's own file.
-            if scenario.is_xlsx:
-                return sqlite_url_string(project_paths.intermediate_db(project_path, scenario.source_path))
-            return sqlite_url_string(scenario.source_path)
+            # As ExecutionManager.add_jobs
+            return sqlite_url_string(project_paths.run_database(project_path, scenario.source_path, scenario.kind))
 
-        # The dialog reads only ``name``, ``is_xlsx`` and ``source_number`` (the
-        # calibration's result folder ``<name>_<source_number>``) off each
-        # scenario, and ``resolve_db_url`` reads ``source_name`` and
-        # ``source_path``; wrap each ScenarioInfo so it exposes exactly those.
+        # The dialog reads only ``name``, ``is_xlsx``, ``only_read`` and ``source_number``
+        # (the calibration's result folder ``<name>_<source_number>``) off each
+        # scenario, and ``resolve_db_url`` reads ``source_path`` and
+        # ``kind``; wrap each ScenarioInfo so it exposes exactly those.
         scenarios = [
             SimpleNamespace(
                 name=info.name,
-                is_xlsx=_is_xlsx(info.source_name),
-                source_name=info.source_name,
+                is_xlsx=info.kind.converted_to_run,
                 source_path=info.source_path,
+                kind=info.kind,
+                only_read=info.kind.only_read,
                 source_number=info.source_number,
             )
             for info in checked
         ]
+
+        if existing is not None:
+            existing.show_scenarios(scenarios)
+            return
 
         from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog  # imports the engine: when first opened
 

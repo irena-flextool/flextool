@@ -2,7 +2,7 @@
 
 These build a tmp SpineDB from the JSON fixture (never a checked-in
 ``.sqlite``) and exercise :func:`flextool.calibrate._db_alt.write_calib_alt`
-against real ``import_data`` semantics: the alternative lands at the TOP
+against a real database: the alternative lands at the TOP
 rank of the scenario's stack, its value WINS when the scenario filter is
 materialised, a changed adder UPDATEs the single row in place (no
 duplicate), and an identical re-write is a no-op that does not crash.
@@ -11,13 +11,17 @@ duplicate), and an identical re-write is a no-op that does not crash.
 from __future__ import annotations
 
 import shutil
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
+from flextool.input_writer import InputWriteError
+from flextool.sqlite_url import sqlite_file_path
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from tests.db_utils import new_db
+from tests.db_utils import database_rows, new_db
 
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
@@ -26,7 +30,7 @@ if str(_TESTS_DIR) not in sys.path:
 
 from flextool.calibrate._db_alt import (  # noqa: E402
     calib_alt_name,
-    calib_alt_node_values,
+    keep_calib_alt,
     own_energy_margins,
     restore_calib_alt,
     write_calib_alt,
@@ -118,6 +122,11 @@ def _row_count(url: str, alt: str, node: str, param: str) -> int:
         )
 
 
+def _commits(url: str) -> int:
+    with closing(sqlite3.connect(sqlite_file_path(url))) as connection:
+        return connection.execute('SELECT count(*) FROM "commit"').fetchone()[0]
+
+
 # --- tests ------------------------------------------------------------------
 
 
@@ -157,8 +166,9 @@ def test_rewrite_updates_single_row(db_url: str):
 
 def test_identical_rewrite_is_noop(db_url: str):
     write_calib_alt(db_url, SCENARIO, {NODE: 1234.0})
-    # Re-writing the identical state must not raise (NothingToCommit).
+    commits = _commits(db_url)
     write_calib_alt(db_url, SCENARIO, {NODE: 1234.0})
+    assert _commits(db_url) == commits
     assert _materialized(db_url, SCENARIO, NODE, "energy_margin_adder") == 1234.0
 
 
@@ -197,13 +207,7 @@ def _shift_stack_zero_based(url: str, scenario: str) -> None:
 
 
 def test_writes_onto_zero_based_stack(db_url: str):
-    """Regression: ``write_calib_alt`` must not crash on a 0-based stack.
-
-    Routing the scenario link through ``import_data(scenario_alternatives=...)``
-    re-derives and re-ranks the ENTIRE stack 1-based, which collides on the
-    ``(scenario, rank)`` unique key when the DB stores it 0-based — the real
-    production-model crash.  The single-row append must be base-agnostic.
-    """
+    """A stack whose ranks start at 0 gets the calibration alternative on top, and its own ranks stay as they are."""
     _shift_stack_zero_based(db_url, SCENARIO)
     before = _ranked_alts(db_url, SCENARIO)
     assert before[0][1] == 0, f"precondition: stack must be 0-based; got {before}"
@@ -351,15 +355,65 @@ def test_restore_puts_back_the_earlier_calibration(db_url: str):
     alt = calib_alt_name(SCENARIO)
     cells = {("y2020", "t0001"): 3.0, ("y2020", "t0002"): 4.0}
     write_calib_alt(db_url, SCENARIO, {NODE: cells, "east": 1234.0})
-    earlier = calib_alt_node_values(db_url, SCENARIO)
+    earlier = keep_calib_alt(db_url, SCENARIO)
     before = _alt_values(db_url, alt)
 
     write_calib_alt(db_url, SCENARIO, {}, clear=True)
     write_calib_alt(db_url, SCENARIO, {"north": 5.0})
-    restore_calib_alt(db_url, SCENARIO, earlier)
+    restore_calib_alt(db_url, SCENARIO, earlier, 1.0)
     assert _alt_values(db_url, alt) == before
     assert _materialized_map(db_url, SCENARIO, NODE) == pytest.approx(cells)
     assert _materialized(db_url, SCENARIO, "north", "energy_margin_adder") is None
+
+
+def test_restore_gives_back_the_rows_as_they_were_stored(db_url: str):
+    """Values that somebody else put into the alternative, in forms that FlexTool does not write: a time series and a map
+    without its rank.  The same bytes and types come back, in one commit."""
+    alt = calib_alt_name(SCENARIO)
+    write_calib_alt(db_url, SCENARIO, {NODE: 4.0})
+    series = (b'{"data": [1.0, 2.0], "index": {"start": "2050-01-01 00:00:00", "resolution": "1h"}}', "time_series")
+    short_map = (b'{"index_type": "str",  "data": {"t1": 1}}', "map")
+    with open_database_mapping(db_url) as db:
+        for node, parameter, (value, type_) in ((NODE, "inflow", series), ("battery", "energy_margin_adder", short_map)):
+            db.add_parameter_value(entity_class_name="node", entity_byname=(node,), parameter_definition_name=parameter,
+                                   alternative_name=alt, value=value, type=type_)
+        db.commit_session("by hand")
+    before, commits = database_rows(sqlite_file_path(db_url)), _commits(db_url)
+    earlier = keep_calib_alt(db_url, SCENARIO)
+    write_calib_alt(db_url, SCENARIO, {}, clear=True)
+    write_calib_alt(db_url, SCENARIO, {"battery": {("y2020", "t0001"): 1.0}, "coal_market": 5.0})
+    restore_calib_alt(db_url, SCENARIO, earlier, 1.0)
+    after = database_rows(sqlite_file_path(db_url))
+    assert after == before and _commits(db_url) == commits + 3
+    assert after["values"]["node", ("battery",), "energy_margin_adder", alt] == short_map[::-1]
+
+
+def test_a_write_is_one_commit_with_the_values_as_they_are_stored(db_url: str):
+    """The alternative, its place in the scenario and the margins come in one commit; periods and steps in their order."""
+    alt, commits = calib_alt_name(SCENARIO), _commits(db_url)
+    write_calib_alt(db_url, SCENARIO, {NODE: {("y2030", "t0001"): 3, ("y2020", "t0002"): 7.25, ("y2020", "t0001"): 12.5}}, clear=True)
+    assert _commits(db_url) == commits + 1
+    rows = database_rows(sqlite_file_path(db_url))
+    assert rows["scenarios"][SCENARIO][1][-1] == alt
+    assert {key: value for key, value in rows["values"].items() if key[-1] == alt} == {
+        ("node", (NODE,), "energy_margin_method", alt): ("str", b'"inflow_adder"'),
+        ("node", (NODE,), "energy_margin_adder", alt): ("map", (
+            b'{"index_type": "str", "rank": 2, "data": ['
+            b'["y2020", {"type": "map", "index_type": "str", "rank": 1, "data": [["t0001", 12.5], ["t0002", 7.25]], "index_name": "time"}], '
+            b'["y2030", {"type": "map", "index_type": "str", "rank": 1, "data": [["t0001", 3.0]], "index_name": "time"}]'
+            b'], "index_name": "period"}'))}
+
+
+def test_a_first_write_that_fails_leaves_no_alternative_outside_its_scenario(db_url: str):
+    """The scenario link cannot be written: the file is as it was, without the alternative."""
+    path = sqlite_file_path(db_url)
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("CREATE TRIGGER refuse BEFORE INSERT ON scenario_alternative BEGIN SELECT RAISE(ABORT, 'no room'); END")
+        connection.commit()
+    before = path.read_bytes()
+    with pytest.raises(InputWriteError, match=r"calib.sqlite could not be written: no room\.  It was not changed\."):
+        write_calib_alt(db_url, SCENARIO, {NODE: 1.0})
+    assert path.read_bytes() == before
 
 
 def _set_user_margin(url: str, values: list[tuple]) -> None:
@@ -389,6 +443,14 @@ def test_own_energy_margins_lists_the_users_margins(db_url: str):
         NODE: "inflow_multiplier 1.1", "battery": "inflow_adder 2.5", "coal_market": "inflow_adder 4"}
     write_calib_alt(db_url, SCENARIO, {}, clear=True)
     assert own_energy_margins(db_url, SCENARIO) == {NODE: "inflow_multiplier 1.1", "battery": "inflow_adder 2.5"}
+
+
+def test_own_energy_margins_of_a_timed_adder(db_url: str):
+    """An adder per period and time step is a margin when one of its numbers is not 0.  Each read sees the last write."""
+    write_calib_alt(db_url, SCENARIO, {NODE: {("y2020", "t0001"): 0.0, ("y2025", "t0001"): 0.0}})
+    assert own_energy_margins(db_url, SCENARIO) == {}
+    write_calib_alt(db_url, SCENARIO, {NODE: {("y2020", "t0001"): 0.0, ("y2025", "t0001"): 3.0}})
+    assert own_energy_margins(db_url, SCENARIO) == {NODE: "inflow_adder (per period or time step)"}
 
 
 def test_a_clearing_write_replaces_a_timed_margin(db_url: str):

@@ -18,11 +18,11 @@ agent; and FlexTool's own chat with an AI service ("AI assistant chat" below). U
   becomes the fault message, with the traceback on stderr only. `tools_for_tier("small")` is the basic set.
 - **Redaction** (`redact.py`) runs once, in `fit_json`, on every string of every payload and every message: the
   project folder → `<project>`, home → `~`, host and user names, other absolute paths → their last part.
-- **Inputs** (`inputs/_db.py`). One read-only, percent-encoded SQLite URI open per file (`mode=ro` counts only
-  with `uri=true`; a raw `#` or `%` makes SQLite create another file), `sqlite_timeout=5`; a fixed list of item
-  types is fetched and the mapping closed, so no file handle stays open. The scenario view (rank order,
-  `entity_alternative`) is computed in our code; spinedb-api's scenario filter is only the oracle of
-  its test. Input sources and their numbers come from `gui.input_sources` / `gui.settings_io` (Tk-free), read
+- **Inputs** (`inputs/_db.py`). The input loader (`input_data.load_input`, `alternatives="all"`, a lock is waited for
+  5 s) reads a file once, read-only, and closes it; `InputDB` holds its `InputData`, and nothing else in the assistant
+  opens an input database or uses spinedb-api (`tests/test_invariant_guards.py`). A database at another data version is
+  refused with what to do. The scenario view (rank order, `entity_alternative`) uses the loader's rules
+  (`input_data/_scenario_rules.py`); spinedb-api's scenario filter is only the oracle of its test. Input sources and their numbers come from `gui.input_sources` / `gui.settings_io` (Tk-free), read
   only; a spreadsheet is read through its conversion (`project_paths.intermediate_db`: `intermediate/<stem>.sqlite`,
   `<stem>.external.sqlite` for one from outside the project).
 - **Results** (`results/`). A run folder is offered only when `run_record.results_usable` says so (architecture.md [Run record](architecture.md#run-record)); the message comes from `unusable_code`. Tables are read and aggregated wide (`flextool/lean_parquet.py`

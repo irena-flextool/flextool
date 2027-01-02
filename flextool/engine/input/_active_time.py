@@ -173,6 +173,12 @@ def make_step_jump(
       branch period continues from the same branch's previous period);
       when no such period exists (the branching period's own fan) the
       period self-cycles on its own last step.
+
+    The jump is the difference of positions on the timeline, 1 for a step
+    that follows its predecessor.  Where the first period closes on a later
+    one it is at most 0: that predecessor is the end of the solve, also when
+    it stands just before the step on the timeline (a solve over the last
+    half of one period and the first half of the next).
     """
     step_lengths: list[tuple] = []
     period_start_pos = 0
@@ -379,6 +385,8 @@ def make_step_jump(
                         active_time[j].index
                         - active_time_list[previous_period_name][-1].index
                     )
+                    if period == first_period_name != previous_period_name:
+                        jump = min(jump, 0)
                     step_lengths.insert(
                         period_start_pos,
                         (

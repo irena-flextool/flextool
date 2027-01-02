@@ -1,3 +1,295 @@
+## Unreleased (4.10.0)
+
+Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
+
+### Behaviour changes
+- **The AI assistant reads only a database at this FlexTool's data version**: for an older or newer one it says which version the file has and what to do (upgrade the database, or update FlexTool).  Until now it showed the
+  values and scenarios that it found, some under old parameter names.  It still reads a database whose parameter defaults were changed, and says that a run refuses it and why.
+- **Representative periods: the net load counts a storage's inflow in the unit of its node.**  Affected are models with a built-in storage that has both an `inflow` and a `unit_conversion` other than 1, for example a hydrogen tank in
+  tonnes on a node in MWh.  The model converted the inflow, but the selection of representative periods added the tonnes to the MWh, for hydrogen a demand 33 times too small.
+  - *What changes*: a new selection for such a model can choose other periods, so the results can change.  This holds for `--netload-clustering` and `netload_iterate` with region groups (`use_for_representative_periods`), and for
+    the forced periods (`--force-highest-net-load`, `--force-peak-load`).  A selection without these looks only at the shape of each series, and chooses the same periods.
+  - *What you do*: a selection that was made earlier stays in the database, and runs use it until you run the tool again.  Do that for the models that are affected.
+  - All other models get the same periods and weights as before.
+- **A solve with integers has prices, and some of its other results can change** (HiGHS).  Integers are, for example, start-ups with `startup_method` *integer*, connections in whole units and *exclusive_mip* connections.  After
+  such a solve FlexTool keeps the integers that it found, and solves the same problem once more with them fixed.  The results are those of this second solve.  Its cost is the same or slightly lower.
+  What a price means, and when there are still none (then the results do not change either), is under Improvements, *Solves with integers have prices*.
+
+    1. *A single solve*: node, reserve and CO2 prices and other marginal values are no longer empty.  Integer units online and start-ups, and whole lines, are those of the first solve.  Flows, storage levels and
+       reserves can differ.  The reported reserve can be larger than the requirement, where the surplus costs nothing.
+    2. *Rolling solves*: every roll with integers is solved twice, over its whole window with the look-ahead.  Only the integers are kept; flows and storage levels are decided again.  The next roll starts from the
+       storage levels of the second solve, so it can start units at other hours than before.  The cost of the whole run can then be a little higher or lower.
+    3. *From an upper solve to a lower one* (`storage_nested_method`): with *fix_price* the lower solve now gets storage prices from an upper solve with integers, and its results change.  Until now it got none (warning
+       W-0669), and the run stopped if the upper solve decided connections in whole units.  With *fix_quantity*, *follow_quantity* and *fix_usage* the lower solve follows the storage plan of the second solve.  This can be
+       another plan of the same cost, so the results and the cost of the lower solve can change.  The same holds for the CO2 plan of `co2_max_nested_method` *cap_from_upper_level*.
+    4. *Investment solves*: lines in whole units stay as the first solve decided.  Investments of any size are decided again beside them, and with the units online as they are.  The solves after it get these capacities.
+       `invest_marginal` has values, but not for a unit, connection or storage whose own operation has integers, nor for a whole line that is not built and for which the value would be positive
+       (why: see Improvements).
+- **Several solves that realize parts of the same period: limits and weights of that period are now right.**  Affected are sequences in which one solve realizes the first part of a period and others the rest: with
+  `co2_max_nested_method` *cap_from_upper_level*, with a solve that plans the rest of the period under a limit per period, or with a rolling solve that has forecasts.  The dispatch had too little CO2 left, or the forecasts
+  weighed too much.  Run these scenarios again.
+- **The period arrays of a solve set the order of its periods.**  Where `period_timeset` or `years_represented` has another order than `realized_periods`, `invest_periods`, `realized_invest_periods` and
+  `plans_to_lower_solve_periods`, the arrays now win, and a warning names the solve.  Import a FlexTool 3.x workbook again if its import warned about the order of the periods.
+
+### Improvements
+- **Solves with integers have prices** (HiGHS): node, reserve and CO2 prices and the other marginal values are no longer empty after a solve with integer start-ups, connections in whole units, *exclusive_mip* connections or other
+  integer variables.  FlexTool fixes the integers at the values that HiGHS found and solves the rest once more.  This usually adds little time, and no memory.  You no longer need to leave the integers out of a solve to get prices.
+  - *What a price is*: the cost of one more MWh with the units online and the lines as they are.  Start-up costs are not in it, so a unit can run at a loss at these prices.  See *Prices of a solve with integers* in `docs/results.md`.
+  - *The other results* are those of the second solve too, and can change: Behaviour changes has the cases.
+  - *`invest_marginal` stays empty for a unit or connection whose own operation has integers*: integer start-ups, *exclusive_mip*, a storage with *round_trip_exclusive_mip*, `large_failure_method` *exact_subunit*.  The prices hold for the
+    units online as they are, so more capacity would look worthless whatever it is worth.  The other units and connections in the solve have their value.
+  - *`invest_marginal` of a connection that is decided in whole units* is the value of one more kW beside the chosen units, less its cost.  It is not 0 at the best plan: a positive value means that a larger line would be
+    better if it could have any size, a negative one that a smaller one would.  For a line that is not built a negative value is shown (it pays at no size), and a positive one is left empty, because it proves nothing.
+  - *When there are still no prices*: with a commercial solver, when the second solve fails or costs more than the first, and with the HiGHS option `solve_relaxation`, whose solution is not in whole numbers.  The results are then those of the integer solve, as
+    before; for a failed second solve warning W-0670 says so.
+  - *`--warm-start` with `--save-memory`* no longer uses the basis of a solve with integers, as without `--save-memory`.
+  - *The time limit* (`--solver-time-limit`) holds for each of the two solves.
+- **Spine Toolbox can be installed, updated and removed in *Update FlexTool***: the dialog lists the add-ons as check boxes with their versions; nodal-editor is listed too, and is not available for installation yet.  Tick or clear a box and
+  press *Apply*, which shows what will be done and asks once.
+  - *Removing* also takes away the packages that only Spine Toolbox needed (about 790 MB).  They are listed first, and one check box keeps them.  When in doubt, a package
+    stays: what FlexTool or another package needs or can use (`networkx` for the network view), what shares files with a package that stays, and what pip has noted as installed by name.  One line says what stays and why.
+  - *Versions*: *Check* also looks for the newest Spine Toolbox that fits this FlexTool, and only that one is offered.  *Update* now brings the installed Spine Toolbox up to date too; until now it was only kept.
+  - *While scenarios run or another program of the same Python environment is open*, *Apply* and *Update* are greyed out, and the dialog names what to close.  *Go on all the same* skips this for the programs, if one cannot be closed
+    or is named wrongly.  While the packages are changed, scenarios and other jobs wait, and *Edit* says why.
+  - *Afterwards* a message says what was done, by the installed versions before and after, and whether FlexTool needs a restart.  When something fails or is stopped, it has the command that
+    goes on, and a second attempt finishes the removal.  `flextool-update --clean-up` deletes the folders that a stopped pip leaves.
+  - *In a terminal*: `flextool-update --list`, `--add toolbox` and `--remove toolbox`.
+  - *In the Windows bundle*, an update from the window no longer ties FlexTool to the folder where it was made: the bundle can still be moved afterwards.
+  - Opening the results database from Spine Toolbox's workflow or a terminal now says when Spine Toolbox is missing, and how to install it.
+- **The export to Excel reads the database faster**: 6 seconds instead of 11 for 1000 hourly series, with a quarter less memory.  The workbook is the same.
+- **Calibrate investments and the network view open faster**: the solve list and the network are read without the rest of the database, once until the file changes.
+  When the solves of a scenario cannot be read, for example because parameter defaults were changed, the calibration window now says why and leaves that scenario out; the others can be calibrated.  It reads the solves again
+  when you press one of its buttons, or *Calibrate investments* in the main window, which now also gives the open window the scenarios that are ticked then.
+- **Representative periods are selected faster**: `python -m flextool.representative_periods.preprocess` and `netload_iterate`, also when started from the calibration window, read only what they need of the scenario, and read it
+  once (500 hourly series: 8 seconds instead of 19, and a quarter less memory).  The periods they select are the same, but for what Behaviour changes and Fixes name.  A warning about the input is given once, not two to four times.  Both commands take the path of a
+  database as well as its address (`sqlite:///...`).
+- **A tool that writes to the input database makes its change whole or not at all.**  When a write fails, for example because of a full disk, the database is as it was, and one message lists everything that does not
+  fit it.  Until now a tool that was stopped in the middle could leave a part of the change behind.  This holds for the investment calibration (energy margins), for the tools for
+  representative periods, also when they put their alternative into a scenario or make a new scenario with it, for the import of MATPOWER cases, and for the import of
+  Excel and ODS workbooks: the old data goes in the same change, while an import that stopped could leave the database empty.  When a new selection cannot be written, the earlier one stays.
+  - *A database that another program is using*: the tool waits 30 seconds and then ends with a message that names the file, and the database is not changed.  It waited half
+    an hour without a word and then gave a Python error.  A calibration and a net-load iteration wait 10 minutes, as their solves may have taken hours, and say after 30 seconds which file they wait for.
+    The same holds when these tools read the database.
+    Ctrl+C now ends the wait within about a second; it had no effect until the database was free.
+  - *A calibration that ends early* (a stop, Ctrl+C, a failed solve, a database that it cannot read or write) saves the margins that its solves gave in
+    `calibration_reports/<result folder>/margins_not_written.csv` (one row for each node, or for each of its time steps), and then puts the margins of the earlier calibration back.  Until now the new margins were lost.
+  - *When the earlier margins cannot be put back*, they are saved in `margins_before.csv` of the same folder, and the message says what the database holds now.  Until now they were lost.
+  - *A net-load iteration that ends early* saves the representative periods, the capacities and the full-year costs of the iterations so far in
+    `netload_reports/<result folder>/iterations_not_finished.csv` of the output location.  The database keeps the last selection that was written.
+  - *These files of an earlier run* get `_previous` in their name when the next run starts, and a run that finishes removes them.
+  - *A MATPOWER case that does not fit* (`flextool-read-matpower`): the message names the bus, the branch or the generator, for example a branch to a bus that is not in the file.
+    Faults in a row itself are under Fixes.  On Windows the target can be open in another program, such as Spine Toolbox: the import then writes the case into it.  It stopped with a Python error.
+- **The AI assistant needs a third of the memory for a large input database**: about 100 MiB instead of 300 for 1000 hourly series.
+- **A run that waits for its input says so**: when another program has the input database locked, for example while it writes a large change, the log says after half a minute which file the run waits for and for how long
+  at most (half an hour, as before).  Ctrl+C now ends the wait within about a second; it had no effect until the database was free.  If the file is still in use at the end, the run stops with a message that names it, in place of a
+  Python error.  The same holds for the database of the output settings, and for the upgrade by `--migrate` and `flextool-migrate-database`.
+- **`flextool-time-runs` counts all loading of FlexTool as *start-up***: two parts of it, about 0.7 seconds of each run, were under *untimed*.  `timings.csv` has them in rows named `imports`.
+- **Experimental: FlexTool runs the scenarios of a nodal-db file** ([nodal-db](https://github.com/nodal-tools/nodal-db), a DuckDB database): `pip install "flextool[nodal]"`, then `flextool-run model.duckdb --scenario-name S`, or add the file to a project in the FlexTool window.
+  FlexTool only reads such files and does not upgrade them, and the program that makes them from a FlexTool database is not part of FlexTool yet, so keep the Spine database.  See `docs/how_to/nodal_db.md`.
+  Of a file that was changed after it was made, a run refuses what a Spine database does not take, such as a value outside its list of allowed values.
+
+### Fixes
+- **A CO2 plan for the later part of a period left the dispatch below it too little CO2** (since 4.8.0), in models with `co2_max_annual` and `co2_max_nested_method` *cap_from_upper_level* in which an earlier solve realizes the
+  first part of the period.  What that solve had emitted was taken off twice: of 8 t for the period, with 3 t emitted before the plan, the dispatch got 2 t instead of 5 t.
+  - Demand was unmet, generation too expensive, or there was no solution; with `fee_above_co2_max_annual` the dispatch avoided emissions as if the fee were due already.  Run such models again.
+  - In the table `group__co2_plan__period__t` the `limit` now counts from the start of the period, as `realised` does.
+- **A solve that only plans a later part of a period had wrong limits for it** (since 4.8.0): `co2_max_annual`, `price_ladder_annual` and user constraints with *period_total*.  Affected are models in which several solves realize
+  parts of one period and another one, for example a storage solve, holds a part of it and realizes nothing, if its time steps are a sample or the realizing solves have unequal `timeset_weights`.
+  - The plan can change, and the dispatch below with it.  With *cap_from_upper_level* and unequal weights the period could end above or below `co2_max_annual`.  Run such models again.
+  - A market design stage that fixes decisions for later stages now takes the weights of the solves that realize the period, also when it has its own, so it can plan differently.  Before, it could fix more generation than the
+    limit left for the real-time stage.  An annual limit is still split by time over the rolls of the later stages, so demand can also stay unmet where it was met before.
+- **A rolling solve with forecasts weighed its look-ahead too much in a period that it shares with another solve** (since 4.8.0), in models with `stochastic_branches` and `dispatch_realization_method` *within_solve*.  If the solve
+  held half of the period, a MWh in the forecasts cost twice as much as one in the realized steps.
+  - Storages kept too much energy, and start-ups and ramps were chosen for the look-ahead.  A roll could use more than was left of a limit per period, and a later one then had too little or no solution; of a limit over the whole
+    run it used too little.  Fees for exceeding a limit were wrong too.  Run such models again.
+- **Ramps and units online at a change of period: a solve or roll could take its own last time step for the one before its first** (since 4.2.0).  The run stopped, or the results were wrong without a message.
+  - *Affected* are models with ramp limits, units or connections online or minimum times, whose periods use the same timeline, if a solve or roll starts inside a period and ends in a later one, one time step before the position at
+    which it started.  In a rolling solve, `rolling_solve_horizon` is then as long as the `timeset` of the periods, or a multiple of it, and `rolling_solve_jump` is shorter, for example periods and a horizon of 168 hours and a
+    jump of 24.  In another solve, the periods have different timesets, for example the second half of the year for p2020 and the first half for p2025.
+  - *Rolls with units or connections online* stopped with a message about `dt_online_carry` and `dt_ramp_link`.  They now run.
+  - *With ramp limits only*, the first hour was held to a ramp from the last one.  *In a solve that does not roll*, a unit on in the first hour had to start there, with the start-up cost and the minimum time, unless it was on in
+    the last hour too.  Run such models again.
+- **The yearly results were too small where an investment solve holds more hours of a period than the run dispatches** (since 4.0.0).  Energy, costs, CO2, fees and all other results per year were divided by the time of the
+  investment solve, for example 12 hours, and not by that of the dispatch, for example 4.  Run such a scenario again.  Investments, dispatch, prices and objectives were right.
+  - Still too small are the results of one solve that dispatches the period and realizes only a part of its own time, for example with `rolling_duration`.
+- **The penalty costs of inertia and non-synchronous generation were 0 in the results where the investment solve leaves these limits out** with `reduce_system_detail_method` (since 4.4.0) and a dispatch solve does not meet them.
+  The cost tables and the total cost in `summary_solve.csv` now have them.  The dispatch and the slacks were right.
+- **`invest_method` *cumulative_limits* with a `construction_lead_time`: an investment was held to the maximum of the wrong period** (since 4.1.0), for units, connections and storages.  The `cumulative_max_capacity` of the period
+  of the decision counted.  That of the period in which the capacity comes online did not, if the solve cannot invest there.  There was too little investment, or more capacity than the maximum, without a message.  Run such models
+  again.
+  - Now the maximum of the period in which the capacity comes online counts.  Where the solve cannot invest in that period, it limits only the new capacity (built minus retired), to what it leaves beside existing capacity.
+    Existing capacity above it can stay or be replaced in full, and there is no minimum.
+  - *What you do*: give a period map of `cumulative_max_capacity` a value for the periods in which investments come online too (`inf` is no maximum).  Without one the run stops with an error that names them.
+- **The periods of a solve could run in the wrong order**, which is the order of time for storages, lifetimes and discounting.  Until now that of the map `period_timeset` counted: with p2025 above p2020 the results were wrong
+  without a message.  Now the period arrays of the solve set it (see Behaviour changes).
+  - *Databases from a FlexTool 3.x workbook*: the import of 4.8.4 and 4.9.0 put the maps in the order of time, but not the arrays, so results that were right can now be wrong.  If warning W-0561 appears, import the workbook again;
+    the import now puts both in order.
+  - If W-0561 appears and the order of the run is wrong, correct the arrays.  W-0562 names two solves that order the same periods differently.
+  - The run stops with an error if arrays of one solve contradict each other, or if they contradict the map and nothing places one of its periods: list that one in `periods_available` of the model.
+  - Without `period_timeset`, and with a 2-D map, `invest_periods` p2030 and `realized_periods` p2020, p2030 gave p2030 before p2020.  Now p2020 is first, also where the years are counted for a solve without `years_represented`.
+  - Periods given as numbers in the arrays, `period_timeset` or `years_represented` stop the run with an error; write them as texts.  Until now, numbers in `realized_periods` gave empty results, and with numbers in
+    `years_represented` every period counted as one year, so the total costs could be too low.
+  - A solve without `period_timeset` that has a period in both `invest_periods` and `realized_periods` now runs; it stopped with an error about overlapping `timeset_duration` blocks.
+- **A CO2 plan for only some of the hours stops the run with an error** (`co2_max_nested_method` *cap_from_upper_level*).  Since 4.8.0 such models gave wrong results: a plan for half of the hours gave the dispatch half of
+  `co2_max_annual`, and demand was not met.  Affected are models in which the solve with the plan and the one that it contains start and end at the same time in a period with a limit, but one leaves out hours in between that the
+  other has.
+  - *What you do*: give both solves the same hours of the period (their time steps can differ in length), or set `co2_max_nested_method` to *evenly_over_time*.
+- **A solve that only looks at a period that an earlier solve has realized stops the run if the period has a limit**: a finite `co2_max_annual` or `price_ladder_annual`, a `max_cumulative_flow` or `min_cumulative_flow` of a flow
+  group, or a *period_total* user constraint.  Until now the limit counted the time twice: with a cap of 4380 t the later solve could plan 8760 t, and base its storage use and investments on it.  A `co2_max_annual` or flow limit
+  of 0 is no error.  A solve and the solves that it contains are as before.
+  - Without such a limit, warning W-0563 names the storages bound over the periods: they can bring energy that nobody bought from the repeated time into the results.
+  - *What you do*: let each solve start at the first hour that it realizes ([Solve sequences](how_to/solve_sequences.md)).
+- **Two storage solves that share a period, above a rolling dispatch, had no solution with `storage_nested_method` *fix_usage* and a plan that fills the storage** (since 4.6.0).  The dispatch of the shared period now runs below
+  the later storage solve only, whatever the `storage_nested_method`, and not below both.  This also takes less time.
+  - Results change only for a storage with `storage_start_end_method` *fix_nothing*, if the storage solves share the first period and the rolls below them look ahead differently far.  It could end below the level at which it
+    began, for example at 0 MWh instead of 20; now it does not, and the costs are higher.
+  - The log names the rolls that are left out.  The table `storage_plan_dt_ep` and the raw output of `output_horizon` no longer have them.
+- **Solves that share a period stopped the run when they were out of the order of time** (since 4.8.2), also where nothing goes over from one period to the next.  Such models now run.  The error remains for storages bound over the
+  periods, units online, ramps, minimum times, delays and window limits, and where a fixed start or end level of a storage would fall in the wrong period.
+- **A contained solve whose periods are not in `plans_to_lower_solve_periods` of the solve above it** stopped the run with an `IndexError` or "has no time steps".  It now runs without a plan, as note W-0565 says.  If the solve
+  above does not have its periods at all, an error names both solves and the periods.
+- **A constant `delay` on one unit beside a map of delays on another** stopped the run (since 4.0.0) with `could not convert string to float: 'None'`.  Such models now run.
+- **Messages**: warning W-0564 comes for solves in reverse order of time if the level of a storage goes over from solve to solve, as it jumps between them.  A negative constant `delay` is an input error that names the unit; the
+  run stopped with an internal message.  W-0502, W-0504, W-0506 and W-0500 no longer come in some cases in which nothing was wrong.  The AI assistant gives the periods of a solve in the order of the run.
+- **A `NaN` in the input stops the run**, with the entity, the parameter, the alternative and the key of the value.  Until now most such models ended as solved, with every result zero.  As for a value that cannot be read, this
+  holds only for values that the scenario uses, and for FlexTool's own parameters.  Infinite numbers are still allowed.  The export to Excel names a `NaN` too instead of writing it, as the import refuses it.
+- **Net-load iteration with settings that you had used before: it solved with the representative periods of other settings.**  This concerns the command `python -m flextool.representative_periods.netload_iterate`, also in 4.9.0.
+  - *When*: you ran it for a scenario, then with another `--n-rp`, `--period-length` or `--alternative-name` for the same scenario, and then with the first settings again.  The log named the right periods, but the investment
+    solves, the capacities, the convergence and the cost were those of the second run's periods, and later runs of the scenario used them too.  The same happened when an alternative of your own above that of the iteration set
+    `period_timeset` of the investment solves.
+  - *How to see it*: look at the alternatives of the scenario in the database editor.  The one that is last in the list wins.  When the alternative of your latest iteration (`netload_<n>rp_<h>h`, if you gave no name) is not below the
+    other alternatives with representative periods, the scenario does not use it.  Run the iteration again.
+  - *Now* the iteration puts its alternative last, also when the scenario has it already.  When an alternative of your own after it sets the periods of the investment solves, the iteration does not start; the message names it and says
+    what to do.
+- **Net-load iteration after one that was stopped by force: it took the investment solve for the whole model.**  Also in 4.9.0.
+  - *When*: an iteration was killed during a solve (Stop in Spine Toolbox, the task manager, a power cut).  It left an alternative `<name>_solves` in the scenario, which chooses only the solves of that moment.  Until an iteration of the same
+    name ended, every run of the scenario solved only those, and the next iteration gave the cost of the investment solve as the full-year cost, without a warning.
+  - *How to see it*: the scenario has an alternative whose name ends with `_solves` and that you did not make, or the results of the scenario lack the periods or the full year of its dispatch solve.  Remove the alternative, and run
+    the scenario again.
+  - *Now* the next iteration for the scenario removes what a stopped one left, before it reads the solves, and says so.  An alternative that 4.9.0 left cannot be told from one of your own with certainty: the iteration then stops, names it
+    and says what to do.  Until the next iteration a run of the scenario still solves only the investment, so start the iteration again, or remove the alternative, after a forced stop.
+- **`flextool-read-self-describing-tabular-input`**: a database that does not exist or cannot be read gives a message and no Python error.
+  The import of a FlexTool 2.x workbook into a database that another program uses names that database after 30 seconds too.
+  With `--no-purge` the log names a scenario whose alternatives stay in another order than in the workbook.
+- **The import of a workbook asks before it leaves anything out** (`flextool-read-self-describing-tabular-input`): when the database refuses some items, for example a parameter that it does not have, nothing is written until you
+  answer.  The command lists the refused items with their sheets and cells and asks whether to write the rest; the default is to write nothing, and Ctrl+C does that too.  Until now it wrote the rest and then listed what was missing.
+  Where it cannot ask, as in Spine Toolbox or a script, it writes nothing and ends with exit status 3; add `--skip-refused` to write the rest.  `flextool-read-tabular-input` and `flextool-execute-workflow` do the same, and in the window
+  a dialog asks.  What needs a refused item, such as the values of a refused entity, is listed too.  A long list is shortened in a terminal, and the whole one is in the file `<workbook>.refused.txt`.
+  Refused are now also a constant that a sheet gives two different values (the first counted, without a message), a `NaN`, a value of a type that the parameter does not take, a key that stands twice in a map, numbers and texts mixed as the keys of `delay` or a part-load curve, and `(null)` in an array.  They were written,
+  and a run stopped later at a wrong type or a doubled key.  Of a key that stood twice in a map of several levels, the import took one value without a message.
+  The same holds for a sheet that says both that an entity is active and that it is not, in the same alternative, with both cells: the first row counted, without a message.
+- **The import of a workbook into a frozen database is refused** by `flextool-read-self-describing-tabular-input`, as by the other commands.  Until now it replaced the data.  Use another file, or unfreeze it first
+  (`flextool-freeze FILE --unfreeze`).
+- **Spine Toolbox, *Read input spreadsheet***: a workbook that cannot be imported ended the Basic Console ("Kernel died").  The step now fails with its message, and the console goes on.
+- **Ctrl+C at a question in a terminal** did nothing until Enter, in `flextool-trust-workspace`, in `flextool-repair-value-list` and in the chat of the AI assistant.  It now ends the question at once.
+- **A null inside a time series of a storage with a `unit_conversion`** stopped the run with a Python error (`float() argument must be ... not 'NoneType'`), for example in the `inflow` of a hydrogen tank in tonnes.  It is now treated
+  as in a storage without a conversion: no inflow in that time step.  The same holds for the storage's prices, its efficiency and the fees of its profiles.
+- **Representative periods from the calibration window that did not get into the scenario**: when another program held the database for more than 30 seconds at the end, the job was shown as succeeded, and a calibration after it ran without
+  the periods.  The periods and their place in the scenario are now written together or not at all, and the job fails when they are not.  A calibration that you start while such a job is not finished waits for it, and does not run when it
+  fails.  On the command line, `python -m flextool.representative_periods.preprocess` has the new options `--add-to-scenario` and `--new-scenario NAME` for the same.
+- **Scenarios that share an alternative with representative periods**: a new selection for one scenario changed the periods of the others without a word.  Both commands now give a warning that names them.  The default names are
+  the same as before; give each scenario its own with `--alternative-name`.  `preprocess` also warns when the scenario has the alternative but another one hides its periods.
+- **Stop or Ctrl+C while a calibration waited for a database that another program was using**: *Stop* in the FlexTool window ended the calibration after 20 seconds without a message, and the margins of the earlier calibration were gone from
+  the database.  Ctrl+C had no effect until the database was free, and then gave a Python error.  The calibration now ends as Improvements says (*A calibration that ends early*); it tries for some seconds to put the earlier margins back.
+- **Net-load iteration when no investment solve has representative periods to replace**, for example because a null in a higher alternative hides `period_timeset`: the command ended with a Python error.  It now gives a message.
+- **Representative periods longer than the timeline**, for example `--period-length 168` for a timeline of 72 time steps: the net-load iteration ended with a Python error.  Both commands now give a message with the length, the timeline
+  and the longest period that is possible.  The same holds for a period length or a number of periods below 1, and for a scenario without a timeline.
+- **AI assistant and a damaged value**: a value that cannot be read, or a map in which a key stands twice, is now shown as such, with the reason why a run refuses it.  Until now an unreadable one gave "a fault in the
+  assistant tools", also for the other values of the entity.
+- **AI assistant on macOS**: a new chat could stop with *Invalid argument* when another FlexTool window, or a chat in a terminal, removed the empty chat folder of the project at that moment.  It now starts.  No saved chat was lost.
+- **Excel export of a damaged value**: a value that cannot be read stopped the export with a Python error that did not say where it was.  The message now names the entity, the parameter and the alternative.
+- **The workbook export takes only a database that this FlexTool can run**: `flextool-export-to-tabular`, and the conversion to Excel in the window, now refuse a database at an older data version and one whose
+  parameter defaults were changed.  A workbook does not carry changed defaults, so the imported model gave other results without a message.  The message names the file and says what to do: upgrade the database
+  (`flextool-migrate-database`) or set the defaults back (`flextool-reset-defaults`).  A database whose own list of allowed values lacks FlexTool's default is still exported: that is the way to repair it.
+  The command also refuses an address with a scenario or alternative filter; it exported that scenario only.
+- **Conversion of a database to Excel in the window**: when you chose to replace a workbook of the same name and the conversion failed, the old workbook was gone.  It now stays until the new one is complete;
+  the same holds for a database that a converted workbook replaces.
+- **Representative periods of a database that cannot be run**: a database that needs an upgrade, or whose parameter defaults were changed, now always stops the two commands with a message.  With `--solves` or
+  `--invest-solves` the selection went on.  A Spine time series that repeats is refused too; until now it was left out without a message.
+- **Net-load iteration of an address with a scenario filter**, as Spine Toolbox gives it: the command wrote the selection and then stopped with a Python error.  It now stops before it writes, with a message.
+- **A file that is no Spine database** (missing, empty, damaged or of another program): the two commands for representative periods and `flextool-export-to-tabular` now give a message with the path of the file.  Some of these files gave
+  a Python error.
+- **An empty `model.solves` in a higher alternative**: when the scenario has one solve, the calibration window and the net-load iteration now find it, as a run does; they showed no solve.
+- **Net-load clustering**: a unit whose `profile_method` is cleared with a null in a higher alternative has the default `upper_limit` again; until now it was left out of the net load.
+- **Plot colors with an input source that cannot be read**: when one source of a project was damaged, no entity got its color at the start of a run, and *Plot settings* listed no names of a project without results.  Such a
+  source is now left out, and the entities of the others get their colors.  A source at another data version is left out too; the colors that its entities have stay in the settings.
+- **An input source that another program is writing**: the window stood still until the other program was done.  It now waits a quarter of a second for each such source when the list is refreshed or a run is added, and
+  goes on.  The source shows ▶ and its scenarios are not listed; when the file is free, the window reads it by itself, without *Refresh*.  The ticks and the order of its scenarios are kept, as are those of a source that
+  cannot be read for another reason.  An older database that was locked at the refresh is upgraded at the next one.
+- **The FlexTool window lists no scenarios of a database at another data version**: an external database whose upgrade you cancelled, one whose upgrade failed, and one from a newer FlexTool.  Such a database cannot be run.  Its
+  row in *Input sources* is red and the tooltip says why.  Press *Refresh* to upgrade an older one: its scenarios are then listed with the check marks that they had.
+- **A database after a program was stopped in the middle of saving it**, or when the disk was full: the file `<name>.sqlite-journal` stayed beside it, every run ended with "attempt to write a readonly database", and the
+  window showed the source as being edited (▶) for ever.  FlexTool now takes the unfinished change back when it opens the database: it is then as before that change.  When the file or its folder is read-only, the
+  message says so.  Do not delete the `-journal` file yourself: the database is damaged without it.
+- **The development tool `flextool.model_builder`**: a second build into a database in which you put an alternative on top of the generated scenario was refused; the alternative now stays on top.  Descriptions that you
+  changed stay too, also that of the alternative `generated`.  What does not fit the database is a message without a Python traceback.
+- **MATPOWER import, faults in a row** (`flextool-read-matpower`): `NaN` as Pmin or rateB was imported as no limit, and `Inf` as Pmax gave a model that the solver refused.  These, a text for a number and a row with too few columns
+  now stop the import with a message that names the matrix, the row and the column.  The limits of a generator or a branch that is out of service are not looked at.  Commas between the numbers are read as spaces, as in MATLAB.
+- **A run of a database file that cannot be opened** (missing, empty, damaged, of another program, or with an unfinished change in a read-only folder) now ends with the message alone; a Python traceback came with it.
+- **Conversion to a workbook that is open in Excel**: the message now names the workbook and says to close the programs that use it; it spoke of a database editor.
+- **A database of another Spine tool**: FlexTool advised to upgrade a database that has a class `model` but is not FlexTool's, for example one of SpineOpt, and the upgrade then failed.  It now says that this is no FlexTool
+  database.
+- **The upgrade of databases at data version 51 or older that hold values of `storage_binding_method`** stopped with "can't modify the parameter value list of a parameter that already has values", and the database stayed as
+  it was.  It concerned databases in which that parameter of a node had no list of choices yet, with any value in it, also an array.  They are now upgraded and keep their values; an array becomes one method, as before.  This
+  never worked since FlexTool 4.0.0, which brought that step of the upgrade.
+  - For the same reason, parameters of some older databases silently went without their list of choices and default: the `transfer_method` of a group (data versions 26 to 28) and, in databases of the
+    first FlexTool 3 versions (data version 3 or older), `is_DC` and `storage_nested_fix_method`.  They get them now.  A database that was upgraded already stays as it is.
+  - An empty (null) value in `storage_binding_method`, `is_DC`, `has_inertia`, `has_non_synchronous`, `has_capacity_margin` or `is_non_synchronous` also stopped the upgrade (from data versions 53 to 55 or older).  It is now kept.
+- **A database that has lost its data version**: a database of a recent FlexTool without the parameter `version` of the class `model` was taken for one of FlexTool 3.0, and the upgrade could change its results: it wrote old
+  defaults as values.  It is now refused, also by the upgrade, and the message says what to do.  A real database of FlexTool 3.0 to 3.2, which never had a version, is still upgraded.
+- **Advice to upgrade an older database**: the export, the network view, the calibration window and the commands for representative periods also advised to add `--migrate` to the run command, which does not help there.  Only a run
+  says so now.
+- **`flextool-time-runs --db`** with a database that needs an upgrade stops at once with the message of a run; it started every scenario, and each one failed.
+- **How-to on N-1 security**: a day of the IEEE 118-node network with ten plants as outages takes about 6 seconds, as said under 4.9.0, not 10.
+- **Error for a storage's time series that is off the timeline**: for a built-in storage the message named "alternative None" for some parameters (`efficiency`, `other_operational_cost`, `inflow`, the
+  fees of a charge or discharge profile).  It now names the alternative of the value, and says when it is stored as a Spine time series.
+- **Index names of maps**: some maps with an index name that FlexTool does not use were ignored, partly or whole, without a message.  They are now read as with the usual name.
+  Results change only for a model with such a map, and FlexTool's own files have none.
+  - **A map named *period* whose keys are time steps is now an input error**: for a `profile`, `availability`, `penalty_up` and every other parameter that can vary over time.  Its values were ignored without a message:
+    the profile was 0, and the others had their defaults.  The message names the entity, the parameter and the alternative: name the index *time*, or leave the name out.  (A map named *time* with periods for keys was
+    an error already.)  A time step among the periods of such a map is an error too, whichever stands first; until now it was dropped without a message when it stood first.
+  - `timeset_duration`, `timestep_duration` and `period_timeset`: any index name works.  With an unknown one (for example `t_start`) some result tables were wrong for a solve with forecasts only.
+  - `profile` by period, or by period and time: with an index name other than *period*, *time* or none on a level, **the profile was 0**.  A two-level map is now always read as period and time; a one-level map
+    with a name of your own is read by its keys, like one without a name.
+  - Keys that are no period or time step are now an input error in maps with such names too (`profile`, `existing`, `inflow` and others, and the periods of a price ladder).
+  - A period map without an index name in `max_cumulative_flow` or `min_cumulative_flow` of a flow group stopped the run with "rhs Param has duplicate keys".  Such models now run, as with the name *period*.
+- **A stray key in a time series stops the run**: a key such as `time`, `period`, the index name or the period above it, among keys that are valid time steps or as the only key, is now an
+  input error, like any other key that is no time step.  Until now its value was left out without a message, so a model that ran can stop.  The message names
+  the entity, the parameter, the alternative and the key: remove the key, or rename it to the time step that it stands for.
+- **Error for a map that holds an array** (or a duration, a date-time or a time pattern): the message did not name the alternative, or it counted the array as an index level.  It now names the
+  entity, the parameter, the alternative and the key that holds the array, and says what to give instead.
+- **An input source that is a symbolic link: the shared file behind it stays as it is.**  Also in 4.9.0 and before, for links that you have put in the `input_sources` folder of a project yourself.  When you added another file of the same
+  name and answered *Replace*, the new file was written into the file behind the link, which other projects may use too, and its old contents were lost.  Now the link is replaced by the new file, and the question says where the link
+  leads.  Also new: what a stopped program left beside a database (`model.sqlite-journal`, `model.sqlite-wal`) is moved, replaced and deleted together with the database.
+  - *Convert* lost the file when the source was a link to the file of the same name in the `converted` folder and you answered *Replace it*; with the other answer the link then led to itself.  Now the file stays there and the
+    link goes.  A relative link still leads to its file after it has been moved to `converted`.
+- **A file that you add to a project, or that replaces one there, comes over whole** (*Add*, *Copy into project and upgrade*; also wrong in 4.9.0 and before).
+  - *A program was stopped while it saved in the database*: the copy was damaged, without a word, while the original was sound.  Now the unfinished change is taken back first, in the copy alone where you may not write the
+    original or its folder; a project package is made of such a database too.
+  - *A database that another program is writing*, or that has changes in `<database>-wal` beside it that are not in the file yet, is not copied, and the message says what to do.  Its copy lacked those changes.
+  - *The disk was full, or the copy failed for another reason, when you answered Replace*: the old file was lost.  Now it stays, with what belongs to it, until the new one is complete.
+  - *The copy of a read-only file* can be written, so that it can be edited and upgraded.
+  - *Windows*: a file that another program, such as a virus scanner, holds for a moment is tried again.
+- **The copy from before the upgrade of a database loses nothing any more** (`<database>.premigration.bak`; also in 4.9.0 and before, in the window and in all commands).
+  - *FlexTool was killed, or the power went, while it wrote the copy*: the database was unchanged and the copy cut off, but the next attempt advised you to put the copy in the place of the database.  Who did that lost the
+    database.  Now a file of that name is always whole, and the next upgrade goes on.  A cut-off copy that an
+    older FlexTool left is recognised, and the message says to delete it, not the database.
+  - *Another program, such as Spine DB Editor, saved in the database during an upgrade that then failed or was cancelled*: its changes were lost, and FlexTool said that the database was restored.  Now both files stay, and the
+    message says what each holds and what to do.  The same when another file took the name of the database meanwhile (a program that synchronises files).  When the upgrade had saved
+    nothing yet, the database stays as it is, with those changes, and the message says that it was not upgraded.
+  - *Changes that are not in the database file yet* (a database in SQLite's WAL mode that another program has open) were missing in the copy, and in the one of `--copy-to`.  Such a database is now not upgraded until the program is
+    closed.
+  - *The advice for putting the copy back by hand* says to move the database to another folder, no longer to delete it, so that neither file is lost when the database turns out to be the good one.
+  - *A database with several hard links* is put back under all its names, and a restored file keeps its group.  `--copy-to` and *Upgrade a copy* now work for a read-only database.
+- **The upgrade of a database that is a symbolic link**: when it failed or was stopped, FlexTool said that the database was restored, but the file behind the link stayed half upgraded, and the link was replaced by a copy of the old
+  database.  This held for the window, `flextool-migrate-database` and `flextool-update`, also in 4.9.0 and before.  Now the file behind the link is put back as it was, and the link stays.  If such a file of yours was left half upgraded, the copy
+  that took the place of the link is the original.
+  - *Before the upgrade* the window asks about a link to a file outside the project, as about an external source: upgrade that file, or put an upgraded copy in the place of the link.
+  - *The copy from before the upgrade* stands beside the file behind the link, and the message gives its whole path.  One that an older FlexTool left beside the link is found too, and the message
+    says where it belongs.
+  - *A file that you may not write* (or whose folder you may not write) is not upgraded, and the message says so, for a link and for any other database.
+  - *A link whose file is away* stays in the list of input sources, in red, and says where it leads.  A linked database that another program is writing shows as being edited.
+
 ## Release 4.9.0 (31.12.2026) — N-1 security of the network (security-constrained unit commitment); new lines in whole units; the input is read once, so runs start much faster; fixes in retirements, units with several outputs, DC power flow and inertia (data version 91)
 
 Data version 91.  The upgrade renames the DC power flow of a group and moves the choice to leave it out of a solve to a parameter of its

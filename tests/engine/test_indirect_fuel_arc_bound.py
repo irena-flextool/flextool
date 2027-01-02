@@ -38,6 +38,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from flextool.input_data import MapValue
 from tests.engine._unit_db import CHP_CHAIN, b64, demand, no_ratio_constraint, solve
 
 
@@ -159,14 +160,14 @@ def test_max_output_sum_rows_emitted(solved_step) -> None:
 
 # ── Delay: one input step can feed a heavier-weighted output step ───────
 class _StubSource:
-    """Minimal InputSource exposing only ``unit.delay``."""
+    """Minimal InputSource exposing only the explicit values of ``unit.delay``, by unit."""
 
-    def __init__(self, delay: pl.DataFrame) -> None:
+    def __init__(self, delay: dict[str, MapValue | float]) -> None:
         self._delay = delay
 
-    def parameter(self, entity_class: str, parameter_name: str):
+    def explicit_values(self, entity_class: str, parameter_name: str) -> dict[tuple[str, ...], MapValue | float]:
         if (entity_class, parameter_name) == ("unit", "delay"):
-            return self._delay
+            return {(unit,): value for unit, value in self._delay.items()}
         raise KeyError((entity_class, parameter_name))
 
 
@@ -176,16 +177,12 @@ def test_delay_fuel_factor() -> None:
     duration, weight 1) leaves the bound unchanged."""
     from flextool.engine.preprocess.params._derived._arc_capacity import _delay_fuel_factor_lf
 
-    weighted = _StubSource(pl.DataFrame({
-        "name": ["u_split", "u_split"],
-        "delay_duration": ["1.0", "2.0"],
-        "value": [0.25, 0.75],
-    }))
+    weighted = _StubSource({"u_split": MapValue("delay_duration", "float", [1.0, 2.0], [0.25, 0.75])})
     got = dict(_delay_fuel_factor_lf(weighted)
                .with_columns(pl.col("p").cast(pl.Utf8)).collect().iter_rows())
     assert got == pytest.approx({"u_split": 1.0 / 0.75})
 
-    single = _StubSource(pl.DataFrame({"name": ["u_single"], "value": [3.0]}))
+    single = _StubSource({"u_single": 3.0})
     got = dict(_delay_fuel_factor_lf(single)
                .with_columns(pl.col("p").cast(pl.Utf8)).collect().iter_rows())
     assert got == pytest.approx({"u_single": 1.0})

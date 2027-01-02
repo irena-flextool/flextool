@@ -16,8 +16,8 @@ from pathlib import Path
 
 from flextool.assistant.context import AssistantContext
 from flextool.assistant.errors import ToolError, close_names, name_list
+from flextool.source_kinds import SourceKind
 
-SPREADSHEET_KINDS = ("xlsx", "ods")
 CONVERTING_SECONDS = 10.0
 
 
@@ -25,21 +25,19 @@ CONVERTING_SECONDS = 10.0
 class Source:
     name: str                       # the file name, as the window shows it
     number: int | None              # the source number of settings.yaml, None when it has none yet
-    kind: str                       # sqlite · xlsx · ods
+    kind: SourceKind
     path: Path                      # the file itself
     external: bool
 
     @property
     def spreadsheet(self) -> bool:
-        return self.kind in SPREADSHEET_KINDS
+        return self.kind.converted_to_run
 
     def database_path(self, project_path: Path) -> Path:
         """The SQLite file the tools read: the source itself, or a spreadsheet's conversion."""
-        if self.spreadsheet:
-            from flextool.project_paths import intermediate_db
+        from flextool.project_paths import run_database
 
-            return intermediate_db(project_path, self.path)
-        return self.path
+        return run_database(project_path, self.path, self.kind)
 
 
 def settings(ctx: AssistantContext):
@@ -66,7 +64,7 @@ def sources(ctx: AssistantContext) -> list[Source]:
         number = numbers.get(rel)
         if number is None:
             number = by_path.get(rel)
-        out.append(Source(info.name, int(number) if number is not None else None, info.file_type, path,
+        out.append(Source(info.name, int(number) if number is not None else None, info.kind, path,
                           bool(info.external_rel_path)))
         if info.external_rel_path:
             ctx.redactor.add_known(path)
@@ -106,9 +104,11 @@ def _iso(stamp: float) -> str:
 def conversion_state(ctx: AssistantContext, source: Source) -> dict | None:
     """``{state, converted_at}`` of a spreadsheet's conversion (``None`` for a database source).
 
-    ``missing`` — not converted; ``converting`` — the conversion is younger than 10 s or has a ``-journal`` next to
-    it; ``stale`` — the spreadsheet changed after it; ``fresh`` otherwise.
+    ``missing`` — not converted; ``converting`` — the conversion is younger than 10 s or being written;
+    ``stale`` — the spreadsheet changed after it; ``fresh`` otherwise.
     """
+    from flextool.update_flextool.left_journal import being_written
+
     if not source.spreadsheet:
         return None
     db_path = source.database_path(ctx.project_path)
@@ -116,8 +116,7 @@ def conversion_state(ctx: AssistantContext, source: Source) -> dict | None:
         converted = db_path.stat().st_mtime
     except OSError:
         return {"state": "missing", "converted_at": None}
-    journal = db_path.with_name(db_path.name + "-journal")
-    if journal.exists() or time.time() - converted < CONVERTING_SECONDS:
+    if being_written(db_path) or time.time() - converted < CONVERTING_SECONDS:
         state = "converting"
     else:
         try:

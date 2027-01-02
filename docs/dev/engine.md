@@ -18,6 +18,7 @@ cross-cutting invariants are in [architecture.md](architecture.md).
 | Add an optional model feature | [Where to start when…](#where-to-start-when), [Feature flags](#feature-flags-and-required-fields) |
 | Change a preprocess emit / derive | [Emitters](#emitters), [Vectorized per-roll emit](#vectorized-per-roll-emit), [FlexDataProvider](#flexdataprovider-and-override-translator) |
 | Change solve orchestration, warm start, Benders | [Per-solve pipeline](#per-solve-pipeline), [Solve modes](#solve-modes) |
+| Prices of a solve with integers | [The second solve](#the-second-solve-of-a-problem-with-integers) |
 | Change rolling / nested / stochastic handoff | [Solve-to-solve handoff](#solve-to-solve-handoff), [Realized timeline](#realized-timeline-running-totals-end-states), [Where a sub-solve's storage starts](#where-a-sub-solves-storage-starts), [Stochastic branches](#stochastic-branches) |
 | Storage behaviour | [Worked example: storage](#worked-example-storage), [Where the storage chain ends](#where-the-storage-chain-ends), [RP coupling](#rp-blended-weights-inter-period-coupling) |
 | `reduce_*_detail_method` | [Solve-level detail reduction](#solve-level-detail-reduction) |
@@ -201,8 +202,8 @@ take a per-reader fill-in for support of changed defaults.
 (`unit_size_energy` → `virtual_unitsize`, `number_of_existing_storages` → `existing`, `invest_cost_energy` →
 `invest_cost`, …), `storage__profile(S, p)` becomes `node__profile(X, p)` and `group__storage(g, S)` becomes
 `group__storage_node(g, X)`, which only `group_entity` (investment, retirement and cumulative limits) reads.
-Only a `unit_conversion` or the square root of an efficiency makes new numbers.  The representative-period tools, which
-read a database, get the same view from `representative_periods/_storage_view_mapping.storage_view_of`.
+Only a `unit_conversion` or the square root of an efficiency makes new numbers.  The representative-period tools
+make their input with the same step (`representative_periods/_built_in_storages.py`).
 `InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
 `balance` node, two storages on a node, no `unit_size_energy`) are raised there; W-0313 names a storage without
 an active node.
@@ -1117,11 +1118,56 @@ The in-process basis cache (`FLEXTOOL_WARM_START`, `NamedBasis`, policy
 `"exact"`) is keyed on the exact column / row name set, so a roll is
 warm-started only from the same roll of an earlier run, never from the
 previous roll. Roll-to-roll LP reuse (adopting the new labels on the live
-LP) and roll-to-roll basis transfer are not implemented. `--save-memory`
-disables warm start (architecture.md [Solver layout](architecture.md#solver-layout)).
+LP) and roll-to-roll basis transfer are not implemented. A problem with
+integers neither takes nor leaves a basis here: the last solve of its HiGHS
+model is another problem with the same names (next section).
+
+`--save-memory` disables the reuse of the LP (note W-0551), not `--warm-start`:
+its child has a basis cache of its own in the same folder (`<fingerprint>.bas`, keyed on the names too,
+with a timing test at the first transfer; `_subprocess_solve/_highs_subprocess.py`).
+Problems with integers and the relaxations of `_repeated_solves` use neither cache.
 
 The `OrchestrationStep.warm_used` boolean reports whether each
 sub-solve re-solved the previous LP or was built cold.
+
+### The second solve of a problem with integers
+
+HiGHS gives no duals for a problem with integers. `LpSolver.solve` therefore
+solves it once more with the integers fixed, and the LP's solution is the
+result (`_orchestration/_fixed_integers.py`; the changes to the HiGHS model are in
+`flextool/_highs_fixed_integers.py`).
+
+- **When**: after an integer solve by HiGHS that `classify_acceptance` accepts,
+  before the unscaling, which writes unscaled values into the live model. Not after a relaxation or a
+  first solution that is not optimal (`_repeated_solves`). Each full or fixed N-1 round
+  has its own, and the LP's solution is the one that is checked for broken rows.
+- **In the same HiGHS model**, so no LP is built again and there is never a second one in
+  memory: every integer column gets its rounded value as both bounds and becomes
+  continuous; `objective_bound` and `objective_target` are switched off; the time limit
+  becomes the time used so far plus the limit, because HiGHS counts over all runs of a model;
+  `clearSolver` drops the basis that the search left, which would keep presolve out.
+- **Freed**: the rows of capacity decisions (`FREED`: `line_in_service_*`, limits on investment and
+  retirement, ...) in which every column is fixed. They cannot bind any more, but the solver could put a part of the value of more
+  capacity on them. With them free, the dual of `wholeInvest_p` has all of it, and
+  `invest_marginal` reads it there (`out_ancillary._synthesize_invest_dual`).
+- **Kept of the integer solve**: the acceptance, the gap and the cost bound (`SolveOutcome.acceptance`, `.bound`). `SolveOutcome.prices` is
+  the verdict on the LP. The variables of the result have no integer flag, so `_duals_valid` and the writers of
+  duals need no special case; ask `integer_variables(sol)` which ones were integer, never `Var.integer`.
+- **When the whole numbers leave no solution**, it runs once more with the values as HiGHS gave them and the row tolerance of the search
+  (`mip_feasibility_tolerance`, 1e-6; an LP has 1e-7): 2.9999994 units can have 3 online.
+- **Not when the values are not whole numbers** (`why_not_whole`: the user's `solve_relaxation`, or values further off than `mip_feasibility_tolerance`).
+  The solution stands without duals, and `Solution.why_no_prices` is the reason in the log.
+- **When it fails**, or costs more than the integer solution by more than `DEARER`, the integer solution is the result, its duals are empty and W-0670 says why.
+  It never stops a run.
+- **`invest_marginal`** is empty for an entity with integers of its own (`_no_duals.OWN_INTEGERS`: `v_online_integer`, `v_exact_forward`, `v_full_unit_fails`): fixed, they
+  limit what more of its capacity could do. A new integer variable of that kind belongs in that list. The solve notes the entities in the report `own_integers`.
+- **Afterwards** the HiGHS model is that of the LP: it is not reused for an identical sub-solve. No solve with integers takes or leaves a basis for `--warm-start`, in process or in the child.
+- **With `--save-memory`** the child does it in its own model (`cmd_solve_mps --second-solve`). The run sends the columns to fix and the rows that
+  may be freed (`for_the_child`) and reads a second solution file. The child first completes the files of the integer solve and says so
+  (`first_end`): from then on that result stands, also when the child is killed.
+- **Commercial solvers** have no second solve.
+
+`timings.csv` has its time as `solve_for_prices`, a part of `solve`.
 
 ### Spatial Benders — master + multi-cut loop
 
@@ -1174,12 +1220,18 @@ realization solve: the solve it realizes, which runs right before it).
 | `fix_storage_usage` | `[node, period, step, p_fix_storage_usage]` | Parent's realized-usage allowance bound on the child via `node_storage_usage_fix_le`. |
 
 **A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one set of
-`timeset_weights` (a step has the weight of the first of the solves that holds it, `_step_weights.StepWeights.share`) and one length:
+`timeset_weights` (a step has the weight of the first of the solves that holds it, `_step_weights.StepWeights.share`; a
+solve that only plans the period keeps its own, times one factor that makes its counted hours those of the time that it holds or that
+the solves below it realize, so its limits are what is left of the period's and the factor cancels in its costs; a market stage with
+`fixes` takes the weights of its steps) and one length:
 the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
 `solve_data/split_period_hours`).  In every sub-solve whose complete solve realizes a part of such a period,
 `complete_period_share_of_year` and `p_period_share` are those hours / 8760 and `p_window_fraction` the sub-solve's
 own part of them, so the objective, the carries above (`f_d_k`, the `represented` and `weight` columns) and the
-outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
+outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  The forecasts of such a sub-solve have the
+length of the period they branch from, so the jump and the look-ahead of a realization roll weigh alike.  A stochastic solve that
+only plans the period (its realization solve realizes it) keeps its own hours: all its steps weigh the same, and in its limits the length
+cancels (`f_d_k` = (realized + planned hours) / own hours can then be above 1).  A period realized by one
 complete solve keeps the solve's own share; `complete_hours_in_period` stays the solve's own hours (the inflow
 scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees is not split.  A limit
 that is a total over the run (the cumulative price ladder, `co2_max_cumulative`: `model/_run_totals`) counts what was
@@ -1233,7 +1285,9 @@ increments written by the sub-solves that started before it, folded in write ord
 `weight` takes the latest write).  A realization sibling reads what its parent could: every realization roll,
 also the first, counts what earlier solves realized.  Run order, not the sub-solve's first step, bounds a total: a
 solve may hold periods that earlier solves realized, and the realized
-cells of a run are disjoint (`_realized_overlap`, last wins).  The outputs' "realized so far" (the CO2 fee
+cells of a run are disjoint (`_realized_overlap`, last wins).  A contained roll that loses all its steps to a
+later run would count nothing and hand on no level, so its next roll would use the plan twice: it is not solved, nor is a storage roll
+that contains only such rolls (`_realized_overlap.replaced_rolls`).  The outputs' "realized so far" (the CO2 fee
 settlement, the flow-group fee report) add the solve's own part to what it read with the same fold (`add_totals`).
 
 **End states** (`RealizedEnd`): after each sub-solve the cascade builds its realized end
@@ -1316,7 +1370,10 @@ timeline (`jump == 1`): the same period, a period that continues the
 previous one, and the forecast branches that start with such a step. It
 does not carry into a period that does not continue the previous one
 (investment years that reuse one timeset, e.g. 2020 → 2025), across a gap
-or into a representative-block start. The consumer counts elapsed time
+or into a representative-block start. The first step of a solve also names a
+predecessor, the last step of the solve (the wrap of cyclic storages); its
+`jump` is at most 0, also where that step stands just before the first one on
+the timeline (a roll from inside one year into the next). The consumer counts elapsed time
 from the `dt_ramp_carry` roots along `dt_ramp_link` and adds each history
 step's `hours_to_end` (`params/_mintime.py`); it raises when the history
 does not end at the carried step (history and step handed over from

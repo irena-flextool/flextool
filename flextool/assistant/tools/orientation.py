@@ -52,12 +52,15 @@ def _startup_options(ctx: AssistantContext, note: str, *, gui: str = "not runnin
 
 def _model_facts(ctx: AssistantContext, snapshot) -> str | None:
     """The model facts of *snapshot*'s scenario as text (already redacted), ``None`` without them: the
-    snapshot's own (the chat filled them in when the question was sent), else computed here, in this process."""
+    snapshot's own (the chat filled them in when the question was sent), else computed here, in this process.  For an
+    input database at another version: why it is not read."""
     from flextool.assistant import model_facts
 
     facts = snapshot.scenario_facts if snapshot is not None else None
     if facts is None:
-        facts = model_facts.facts_for(ctx, snapshot, None)
+        facts = model_facts.facts_or_refusal(ctx, snapshot, None)
+    if isinstance(facts, ToolError):
+        return facts.render(ctx.redact)
     return None if facts is None else Rendered(model_facts.render(facts, ctx.redact, header=False))
 
 

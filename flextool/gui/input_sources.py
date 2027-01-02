@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import functools
 import logging
+import os
 import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
-from flextool import project_paths
+from flextool import project_paths, source_files
 from flextool.gui.data_models import InputSourceInfo, ProjectSettings, ScenarioInfo
 from flextool.gui.settings_io import save_project_settings
+from flextool.source_kinds import XLSX, SourceKind, is_nodal_file, kind_of, kind_of_file
 from flextool.sqlite_url import sqlite_url_string
 from flextool.scenario_key import (
     LEGACY_SOURCE_NUMBER,
@@ -25,8 +28,20 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# File extensions recognised as input sources
-SUPPORTED_EXTENSIONS = project_paths.INPUT_SUFFIXES
+
+def _short_lock_wait(method: Callable) -> Callable:
+    """The sqlite3 probes in *method*, which runs on the window's thread, wait only ``input_facts.PROBE_WAIT_S`` for a
+    file that another program has locked."""
+
+    @functools.wraps(method)
+    def with_short_wait(*args: Any, **kwargs: Any) -> Any:
+        from flextool.gui import input_facts
+        from flextool.update_flextool.frozen import lock_wait
+
+        with lock_wait(input_facts.PROBE_WAIT_S):
+            return method(*args, **kwargs)
+
+    return with_short_wait
 
 
 @dataclass(frozen=True)
@@ -87,6 +102,11 @@ def _relative_posix(target: Path, base: Path) -> str:
     return Path(rel).as_posix()
 
 
+def _leads_nowhere(path: Path) -> bool:
+    """Whether *path* is a link whose file is away (it is listed, so that the user sees why it does not run)."""
+    return path.is_symlink() and not path.exists()
+
+
 class InputSourceManager:
     """Manages input source files and their scenario discovery.
 
@@ -111,6 +131,9 @@ class InputSourceManager:
         self._frozen_declined: set[Path] = set()
         # W-0490 findings by (check, path), kept while the file's (size, mtime_ns) is unchanged
         # (value_list_findings; TODO(v5.0.0): remove with W-0490).
+        #: The files (resolved) that another program had locked at the latest refresh and that were not read since.
+        self.locked: set[Path] = set()
+        self._locks_asked = False  # the plan of this refresh has asked them
         self._check_cache: dict[tuple[str, Path], tuple[tuple[int, int], Any]] = {}
         # The notes of the latest plan_db_migrations (replaced at each plan; the message list reads them).
         self.planning_notes: list[PlanningNote] = []
@@ -127,41 +150,32 @@ class InputSourceManager:
     def scan_input_sources(self) -> list[InputSourceInfo]:
         """List files in the input_sources/ directory plus external references.
 
-        Returns an :class:`InputSourceInfo` for each ``.xlsx``, ``.ods``, and
-        ``.sqlite`` file found inside ``input_sources/``, followed by one
+        Returns an :class:`InputSourceInfo` for each file of a listed kind
+        (``source_kinds``) found inside ``input_sources/``, followed by one
         entry per external reference registered in project settings.
         No scenario reading is performed here.
         """
-        sources: list[InputSourceInfo] = []
+        # number: assigned later in refresh(); status: updated later
+        return [InputSourceInfo(name=name, file_type=kind.name, number=0, status="error", external_rel_path=rel_path)
+                for name, _path, kind, rel_path in self._source_files(lambda kind: kind.listed)]
+
+    def _source_files(
+        self, wanted: Callable[[SourceKind], bool],
+    ) -> Iterator[tuple[str, Path, SourceKind, str | None]]:
+        """``(name, path, kind, external path)`` of each file whose kind is *wanted*: the files in ``input_sources/``,
+        then the external references (their path as the settings have it; ``None`` for the others).  A reference may be
+        gone, and so may the file behind a link."""
         if self.input_dir.is_dir():
             files = [f for f in sorted(self.input_dir.iterdir())
-                     if f.suffix.lower() in SUPPORTED_EXTENSIONS and f.is_file()]
-            for filepath in project_paths.input_files(files):
-                file_type = filepath.suffix.lstrip(".").lower()
-                sources.append(
-                    InputSourceInfo(
-                        name=filepath.name,
-                        file_type=file_type,
-                        number=0,  # assigned later in refresh()
-                        status="error",  # updated later
-                    )
-                )
-
+                     if (f.is_file() or _leads_nowhere(f)) and wanted(kind_of_file(f))]
+            for path in project_paths.input_files(files):
+                yield path.name, path, kind_of_file(path), None
         project_paths.external_refs(self.settings.external_refs, self.project_path)
-        for ext_name, rel_path in self.settings.external_refs.items():
-            ext = Path(ext_name).suffix.lower()
-            if ext not in SUPPORTED_EXTENSIONS:
-                continue
-            sources.append(
-                InputSourceInfo(
-                    name=ext_name,
-                    file_type=ext.lstrip("."),
-                    number=0,
-                    status="error",
-                    external_rel_path=rel_path,
-                )
-            )
-        return sources
+        for name, rel_path in self.settings.external_refs.items():
+            path = (self.project_path / rel_path).resolve()
+            kind = kind_of_file(path)
+            if wanted(kind):
+                yield name, path, kind, rel_path
 
     def workbook_info(self, filepath: Path) -> ExcelFormatInfo:
         """The format and data version of the workbook *filepath* (``detect_excel_format``), read again only when
@@ -190,12 +204,8 @@ class InputSourceManager:
     def database_paths(self) -> list[Path]:
         """The database each input source of the project is read from: a sqlite file itself, a workbook its
         intermediate database (``project_paths.intermediate_db``, which may not exist yet)."""
-        paths = []
-        for source in self.scan_input_sources():
-            path = self.resolve_path(source)
-            is_workbook = source.name.lower().endswith((".xlsx", ".xls", ".ods"))
-            paths.append(project_paths.intermediate_db(self.project_path, path) if is_workbook else path)
-        return paths
+        return [project_paths.run_database(self.project_path, self.resolve_path(source), source.kind)
+                for source in self.scan_input_sources()]
 
     def add_external_ref(self, filepath: Path) -> tuple[str, str]:
         """Register an external file as an input source.
@@ -338,21 +348,6 @@ class InputSourceManager:
             return None
         return [text for text in (str(v).strip() for v in row if v is not None) if text]
 
-    def read_scenarios_sqlite(self, filepath: Path) -> list[str] | None:
-        """The scenario names of a Spine database sqlite file (``[]`` without scenarios: its alternatives are not
-        runnable on their own); ``None`` when the file cannot be read as a Spine database (logged)."""
-        from flextool.update_flextool.db_handle import open_database_mapping
-
-        db_url = sqlite_url_string(filepath)
-        try:
-            with open_database_mapping(db_url) as db_map:
-                # Only scenarios: the engine runs a scenario, never an alternative on its own, so a database
-                # without scenarios lists none (status ``empty``).
-                return [x["name"] for x in db_map.get_scenario_items()]
-        except Exception:
-            logger.warning("Failed to read spine db: %s", filepath, exc_info=True)
-            return None
-
     def _disk_source_counts(self) -> dict[int, int]:
         """Map ``source_number -> number of executed-scenario folders`` on disk.
 
@@ -375,6 +370,7 @@ class InputSourceManager:
                 counts[n] = counts.get(n, 0) + 1
         return counts
 
+    @_short_lock_wait
     def refresh(self) -> list[InputSourceInfo]:
         """Re-scan directory, re-read scenarios, and assign persistent numbers.
 
@@ -459,35 +455,12 @@ class InputSourceManager:
             assigned[source.number] = source
             reserved.add(source.number)
 
-        # Read scenarios for each live source and determine status.
-        newer_versions = {db.path.resolve(): db.version for db in self.newer_databases}
+        # Read scenarios for each live source and determine status.  The plan of this refresh has asked which are locked.
+        if not self._locks_asked:
+            self._ask_locks()
+        self._locks_asked = False
         for source in sources:
-            filepath = self.resolve_path(source)
-            if not filepath.exists():
-                source.status = "error"
-                continue
-            if source.file_type in ("xlsx", "ods"):
-                source.data_version = self.workbook_info(filepath).version
-
-            # Check for lock file (editing indicator)
-            if self._check_lock(filepath):
-                source.status = "editing"
-                continue
-
-            scenarios = self._read_scenarios(source, filepath)
-            if scenarios is None:
-                source.status = "error"
-            elif len(scenarios) == 0:
-                source.status = "empty"
-            else:
-                source.status = "ok"
-                source.scenarios = scenarios
-            if source.file_type == "sqlite":
-                self._apply_frozen_status(source, filepath)
-                newer = newer_versions.get(filepath.resolve())
-                if newer is not None:
-                    source.status = "newer"
-                    source.newer_version = newer
+            self._read_source(source)
 
         # Rebuild the live path→number index from scratch so deleted files
         # drop out automatically, and refresh each live source's registry
@@ -603,6 +576,65 @@ class InputSourceManager:
         save_project_settings(self.project_path, self.settings)
         return moved, conflicts
 
+    def _ask_locks(self) -> None:
+        """Ask each database of the sources once whether another program has it locked (:attr:`locked`)."""
+        from flextool.gui import input_facts
+
+        self.locked = {path.resolve() for _name, path, _kind, _rel_path
+                       in self._source_files(lambda kind: kind.listed and not kind.workbook)
+                       if input_facts.locked(path, input_facts.PROBE_WAIT_S)}
+
+    def _locked_now(self, path: Path) -> bool:
+        """Whether *path*, of which a probe just failed, is locked: since :meth:`_ask_locks` asked it."""
+        from flextool.update_flextool.frozen import locked_ro
+
+        if locked_ro(path):
+            self.locked.add(path.resolve())
+            return True
+        return False
+
+    def _read_source(self, source: InputSourceInfo) -> None:
+        """Set the status and the scenarios of a live source.  One that another program has open or locked is
+        ``editing``: what is in it is not known now (:meth:`read_again` reads it later)."""
+        filepath = self.resolve_path(source)
+        if not filepath.exists():
+            source.status, source.reason = "error", (
+                source_files.missing_text(filepath) if filepath.is_symlink() else f"{filepath.name} is not there any more.")
+            return
+        if source.kind.workbook:
+            source.data_version = self.workbook_info(filepath).version
+
+        if self._check_lock(filepath) or filepath.resolve() in self.locked:
+            source.status = "editing"
+            return
+        if source.kind.spine_database:
+            self._read_database(source, filepath)
+            return
+        if source.kind.only_read:
+            self._read_nodal(source, filepath)
+            return
+        scenarios = (self.read_scenarios_xlsx if source.kind is XLSX else self.read_scenarios_ods)(filepath)
+        if scenarios is None:
+            source.status = "error"
+        else:
+            source.status, source.scenarios = "ok" if scenarios else "empty", scenarios
+
+    @_short_lock_wait
+    def read_again(self, source: InputSourceInfo) -> bool:
+        """Read a source that was ``editing`` at the latest refresh, if its file is free now: whether its status is
+        known now.  Does not wait for a file that is still locked or that FlexTool itself is reading elsewhere, and upgrades nothing (a database that needs it
+        becomes ``old``)."""
+        from flextool.gui import input_facts
+
+        filepath = self.resolve_path(source)
+        if not source.kind.workbook and input_facts.locked(filepath, 0):
+            return False
+        if source.kind.only_read and input_facts.being_read(filepath):
+            return False
+        self.locked.discard(filepath.resolve())
+        self._read_source(source)
+        return source.status != "editing"
+
     def get_all_scenarios(
         self, selected_sources: list[str] | None = None
     ) -> list[ScenarioInfo]:
@@ -616,7 +648,7 @@ class InputSourceManager:
         for source in self._sources:
             if selected_sources and source.key not in selected_sources:
                 continue
-            if source.status not in ("ok", "newer"):  # a newer database's scenarios are listed, not runnable
+            if source.status != "ok":
                 continue
             for scenario_name in source.scenarios:
                 result.append(
@@ -625,6 +657,7 @@ class InputSourceManager:
                         source_number=source.number,
                         source_name=source.name,
                         source_path=self.resolve_path(source),
+                        kind=source.kind,
                     )
                 )
         return result
@@ -635,7 +668,8 @@ class InputSourceManager:
         each result is cached by ``(size, mtime_ns)`` (an unchanged file is not read again, a changed or swapped
         one is).  A file that cannot be stat'ed has no entry.  A check that fails (any exception) is never cached:
         the file is read again at the next refresh, and meanwhile its last truthy result stays (a failed read never
-        hides a message that was showing); without one, *unreadable* gives ``(path, None)``, else no entry."""
+        hides a message that was showing); without one, *unreadable* gives ``(path, None)``, else no entry.  A file that
+        another program has locked (:attr:`locked`) is not asked, and has no entry but that last result."""
         out: list[tuple[Path, Any]] = []
         for path in self._registered_sqlite_paths():
             try:  # a check never stops a refresh
@@ -646,6 +680,10 @@ class InputSourceManager:
             stamp = (stat.st_size, stat.st_mtime_ns)
             cached = self._check_cache.get((kind, path))
             if cached is None or cached[0] != stamp:
+                if path.resolve() in self.locked:  # not known now, which is no message
+                    if cached is not None and cached[1]:
+                        out.append((path, cached[1]))
+                    continue
                 try:
                     result = check(path)
                 except Exception as exc:  # noqa: BLE001
@@ -675,13 +713,14 @@ class InputSourceManager:
 
     def changed_defaults(self) -> list[tuple[Path, list[DefaultDifference]]]:
         """``(path, differences)`` of every registered ``.sqlite`` source whose defaults are not FlexTool's, so that a run
-        of it stops (:func:`~flextool.update_flextool.shipped_defaults.file_differences`), in source order.  Cached as
+        of it stops (:func:`~flextool.gui.input_facts.changed_defaults`), in source order.  Cached as
         :meth:`_cached_checks`; a file that cannot be read now has no entry and is read again at the next refresh.  The
         time does not grow with the database: only the definitions are read."""
-        from flextool.update_flextool.shipped_defaults import file_differences
+        from flextool.gui import input_facts
 
-        return self._cached_checks("defaults", file_differences)
+        return self._cached_checks("defaults", input_facts.changed_defaults)
 
+    @_short_lock_wait
     def plan_db_migrations(
         self,
     ) -> tuple[
@@ -701,7 +740,8 @@ class InputSourceManager:
         declined it this session or a registered source is already its
         migrated copy.  Every probe reads the file with sqlite3 read-only,
         so planning never changes a database; it removes the migration lock
-        files no one holds (:meth:`_remove_leftover_locks`).  The notes (files that could not
+        files no one holds (:meth:`_remove_leftover_locks`).  A file that another program has locked
+        is in no list (:attr:`locked`): it is planned at the next refresh.  The notes (files that could not
         be planned, :class:`PlanningNote`) are also kept in
         :attr:`planning_notes` until the next plan.
         """
@@ -719,23 +759,16 @@ class InputSourceManager:
 
         target_version = get_target_flextool_version()
 
-        candidates: list[tuple[str, Path, bool]] = []
-        if self.input_dir.is_dir():
-            for filepath in project_paths.input_files(
-                    f for f in sorted(self.input_dir.iterdir()) if f.suffix.lower() == ".sqlite" and f.is_file()):
-                candidates.append((filepath.name, filepath, False))
-        project_paths.external_refs(self.settings.external_refs, self.project_path)
-        for ext_name, rel_path in self.settings.external_refs.items():
-            if Path(ext_name).suffix.lower() != ".sqlite":
-                continue
-            abs_path = (self.project_path / rel_path).resolve()
-            if not abs_path.is_file():
-                continue
-            candidates.append((ext_name, abs_path, True))
+        # A link that leads out of the project is the user's to decide about, as an external reference is.
+        candidates = [(name, path, rel_path is not None or self._leads_out(path))
+                      for name, path, _kind, rel_path in self._source_files(lambda kind: kind.upgraded)
+                      if path.is_file()]
 
         self._remove_leftover_locks(path for _name, path, _external in candidates)
         from flextool.update_flextool.frozen import read_db_version_ro
 
+        self._ask_locks()
+        self._locks_asked = True
         newer_databases: list[NewerDatabase] = []
         for name, path, external in candidates:
             if project_paths.active() and project_paths.is_copy(path):
@@ -743,6 +776,8 @@ class InputSourceManager:
                 if original is not None:
                     planning_notes.append(PlanningNote("stale_original", name, original,
                                                        project_paths.stale_original_text(original)))
+            if path.resolve() in self.locked:
+                continue
             version = read_db_version_ro(path)
             if version is not None and version > target_version:
                 # Never migrated (frozen or not); the caller warns about it.
@@ -751,13 +786,17 @@ class InputSourceManager:
             try:
                 frozen = self._frozen_needing_migration(path, target_version)
             except FrozenCheckError as exc:
-                planning_notes.append(PlanningNote("frozen_unreadable", name, path, exc.reason))
+                if not self._locked_now(path):
+                    planning_notes.append(PlanningNote("frozen_unreadable", name, path, exc.reason))
                 continue
             if frozen is not None:
                 info, current, _schema_outdated = frozen
                 if path.resolve() in self._frozen_declined:
                     continue
                 if self.migrated_copy_of(path) is not None:
+                    continue
+                if any(p.resolve() in self.locked for p in self._registered_sqlite_paths()):
+                    # One of them may be its migrated copy: asked at a later refresh.
                     continue
                 frozen_to_migrate.append(FrozenMigration(
                     source_name=name, path=path, label=info.label,
@@ -766,6 +805,8 @@ class InputSourceManager:
                 ))
                 continue
             needs = needs_flextool_migration(path)
+            if needs is None and self._locked_now(path):
+                continue
             if not external:
                 if needs is True:
                     internal_to_migrate.append((name, path))
@@ -830,25 +871,20 @@ class InputSourceManager:
         base = f"{stem}_v{entry.target_version}"
         candidate = self.input_dir / f"{base}.sqlite"
         n = 2
-        while candidate.exists():
+        while os.path.lexists(candidate):
             candidate = self.input_dir / f"{base}_{n}.sqlite"
             n += 1
         return candidate
 
     def _registered_sqlite_paths(self) -> list[Path]:
-        paths: list[Path] = []
-        if self.input_dir.is_dir():
-            paths.extend(project_paths.input_files(
-                p for p in sorted(self.input_dir.iterdir())
-                if p.suffix.lower() == ".sqlite" and p.is_file()
-            ))
-        project_paths.external_refs(self.settings.external_refs, self.project_path)
-        for ext_name, rel_path in self.settings.external_refs.items():
-            if Path(ext_name).suffix.lower() == ".sqlite":
-                abs_path = (self.project_path / rel_path).resolve()
-                if abs_path.is_file():
-                    paths.append(abs_path)
-        return paths
+        return [path for _name, path, _kind, rel_path in self._source_files(lambda kind: kind.spine_database)
+                if path.is_file()]
+
+    def _leads_out(self, path: Path) -> bool:
+        """Whether *path* in ``input_sources/`` is a link to a file outside the project folder, where others may use it too.
+        (A link to another file of the project leads to a file of the project's own.)"""
+        file = source_files.file_behind(path)
+        return path.is_symlink() and not any(file.is_relative_to(folder.resolve()) for folder in (self.project_path, self.input_dir))
 
     def _sha256(self, path: Path) -> str:
         from flextool.update_flextool.frozen import sha256_of
@@ -868,7 +904,7 @@ class InputSourceManager:
         resolved = Path(original).resolve()
         copies = []
         for candidate in self._registered_sqlite_paths():
-            if candidate.resolve() == resolved:
+            if candidate.resolve() == resolved or candidate.resolve() in self.locked:
                 continue
             try:
                 marker = read_migrated_from(candidate)
@@ -905,9 +941,11 @@ class InputSourceManager:
         return info, current, schema_outdated
 
     def _apply_frozen_status(self, source: InputSourceInfo, filepath: Path) -> None:
-        """Set the frozen fields of a sqlite source; a frozen one that needs migrating becomes ``frozen_old``.
+        """Set the frozen fields of a sqlite source that is not newer than this FlexTool; a frozen one that needs migrating
+        becomes ``frozen_old``.
 
-        A marker that cannot be read (a locked file) leaves the status as it is and says so in the note.
+        A marker that cannot be read leaves the status as it is and says so in the note; of a locked file nothing is
+        known (``editing``).
         """
         from flextool.gui.db_version_check import get_target_flextool_version
         from flextool.update_flextool.frozen import FrozenCheckError, read_frozen
@@ -917,7 +955,10 @@ class InputSourceManager:
             needing = self._frozen_needing_migration(filepath, target)
             info = needing[0] if needing is not None else read_frozen(filepath)
         except FrozenCheckError as exc:
-            source.frozen_note = str(exc)
+            if self._locked_now(filepath):
+                source.status, source.scenarios = "editing", []
+            else:
+                source.frozen_note = str(exc)
             return
         if info is None:
             return
@@ -936,22 +977,24 @@ class InputSourceManager:
             else:
                 note += (f"\nFrozen, older version ({found}; this FlexTool needs {target}): not runnable. "
                          "Right-click > Migrate frozen database... to choose how to migrate it.")
-            # "error": an older SpineDB schema cannot be read without upgrading it.
-            if source.status in ("ok", "empty", "error"):
-                source.status = "frozen_old"
-                source.scenarios = []
+            source.status = "frozen_old"
+            source.scenarios = []
         else:
             note += "\nIt is not migrated in place without asking. Right-click to unfreeze."
         source.frozen_note = note
 
     def copy_external_to_project(
-        self, source_name: str
+        self, source_name: str, path: Path | None = None
     ) -> tuple[Path, str | None]:
-        """Copy an external sqlite into ``input_sources/`` and drop the ref.
+        """Copy an external sqlite into ``input_sources/`` and drop the ref.  When *path* is a link in
+        ``input_sources/`` (:meth:`_leads_out`), the copy of the file behind it takes its place.
 
         Returns ``(destination_path, error)``. ``error`` is ``None`` on
         success. The caller is responsible for persisting ``self.settings``.
         """
+        if path is not None and path.is_symlink():
+            return path, self._copy_in(path, path)
+
         rel_path = self.settings.external_refs.get(source_name)
         if rel_path is None:
             return (Path(), f"External reference '{source_name}' not found.")
@@ -959,35 +1002,91 @@ class InputSourceManager:
         src = (self.project_path / rel_path).resolve()
         dst = self.input_dir / source_name
 
-        if dst.exists():
+        if os.path.lexists(dst):
             return (
                 dst,
                 f"Cannot copy {source_name}: a file with that name "
                 f"already exists in input_sources.",
             )
 
-        try:
-            shutil.copy2(src, dst)
-        except OSError as exc:
-            return (dst, f"Failed to copy {source_name}: {exc}")
+        error = self._copy_in(src, dst)
+        if error is None:
+            del self.settings.external_refs[source_name]
+        return (dst, error)
 
-        del self.settings.external_refs[source_name]
-        return (dst, None)
+    @staticmethod
+    def _copy_in(src: Path, dst: Path) -> str | None:
+        """Copy *src* to *dst* in ``input_sources/``; the error, if any."""
+        from flextool.gui.source_copy import copy_source
+        from flextool.update_flextool.database_copy import DatabaseCopyError
+
+        try:
+            copy_source(src, dst)
+        except DatabaseCopyError as exc:
+            return str(exc)
+        except OSError as exc:
+            return f"Failed to copy {dst.name}: {exc}"
+        return None
 
     # ── Private helpers ───────────────────────────────────────────────
 
-    def _read_scenarios(
-        self, source: InputSourceInfo, filepath: Path
-    ) -> list[str] | None:
-        """Dispatch scenario reading based on file type."""
-        ext = filepath.suffix.lower()
-        if ext == ".xlsx":
-            return self.read_scenarios_xlsx(filepath)
-        elif ext == ".ods":
-            return self.read_scenarios_ods(filepath)
-        elif ext == ".sqlite":
-            return self.read_scenarios_sqlite(filepath)
-        return None
+    def _read_database(self, source: InputSourceInfo, filepath: Path) -> None:
+        """Set the status and the scenarios of a ``.sqlite`` source.  Only a database at this FlexTool's data version
+        lists its scenarios (:mod:`flextool.gui.input_facts`); one without scenarios is ``empty``, as a run needs one.
+        One that another program has locked is ``editing``, like one whose journal is there."""
+        from flextool._errors import FlexToolConfigError
+        from flextool.gui import input_facts
+
+        try:
+            source.scenarios = list(input_facts.scenarios(filepath))
+            source.status = "ok" if source.scenarios else "empty"
+        except input_facts.DatabaseBusy as exc:
+            logger.info("%s", exc)
+            self.locked.add(filepath.resolve())
+            source.status = "editing"
+            return
+        except Exception as exc:  # noqa: BLE001 - no file may stop the window
+            other = input_facts.other_version(filepath) if isinstance(exc, FlexToolConfigError) else None
+            if other is None and self._locked_now(filepath):
+                source.status = "editing"
+                return
+            if other is None:
+                logger.warning("Failed to read the input database %s", filepath, exc_info=True)
+                source.status = "error"
+            else:
+                source.status, source.other_version = other
+        self._apply_frozen_status(source, filepath)
+
+    def _read_nodal(self, source: InputSourceInfo, filepath: Path) -> None:
+        """Set the status, the data version and the scenarios of a nodal-db source, from one read through the loader, whose
+        own sentence says what is wrong with a file that does not run (``InputSourceInfo.reason``)."""
+        from flextool._errors import FlexToolConfigError, InputVersionError
+        from flextool.gui import input_facts
+
+        source.scenarios, source.reason = [], ""
+        if not is_nodal_file(filepath):
+            source.status, source.reason = "error", f"{filepath.name} is not a nodal-db file, or it is damaged."
+            return
+        try:
+            source.scenarios = list(input_facts.scenarios(filepath))
+            source.data_version = input_facts.data_version(filepath)
+            source.reason = input_facts.refused_defaults(filepath)
+            source.status = "ok" if source.scenarios else "empty"
+        except input_facts.DatabaseBusy as exc:
+            logger.info("%s", exc)
+            source.status = "editing"
+            if exc.by_flextool:
+                source.reason = f"FlexTool is still reading {source.name} for something else."
+            else:
+                self.locked.add(filepath.resolve())
+        except InputVersionError as exc:
+            source.status = {"older": "old", "newer": "newer"}.get(exc.state, "error")
+            source.data_version = source.other_version = exc.found
+            source.reason = str(exc)
+        except Exception as exc:  # noqa: BLE001 - no file may stop the window
+            logger.warning("Failed to read the nodal-db file %s: %s", filepath, exc,
+                           exc_info=not isinstance(exc, FlexToolConfigError))
+            source.status, source.reason = "error", str(exc)
 
     def mark_as_editing(self, filepath: Path) -> None:
         """Mark the source file *filepath* (:meth:`resolve_path`) as being edited (store its mtime).
@@ -1014,13 +1113,14 @@ class InputSourceManager:
           it settled and its scenarios are read again.
 
         For .sqlite files:
-        - Check for ``<filepath>-journal`` or ``<filepath>-wal`` files.
+        - Check for a ``<filepath>-wal`` file, or a ``<filepath>-journal`` file of a running program (one that was
+          stopped may have left it).
 
         Returns ``True`` if the file appears to be in an editing state.
         """
-        ext = filepath.suffix.lower()
+        kind = kind_of(filepath)
 
-        if ext in (".xlsx", ".ods"):
+        if kind.workbook:
             parent = filepath.parent
             name = filepath.name
 
@@ -1048,11 +1148,10 @@ class InputSourceManager:
 
             return False
 
-        if ext == ".sqlite":
-            journal = filepath.parent / (filepath.name + "-journal")
-            wal = filepath.parent / (filepath.name + "-wal")
-            if journal.exists() or wal.exists():
-                return True
-            return False
+        if kind.spine_database:
+            from flextool.update_flextool.left_journal import being_written
+
+            filepath = source_files.file_behind(filepath)   # (where SQLite keeps what is beside it)
+            return filepath.with_name(filepath.name + "-wal").exists() or being_written(filepath)
 
         return False

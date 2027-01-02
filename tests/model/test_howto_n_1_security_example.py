@@ -23,6 +23,7 @@ import io
 
 import pytest
 
+from flextool.engine.solve._solver_dispatch import integer_variables
 from flextool._resources import package_data_path
 from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import uncovered_report
@@ -69,7 +70,7 @@ class Results:
                 for outage, time, mw in short.select("outage", "time", "uncovered").iter_rows():
                     self.uncovered.setdefault(outage, [0.0] * 24)[int(time[1:]) - 1] = mw
         #: ``{solve: its integer variables}``.
-        self.integers = {solve: {name for name, var in step.solution._vars.items() if var.integer} for solve, step in steps.items()}
+        self.integers = {solve: set(integer_variables(step.solution)) for solve, step in steps.items()}
 
     def cells(self, name: str) -> dict[tuple, list]:
         """``{column labels: the values of the rows}``."""

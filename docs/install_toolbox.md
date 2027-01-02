@@ -159,11 +159,13 @@ To migrate any other database separately:
 python migrate_database.py path/to/database.sqlite
 ```
 
-Spine Toolbox itself updates separately. With the FlexTool venv active:
+Spine Toolbox itself updates separately. Close it first; then, with the FlexTool venv active:
 
 ```bash
-pip install --upgrade spinetoolbox
+flextool-update --add toolbox
 ```
+
+This takes the newest Spine Toolbox that FlexTool allows. (`pip install --upgrade spinetoolbox` does not look at FlexTool's limits and can break FlexTool.) The FlexTool window does the same, and can also remove Spine Toolbox: see [Add-ons](install_gui.md#add-ons).
 
 ### Update troubleshooting
 

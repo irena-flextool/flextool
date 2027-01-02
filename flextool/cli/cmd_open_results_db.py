@@ -34,7 +34,7 @@ from pathlib import Path
 from flextool import project_paths
 from flextool.cli._console import run_tool
 from flextool.cli.cmd_run_flextool import resolve_output_path
-from flextool.gui.platform_utils import spine_db_editor_argv
+from flextool.gui.platform_utils import spine_db_editor_argv, spine_toolbox_available
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
 
 
@@ -206,6 +206,14 @@ def main(argv=None):
         ),
     )
     args = parser.parse_args(argv)
+
+    if not spine_toolbox_available():
+        from flextool.update_flextool.addons import toolbox_missing
+
+        todo, command = toolbox_missing()
+        print("The Spine DB Editor, which opens the results database, is part of Spine Toolbox, and Spine Toolbox is not "
+              f"installed in FlexTool's Python environment.\n{todo}" + (f"\n  {command}" if command else ""), file=sys.stderr)
+        return 1
 
     # 1. Explicit --results-db-url short-circuits everything.
     if args.results_db_url:

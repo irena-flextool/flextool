@@ -36,6 +36,7 @@ from flextool.engine.model._n_1_flows import (
 from flextool.engine.model._reserve import _back_arcs
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.output._horizon_dump import _duals_valid
+from flextool.engine.solve._solver_dispatch import integer_variables
 from flextool.engine.output._prices import solution_node_prices
 from flextool.engine.output._reserve_report import _flows_at_nodes, _net_of_connections, _param_on_dt, _realized_steps
 from flextool.engine.output._solution_frames import step_hours
@@ -132,8 +133,8 @@ def unserved_report(d: "FlexData", sol: "Solution", steps: Steps, lines: "pl.Dat
     * the node is on the side of a line whose outage splits the network and that has a ``large_failure_ratio``: less demand there needs less reserve.
 
     In the other steps no row of N-1 security holds the solution back, so the energy is missing for another reason.  So it is where there is no more power anywhere in the network
-    that lines in service join to the node (:func:`_networks_of_steps`), whatever they could carry: no node of it has a lower price than the node, or, in a solve without prices
-    (integers), nothing could bring more power to any of its nodes (:func:`_unused_power`)."""
+    that lines in service join to the node (:func:`_networks_of_steps`), whatever they could carry: no node of it has a lower price than the node, or, in a solve with integers,
+    nothing could bring more power to any of its nodes (:func:`_unused_power`).  Its prices are for the units online as they are, so they do not tell that another unit could start."""
     if (unserved := var_values(sol, d, "vq_state_up")) is None or steps.frame.height == 0:
         return None
     unserved = named(unserved, "n", "d", "t", "value").filter(pl.col("value") > 0.0).join(steps.frame.select("d", "t", "c"), on=["d", "t"])
@@ -150,7 +151,7 @@ def unserved_report(d: "FlexData", sol: "Solution", steps: Steps, lines: "pl.Dat
     if unserved.height > 0:
         network = _networks_of_steps(d, steps, unserved)
         unserved = unserved.join(network, on=["n", "d", "t"], maintain_order="left")
-        if _duals_valid(sol):
+        if _duals_valid(sol) and not integer_variables(sol):
             prices = solution_node_prices(sol, d, inv_scale=1.0).join(network, on=["n", "d", "t"])
             cheapest = prices.group_by("network", "d", "t").agg(__least=pl.col("price").min())
             unserved = (unserved.join(prices.drop("network"), on=["n", "d", "t"], how="left", maintain_order="left").join(cheapest, on=["network", "d", "t"], how="left", maintain_order="left")

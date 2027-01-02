@@ -20,8 +20,7 @@ from flextool._child_python import quoted_for
 from flextool._resources import package_data_path
 from flextool.input_data import _database_checks
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.input_data import TIME_SERIES, ArrayValue, MapValue, UnreadValue, load_input
-from flextool.input_data._time_series_maps import read_time_series_as_maps
+from flextool.input_data import TIME_SERIES, ArrayValue, MapValue, ParameterGroup, UnreadValue, load_input
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
 from tests.db_utils import FIXTURES, b64, b64_map, new_db
@@ -121,7 +120,7 @@ def test_an_inactive_entity_and_its_relationships_are_left_out(tmp_path):
 
 @pytest.mark.parametrize("default, expected", [(True, [("west",)]), (False, [])])
 def test_an_entity_no_alternative_speaks_of_has_the_activity_of_its_class(tmp_path, monkeypatch, default, expected):
-    monkeypatch.setattr(_database_checks, "check_defaults", lambda db: None)  # (one of the two is not FlexTool's)
+    monkeypatch.setattr(_database_checks, "check_defaults", lambda db, **_: None)  # (one of the two is not FlexTool's)
     url = database(tmp_path, entities=[["node", "west"]])
     change(url, f"UPDATE entity_class SET active_by_default = {int(default)} WHERE name = 'node'")
     data = load_input(url, "s")
@@ -570,8 +569,111 @@ def test_an_unreadable_value_of_another_alternative_does_not_stop_the_scenario(t
         MapValue("period", "str", ["p2020"], ["set"]),
         UnreadValue(b"{"),
     ]
-    with pytest.raises(FlexToolConfigError, match="Alternative: other\nParameter: period_timeset"):
-        load_input(url, alternatives="all")
+
+
+def test_an_unreadable_value_does_not_stop_the_load_of_every_alternative(tmp_path):
+    """Of the values of low, one is no JSON and one has a key twice. Each is kept with the message that stops the
+    scenario; the values beside them are read."""
+    url = nodes_with(
+        tmp_path,
+        ["west", "penalty_up", 1.0, "low"],
+        ["east", "penalty_up", 2.0, "low"],
+        ["west", "penalty_down", b64({"index_type": "str", "data": [["p1", 1.0], ["p1", 2.0]]}, "map"), "low"],
+        ["east", "penalty_down", 3.0, "low"],
+    )
+    change(url, "UPDATE parameter_value SET value = CAST('{' AS BLOB) WHERE value = CAST('1.0' AS BLOB)")
+    data = load_input(url, alternatives="all")
+    for parameter, stored, type_, good in (
+        ("penalty_up", b"{", "float", 2.0),
+        ("penalty_down", b'{"index_type": "str", "data": [["p1", 1.0], ["p1", 2.0]]}', "map", 3.0),
+    ):
+        with pytest.raises(FlexToolConfigError, match=f"Entity: west\nAlternative: low\nParameter: {parameter}") as stops:
+            load_input(url, "s", parameters=[("node", parameter)])
+        table = data.values("node", parameter)
+        bad, beside = table
+        assert bad == (("west",), "low", type_, UnreadValue(stored, str(stops.value)), None)
+        assert (beside.entity, beside.value) == (("east",), good)
+        for use in (bad.value.refuse, table.frame):
+            with pytest.raises(FlexToolConfigError) as error:
+                use()
+            assert str(error.value) == str(stops.value)
+
+
+def test_an_unreadable_value_without_a_type_is_no_null(tmp_path):
+    url = nodes_with(tmp_path, ["west", "penalty_up", 1.0, "low"])
+    change(url, """UPDATE parameter_value SET value = CAST('{"data": []}' AS BLOB), type = NULL""")
+    (stored,) = load_input(url, alternatives="all").values("node", "penalty_up")
+    assert stored.value.stored == b'{"data": []}' and "Entity: west" in stored.value.problem
+
+
+def test_an_unreadable_default_does_not_stop_the_load_of_every_alternative(tmp_path):
+    """Neither does a member of a value list. A whole number is a float, as in the values."""
+    url = nodes_with(tmp_path)
+    for value, name in (("{", "penalty_up"), ("7", "penalty_down")):
+        change(
+            url,
+            f"UPDATE parameter_definition SET default_value = CAST('{value}' AS BLOB) WHERE name = '{name}' AND "
+            "entity_class_id = (SELECT id FROM entity_class WHERE name = 'node')",
+        )
+    change(
+        url,
+        "UPDATE list_value SET value = CAST('[' AS BLOB) WHERE value = CAST('\"integer\"' AS BLOB) AND parameter_value_list_id = "
+        "(SELECT id FROM parameter_value_list WHERE name = 'capacity_integrality_methods')",
+    )
+    data = load_input(url, alternatives="all")
+    broken, whole_number = data.definition("node", "penalty_up").default, data.definition("node", "penalty_down").default
+    assert broken.stored == b"{"
+    assert broken.problem.startswith("The default value of parameter 'penalty_up' of class 'node' could not be read: ")
+    assert (type(whole_number), whole_number) == (float, 7.0)
+    first, member = data.value_lists["capacity_integrality_methods"]
+    assert (first, member.stored) == ("linear", b"[")
+    assert member.problem.startswith("A member of the value list 'capacity_integrality_methods' could not be read: ")
+
+
+def test_the_details_of_the_whole_database(tmp_path):
+    """What is not asked for by a run: a load of a scenario leaves it out."""
+    url = new_db(
+        tmp_path / "input.sqlite",
+        alternatives=[["low", "a dry year"], ["high", ""], ["other", ""]],
+        scenarios=[["s", False, "the first"], ["swapped", False, ""], ["low_only", False, ""]],
+        scenario_alternatives=CHAINS,
+        entities=[
+            ["node", "west", "windy"],
+            ["node", "east"],
+            ["connection", "line"],
+            ["connection__node__node", ["line", "west", "east"]],
+        ],
+        entity_alternatives=[["node", "west", "low", True], ["node", "west", "high", False]],
+    )
+    change(url, "UPDATE entity SET name = 'my line' WHERE name = 'line__west__east'")
+    con = sqlite3.connect(url.removeprefix("sqlite:///"))
+    try:
+        con.execute("DELETE FROM metadata")
+        con.executemany("INSERT INTO metadata (name, value) VALUES (?, ?)", [("author", "b"), ("author", "a")])
+        con.commit()
+    finally:
+        con.close()
+    renamer = parameter_renamer_config({"node": {"penalty_down": "existing"}})
+    details = load_input(with_filters(url, renamer), alternatives="all").whole.details
+    assert details.version == 91
+    assert details.metadata == (("author", "b"), ("author", "a"))
+    assert details.alternative_descriptions["low"] == "a dry year" and "high" not in details.alternative_descriptions
+    assert details.scenario_descriptions == {"s": "the first"}
+    assert details.entity_descriptions["node"] == {("west",): "windy"}
+    assert details.entity_names == {"connection__node__node": {("line", "west", "east"): "my line"}}
+    assert details.activity["node"] == {("west",): {"low": True, "high": False}}
+    # Values from schemas/spinedb_schema.json.
+    schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
+    types = {}
+    for cls, parameter, type_, rank in schema["parameter_types"]:
+        types.setdefault((cls, parameter), set()).add(f"{rank}d_map" if type_ == "map" else type_)
+    assert set(details.parameter_types["node", "inflow"]) == types["node", "inflow"]
+    assert set(details.parameter_types["node", "existing"]) == types["node", "penalty_down"]
+    (colour, priority) = next((c, p) for name, c, p in schema["parameter_groups"] if name == "emission")
+    assert details.parameter_groups["emission"] == ParameterGroup(priority, colour)
+    assert details.group_of["commodity", "co2_content"] == "emission"
+    assert ("node", "existing") in details.group_of and ("node", "penalty_down") not in details.group_of
+    assert load_input(url, "s").whole.details is None
 
 
 @pytest.mark.parametrize(
@@ -631,12 +733,11 @@ def walked(value):
 
 
 @pytest.mark.parametrize("scenario", ["coal", "lossless_2way", "all"])
-def test_the_loader_reads_what_the_run_reads_today(fixture_url, scenario):
-    """Against Spine's scenario filter with the time series of today's readers: the entities, the values, their order
+def test_the_loader_reads_what_spines_scenario_filter_gives(fixture_url, scenario):
+    """Against Spine's scenario filter (the fixture holds no time series): the entities, the values, their order
     and types. coal and lossless_2way leave entities out."""
     data = load_input(fixture_url, scenario)
     with open_database_mapping(fixture_url) as db:
-        read_time_series_as_maps(db)
         apply_scenario_filter_to_subqueries(db, scenario)
         classes = {c.id: c.name for c in db.query(db.entity_class_sq)}
         definitions = {p.id: p.name for p in db.query(db.parameter_definition_sq)}

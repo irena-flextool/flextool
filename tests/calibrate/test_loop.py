@@ -23,15 +23,23 @@ The trajectories pinned, by ``stop_reason``:
 
 from __future__ import annotations
 
+import signal
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import flextool.calibrate._loop as loop_mod
-from flextool.calibrate import _cli, _db_alt
+from flextool._errors import FlexToolConfigError
+from flextool.calibrate import _cli, _db_alt, _ending
 from flextool.calibrate._loop import CalibConfig, run_calibration
+from flextool.calibrate._report import write_report
+from flextool.calibrate._rescue_files import save_margins
 from flextool.calibrate._sizing import size_timed
+from flextool.input_writer import InputWriteError, KeptValues, Wait
+from flextool.run_record import RUN_STOP_FILE_ENV
+from flextool.sqlite_url import sqlite_file_path
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests.db_utils import new_db
 
@@ -59,8 +67,7 @@ def _install_scripted_solve(monkeypatch, signals):
     return that iteration's scripted dicts.  ``W`` and the solve verification
     are stubbed constant/success; the slack penalty is an unused zero.
     """
-    state = {"i": -1, "earlier": [("node", "west", "energy_margin_adder", 7.0, "scenA_adeq_calib")],
-             "restored": [], "own": {}}
+    state = {"i": -1, "earlier": KeptValues("node", "scenA_adeq_calib", {}), "restored": [], "own": {}}
 
     def fake_invest_weight_W(url, scenario):
         return 1000.0
@@ -92,9 +99,8 @@ def _install_scripted_solve(monkeypatch, signals):
     monkeypatch.setattr(loop_mod, "own_energy_margins", lambda url, scenario: dict(state["own"]))
     monkeypatch.setattr(loop_mod, "invest_weight_W", fake_invest_weight_W)
     monkeypatch.setattr(loop_mod, "write_calib_alt", fake_write_calib_alt)
-    monkeypatch.setattr(loop_mod, "calib_alt_node_values", lambda url, scenario: list(state["earlier"]))
-    monkeypatch.setattr(loop_mod, "restore_calib_alt",
-                        lambda url, scenario, values: state["restored"].append(list(values)))
+    monkeypatch.setattr(loop_mod, "keep_calib_alt", lambda url, scenario: state["earlier"])
+    monkeypatch.setattr(loop_mod, "restore_calib_alt", lambda url, scenario, kept, wait: state["restored"].append(kept))
     monkeypatch.setattr(loop_mod, "run_solve", fake_run_solve)
     monkeypatch.setattr(loop_mod, "assess_solve", fake_assess_solve)
     monkeypatch.setattr(loop_mod, "read_residual_unserved", fake_read_residual)
@@ -406,7 +412,7 @@ def test_a_failed_calibration_puts_the_earlier_calibration_back(tmp_path, monkey
     monkeypatch.setattr(loop_mod, "assess_solve", fail_second)
     with pytest.raises(loop_mod.CalibError):
         run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5))
-    assert state["restored"] == [[("node", "west", "energy_margin_adder", 7.0, "scenA_adeq_calib")]]
+    assert state["restored"] == [state["earlier"]]
 
     state = _install_scripted_solve(monkeypatch, signals)
     run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5))
@@ -435,7 +441,7 @@ def test_a_node_with_its_own_margin_gets_no_calibrated_margin(tmp_path, monkeypa
 def _stop_file(tmp_path, monkeypatch):
     stop_file = tmp_path / "stop" / "stop"
     stop_file.parent.mkdir()
-    monkeypatch.setenv(loop_mod.RUN_STOP_FILE_ENV, str(stop_file))
+    monkeypatch.setenv(RUN_STOP_FILE_ENV, str(stop_file))
     return stop_file
 
 
@@ -462,13 +468,13 @@ def test_a_stop_during_a_solve_ends_through_the_restore(tmp_path, monkeypatch):
 
 
 def test_a_stop_before_a_solve_starts_none(tmp_path, monkeypatch):
-    """A stop file already there: no solve starts, the alternative is restored."""
+    """A stop file already there: no solve starts, and there is nothing to restore."""
     state = _install_scripted_solve(monkeypatch, [{"residual": {"west": 1.0}, "curtailment": {}}])
     _stop_file(tmp_path, monkeypatch).write_text("project switched", encoding="utf-8")
-    with pytest.raises(loop_mod.CalibStopped):
+    with pytest.raises(loop_mod.CalibStopped, match="the database was not changed"):
         run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5))
     assert state["i"] == -1
-    assert state["restored"] == [state["earlier"]]
+    assert state["restored"] == []
 
 
 # --- the margins in a real database -----------------------------------------
@@ -481,21 +487,28 @@ def _stored_margins(url: str) -> dict[tuple[str, str], tuple[bytes, str]]:
                 for v in db.get_parameter_value_items(alternative_name="scenA_adeq_calib")}
 
 
-def _calibrate_real_db(tmp_path, monkeypatch, url, sizing, shortages, ending=None):
-    """Calibrate ``scenA`` of the database *url* with scripted solves: solve ``k`` is short by ``shortages[k]``
-    (``{node: {(period, time): MWh}}``).  With *ending* (an exception) the solve after them ends so.  The investment
-    solve has the periods d1 and d2 with the steps t1 and t2, each of weight 1; W is 1000.  Returns the margins that
-    were stored during each solve."""
-    signals = [{"residual": {n: sum(cells.values()) for n, cells in short.items()}, "curtailment": {}}
-               for short in shortages]
-    state = _install_scripted_solve(monkeypatch, signals)
-    for name in ("own_energy_margins", "write_calib_alt", "calib_alt_node_values", "restore_calib_alt"):
+def _signals(shortages) -> list[dict]:
+    return [{"residual": {n: sum(cells.values()) for n, cells in short.items()}, "curtailment": {}} for short in shortages]
+
+
+def _patch_real_db(monkeypatch, state, shortages) -> None:
+    """The scripted solves of *state* with the calibrator's own reads and writes of the database, and *shortages* per time step."""
+    for name in ("own_energy_margins", "write_calib_alt", "keep_calib_alt", "restore_calib_alt"):
         monkeypatch.setattr(loop_mod, name, getattr(_db_alt, name))
     cells = [(d, t) for d in ("d1", "d2") for t in ("t1", "t2")]
     monkeypatch.setattr(loop_mod, "read_residual_unserved_dt", lambda assess_dir: shortages[state["i"]])
     monkeypatch.setattr(loop_mod, "timed_increments", lambda residual, dt_slack, url, scenario, *, lam, overshoot: size_timed(
         dt_slack, residual, [(d, t, t, 1.0) for d, t in cells], dict.fromkeys(cells, 1.0), {"d1": 1.0, "d2": 1.0},
         lam=lam, overshoot=overshoot))
+
+
+def _calibrate_real_db(tmp_path, monkeypatch, url, sizing, shortages, ending=None):
+    """Calibrate ``scenA`` of the database *url* with scripted solves: solve ``k`` is short by ``shortages[k]``
+    (``{node: {(period, time): MWh}}``).  With *ending* (an exception) the solve after them ends so.  The investment
+    solve has the periods d1 and d2 with the steps t1 and t2, each of weight 1; W is 1000.  Returns the margins that
+    were stored during each solve."""
+    state = _install_scripted_solve(monkeypatch, _signals(shortages))
+    _patch_real_db(monkeypatch, state, shortages)
     scripted_solve = loop_mod.run_solve
     seen = []
 
@@ -511,7 +524,7 @@ def _calibrate_real_db(tmp_path, monkeypatch, url, sizing, shortages, ending=Non
     if ending is None:
         assert run_calibration(url, "scenA", config).stop_reason == "converged"
     else:
-        with pytest.raises(type(ending)):
+        with pytest.raises(loop_mod.CalibStopped if isinstance(ending, KeyboardInterrupt) else type(ending)):
             run_calibration(url, "scenA", config)
     return seen
 
@@ -559,3 +572,217 @@ def test_an_unfinished_first_calibration_leaves_no_margins(tmp_path, monkeypatch
     seen = _calibrate_real_db(tmp_path, monkeypatch, url, sizing, [{"west": {("d1", "t1"): 30.0}}], ending)
     assert {n for n, _ in seen[1]} == {"west"}
     assert _stored_margins(url) == {}
+
+
+# --- a database that cannot be written --------------------------------------
+
+_TWO_SHORT_SOLVES = [{"west": {("d2", "t1"): 30.0, ("d1", "t2"): 10.0}, "east": {("d1", "t1"): 20.0}}, {"west": {("d1", "t1"): 5.0}}]
+#: What the first of these solves gives with sizing "timed" (weight 1 for each step and period) and "uniform" (W = 1000).
+_FIRST_MARGINS = {"timed": "node,period,time,energy_margin_adder\neast,d1,t1,20.0\nwest,d1,t2,10.0\nwest,d2,t1,30.0\n",
+                  "uniform": "node,period,time,energy_margin_adder\neast,,,0.02\nwest,,,0.04\n"}
+
+
+def _locked_from(monkeypatch, url: str, iteration: int, *, freed_for_the_restore: bool) -> list[sqlite3.Connection]:
+    """Another program begins to write to the database before the margins of *iteration* are written.  The calibration waits
+    0.2 s and not ten minutes.  Returns the program's connection, for the test to close."""
+    for module in (_db_alt, _ending):
+        monkeypatch.setattr(module, "LONG_WAIT", 0.2)
+    write, restore, program, written = loop_mod.write_calib_alt, loop_mod.restore_calib_alt, [], []
+
+    def write_step(*args, **kwargs):
+        if len(written) == iteration:
+            program.append(sqlite3.connect(sqlite_file_path(url), isolation_level=None))
+            program[0].execute("BEGIN IMMEDIATE")
+        written.append(args)
+        write(*args, **kwargs)
+
+    def restore_after(*args):
+        if freed_for_the_restore:
+            program[0].execute("ROLLBACK")
+        restore(*args)
+
+    monkeypatch.setattr(loop_mod, "write_calib_alt", write_step)
+    monkeypatch.setattr(loop_mod, "restore_calib_alt", restore_after)
+    return program
+
+
+def _calibrate_a_locked_db(tmp_path, monkeypatch, sizing: str, iteration: int, *, freed_for_the_restore: bool = True) -> tuple:
+    """Calibrate twice: the second time the database is locked from *iteration*.  Returns its error, the solves that it made and
+    the margins in the database before and after it."""
+    url = _margin_db(tmp_path)
+    _calibrate_real_db(tmp_path, monkeypatch, url, sizing, [{"north": {("d1", "t2"): 100.0}}, {}])
+    earlier = _stored_margins(url)
+    with monkeypatch.context() as patched:
+        _patch_real_db(patched, state := _install_scripted_solve(patched, _signals(_TWO_SHORT_SOLVES)), _TWO_SHORT_SOLVES)
+        program = _locked_from(patched, url, iteration, freed_for_the_restore=freed_for_the_restore)
+        config = _config(tmp_path, iterations=5)
+        config.sizing = sizing
+        try:
+            with pytest.raises((loop_mod.CalibError, InputWriteError)) as error:
+                run_calibration(url, "scenA", config)
+        finally:
+            program[0].close()
+    return error.value, state["i"] + 1, earlier, _stored_margins(url)
+
+
+@pytest.mark.parametrize("sizing", ["timed", "uniform"])
+def test_margins_that_cannot_be_written_are_saved_and_the_earlier_ones_put_back(tmp_path, monkeypatch, sizing):
+    error, solves, earlier, now = _calibrate_a_locked_db(tmp_path, monkeypatch, sizing, 1)
+    saved = tmp_path / "out" / "calibration_reports" / "scenA" / "margins_not_written.csv"
+    assert (isinstance(error, loop_mod.CalibError), solves) == (True, 1)
+    assert str(error) == (
+        "margins.sqlite is in use by another program (waited 0.2 s): close it, or let it finish, and run the step again.  "
+        "It was not changed.\n"
+        f"The energy margins that 1 solve(s) gave are in {saved}.\n"
+        "The database holds the latest calibration that finished.")
+    assert saved.read_text(encoding="utf-8") == _FIRST_MARGINS[sizing]
+    assert now == earlier and {node for node, _ in now} == {"north"}
+
+
+def test_a_database_that_is_locked_from_the_start_is_not_changed(tmp_path, monkeypatch):
+    """The first write fails: no solve, no file, and no second wait to put back what is still there."""
+    error, solves, earlier, now = _calibrate_a_locked_db(tmp_path, monkeypatch, "timed", 0, freed_for_the_restore=False)
+    assert isinstance(error, InputWriteError) and str(error).startswith("margins.sqlite is in use")
+    assert (solves, now) == (0, earlier)
+    assert not (tmp_path / "out" / "calibration_reports").exists()
+
+
+def _calibrate_a_lost_db(tmp_path, monkeypatch, at: str, lose, *, solves=_TWO_SHORT_SOLVES, fail_solve: int | None = None) -> tuple:
+    """Calibrate, and then again, when *lose(path)* is called at the point *at*: "write" (of iteration 1), "read" (of the sizing
+    after the solve of iteration 1), or "solve" (of iteration 1).  The solve of *fail_solve* cannot be trusted.  Returns the
+    lines of the error, the margins before it, and the folder of the reports."""
+    url = _margin_db(tmp_path)
+    _calibrate_real_db(tmp_path, monkeypatch, url, "timed", [{"north": {("d1", "t2"): 100.0}}, {}])
+    earlier, path = _stored_margins(url), sqlite_file_path(url)
+    with monkeypatch.context() as patched:
+        _patch_real_db(patched, state := _install_scripted_solve(patched, _signals(solves)), solves)
+        for module in (_db_alt, _ending):
+            patched.setattr(module, "LONG_WAIT", Wait(0.2, _ending.stop_requested))
+        patched.setattr(_ending, "RESTORE_WAIT_S", 0.2)
+        name = {"write": "write_calib_alt", "read": "timed_increments", "solve": "run_solve"}[at]
+        call, calls = getattr(loop_mod, name), []
+
+        def losing(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 2:
+                lose(path)
+            return call(*args, **kwargs)
+
+        patched.setattr(loop_mod, name, losing)
+        if fail_solve is not None:
+            patched.setattr(loop_mod, "assess_solve", lambda assess_dir, *, exit_code: SimpleNamespace(
+                succeeded=state["i"] != fail_solve, reason="no result"))
+        config = _config(tmp_path, iterations=5)
+        config.sizing = "timed"
+        with pytest.raises(loop_mod.CalibError) as error:
+            run_calibration(url, "scenA", config)
+    return str(error.value).splitlines(), earlier, tmp_path / "out" / "calibration_reports" / "scenA"
+
+
+#: The margins of the calibration that finished: 100 MWh for north at d1 t2.
+_EARLIER_MARGINS = "node,parameter,period,time,value\nnorth,energy_margin_adder,d1,t2,100.0\nnorth,energy_margin_method,,,inflow_adder\n"
+_ALT = "The alternative 'scenA_adeq_calib'"
+
+
+@pytest.fixture
+def program():
+    """Another program that uses a database: ``program(statement)(path)``; it ends with the test."""
+    held: list[sqlite3.Connection] = []
+
+    def begins(statement: str):
+        def begin(path) -> None:
+            held.append(sqlite3.connect(path, isolation_level=None))
+            held[-1].execute(statement)
+        return begin
+
+    yield begins
+    for connection in held:
+        connection.close()
+
+
+@pytest.mark.parametrize("statement, holds", [
+    ("BEGIN IMMEDIATE", f"{_ALT} holds no energy margins now: the scenario runs without them."),
+    ("BEGIN EXCLUSIVE", "What the alternative 'scenA_adeq_calib' holds now is not known, as the database could not be read.  The last "
+                        "margins written to it were those of iteration 0 of this calibration (iteration 0 has none).")])
+def test_margins_that_cannot_be_put_back_are_in_a_file(tmp_path, monkeypatch, program, statement, holds):
+    """The first program lets others read, the second does not."""
+    lines, _, reports = _calibrate_a_lost_db(tmp_path, monkeypatch, "write", program(statement))
+    assert lines[1:] == [
+        f"The energy margins that 1 solve(s) gave are in {reports / 'margins_not_written.csv'}.",
+        "The database could not be brought back to the state before this calibration: margins.sqlite is in use by another program "
+        "(waited 0.2 s): close it, or let it finish, and run the step again.  It was not changed.",
+        f"The margins of the latest calibration that finished are in {reports / 'margins_before.csv'}.", holds]
+    assert (reports / "margins_before.csv").read_text(encoding="utf-8") == _EARLIER_MARGINS
+    assert (reports / "margins_not_written.csv").read_text(encoding="utf-8") == _FIRST_MARGINS["timed"]
+
+
+def test_the_message_names_the_iteration_that_the_database_holds(tmp_path, monkeypatch, program):
+    """Lost at the sizing after the solve of iteration 1: its margins are in the database."""
+    lines, _, _ = _calibrate_a_lost_db(
+        tmp_path, monkeypatch, "read", lambda path: (program("BEGIN IMMEDIATE")(path), (_ for _ in ()).throw(FlexToolConfigError("lost"))))
+    assert lines[0] == "lost" and lines[-1] == (
+        f"{_ALT} holds the margins of iteration 1 of this calibration, which did not finish: calibrate the scenario again before you use them.")
+
+
+def test_a_read_that_fails_after_a_solve_saves_its_margins(tmp_path, monkeypatch):
+    def fail(path) -> None:
+        raise FlexToolConfigError("the value is wrong")
+
+    lines, _, reports = _calibrate_a_lost_db(tmp_path, monkeypatch, "read", fail)
+    assert lines == ["the value is wrong", f"The energy margins that 2 solve(s) gave are in {reports / 'margins_not_written.csv'}.",
+                     "The database holds the latest calibration that finished."]
+    assert (reports / "margins_not_written.csv").read_text(encoding="utf-8") == _FIRST_MARGINS["timed"]
+
+
+def test_a_failed_solve_saves_the_margins_of_the_last_trusted_one(tmp_path, monkeypatch):
+    """Solve 1 has the margins of _FIRST_MARGINS and finds west short; solve 2, with a larger margin for west, fails."""
+    lines, _, reports = _calibrate_a_lost_db(
+        tmp_path, monkeypatch, "solve", lambda path: None, solves=[*_TWO_SHORT_SOLVES, {}], fail_solve=2)
+    assert lines == ["iteration 2 solve not trusted: no result",
+                     f"The energy margins of iteration 1, the last solve that can be trusted, are in {reports / 'margins_not_written.csv'}.",
+                     "The database holds the latest calibration that finished."]
+    assert (reports / "margins_not_written.csv").read_text(encoding="utf-8") == _FIRST_MARGINS["timed"]
+
+
+@pytest.mark.parametrize("stop", ["window", "ctrl-c"])
+def test_a_stop_during_a_wait_saves_and_tells(tmp_path, monkeypatch, program, stop):
+    """The database is in use when iteration 1 writes, for as long as the test lasts; the stop comes while it is waited for."""
+    stop_file = _stop_file(tmp_path, monkeypatch)
+
+    def lose(path) -> None:
+        program("BEGIN IMMEDIATE")(path)
+        if stop == "window":
+            stop_file.write_text("stopped from the FlexTool window", encoding="utf-8")
+            wait = Wait(3600.0, _ending.stop_requested)
+        else:
+            wait = Wait(3600.0, lambda: signal.raise_signal(signal.SIGINT))
+        monkeypatch.setattr(_db_alt, "LONG_WAIT", wait)
+
+    lines, _, reports = _calibrate_a_lost_db(tmp_path, monkeypatch, "write", lose)
+    assert lines[0] == {"ctrl-c": "stopped with Ctrl+C", "window": f"the wait for {tmp_path / 'margins.sqlite'}, which another program "
+                        "is using, was stopped (stopped from the FlexTool window)"}[stop]
+    assert (reports / "margins_not_written.csv").read_text(encoding="utf-8") == _FIRST_MARGINS["timed"]
+    assert (reports / "margins_before.csv").read_text(encoding="utf-8") == _EARLIER_MARGINS
+    assert lines[-1] == f"{_ALT} holds no energy margins now: the scenario runs without them."
+
+
+def test_a_file_of_an_earlier_run_is_set_aside_and_goes_when_one_finishes(tmp_path, monkeypatch):
+    reports = tmp_path / "out" / "calibration_reports" / "scenA"
+    reports.mkdir(parents=True)
+    for name in ("margins_not_written", "margins_before"):
+        (reports / f"{name}.csv").write_text(f"old {name}", encoding="utf-8")
+    state = _install_scripted_solve(monkeypatch, [{"residual": {}, "curtailment": {}}])
+    monkeypatch.setattr(loop_mod, "assess_solve", lambda *a, **k: SimpleNamespace(succeeded=False, reason="x"))
+    with pytest.raises(loop_mod.CalibError) as error:
+        run_calibration("sqlite:///x", "scenA", _config(tmp_path, iterations=1))
+    assert ".csv" not in str(error.value) and state["i"] == 0
+    assert {path.name: path.read_text(encoding="utf-8") for path in reports.iterdir()} == {
+        "margins_not_written_previous.csv": "old margins_not_written", "margins_before_previous.csv": "old margins_before"}
+    write_report(loop_mod.CalibResult(0, {}, []), out_dir=reports)
+    assert not [path.name for path in reports.iterdir() if path.name.startswith("margins")]
+
+
+def test_margins_are_printed_when_no_file_can_be_written(tmp_path, capsys):
+    (tmp_path / "taken").write_text("a file where the folder should be", encoding="utf-8")
+    where = save_margins({"west": 2.5}, tmp_path / "taken")
+    assert where.startswith("printed above, as ") and "west,,,2.5\n" in capsys.readouterr().out

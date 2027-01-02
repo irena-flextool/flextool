@@ -190,7 +190,8 @@ flextool/                          The installed Python package
 ├── cli/                           Argparse wrappers (cmd_*.py) +
 │                                    cli/_timing.py (TimingRecorder)
 ├── spinedb_backend/               Axis contract and names (axis-Enum mode).
-├── input_data/                    The loader: Spine DB → `InputData`, once per run.
+├── input_data/                    The loader: Spine DB or nodal-db file → `InputData`, once per run.
+├── input_writer/                  The writer of input data: checked changes, one commit.
 ├── input_derivation/              Once-per-run input checks and derivations.
 ├── engine/                        Optimization engine + cascade coordinator
 │                                    (engine.md; folder map in its README.md).
@@ -285,6 +286,21 @@ database. A value that cannot be read and a key that stands twice in one map
 stop the run here. The result, `InputData`, knows nothing of Spine, and all
 later code takes the input from it.
 
+**Which module reads which format.** `load_input` (`__init__.py`) tells the format by the content of the file
+(`source_kinds.is_nodal_file`), not by its name:
+
+| Input | Module |
+|---|---|
+| Spine database: a SQLite file, a database server, the address of a Spine DB server | `spine.py`, with `_database_checks.py` and `_time_series_maps.py` |
+| nodal-db file (a DuckDB database; experimental, [how-to](../how_to/nodal_db.md)) | `nodal.py`, the only module that imports `nodal_db` (the extra `nodal`) |
+
+What both share is in `_request.py` (options, the wording of errors, the longest wait) and `_scenario_rules.py` (which alternative's
+value wins). `nodal.py` takes tables from the reading functions of the package `nodal_db` and knows nothing of how the file is stored: the package
+refuses a file of another version of its format, and `nodal.py` one of another FlexTool data version. Such a file is not upgraded but
+made again. While `nodal.py` has the file open, nothing in FlexTool may open it in another way, not even to copy it: on Linux that
+ends the lock that keeps other programs from writing. The reads of one file in different threads take turns there. Before the load, `run_input.RunInput` says what the input of a run is; a command that writes to its
+input database calls `run_input.refuse_nodal_file`.
+
 Spine Toolbox gives a tool the address of a Spine DB server (`http://127.0.0.1:50123`)
 that stands before the URL with the filters. `db_handle.database_url` asks the server
 for that URL; code that looks at the form of a URL (its file, its filters) calls it first.
@@ -295,12 +311,48 @@ as it was given, so a server address leads to none.
 
 One other read of the file is left in a run: the W-0490 check of the migration
 history (`update_flextool/value_list_history.py`), which must speak also for a
-database that the loader refuses. It goes in 5.0.0. A static guard keeps
-database code out of everything but the loader, and holds the list of the files that call
-`load_input` (`tests/test_invariant_guards.py`),
-and `tests/input_data/test_run_input.py` counts the opens of a run. Tools that
-open a database themselves are outside this rule; their value functions are in
-`update_flextool/db_values.py`.
+database that the loader refuses. It goes in 5.0.0. `tests/input_data/test_run_input.py`
+counts the opens of a run.
+
+The rest of FlexTool reads an input database with `load_input` too, with options for how
+much of it: the representative-period tools (`representative_periods/_scenario_input.py`),
+the calibration, the workbook export, the AI assistant (its `InputDB`), and the window, which
+keeps small facts for each state of a file (`gui/input_facts.py`). A static guard
+(`tests/test_invariant_guards.py`) refuses code that opens a database anywhere else in
+`flextool/`. Its list `_MAY_OPEN_A_DATABASE` names the exceptions with the reason of each:
+
+- `update_flextool/`: migration and the tools that change a database, and the probes of the
+  version, the frozen marker and the extensions, which must work for a database that the loader refuses;
+- the writer of input data and, until they use it, the tools that write by themselves, with what they read for that;
+- the data dictionary (`docs_build/parameters.py --input-db`), which takes older databases too;
+- copies of a whole file, the settings database, *Output info* and the results database.
+
+The code of a run, the export and the assistant uses no type of spinedb-api either, and
+the guard holds the list of the files among them that call `load_input`.
+
+**Writing** (`flextool/input_writer/`). `write_input(target, changes, message)` takes the changes in
+FlexTool's names and values (`_changes.py`: alternatives, scenarios, entities, activity, values, removals)
+and writes them in one commit or not at all: all are checked first, by the rules and in the words of a run
+(`_checks.py`, which knows no format), and one error lists everything that does not fit. A value replaces the
+stored one as a whole. `spine.py` is the only module there that knows Spine; it writes new values by id without
+the checks of spinedb-api, so whatever that would refuse has to be found in `_checks.py`. The workbook import gives each
+change its cell (`where`), asks the user about the refused ones (`process_inputs/refused_items.py`) and gives the changes
+again, `without` what was refused. A command asks with `cli/_console.ask` and never with `input`, in which polars keeps Ctrl+C from
+being heard; a command that runs another one that may ask uses `run_step` there. A database that another
+program is using is waited for 30 s, or as long as the tool says (the calibration: 10 minutes, as its solves may
+have taken hours). These tools read with `load_when_free`, which is `load_input` with the waiting time and the
+messages of the writer. All waiting is in `input_data/_when_free.py`, in turns of a second, as Python hears Ctrl+C
+only between two calls of SQLite; a tool gives a `Wait` with a function that ends it. A calibration or a net-load
+iteration that ends early goes through `calibrate/_ending.py`: it saves what its solves gave in a file
+(`margins_not_written.csv`, `iterations_not_finished.csv`), then puts the database right, for 5 s after a stop, and
+tells what the database holds; margins that could not be put back go to `margins_before.csv`. After a full disk the writer takes the
+unfinished change back itself (`left_journal.py`) and says "not changed" only when that worked. The guard's list `_MAY_WRITE_A_DATABASE` names
+who else writes to a database, with the reason; the tools move to the writer one by one.
+
+A database without a version stamp is one of FlexTool 3.0–3.2 (version 0, to be upgraded) only if it has
+FlexTool's `model` class and time structure and nothing of a later version. With something of a later version
+it has lost its stamp and is refused, also by the migration: the steps from 0 on would write old defaults as
+values. Another tool's Spine database is refused as no FlexTool database (`update_flextool/data_version.py`).
 
 **The object** (`_data.py`)
 
@@ -318,16 +370,30 @@ open a database themselves are outside this rule; their value functions are in
   holds a `MapView` per map (`held`), never a `MapValue`.
 - A null has a row, which hides the value of a lower alternative and which
   iterating leaves out (`stored()` gives it). A value of a type that no parameter
-  takes is an `UnreadValue`; the value-type check words its error.
+  takes is an `UnreadValue`; the value-type check words its error. One with a `problem` could not be
+  read at all, and only a load of every alternative keeps it (below).
 - `whole` has the facts of the whole database, for the checks that ask about more
   than the scenario: metadata, scenarios, all entity names, the alternatives in which
   a profile or a storage has a value, and the `WHOLE_PARAMETERS` (those that hold
   periods and time steps) in every alternative.
+- `whole.details` (`SourceDetails`) has what no run asks for, only the workbook export and
+  the AI assistant: the data version, the metadata as rows (a name can stand twice), the
+  descriptions of alternatives, scenarios and entities, the stored names of entities
+  with several dimensions, the activity that each alternative gives an entity, the type
+  lists, and the parameter groups. It is `None` after the load of a scenario.
 
 **Options of `load_input`.** `parameters=[...]` reads the values of these classes
 and `(class, parameter)` pairs only, `parameters="names"` none;
-`alternatives="all"` reads every entity and every alternative, without a scenario
-and without the check of the defaults.
+`alternatives="all"` reads every entity, every alternative and the `details`, without a
+scenario and without the check of the defaults. `classes=[...]` reads the entities of these
+classes and of the classes they are made of only (`[]`: none), and the values of these; asking for others raises
+`KeyError`. `lock_timeout` is how many seconds a locked file is waited for (Spine's own: half an hour).
+
+A value that would stop a run (it does not decode, or a key stands twice in it) does not
+stop a load of every alternative. It is an `UnreadValue` whose `problem` is the message of the run, and so is
+such a default or member of a value list. Whoever would use the value calls `refuse()`, which raises
+the message; `frame()` does so itself. Whole numbers in the defaults are floats in this
+load, as in the values.
 
 **The steps.** The engine models a storage as a node, hides some arcs and adds
 solves of its own. Each of these is a function that takes an `InputData` and gives
@@ -338,7 +404,8 @@ this package.
 
 | Input | Made by | Read by |
 |---|---|---|
-| As loaded | `load_input` | The checks of the names and values that the user gave, `SolveConfig`, `TimelineConfig`, the behaviour-change notices |
+| As loaded | `load_input` | The checks of the names and values that the user gave, the behaviour-change notices |
+| ... with `period_timeset` and `years_represented` of the solves in the order of their period arrays | `_period_order.with_ordered_periods` (the rule: `flextool/period_order.py`), after the input checks | `SolveConfig`, `TimelineConfig`, `SpineDbReader` |
 | Storages as nodes and connections | `_storage_step.with_storages` | The checks that ask what a storage is in the model, the axis names |
 | ... and without the `startup_only` arcs | `_input_steps.without_startup_only_arcs` | The input frames, DC power flow with N-1 security, process method, part-load curves, commodity ladders, `SpineDbReader` |
 | ... and with FlexTool's own solves | `_input_steps.with_derived_solves`, `without_solve_values` | `SpineDbReader`, once the run has made them (the solves of a 2-D period map, the realization solve) |
@@ -362,7 +429,7 @@ too adds it to `WHOLE_PARAMETERS` (`_builder.py`).
 **To add an input check or a derived frame**, see
 [`input_derivation`](#flextoolinput_derivation-once-per-run-input-checks-and-derivations).
 
-**Another database format** needs a module beside `spine.py` that fills an
+**Another database format** needs a module beside `spine.py` and `nodal.py` that fills an
 `InputBuilder` (`_builder.py`), and the choice of the module in `load_input` of
 `__init__.py`. It adds, in this order:
 
@@ -373,6 +440,11 @@ too adds it to `WHOLE_PARAMETERS` (`_builder.py`).
    `ArrayValue` or an `UnreadValue`, with its stored type;
 3. for the whole database, `note_stored` for each stored value and `add_whole_value`
    for the `WHOLE_PARAMETERS`.
+
+For a load of every alternative it adds all values in step 2, an `UnreadValue` with the
+message for one that cannot be read (also where `add_value` raises for a repeated key),
+and calls `add_details` once with the `SourceDetails`; what the format does not have is
+left out there.
 
 `build()` applies the rules that hold for every format: order, shared key lists, the
 error of a repeated key, the shipped definitions that the source lacks. The module
@@ -660,7 +732,7 @@ Spine DB the engine consumes.
 | `cell_workbook.py` | A workbook opened for its cells, or for its sheets as tables (plain Python lists). |
 | `read_self_describing_excel.py` | Self-describing Excel with embedded metadata. |
 | `read_old_flextool.py` | Parse old FlexTool v2 `.xlsm` → `OldFlexToolData`. |
-| `read_matpower.py` | MATPOWER case → import structure. |
+| `read_matpower.py` | MATPOWER case → a new database, written by `flextool.input_writer` beside the target and then put into its place. |
 | `write_to_input_db.py` (`write_to_flextool_input_db`) | Tabular → Spine DB. |
 | `write_self_describing_to_db.py` | Self-describing Excel → Spine DB. |
 | `write_old_flextool_to_db/` (package) | Old FlexTool data → Spine DB (`import_old_flextool_xlsm`, sensitivities, import report). |
@@ -772,6 +844,7 @@ renders comparison plots.
 | `step_frames.py` | Time window, timeline gaps and drawn data of the tables of the dispatch and ramp plots. |
 | `dispatch_mappings.py` | Load dispatch-mapping parquets. |
 | `config_builder.py` | Discover dispatch entity/scenario names + assign palette colors (seeded into `plot_settings.yaml`). |
+| `input_entity_colors.py` | Seed the colors of the entities of the input sources, from names that the window read. |
 | `dispatch_data.py` / `dispatch_plots.py` | What the dispatch plot of a nodeGroup or node stacks (a `ResultTable`) with its demand line, and the stacked-area rendering. |
 | `ramp_plots.py` | Ramp envelope and ramp frequency plots. |
 | `constants.py` | Colors and special column-name lists. |
@@ -784,7 +857,7 @@ Exports a Spine input DB to `.xlsx` in the self-describing (v2) format.
 | File | Purpose |
 |---|---|
 | `export_to_excel.py` | Orchestrator: reads the DB, builds the sheet specs, writes and saves the workbook. |
-| `db_reader.py` | `DatabaseContents` + `read_database()`. |
+| `db_reader.py` | `DatabaseContents`, filled by `read_database()` from one `load_input(..., alternatives="all")`; the sheet writers take its values as `input_data` has them (`MapValue` read in place, `ArrayValue`). |
 | `sheet_config.py` | `SheetSpec`, `build_sheet_specs()`. |
 | `workbook_check.py` | `WorkbookCheck`: reads each written sheet back as the import does; a value that does not come back stops the export and is named. |
 | `excel_writer/` | Sheet writers, one module per layout (`_constant`, `_periodic`, `_transposed`, `_ladder`, `_meta_sheets`), the v2 metadata (`_v2_metadata`) and shared value helpers (`_common`). |
@@ -794,7 +867,7 @@ Exports a Spine input DB to `.xlsx` in the self-describing (v2) format.
 ### `flextool/gui/` — Tkinter desktop application
 
 Runs scenarios, outputs and comparisons as CLI subprocesses; it imports only the engine's database readers
-(`solve_reader.py` → `update_flextool.db_values`) and its behaviour-change notices (`engine._behaviour_changes`).
+(`gui/input_facts.py` → `scenario_solves.py`) and its behaviour-change notices (`engine._behaviour_changes`).
 
 ```
 __main__.py                      Entry point → MainWindow.
@@ -831,6 +904,7 @@ plot_canvas.py                   Matplotlib canvas with downsampling.
 plot_cache.py                    Plot cache.
 plot_config_reader.py            Plot-config YAML parser (flextool/_yaml_file.load_yaml_file: libyaml, once
                                  per file version, for every plot-config reader outside plot_outputs/).
+input_facts.py                   What the window knows of an input database, read by the loader once per file state.
 network_graph.py                 Network-topology figure builder (NetworkGraphUnavailable says why not).
 check_tree.py                    CheckTreeController.
 hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / config_parser.py
@@ -852,6 +926,9 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | `self_update.py` (`update_flextool`) | `git pull` + project-side migration. |
 | `db_migration/` (`migrate_database`) | Walk the version chain to the current `FLEXTOOL_DB_VERSION`: `runner.py` walks, one module per step (`v01_v25` .. `v90`), `common.py` the shared helpers, `head.py` the rerunnable step of the current version and its read-only schema check. |
 | `migration_backup.py` | The pre-migration copy (`<db>.premigration.bak`) and its atomic restore on failure; shared by `migrate_database` and the window's upgrade. |
+| `other_programs.py` | `State`: what an upgrade that did not complete finds in the database file (only its own saves, those of another program, none of its own, another file) and what becomes of the file and the copy. The sign is `PRAGMA data_version`; also the write lock around the restore. |
+| `database_copy.py` | `copy_whole`: a database comes into a project byte for byte with all that was saved, or is refused (`gui/source_copy.py` calls it for every copy that the window makes of a source). `snapshot` and the others: for the tools that repair a database. |
+| `left_journal.py` | A `-journal` that a killed program or a full disk left beside a database: both read-only openings (`db_handle.open_read_only`, `frozen._connect_ro`) let SQLite take the unfinished change back, once; `being_written` asks SQLite's lock whether a running program holds a journal. No code deletes the journal of a database in use, or takes its presence for a writer. Where the user may not write the file and its folder, nothing is tried (`may_write`). |
 | `initialize_database.py` (`initialize_database`) | Create new DB from JSON template. |
 | `ensure_settings_db.py` | Idempotent settings-DB creation. |
 | `test_fixtures.py` | Migrate `tests/fixtures/*.json` to current schema and sync their schema sections. |
@@ -862,6 +939,9 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | `generate_canonical.py` | Project authoritative fixtures into derived canonical DBs. |
 | `extend_tests_fixture.py` | Agent-friendly YAML-delta workflow for append-only fixture additions. |
 | `install_info.py` | How FlexTool is installed (editable git checkout or wheel), its self-upgrade commands, and FlexTool's own version (below). |
+| `addons.py` | The programs an extra of FlexTool installs beside it (Spine Toolbox; nodal-editor is listed, not available yet): the table `ADDONS`, their states and versions, and `run`, which installs and removes them. `flextool-update --list / --add / --remove` calls it, and the Update FlexTool dialog starts that command as a job. |
+| `environment_packages.py` | The installed packages by their metadata, and `removal_plan`: which of them only an add-on needed (in doubt a package stays); `leftovers`: the `~` folders of a stopped pip, which are no packages. |
+| `open_programs.py` | The programs that are open and run from this Python environment, whatever their names, without the window's own helpers: pip waits for them unless the user goes on all the same. |
 
 **FlexTool's own version** is read only by `install_info.flextool_version()` (a static guard in
 `tests/test_invariant_guards.py` refuses `version("flextool")` elsewhere): in an editable git checkout it reads
@@ -888,10 +968,14 @@ CI-enforced verify chain (`tests.yml::template-check`):
   gives the demand's shape (written as a negative inflow, whatever its sign); fuel
   nodes are `commodity` nodes; the spec's `periods` (`{name: years_represented}`,
   default one year of `p2025`) are all invest and realized periods of the one
-  solve.  `tests/test_model_builder_end_to_end.py` checks a built model against a hand derivation.
+  solve.  It writes through `flextool.input_writer`: a second build into the same
+  database replaces its values and leaves everything else.  `tests/test_model_builder_end_to_end.py` checks a built model against a hand derivation.
 - **`representative_periods`** — greedy convex-hull clustering used at the
   input-preparation stage to pick representative weeks / days.
-  `preprocess.preprocess_representative_periods` is the entry point.
+  `preprocess.preprocess_representative_periods` is the entry point.  It writes the selection, the extension
+  *complex solves* and, when asked (`--add-to-scenario`, `--new-scenario`, the iteration), the place in the scenario in one commit.
+  `scenario_stack.place_on_top` gives that place: on top, also when the scenario has the alternative.  It refuses when an alternative above sets
+  the same and is not a selection of the tools (all its `period_timeset` name the timeset of its own name, which has its weights there).
 
 #### Net-load clustering mode
 
@@ -930,11 +1014,13 @@ realised investments (sharper than the demand-match default about which periods 
   that iteration's input caps; a final dispatch runs on the chosen set for output.
 - **Stable alternative name.** The full `alternative_name` is pinned once and passed to the selector every
   iteration, so the selector never derives a per-iteration name (whose force-suffix could shift) and orphans
-  timesets: its purge+rewrite replaces the single net-load timeset, so N iterations leave exactly one.
+  timesets: its write replaces the single net-load timeset, so N iterations leave exactly one.
 - **Subset runs via `model.solves`.** `cmd_run_flextool` has no `--solves` flag; the driver writes a dedicated
   `model.solves` OVERRIDE alternative at the top of the stack (as `calibrate._db_alt` does) — the invest solve(s)
   for an invest-only pass, the dispatch solves (or the scenario's full chain) for a dispatch pass.  The override
-  alternative is removed in a `finally` (also on a failure): afterwards the scenario runs its own chain.
+  alternative is removed at the end (also on a failure): afterwards the scenario runs its own chain.  A killed run leaves
+  it; the next one removes it first (`_remove_left_overrides`): its description says that the tool made it.  One without a
+  description (FlexTool 4.9.0) is in doubt and stops the start.
 - **Fail-closed guards.** `_guard_no_timed_energy_margin` refuses a node whose `energy_margin_method` is
   `inflow_adder` with a timed (2-D) `energy_margin_adder` (exclusive with the cap feedback). Every iteration solve is
   `assess_solve`-gated (exit 0, a run record that says succeeded with its parquet written, the required outputs
@@ -983,9 +1069,10 @@ HiGHS is a regular Python dependency (`highspy`). The solver options files:
 A run reads the files once ("Runtime options" item 6) and `_solve_highs_options` layers the solve's settings and
 the CLI overrides on them (`flextool._resources.package_data_path(...)` finds a template).
 
-**`--save-memory`** (or `FLEXTOOL_SAVE_MEMORY=1`) is an opt-in peak-RSS strategy: it disables warm start and
+**`--save-memory`** (or `FLEXTOOL_SAVE_MEMORY=1`) is an opt-in peak-RSS strategy: it disables warm reuse of the LP and
 round-trips each sub-solve through an on-disk MPS file solved in a HiGHS child process, trading ~5-10 GB peak RSS
-for slower per-solve build time. The orchestrator warns once when it disables warm start because of it.
+for slower per-solve build time. Note W-0551 says so once per run. The basis cache of `--warm-start` works
+with it: the child reads and writes the basis (`.bas` files, `_highs_subprocess`).
 
 **Solver hand-off.** A subprocess solve gets its merged options as a list of `(name, value text)` pairs, never
 through a file it reads back: a commercial script builder (`_subprocess_solve._SCRIPTS`) takes

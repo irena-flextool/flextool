@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from flextool.run_input import refuse_nodal_file
 from flextool.update_flextool.extensions import (
     ExtensionInstallError,
     add_extensions,
@@ -90,10 +91,11 @@ def _new(database: str, extensions) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.command == "list":
-        return _list(args.database)
     if args.command == "new":
         return _new(args.database, selection_from_args(args))
+    refuse_nodal_file(args.database)
+    if args.command == "list":
+        return _list(args.database)
     try:
         add_extensions(args.database, args.names)
     except ExtensionInstallError as exc:

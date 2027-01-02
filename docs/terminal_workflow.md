@@ -189,7 +189,7 @@ solver's native output and any crash dump.
 
 | Argument | Description |
 |---|---|
-| `INPUT_DB_URL` | Input database URL |
+| `INPUT_DB_URL` | Input database: its path or URL. It can also be the path of a [nodal-db file](how_to/nodal_db.md) (experimental) |
 | `OUTPUT_DB_URL` | Output database URL for result metadata (optional) |
 
 ### Options
@@ -406,12 +406,15 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 | `xlsx_path` | Path to the self-describing Excel file |
 | `target_db_url` | Target database URL |
 | `--keep-entities` | Keep existing entities during purge (default: purge all) |
-| `--no-purge` | Do not purge existing data before importing |
+| `--no-purge` | Do not purge existing data before importing: a value that the database has is kept |
+| `--skip-refused` | When the database refuses some items of the workbook, write the rest without asking |
 
 The workbook must be at the data version of the database: otherwise the command changes nothing and says what to do
 (`flextool-read-tabular-input`, below, takes a workbook of any version).
 A sheet that is not a FlexTool sheet (a calculation sheet of your own, say) is left out and named in one line of the
-log.  Values the database refuses are listed after everything else is written, and the command exits with status 1.
+log.  When the database refuses some items, they are listed with their cells, and in a terminal the command asks whether to
+write the rest.  Without a yes, and where it cannot ask, nothing is written and it exits with status 3 (see
+[Excel interface](excel_interface.md#from-the-terminal)).
 
 ### Import a workbook of any format
 
@@ -419,8 +422,9 @@ log.  Values the database refuses are listed after everything else is written, a
 one: it reads a self-describing workbook of any version, a FlexTool 3.x specification workbook (or a folder of its
 CSV files) and a FlexTool 2.x `.xlsm`, builds the database from the matching template, migrates it to the current
 data version and only then puts it in place of the target (a missing target is created; after a failed step the
-target is unchanged; a frozen target is refused).  A value or entity of the workbook that cannot be imported
-is a failed step: the command lists it and exits with an error.  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
+target is unchanged; a frozen target is refused).  When the database refuses
+items of a self-describing workbook, the command lists them and asks in a terminal whether to write the rest; elsewhere it exits with
+status 3, unless `--skip-refused` is given.  In FlexTool 3.x and 2.x inputs a value that cannot be imported is a failed step.  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
 --tabular-file-path` run it.
 
 ```bash
@@ -434,6 +438,7 @@ python -m flextool.cli.cmd_read_tabular_input \
 | `target_db_url` | The input database (a local sqlite file) |
 | `--tabular-file-path PATH` | A FlexTool workbook (xlsx, ods, or a FlexTool 2.x xlsm) |
 | `--csv-directory-path PATH` | A folder of input CSV files in the FlexTool 3.x format |
+| `--skip-refused` | When the database refuses some items of a self-describing workbook, write the rest without asking |
 | `--migration-follows` | For the FlexTool window: the target is a prepared v25 database that the caller migrates after; only the 3.x specification reader runs |
 
 ### Import old FlexTool v2 files
@@ -536,7 +541,11 @@ flextool-migrate-database input.sqlite
 The command prints each step as it starts ("Migrating from data version 84 to 85") and the notes of the steps that
 change or remove values.
 
-A migration is all or nothing. Before the first step it copies the database to `<database>.premigration.bak` in the same folder, so that folder needs free space as large as the database (without it the database is not migrated, and the message says so). When a step fails or the migration is cancelled (Ctrl+C), that copy is moved back over the database in one rename, so the database is exactly as it was; after a completed migration the copy is deleted. The same holds for `flextool-run --migrate`, `execute_flextool_workflow.py`, `flextool-update` and the FlexTool window. Only a migration that is killed outright, or a restore that fails, leaves the copy: the console names it and says how to put it back (close the programs that use the database, delete the database and rename the `.premigration.bak` file to the database's name). The next migration of that database refuses to start while the copy is there (the commands exit with code 1), names the copy and when it was made, and says how to go on, so the original is never overwritten: put the copy back as above, or delete it once the database is known to be good. A database already at the current version has nothing to migrate and is not held up by a leftover copy. On Windows, when another program holds the database open, the copy is written over it instead of renamed (the console says so).
+A migration is all or nothing. Before the first step it copies the database to `<database>.premigration.bak` in the same folder, so that folder needs free space as large as the database (without it the database is not migrated, and the message says so). When a step fails or the migration is cancelled (Ctrl+C), that copy is moved back over the database in one rename, so the database is exactly as it was; after a completed migration the copy is deleted. The same holds for `flextool-run --migrate`, `execute_flextool_workflow.py`, `flextool-update` and the FlexTool window. Only a migration that is killed outright, or a restore that fails, leaves the copy: the console names it and says how to put it back (close the programs that use the database, move the database and, if they are there, `<database>-journal` and `<database>-wal` to another folder, and rename the `.premigration.bak` file to the database's name). The copy has this name only when it is complete; a migration that is killed while it writes the copy leaves the database as it was, and the next one goes on. The next migration of that database refuses to start while the copy is there (the commands exit with code 1), names the copy and when it was made, and says how to go on, so the original is never overwritten: put the copy back as above, or delete it once the database is known to be good. A database already at the current version has nothing to migrate and is not held up by a leftover copy. On Windows, when another program holds the database open, the copy is written over it instead of renamed (the console says so); so it is for a database with several hard links, on every system.
+
+Another program can save in the database while it is migrated, for example Spine DB Editor. After a completed migration those changes are in it. When the migration does not complete, they would be lost with the restore: then neither file is replaced, and the message says what each holds (the database is half migrated and has the changes, the `.premigration.bak` file is the whole database from before, without them) and what to do. The same holds when another program is writing just then, and when another file has taken the name of the database meanwhile (a program that synchronises files can do that). When FlexTool had saved nothing in the database yet, it is not half migrated: it stays as it is, with the changes of the other program, and the copy is deleted. If another program keeps the database locked so long that FlexTool cannot see who has saved in it, both files stay, and the message says that the database may be half migrated and how to go on without losing either. A database in SQLite's WAL mode that another program has open is not migrated, nor copied with `--copy-to`, while changes are only in `<database>-wal`: close the program first.
+
+When the database is a symbolic link, the file behind it is migrated and the link stays as it is. The copy from before the migration is then beside that file, not beside the link, and the messages name it with its whole path. A database that you may not write, or whose folder you may not write, is not migrated, and the message says which of the two it is.
 
 The model run (`flextool-run`, `run_flextool.py`, `python -m flextool.cli.cmd_run_flextool`) does not run a database that is not at the current FlexTool version: it stops with a message naming this command. With `--migrate` it migrates the database first, the same way as this command: a frozen database is not migrated, and the run stops with the frozen message and exit code 2. Runs started at the same time with `--migrate` on one database migrate it once: the migration holds a lock on `<database>.migrate.lock` next to the database (the file is removed when the migration ends; the FlexTool window also removes one left by a crash or by FlexTool 4.7 and older when no one holds it), and the other runs print "Waiting for another migration of <database> ...", wait for it and then find the database current. Every in-place migration takes this lock: this command, the Toolbox **Migrate database** tool, the FlexTool window's refresh, `--migrate` and `execute_flextool_workflow.py`. A database that is already current does not wait for the lock and gets no lock file. On Windows a run waits for the lock at most 10 minutes (set `FLEXTOOL_MIGRATION_LOCK_TIMEOUT` to a number of seconds to change it; it is not read on Linux or macOS) and then stops with a message naming the lock file. A file system without file locks (some network mounts) stops the migration with a message: copy the database to a local folder. On a network folder that several machines share, the lock may only coordinate runs on one machine (CIFS, NFS mounted with `local_lock`): start the migration from one machine first. The settings databases (`--settings-db-url`, the output database) are not migrated. `execute_flextool_workflow.py` migrates the input database before it runs the model, the FlexTool window migrates its input sources when it refreshes them, and the Spine Toolbox workflow runs its **Migrate database** tool before FlexTool.
 
@@ -698,9 +707,9 @@ The file is UTF-8 with `,` between columns. Excel with a Finnish (or other `;`) 
 `flextool-project` writes a project to one file, checks such a file and imports it (the FlexTool window does the same from **Projects… → Export… / Verify… / Import…**).
 
 ```bash
-flextool-project export UAE_ref --results WOM_1,WEM_1 -o UAE_ref.flextool.zip
-flextool-project verify UAE_ref.flextool.zip
-flextool-project import UAE_ref.flextool.zip --name UAE_ref_received
+flextool-project export my_project --results base_1,wind_1 -o my_project.flextool.zip
+flextool-project verify my_project.flextool.zip
+flextool-project import my_project.flextool.zip --name my_project_received
 ```
 
 | Command / argument | Description |
@@ -722,7 +731,7 @@ that holds solver option files anywhere but its top-level `solver_config/` (a `s
 in any spelling; export leaves such a folder inside the project out),
 refuses a package that does not fit on the disk, checks every checksum before it writes anything, unpacks into a hidden `projects/.<name>.partial/` folder, gives each file its recorded modification time back and then renames the folder into place. A database newer than this FlexTool is refused; an older one is migrated when the project is first opened, with the usual consent for a frozen one. The shipped `.opt` files go to `solver_config/` in the project, where its runs use them ahead of the workspace's, file by file; the workspace's own are never overwritten. The imported project is not one this computer set up, so its runs give those files the input database's rules (only plain file names, placed in the work folder; no server or licence settings; only parameter names in FlexTool's list) until you tick "Trust this project's solver option files" in the FlexTool window (Solver options → On this computer), run `flextool-trust-workspace projects/<name>` (it shows the files and asks), or pass the folder with `--solver-config-dir`. A shipped file with a line those rules refuse (a path, another computer, a parameter name not in FlexTool's list, a CPLEX name starting with `set`) is kept as `<solver>.opt.review`, which no run reads; to use it as it is, read it, rename it to `<solver>.opt` and trust the project's files. The import message names its lines and says whether the shipped files differ from the workspace's (with the lines that differ). A file you copy into the workspace's `solver_config/` (or a folder named by `--solver-config-dir` / `FLEXTOOL_SOLVER_CONFIG_DIR`) is trusted there: read it first. It names any input left out of the package: its scenarios cannot be run again until that file is added. Errors such as a full disk or a folder that cannot be written are reported as one message (exit code 2); a stopped import leaves a hidden `projects/.<name>.partial/`, which the GUI does not list and the next import of that name removes. The checksums detect a file damaged on the way, not a deliberate change: the manifest is not signed.
 
-**Reproducing a delivered run.** Send a project with the inputs and the one scenario run to be reproduced (`--results WOM_1`). The receiver runs `flextool-project verify`: it prints the versions the run was made with and one line, `pip install flextool==X polar-high==Y highspy==Z polars==W`, that installs the same FlexTool, solver interface, HiGHS and polars (the results depend on all four; import warns when the installed polar-high or highspy differs). The receiver then imports the package, makes the shipped solver options active as above, runs the scenario again, and compares the new results with the shipped `WOM_1` (whose `_run_status.json` records the verdict, the solver and the input data version). Because the source number is kept, the re-run writes to the same `WOM_1` folder name, so first move the shipped folder **outside** `output_parquet/` (a renamed folder inside it shows up as another run), or compare against a copy of it kept elsewhere.
+**Reproducing a delivered run.** Send a project with the inputs and the one scenario run to be reproduced (`--results base_1`). The receiver runs `flextool-project verify`: it prints the versions the run was made with and one line, `pip install flextool==X polar-high==Y highspy==Z polars==W`, that installs the same FlexTool, solver interface, HiGHS and polars (the results depend on all four; import warns when the installed polar-high or highspy differs). The receiver then imports the package, makes the shipped solver options active as above, runs the scenario again, and compares the new results with the shipped `base_1` (whose `_run_status.json` records the verdict, the solver and the input data version). Because the source number is kept, the re-run writes to the same `base_1` folder name, so first move the shipped folder **outside** `output_parquet/` (a renamed folder inside it shows up as another run), or compare against a copy of it kept elsewhere.
 
 ### Check that exercises run fast enough
 

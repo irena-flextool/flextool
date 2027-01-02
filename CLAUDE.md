@@ -13,13 +13,15 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 
 ## Tools
 - Python: `~/venv-spi/bin/python`.  `ruff check .` (rules in `pyproject.toml`; CI runs it).
-- `tools/related_tests.py [--run]`: the test modules that import what you changed or name its equations.  Run those
-  (and single tests of the heavy ones it lists), not sweeps.
+- Tests of a task: your new tests, the test files that directly cover the functions you changed, and ruff.  No sweep at
+  the end; the full gate (whole suite, LP corpus, message snapshot) is a task of its own, after a whole feature.
+- `tools/related_tests.py` (without `--run`): lists the test modules that import what you changed or name its equations.
+  They are candidates to choose from, not a list to run.
 - `tools/lp_snapshot.py`: proves what a change does to the LP (byte-identical for refactors; every diff explained).
   It builds the engine of the checkout it sits in (it sets `PYTHONPATH` and checks the import); run the tool of the
   tree you changed.  Other `tools/*.py` and `python -c` in a worktree still need `PYTHONPATH=<worktree>`.
 - `tools/message_snapshot.py`: the same for what a run says up to its first LP (warnings, log lines, errors), for a
-  change of the input reading or checks; `--fast` for everyday use (CONTRIBUTING.md "Message snapshot gate").
+  change of the input reading or checks; in a task only the cases of the changed message (`--cases a,b`).
 - Hooks (`.claude/settings.json`): a Stop hook runs ruff and the static guard tests on the dirty tree you work in; a
   Bash hook refuses full-suite pytest runs and more than 8 workers (pass `-n 8` or fewer: the addopts default is
   `-n auto`); deny rules block destructive git.  A refusal explains itself.
@@ -60,6 +62,8 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 5. An emit refactor leaves the LP byte-identical — `engine/preprocess/emit/CLAUDE.md`; `tools/lp_snapshot.py`, the scenario
    goldens (`tests/expected/`) and the hand-derived emit tests.
 6. A new FlexData field is written by the CSV dump or says why not — `tests/engine/test_flexdata_field_routes.py`.
-7. A run reads the input database once, in `flextool/input_data/spine.py`; everything after it takes the run's `InputData`.  The
-   one other read is the W-0490 check of the migration history (`update_flextool/value_list_history.py`, until 5.0.0).
-   `tests/test_invariant_guards.py` (no database use outside the loader); `tests/input_data/test_run_input.py` (one open).
+7. All of FlexTool reads an input database only through the loader (`load_input`, `flextool/input_data/spine.py`), a run once:
+   everything after it takes the run's `InputData`.  The exceptions, each with its reason (migration, version probes, writers,
+   the W-0490 check of a run until 5.0.0), are the list `_MAY_OPEN_A_DATABASE` in `tests/test_invariant_guards.py`;
+   `tests/input_data/test_run_input.py` (one open).
+   Input data is written only by `flextool/input_writer/` (`write_input`: one commit, all or nothing; exceptions: `_MAY_WRITE_A_DATABASE`).

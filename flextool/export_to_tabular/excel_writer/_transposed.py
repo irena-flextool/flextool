@@ -10,8 +10,6 @@ from typing import Any
 
 from openpyxl.worksheet.worksheet import Worksheet
 
-from spinedb_api import Map
-
 from flextool.export_to_tabular.db_reader import DatabaseContents, map_depth
 from flextool.process_inputs.read_self_describing_excel import DATA_TYPE_ROW, INDEX_LABEL, INDEX_NAME_ROW
 
@@ -32,6 +30,7 @@ from flextool.export_to_tabular.index_names import (
     sheet_index_names,
 )
 from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, number_types
+from flextool.input_data import MapValue
 from flextool.export_to_tabular.excel_writer._common import (
     _leaf,
     check_sheet_size,
@@ -256,7 +255,7 @@ def _get_nested_index_names(value: Any, depth: int, shape_names: tuple[str, ...]
     names: list[str] = []
     current = value
     for level in range(depth):
-        if _is_map(current) and hasattr(current, "index_name"):
+        if _is_map(current):
             iname = current.index_name
             if iname and iname != "x":
                 names.append(iname)
@@ -266,8 +265,8 @@ def _get_nested_index_names(value: Any, depth: int, shape_names: tuple[str, ...]
                 names.append(_stochastic_index_names[level])
             else:
                 names.append(f"index_{level + 1}")
-            if current.values:
-                current = current.values[0]
+            if current.size:
+                current = current.at(0)
             else:
                 break
         else:
@@ -527,7 +526,7 @@ def write_timeseries_sheet_v2(
     """
     # ── Collect data columns ──────────────────────────────────────
     # A column holds a time series, or the marker of a null or empty value on its home sheet (value None).
-    columns: list[tuple[str, tuple, str, str, Map | None]] = []
+    columns: list[tuple[str, tuple, str, str, MapValue | None]] = []
     markers: dict[int, str] = {}  # id of the column tuple -> its marker
 
     for entity_class in spec.entity_classes:

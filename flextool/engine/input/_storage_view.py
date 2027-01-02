@@ -9,8 +9,7 @@ unchanged:
 * a run (:func:`~flextool.engine.input._storage_step.with_storages`: the input object that the input derivation
   (``flextool.input_derivation.run``), :class:`~flextool.engine.input._spinedb_reader.SpineDbReader` and the axis names
   read is one with the storages as nodes);
-* the representative-period tools (``representative_periods._storage_view_mapping.storage_view_of``: the view of the
-  scenario-filtered ``DatabaseMapping`` that they read).
+* the representative-period tools (``representative_periods._built_in_storages``, by the same step).
 
 A storage with ``storage_method`` ``node_is_the_storage`` and node X (``storage__node``) becomes:
 
@@ -376,10 +375,10 @@ def map_depth(value) -> int:
 
 
 def _apply(value, fn):
-    """*fn* of every number of *value* (a constant or a nested map; keys and index names kept)."""
+    """*fn* of every number of *value* (a constant or a nested map; keys, index names and the nulls inside a map kept)."""
     if isinstance(value, MapValue):
         return _with_values(value, [_apply(v, fn) for v in value.values])
-    return fn(float(value))
+    return None if value is None else fn(float(value))
 
 
 def takes_stochastic_time(name: str) -> bool:
@@ -412,6 +411,8 @@ def fee_to_state_unit(value, conversion: float):
         if isinstance(v, MapValue):
             inner = in_ladder or v.index_name == "tier"
             return _with_values(v, [convert(x, inner, k) for k, x in zip(v.indexes, v.values)])
+        if v is None:
+            return None
         x = float(v)
         return x * conversion if in_ladder and key == "quantity" else x / conversion
 

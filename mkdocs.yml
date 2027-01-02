@@ -85,6 +85,7 @@ nav:
     - 'N-1 security and new lines': how_to/n_1_security.md
     - 'Outputs, diagnostics and Excel templates': how_to/outputs.md
     - 'Performance and solvers': how_to/performance.md
+    - 'nodal-db files as input (experimental)': how_to/nodal_db.md
   - Concepts:
     - 'Model outputs': results.md
     - 'Compliance fees': compliance_fees.md

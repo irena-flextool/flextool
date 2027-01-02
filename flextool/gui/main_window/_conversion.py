@@ -7,18 +7,19 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
+import queue
 import sys
 import threading
 from collections.abc import Iterable
 from pathlib import Path
 
 from flextool._child_python import SAFE_PATH_FLAG, pip_env
-from flextool import project_paths
+from flextool import project_paths, source_files
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.data_models import ScenarioInfo
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
+from flextool.run_input import input_address
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.main_window._helpers import _DOCS_EXCEL, _DOCS_TROUBLESHOOTING, logger
 
@@ -61,6 +62,58 @@ def export_flag_args(flags: Iterable[str]) -> list[str]:
     return [f"--{flag.replace('_', '-')}" for flag in flags]
 
 
+#: How many lines of the list of refused items the dialog shows, and how many characters of a line (one fault can have many cells).
+_MOST_REFUSED = 200
+_LONGEST_REFUSED = 400
+
+
+def _refused_for_dialog(lines: list[str]) -> list[str]:
+    """The *lines* of the import's list as the dialog shows them, shortened where there is too much for it."""
+    half = _LONGEST_REFUSED // 2
+    short = [line.strip().removeprefix("- ") for line in lines[:_MOST_REFUSED]]
+    short = [line if len(line) <= _LONGEST_REFUSED else f"{line[:half]} ... {line[-half:]}" for line in short]
+    if len(lines) > _MOST_REFUSED:
+        short.append(f"... and {len(lines) - _MOST_REFUSED} more lines")
+    if len(lines) > _MOST_REFUSED or any(" ... " in line for line in short):
+        short.append("The log of the job has the whole list.")
+    return short
+
+
+def import_asking(window, mgr, job, cmd: list[str], source_name: str, cwd: Path) -> int:
+    """Run the import *cmd* of the workbook *source_name* as a step of *job*, in the job's thread; its exit code.  When the
+    database refuses some of its items, the import has written nothing: the user is asked whether to write the rest,
+    and a yes runs it once more without them."""
+    from flextool.process_inputs.refused_items import EXIT_REFUSED, SKIP_REFUSED, of_output
+
+    lines: list[str] = []
+    returncode = mgr.stream_child(job, cmd, cwd=cwd, on_line=lines.append)
+    refused = of_output(lines) if returncode == EXIT_REFUSED else None
+    if refused is None:
+        return returncode
+    answer: queue.Queue[bool] = queue.Queue()
+    window.post_to_main(_ask_about_refused, window, source_name, refused, answer)
+    if not answer.get():
+        return returncode
+    mgr.append_stdout(job.job_id, "\nWriting the rest without the refused items.")
+    return mgr.stream_child(job, [*cmd, SKIP_REFUSED], cwd=cwd)
+
+
+def _ask_about_refused(window, source_name: str, refused: list[str], answer: queue.Queue[bool]) -> None:
+    """Ask whether the rest of the workbook is written without the *refused* items (the list of the import), and put the
+    answer into *answer*, for which the job waits."""
+    wanted = False
+    try:
+        _first, *items, rest = refused              # (the items left out with the refused ones have a line above them)
+        wanted = message_box.ask(
+            window, "Write the rest of the workbook?", f"The database refuses some items of '{source_name}':",
+            message_box.all_names(_refused_for_dialog(items)), rest,
+            "Until you answer, nothing is written.  With Cancel nothing is written at all: correct the workbook and try again.",
+            buttons=(("Write the rest", "rest"), ("Cancel", None)), kind="danger", docs=_DOCS_EXCEL,
+        ) == "rest"
+    finally:
+        answer.put(wanted)
+
+
 class ConversionMixin:
     """The main window's file conversions and auxiliary jobs."""
 
@@ -68,7 +121,7 @@ class ConversionMixin:
 
     @safe_callback
     def _on_convert_source(self) -> None:
-        """Convert the selected input source: a workbook (xlsx, ods) to sqlite, a sqlite to xlsx."""
+        """Convert the selected input source: a workbook (xlsx, ods) to sqlite, a database to xlsx."""
         if not self.input_source_mgr or not self.current_project:
             return
 
@@ -80,11 +133,10 @@ class ConversionMixin:
         if source.external_rel_path:
             return  # an external file is converted in its own folder by hand, never moved into the project
         source_name = source.name
-        ext = Path(source_name).suffix.lower()
 
-        if ext in (".xlsx", ".ods"):
+        if source.kind.converts_to == "database":
             self._convert_xlsx_to_sqlite(source_name)
-        elif ext == ".sqlite":
+        elif source.kind.converts_to == "workbook":
             self._convert_sqlite_to_xlsx(source_name)
 
     # ── Conversion: xlsx → sqlite ────────────────────────────────
@@ -347,7 +399,7 @@ class ConversionMixin:
             success = False
             try:
                 # Step 1: import old Excel into temp sqlite
-                returncode = mgr.stream_child(job, import_cmd, cwd=flextool_root)
+                returncode = import_asking(self, mgr, job, import_cmd, xlsx_path.name, flextool_root)
                 if returncode != 0:
                     mgr.append_stdout(job.job_id, f"\nImport failed (exit code {returncode}).")
                     return
@@ -414,7 +466,7 @@ class ConversionMixin:
     # ── Conversion: sqlite → xlsx ────────────────────────────────
 
     def _convert_sqlite_to_xlsx(self, source_name: str) -> None:
-        """Convert a sqlite input source to xlsx format via subprocess."""
+        """Convert a database (sqlite, nodal-db) among the input sources to xlsx format via subprocess."""
         project_path = get_projects_dir() / self.current_project
         input_dir = project_path / "input_sources"
         sqlite_path = input_dir / source_name
@@ -442,19 +494,27 @@ class ConversionMixin:
 
         from flextool.process_inputs.read_self_describing_excel import EXPORT_FLAGS
 
-        db_url = sqlite_url_string(sqlite_path)
+        # Into a working file, which takes the real name when it is complete: a refused export leaves the workbook
+        # that is there.
+        work_dir = project_path / "intermediate"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        work_xlsx = work_dir / f"{stem}.convert.xlsx"
+        work_xlsx.unlink(missing_ok=True)  # clear any leftover from a crash
+
+        db_url = input_address(sqlite_path)
         cmd = [
             sys.executable, SAFE_PATH_FLAG, "-m",
             "flextool.cli.cmd_export_to_tabular",
             db_url,
-            str(target_xlsx),
+            str(work_xlsx),
             "--units-row",  # the GUI's workbooks show units; descriptions are in the notes
             *export_flag_args(EXPORT_FLAGS if only_needed else ()),
         ]
 
         self._run_conversion_subprocess(
-            cmd, source_name, sqlite_path, target_xlsx,
+            cmd, source_name, sqlite_path, work_xlsx,
             f"Convert: {source_name} \u2192 xlsx",
+            publish_path=target_xlsx,
         )
 
     # ── Conversion subprocess runner ─────────────────────────────
@@ -508,7 +568,7 @@ class ConversionMixin:
         def _worker() -> None:
             success = False
             try:
-                returncode = mgr.stream_child(job, cmd, cwd=flextool_root)
+                returncode = import_asking(self, mgr, job, cmd, source_name, flextool_root)
                 success = returncode == 0
                 failed_stage = None if success else "import"
 
@@ -539,14 +599,14 @@ class ConversionMixin:
                 final_path = target_path
                 if success and publish_path is not None:
                     try:
-                        os.replace(target_path, publish_path)
+                        source_files.put_in_place(target_path, publish_path)
                         final_path = publish_path
                     except OSError as exc:
                         success = False
                         failed_stage = "publish"
                         mgr.append_stdout(
                             job.job_id,
-                            f"Could not publish the converted database: {exc}",
+                            f"Could not publish the converted file: {exc}",
                         )
 
                 if success:
@@ -561,7 +621,11 @@ class ConversionMixin:
                     )
                     if version_note:
                         mgr.append_stdout(job.job_id, f"\n{version_note}")
-                elif failed_stage in ("migration", "publish"):
+                elif failed_stage == "publish":  # Windows: the file it replaces is open in another program
+                    assert publish_path is not None
+                    mgr.append_stdout(job.job_id, f"\n{publish_path.name} could not be replaced and is as it was: "
+                                                  "close the programs that use it and convert again.")
+                elif failed_stage == "migration":
                     mgr.append_stdout(
                         job.job_id,
                         "\nConversion failed after import. If the database might "
@@ -752,7 +816,7 @@ class ConversionMixin:
         def _worker() -> None:
             success = False
             try:
-                returncode = mgr.stream_child(job, cmd, cwd=flextool_root)
+                returncode = import_asking(self, mgr, job, cmd, source_name, flextool_root)
                 success = returncode == 0
 
                 if success and migrate_db_path:
@@ -827,50 +891,58 @@ class ConversionMixin:
     def _backup_with_hash(filepath: Path) -> Path:
         """Rename a file to include a content hash and .backup suffix.
 
-        Example: foo.xlsx → foo.a1b2c3d4e5f6.backup.xlsx
+        Example: foo.xlsx → foo.a1b2c3d4e5f6.backup.xlsx.  A link is renamed itself; one that leads nowhere has the
+        hash of its target.
         """
-        content_hash = hashlib.sha256(filepath.read_bytes()).hexdigest()[:12]
+        content = filepath.read_bytes() if filepath.exists() else os.fsencode(os.readlink(filepath))
+        content_hash = hashlib.sha256(content).hexdigest()[:12]
         backup_name = f"{filepath.stem}.{content_hash}.backup{filepath.suffix}"
         backup_path = filepath.parent / backup_name
-        filepath.rename(backup_path)
+        source_files.move_file(filepath, backup_path)
         return backup_path
 
     def _resolve_file_conflict(self, target_path: Path) -> bool:
         """Check if target exists and resolve the conflict.
 
-        Returns True if resolved (file removed/renamed or didn't exist),
-        False if user cancelled.
+        Returns True if resolved (file renamed, to be replaced, or didn't exist),
+        False if user cancelled.  A file to be replaced stays until the conversion
+        takes its place (``publish_path``), so a failed one does not lose it.
         """
-        if not target_path.exists():
+        if not os.path.lexists(target_path):
             return True
         action = self._ask_file_conflict(target_path)
         if action == "cancel":
             return False
         if action == "rename":
             self._backup_with_hash(target_path)
-        elif action == "overwrite":
-            target_path.unlink()
         return True
 
     def _move_to_converted(self, source_path: Path, converted_dir: Path) -> bool:
-        """Move source file to converted/ folder, handling conflicts.
+        """Move source file to converted/ folder, handling conflicts.  When one of the two names is a link to the other, the
+        file gets or keeps its name there and the link goes, so there is nothing to ask.
 
         Returns True if moved successfully, False otherwise.
         """
         converted_dir.mkdir(parents=True, exist_ok=True)
         dest = converted_dir / source_path.name
 
-        if dest.exists():
+        linked = source_files.leads_to(source_path, dest) or source_files.leads_to(dest, source_path)
+        if os.path.lexists(dest) and not linked:
             action = self._ask_file_conflict(dest)
             if action == "cancel":
                 return False
             if action == "rename":
                 self._backup_with_hash(dest)
             elif action == "overwrite":
-                dest.unlink()
+                source_files.delete_file(dest)
 
         try:
-            shutil.move(str(source_path), str(dest))
+            if source_files.leads_to(source_path, dest):
+                source_files.delete_file(source_path)
+                return True
+            if linked:
+                source_files.delete_file(dest)
+            source_files.move_file(source_path, dest)
             return True
         except OSError as exc:
             message_box.tell(

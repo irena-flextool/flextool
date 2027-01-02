@@ -152,11 +152,11 @@ class OutputsMixin:
 
         Keys are the on-disk subdir form ``<source_number>_<scenario_name>``
         so the map does not alias same-named scenarios from different input
-        sources. For each input source:
+        sources: of each input source, the database its runs read (``project_paths.run_database``; possibly
+        outside the project, for external references).
 
-        - .sqlite files are used directly (possibly outside the project, for
-          external references)
-        - .xlsx files use their converted database (``project_paths.intermediate_db``)
+        A source whose scenarios are not known now (a database at another data version, a file open for editing) has
+        those of its results.
         """
         from flextool.scenario_key import resolve_subdir_for_read
         db_map: dict[str, Path] = {}
@@ -166,13 +166,12 @@ class OutputsMixin:
         project_path = get_projects_dir() / self.current_project
         bare_owners = self.project_settings.bare_output_owners
         for source in self.input_source_mgr._sources:
-            if source.file_type == "sqlite":
-                db_path = self.input_source_mgr.resolve_path(source)
-            else:
-                db_path = project_paths.intermediate_db(project_path, self.input_source_mgr.resolve_path(source))
+            db_path = project_paths.run_database(
+                project_path, self.input_source_mgr.resolve_path(source), source.kind)
 
             if db_path.is_file():
-                for scenario in source.scenarios:
+                for scenario in source.scenarios or [
+                        name for _folder, name in self.input_source_mgr.result_folders_for_number(source.number)]:
                     subdir = resolve_subdir_for_read(
                         bare_owners, source.number, scenario
                     )

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import TIME_SERIES, KeyList
-from flextool.input_derivation._validators._common import _where, first_bad, with_value
+from flextool.input_derivation._validators._common import _where, first_bad, value_label, with_value
 from flextool.input_derivation._validators._time_facts import TimeFacts, _period_axis_params, level_keys, rows
 
 if TYPE_CHECKING:
@@ -85,13 +85,27 @@ def validate_timeline_timestep_duration(data: InputData, facts: TimeFacts) -> No
         raise FlexToolConfigError("\n".join(errors))
 
 
+def time_steps_named_period(label: str | None, keys: list[str], periods: set[str], timesteps: set[str]) -> bool:
+    """Whether the only level of a map, of index name *label*, is named ``period`` although it has time steps for keys
+    and no period.  The readers go by the name, so they find no value for any period; :func:`named_period_text` is what
+    the error says."""
+    return label == "period" and not timesteps.isdisjoint(keys) and periods.isdisjoint(keys)
+
+
+def named_period_text(keys: list[str], timesteps: set[str]) -> str:
+    steps = [key for key in keys if key in timesteps]
+    shown = ", ".join(map(repr, steps[:3])) + (", …" if len(steps) > 3 else "")
+    return (f"the index of the map is named 'period', but its keys are time steps ({shown}). Name the index 'time', or "
+            "leave the name out.")
+
+
 def validate_node_inflow_not_period(data: InputData, facts: TimeFacts) -> None:
     """Raise FlexToolConfigError when a node's ``inflow`` is keyed by period.
 
     ``inflow`` is a constant, a time series (1-D map over time) or a stochastic 3-D map (branch, analysis time,
     time); it cannot be period-based (docs/reference/entities_and_time.md, 'Timesteps and periods').  A period-keyed value is not
     read by any path: before this check it silently became inflow 0.  Flagged:
-      * a 1-D map with index_name 'period';
+      * a 1-D map with index_name 'period' (with time steps for keys the error says to name the index 'time');
       * a 1-D map with another index_name whose keys are all period names and none a timestep name.
     A 2-D map (a period x time map is the usual intent) is refused before, by :func:`validate_value_types` (the
     schema has no rank-2 inflow).
@@ -113,6 +127,7 @@ def validate_node_inflow_not_period(data: InputData, facts: TimeFacts) -> None:
         return "all map keys are period names" if only_periods else None, names
 
     problems: list[str] = []
+    errors: list[str] = []
     for row in range(table.height):
         keys = table.keys_of(row)
         if keys is None or keys.form != "map" or len(keys.levels) != 1:
@@ -123,24 +138,25 @@ def validate_node_inflow_not_period(data: InputData, facts: TimeFacts) -> None:
         if reason is None:
             continue
         value = table.row(row)
+        if time_steps_named_period(keys.levels[0].label, names, facts.solve_periods, facts.timesteps):
+            errors.append(f"{value_label('node', 'inflow', value)}: {named_period_text(names, facts.timesteps)}")
+            continue
         shown = ", ".join(names[:3]) + (", ..." if len(names) > 3 else "")
         problems.append(
             f"node '{value.entity[0]}' inflow (alternative '{value.alternative}') is keyed by period "
             f"({reason}" + (f"; first-level keys: {shown}" if names else "") + ")")
     if problems:
-        raise FlexToolConfigError(
+        errors.append(
             "\n".join(problems)
             + "\ninflow is a constant or a time series and cannot be period-based; to vary demand by period use "
               "annual_flow (constant or period) with an inflow_method that scales to it (scale_to_annual_flow, "
               "scale_in_proportion, scale_to_annual_and_peak_flow).")
+    if errors:
+        raise FlexToolConfigError("\n".join(errors))
 
 
 # ---------------------------------------------------------------------------
 # Time-series keys that are not time steps of any timeline (#205)
-
-#: Keys that the check of the time-series keys passes over (see its known limits).
-_PASSED_OVER = frozenset(("type", "map", "index_type", "str", "date_time", "duration", "index_name", "data", "rank",
-                          "time", "period", "t"))
 
 
 def value_levels(keys: KeyList) -> list[tuple[str, list[str]]]:
@@ -150,13 +166,9 @@ def value_levels(keys: KeyList) -> list[tuple[str, list[str]]]:
 
 
 def _nothing_to_report(levels: list[tuple[str, list[str]]], periods: set[str], timesteps: set[str]) -> bool:
-    """Whether every branch hangs under a period of the scenario and every key of the last level is a time step, a word of
-    :data:`_PASSED_OVER`, one of the periods above it or an index name: such a map is not classified."""
-    above = {key for _, keys in levels[:-1] for key in keys}
-    if not above <= periods:
-        return False
-    names = {name for name, _ in levels if name != "x"}
-    return all(key in timesteps or key in _PASSED_OVER or key in above or key in names for key in levels[-1][1])
+    """Whether every branch hangs under a period of the scenario and every key of the last level is a time step: such a
+    map is not classified."""
+    return all(periods.issuperset(keys) for _, keys in levels[:-1]) and timesteps.issuperset(levels[-1][1])
 
 
 _DIGIT = re.compile(r"\d")
@@ -195,8 +207,8 @@ def _time_levels(levels: list[tuple[str, list[str]]], allowed, periods: set[str]
     by depth, label and the parameter's allowed shapes (``PARAM_ALLOWED_SHAPES``), then by the keys.
 
     - 3 levels: a stochastic map (branch, analysis time, time) by position; the branch level is never checked.
-    - A level labelled ``period`` is not checked, one labelled ``time`` / ``t`` is; another label is left to the
-      shape checks (not checked).
+    - A level labelled ``period`` is not checked (:func:`validate_period_keys` does that), one labelled ``time`` / ``t`` is; another label is left to the
+      shape checks (not checked), or says nothing where the parameter has none (*allowed* is None).
     - An unnamed level takes the allowed shapes' unique label at that depth and position; otherwise it is a period
       level when its keys hit the periods and no time step, or (``all_periods``, a callable giving the periods of
       the whole database) hit no time step but a period of another scenario: such an entity gets no value in this
@@ -208,7 +220,7 @@ def _time_levels(levels: list[tuple[str, list[str]]], allowed, periods: set[str]
     from flextool.engine.input._param_shapes import (
         _FACET_SHAPES,
         _infer_silent_default_labels,
-        _normalise_label,
+        axis_of_label,
         is_ladder_path,
     )
 
@@ -219,9 +231,8 @@ def _time_levels(levels: list[tuple[str, list[str]]], allowed, periods: set[str]
         return [1, 2]
     if depth not in (1, 2):
         return []
-    labels = [_normalise_label(name) for name, _keys in levels]
-    if allowed:
-        labels = _infer_silent_default_labels(labels, allowed)
+    names = [name for name, _keys in levels]
+    labels = _infer_silent_default_labels(names, allowed) if allowed else [axis_of_label(name) for name in names]
     out: list[int] = []
     for pos, (label, (_name, keys)) in enumerate(zip(labels, levels)):
         if label in ("time", "t"):
@@ -316,16 +327,15 @@ def validate_time_series_keys(data: InputData, facts: TimeFacts) -> None:
     key is never checked; an unnamed level keyed by periods of another scenario is a period level (no value in
     this solve, as documented). An unnamed level of a parameter that also takes a period map, whose keys are neither
     periods nor time steps and do not look like time steps (``p2050``: :func:`_looks_like_time_keys`), is a period
-    map with mistyped keys: :func:`validate_period_keys` stops the run on it.  Known limits: a period-level key
-    that is not a period of the scenario is not reported here, nor are the words of :data:`_PASSED_OVER` where the other keys
-    are time steps (:func:`_nothing_to_report`).
+    map with mistyped keys: :func:`validate_period_keys` stops the run on it.  Known limit: a period-level key
+    that is not a period of the scenario is not reported here.
 
     ``data`` is the input with the storages as the engine models them (``_storage_step.with_storages``): a storage's
-    series is a value of its node.  The keys of a map are classified once for all values that share them.
+    series is a value of its node or its internal connection, in the storage's alternative.  The keys of a map
+    are classified once for all values that share them.
     """
     from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
     from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
-    from flextool.engine.input._storage_view import CONNECTION_PROFILE_SINK, NODE_PARAMETERS, PROFILE_CLASS
 
     periods, timesteps = facts.solve_periods, facts.timesteps
     if not timesteps:
@@ -333,8 +343,6 @@ def validate_time_series_keys(data: InputData, facts: TimeFacts) -> None:
     # The timelines that are not this scenario's: (timeline, alternative, steps).
     own = {name: set(steps) for name, steps in facts.timelines.items()}
     others = [found for found in facts.database_timelines if own.get(found[0]) != found[2]]
-    # The profiles of the internal connections: the message names no alternative for the storage view's values there.
-    internal = {(connection, profile) for connection, _, profile in data.entities(CONNECTION_PROFILE_SINK)}
     lower_steps: dict[str, str] | None = None
 
     def other_steps() -> set[str]:
@@ -380,11 +388,7 @@ def validate_time_series_keys(data: InputData, facts: TimeFacts) -> None:
             if not off:
                 continue
             value = table.row(row)
-            in_view = cls == "connection__profile" and value.entity in internal
-            alternative = None if in_view else value.alternative
-            # (of a storage's value, on its node or connection, the hint does not say that it is a time series)
-            of_storage = alternative is None or cls == PROFILE_CLASS[1] or cls == "node" and par in NODE_PARAMETERS.values()
-            where = f"{cls} {'/'.join(value.entity)!r} parameter {par!r} (alternative {alternative!r})"
+            where = f"{cls} {'/'.join(value.entity)!r} parameter {par!r} (alternative {value.alternative!r})"
             if len(off) == len(keys):
                 first = ", ".join(keys[:3]) + (" ..." if len(keys) > 3 else "")
                 if other_steps().issuperset(keys):
@@ -395,7 +399,7 @@ def validate_time_series_keys(data: InputData, facts: TimeFacts) -> None:
                         lower_steps.setdefault(s.lower(), s)
                 errors.append(
                     f"{where}: none of its {len(keys)} time keys ({first}) is a time step of a timeline."
-                    + _off_keys_hint(keys, lower_steps, facts.timelines, value.origin == TIME_SERIES and not of_storage))
+                    + _off_keys_hint(keys, lower_steps, facts.timelines, value.origin == TIME_SERIES))
                 continue
             if other is None:
                 other = other_steps()

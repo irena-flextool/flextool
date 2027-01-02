@@ -9,7 +9,8 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from flextool import project_paths
+from flextool import project_paths, source_files
+from flextool._child_python import command_line
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import save_project_settings
 from flextool.gui.db_version_check import check_and_upgrade_database
@@ -19,6 +20,7 @@ from flextool.gui.dialogs.migration_progress_dialog import MigrationProgressDial
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app
+from flextool.source_kinds import KINDS, only_read_text, suffixes_text
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.data_models import InputSourceInfo
@@ -90,7 +92,7 @@ def upgrade_one(
     *mode* ``"plain"``, ``"frozen_in_place"`` or ``"frozen_copy"`` (then *copy_path* is the copy).  The data
     version is read read-only before (from *path*) and after (from the copy for a frozen copy); an after-read
     that fails on an upgraded file counts as the target version.  The behaviour-change markers are read the same
-    way (plain SQLite, while no mapping is open), and the kept copies beside *path* (the new one is the copy the
+    way (plain SQLite, while no mapping is open), and the kept copies beside the file (of a link, the one behind it; the new one is the copy the
     upgrade kept): the result names the notices the upgrade added and, with the
     minimum_time_method notice the units it could not decide, with the storage_start_end_method notice the nodes,
     with the lifetime_method notice the units, connections and storages; either read failing lists none.
@@ -102,7 +104,8 @@ def upgrade_one(
 
     before = _read_flextool_version(sqlite_url_string(path))
     before_m = read_markers_ro(path)
-    kept_before = set(path.parent.glob(f"{glob.escape(path.name)}.v*.bak"))
+    file = source_files.file_behind(path)
+    kept_before = set(file.parent.glob(f"{glob.escape(file.name)}.v*.bak"))
     if mode == "frozen_copy":
         assert copy_path is not None
         upgraded, failed, messages = _migrate_frozen_copy(
@@ -135,7 +138,7 @@ def upgrade_one(
                 undecided_nodes = undecided_names(after_m, "storage_fix_method_rewritten")
             if "lifetime_method_written" in notices:
                 undecided_lifetime = undecided_names(after_m, "lifetime_method_written", columns=2)
-    kept = sorted(set(path.parent.glob(f"{glob.escape(path.name)}.v*.bak")) - kept_before)
+    kept = sorted(set(file.parent.glob(f"{glob.escape(file.name)}.v*.bak")) - kept_before)
     return UpgradeResult(name, result_path, before, after, copy_of, upgraded, failed, list(messages),
                          notices, undecided, undecided_nodes, undecided_lifetime, kept[0] if kept else None)
 
@@ -226,7 +229,7 @@ class SourceActionsMixin:
                     src_num = int(values[1])  # source_number column
                 except (ValueError, IndexError):
                     continue
-                if src_num in new_source_numbers and self._available_row_checkable(item):
+                if src_num in new_source_numbers:
                     self.available_tree.set(item, "check", CHECK_ON)
 
         # 5. Persist the updated check states; the run button counts them
@@ -283,8 +286,8 @@ class SourceActionsMixin:
                 final_list.append((name, abs_path, "plain", None))
         elif consent == "copy_to_project":
             settings_changed = False
-            for name, _abs_path, _curr, _tgt in external_to_migrate:
-                dst, error = mgr.copy_external_to_project(name)
+            for name, abs_path, _curr, _tgt in external_to_migrate:
+                dst, error = mgr.copy_external_to_project(name, abs_path)
                 if error is None:
                     final_list.append((name, dst, "plain", None))
                     settings_changed = True
@@ -497,11 +500,6 @@ class SourceActionsMixin:
                 )
                 continue
 
-            if source.status == "ok" and self._open_in_database_editor(source):
-                status_char = STATUS_EDITING
-            else:
-                status_char = status_glyph(source)
-
             # Restore checkbox: if we have saved state, only check those in saved list;
             # otherwise default to CHECK_ON (first load / no saved state)
             if has_saved_state:
@@ -509,19 +507,7 @@ class SourceActionsMixin:
             else:
                 check_char = CHECK_ON
 
-            if source.status in ("error", "newer"):
-                tags = ("error",)
-            elif source.status == "frozen_old":
-                tags = ("retired",)
-            elif source.status == "empty":
-                tags = ("empty",)
-            elif source.external_rel_path:
-                tags = ("external",)
-            else:
-                tags = ()
-            display_name = source.name + source.version_mark
-            if source.external_rel_path:
-                display_name += f"  \u2192  {source.external_rel_path}"
+            display_name, status_char, tags = self._source_row(source)
             # The row is the source's key (its path): an internal and an external file may share a name.
             self.input_sources_tree.insert(
                 "",
@@ -548,10 +534,28 @@ class SourceActionsMixin:
 
         self._messages_recompute(trigger, sources)
 
+    def _source_row(self, source: InputSourceInfo) -> tuple[str, str, tuple[str, ...]]:
+        """The name, the status and the tags of the row of a live source, as it was read last."""
+        if source.status in ("error", "old", "newer"):
+            tags: tuple[str, ...] = ("error",)
+        elif source.status == "frozen_old":
+            tags = ("retired",)
+        elif source.status == "empty":
+            tags = ("empty",)
+        elif source.external_rel_path:
+            tags = ("external",)
+        else:
+            tags = ()
+        name = source.name + source.version_mark
+        if source.external_rel_path:
+            name += f"  \u2192  {source.external_rel_path}"
+        edited = source.status == "ok" and self._open_in_database_editor(source)
+        return name, STATUS_EDITING if edited else status_glyph(source), tags
+
     def _open_in_database_editor(self, source) -> bool:
         """Whether the sqlite *source* is open in a database editor FlexTool knows of (launched, or found when the
         project opened)."""
-        if not source.name.lower().endswith(".sqlite"):
+        if source.kind.editor != "database editor":
             return False
         return self.db_editor_mgr.is_editor_running(self.input_source_mgr.resolve_path(source))
 
@@ -596,8 +600,11 @@ class SourceActionsMixin:
             self._tell_file_missing(filepath)
             return
 
-        ext = filepath.suffix.lower()
-        if ext in (".xlsx", ".ods"):
+        if source.kind.only_read:
+            message_box.tell(self, "This file cannot be edited", only_read_text(filepath))
+            return
+        editor = source.kind.editor
+        if editor == "system":
             if self.input_source_mgr._check_lock(filepath):
                 self._flash_input_source_open(source.key)
                 return
@@ -607,9 +614,11 @@ class SourceActionsMixin:
             except OSError as exc:
                 self._tell_open_failed(exc)
                 return
-        elif ext == ".sqlite":
+        elif editor == "database editor":
             if self.db_editor_mgr.is_editor_running(filepath):
                 self._flash_input_source_open(source.key)
+                return
+            if self._pip_runs():
                 return
             db_url = sqlite_url_string(filepath)
             proc = self.db_editor_mgr.open_database(db_url, filepath)
@@ -638,10 +647,11 @@ class SourceActionsMixin:
                 2000, self._check_db_editor_launch, proc, source_name, filepath
             )
         else:
+            ext = filepath.suffix.lower()
             kind_of_file = f"'{ext}' files" if ext else "files without an extension"
             message_box.tell(
                 self, "This file type cannot be edited here",
-                f"FlexTool opens .sqlite, .xlsx and .ods input sources, not {kind_of_file}.",
+                f"FlexTool opens {suffixes_text(k for k in KINDS if k.editor)} input sources, not {kind_of_file}.",
             )
             return
 
@@ -668,14 +678,17 @@ class SourceActionsMixin:
 
         *editor* opens the first sentence ("The Spine DB Editor, which edits …").
         """
-        from flextool.update_flextool import install_info
+        from flextool.update_flextool import addons
+
+        todo, command = addons.toolbox_missing()
+        # Without a command the add-on cannot be installed here (the bundle): nothing to open Update FlexTool for.
+        buttons = _INSTALL_TOOLBOX if command else _INSTALL_TOOLBOX[1:]
         return message_box.ask(
-            self, title,
+            self, title if command else "Open the database in Spine Toolbox",
             f"{editor}, is part of Spine Toolbox, and Spine Toolbox is not installed in FlexTool's Python "
             "environment.",
-            "Install it with the Install Spine Toolbox button in Update FlexTool…, or by hand with:",
-            install_info.manual_toolbox_command(),
-            buttons=_INSTALL_TOOLBOX, default="update", docs=_DOCS_TOOLBOX,
+            todo, *([command] if command else []),
+            buttons=buttons, default=buttons[0][1], docs=_DOCS_TOOLBOX,
         )
 
     def _check_db_editor_launch(self, proc, source_name: str, db_path: Path) -> None:
@@ -711,13 +724,15 @@ class SourceActionsMixin:
             if self.execution_window is not None:
                 self.execution_window.select_job(job.job_id)
 
-        from flextool.update_flextool import install_info
+        from flextool.update_flextool import addons
+
         if message_box.ask(
             self, "Repair Spine Toolbox to open the database",
             f"The Spine DB Editor did not start, so '{source_name}' did not open. Spine Toolbox is probably "
             "missing or only partly installed; the Execution window shows the error.",
-            "Install it again with Update FlexTool…, or by hand with:",
-            install_info.manual_toolbox_command(),
+            "In Update FlexTool… remove Spine Toolbox (clear its box, Apply) and then install it again. By hand, this "
+            "command brings the packages that are missing:",
+            command_line(addons.install_command(addons.addon("toolbox"))),
             buttons=(("Open Update FlexTool", "update"), ("Cancel", None)), docs=_DOCS_TOOLBOX,
         ) == "update":
             self._on_update_flextool()
@@ -769,8 +784,7 @@ class SourceActionsMixin:
         for source in local:
             filepath = self.input_source_mgr.resolve_path(source)
             try:
-                if filepath.exists():
-                    filepath.unlink()
+                source_files.delete_file(filepath)
             except OSError as exc:
                 message_box.tell(
                     self, "The input source was not deleted", str(exc),

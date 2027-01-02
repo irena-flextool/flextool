@@ -323,17 +323,27 @@ def test_linear_investments_and_a_dispatch(tmp_path_factory, method, x, extra, b
 @pytest.mark.parametrize("x, p, prices", [(1400.0, 150.0, (20.0, 35.0, 50.0)), pytest.param(1600.0, 100.0, (20.0, None, 50.0), marks=pytest.mark.release_only)], ids=["built", "not_built"])
 def test_whole_investments_and_a_dispatch(tmp_path_factory, x, p, prices) -> None:
     """The dispatch has the flows of the investment solve.  Built, A-B is full: a MW more at C comes half from each side, 35 CUR/MWh; not built, A-C and C-B
-    are both full, and the price at C is anything between."""
+    are both full, and the price at C is anything between.  The investment solve has the same prices: the line is there or not, and its cost is in none of them."""
     steps = _steps(tmp_path_factory, _chain(NEW, 180.0, {"ac": AC, "cb": CB}, method="dc_power_flow_n_0", x=x))
     inv, disp = _flows(steps["inv"]), _flows(steps["disp"])
     assert disp["gA"] == pytest.approx(p, abs=1e-4)
     assert {k: v for k, v in inv.items()} == {k: pytest.approx(disp[k], abs=1e-4) for k in disp}
-    duals = utf8(steps["disp"].solution.dual("nodeBalance_eq")).filter(pl.col("t") == "t0001")
-    at = dict(duals.select("n", pl.col("dual").cast(pl.Float64)).iter_rows())
-    scale = 50.0 / at["B"]
-    for n, price in zip("ABC", (prices[0], prices[2], prices[1])):
-        if price is not None:
-            assert at[n] * scale == pytest.approx(price, rel=1e-6), n
+    for name in ("inv", "disp"):
+        duals = utf8(steps[name].solution.dual("nodeBalance_eq")).filter(pl.col("t") == "t0001")
+        at = dict(duals.select("n", pl.col("dual").cast(pl.Float64)).iter_rows())
+        scale = 50.0 / at["B"]
+        for n, price in zip("ABC", (prices[0], prices[2], prices[1])):
+            if price is not None:
+                assert at[n] * scale == pytest.approx(price, rel=1e-6), (name, n)
+
+
+def test_a_line_of_any_size_keeps_its_one_unit_beside_whole_start_ups(tmp_path_factory) -> None:
+    """gA starts whole, so the solve has integers, but leaves out whole units of lines.  300 MW at B and a cheap line A-B: it carries twice the flow of A-C-B, so two units would bring all of the 300 MW.
+    The reactance is that of one, so one unit is the most, also in the solve with the integers fixed."""
+    whole = [["unit", "gA", "startup_method", b64("integer")], ["unit", "gA", "min_load", b64(0.01)]]
+    step = _step(tmp_path_factory, _ac(NEW, 300.0, {"ac": AC, "cb": CB}, x=100.0, extra=[*RELAXED, *whole]))
+    assert step.solution.fixed_integers == {"v_online_integer"}
+    assert _decided(step) == {"p2020": pytest.approx(1.0, abs=1e-6)}
 
 
 def test_a_solve_after_one_that_built_the_line(tmp_path_factory) -> None:

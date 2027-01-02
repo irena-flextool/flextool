@@ -33,7 +33,9 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
   repository is missing, and an absent constraint under a name that no constraint of the model has.
 * Reads of the input database in a run outside the loader: ``flextool.input_data.spine.load_input`` reads the scenario once and
   closes the database; the rest of the run takes its input from the ``InputData`` it gives.  Another read is slow, and it is
-  one more place to change for another database format.
+  one more place to change for another database format.  The AI assistant reads its input databases the same way.
+* A test on the suffix of an input source in the FlexTool window, the project package or the AI assistant: what a file is, and
+  what can be done with it, is said in ``flextool/source_kinds.py``, so that a new kind of source is one new entry.
 * pandas or pyarrow in the program, which works on polars and requires neither (``pyproject.toml``).
 * ``from flextool.x import name`` where ``flextool.x`` has no ``name``: many modules import inside functions, so a rename
   that misses one shows only when a run gets there.
@@ -162,6 +164,8 @@ LARGE_MODULES: dict[str, int] = {
     # One topic (the reserve requirements and what their providers can hold); three parts of the n-1 rows are functions of their own now
     # because N-1 security of the DC power flow (_n_1_injection) counts the same loss, and the largest failure of each process is there because its bounds need it.
     "flextool/engine/model/_reserve.py": 1595,
+    # One topic (the texts of the solve-side warning codes, in the order of their codes); it grows with each code.
+    "flextool/run_warnings/_engine_specs.py": 1548,
     # One topic (the self-describing workbook reader: sheet layouts, their parsing and the one-pass sheet read),
     # eleven lines over the limit.
     "flextool/process_inputs/read_self_describing_excel.py": 1511,
@@ -545,23 +549,77 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "the engine too.")
 
 
-#: The code of a run that takes its input from ``InputData``, and in it the loader: the only files that may use the database.
-_RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/spinedb_backend",
-             "flextool/cli/cmd_run_flextool.py")
-_INPUT_LOADER = frozenset({"flextool/input_data/spine.py", "flextool/input_data/_time_series_maps.py",
-                           "flextool/input_data/_database_checks.py"})
+#: The code of a run, of the representative-period tools and of the workbook export that takes its input from ``InputData``, and
+#: what the writer of input data shares between formats: it uses neither a database nor a value type of spinedb-api.
+_RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/input_writer", "flextool/spinedb_backend",
+             "flextool/cli/cmd_run_flextool.py", "flextool/representative_periods/netload_inputs.py",
+             "flextool/representative_periods/_built_in_storages.py", "flextool/export_to_tabular")
+#: The AI assistant: neither, too.  Its own ``InputDB`` has methods named like those of a ``DatabaseMapping``, so only the
+#: imports and the openers count; without them there is no mapping to read.
+_ASSISTANT = "flextool/assistant"
+_WRITES = "writes input data of an old version, and reads what it needs for that"
+_EXTENSIONS = "shows the extensions of a database, also of an older one, which the loader refuses"
+_COPIES = "copies a database file whole, without reading it"
+_SETTINGS = "reads the output settings database"
+_RESULTS = "reads or writes the results database or Output info"
+#: The files, and the folders with all their files, that open a database themselves, each with the reason.  Everything else in
+#: ``flextool/`` takes an input database from ``load_input``.
+_MAY_OPEN_A_DATABASE = {
+    "flextool/input_data/spine.py": "the input loader",
+    "flextool/input_data/_time_series_maps.py": "the input loader",
+    "flextool/input_data/_database_checks.py": "the input loader",
+    "flextool/input_data/nodal.py": "the input loader of nodal-db files",
+    "flextool/input_writer/spine.py": "the writer of input data",
+    "flextool/update_flextool/": "the migration and the other tools that change a database; the probes of the data version, the "
+                                 "frozen marker and the extensions; the check of the migration history (W-0490, until 5.0.0)",
+    "flextool/gui/db_version_check.py": "the upgrade in the window, with its probe of the version",
+    "flextool/cli/cmd_repair_value_list.py": "the repair for W-0490, until 5.0.0",
+    "flextool/cli/cmd_extensions.py": _EXTENSIONS,
+    "flextool/gui/dialogs/extensions_dialog.py": _EXTENSIONS,
+    "flextool/gui/dialogs/source_properties_dialog.py": _EXTENSIONS,
+    "flextool/docs_build/parameters.py": "lists the parameters that a database uses, also an older one, which the loader refuses",
+    "flextool/process_inputs/workbook_import.py": "checks the version of the database that it imports into, and puts a finished database "
+                                                  "into the place of another",
+    "flextool/process_inputs/write_to_input_db.py": f"checks the version of the database that it imports into; {_WRITES}",
+    "flextool/process_inputs/write_old_flextool_to_db/": f"checks the version of the database that it imports into; {_WRITES}",
+    "flextool/cli/cmd_time_runs.py": _COPIES,
+    "flextool/project_package/_export.py": _COPIES,
+    "flextool/cli/cmd_scenario_results.py": _SETTINGS,
+    "flextool/process_outputs/_output_settings.py": _SETTINGS,
+    "flextool/cli/cmd_open_results_db.py": _RESULTS,
+    "flextool/cli/cmd_write_outputs.py": _RESULTS,
+    "flextool/process_outputs/write_spinedb.py": _RESULTS,
+    "flextool/scenario_comparison/db_reader.py": _RESULTS,
+    "flextool/scenario_key.py": _RESULTS,
+}
+_OLD_FORMATS = "writes an old data version into a work file, which replaces the target only when all went well"
+#: The files, and the folders with all their files, that write to a Spine database, each with the reason.  Everything else in
+#: ``flextool/`` gives its changes to ``write_input``, which writes them whole or not at all.
+_MAY_WRITE_A_DATABASE = {
+    "flextool/input_writer/spine.py": "the writer of input data",
+    "flextool/update_flextool/": "the migration and the other tools that change a database's schema, version or extensions",
+    "flextool/process_outputs/write_spinedb.py": "the results database",
+    "flextool/scenario_key.py": "Output info",
+    "flextool/process_inputs/write_to_input_db.py": _OLD_FORMATS,
+    "flextool/process_inputs/write_old_flextool_to_db/": _OLD_FORMATS,
+}
+#: What a write to a Spine database cannot do without: nothing gets there without a commit, and these two commit or write much.
+#: What only adds items to an open mapping needs no rule.
+_DB_WRITERS = frozenset({"commit_session", "purge_items", "import_data", "purge_url"})
 #: Packages for databases, and FlexTool's own modules that read values from one.
-_DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "flextool.update_flextool.db_values", "flextool.gui.solve_reader")
+_DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "duckdb", "nodal_db", "flextool.scenario_solves")
 #: Functions that open a database or read an open one.
-_DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only", "db_data_version",
-                         "read_data_version_ro"})
+_DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only", "create_engine",
+                         "_connect_ro", "db_data_version", "stored_data_version", "read_data_version_ro", "export_data",
+                         "read_database_uri"})
 #: Methods of a ``DatabaseMapping``.  (Its ``item`` and ``entities`` are left out: a frame and the input object have them too.)
 _DB_READ = re.compile(r"find_[a-z_]+|get_[a-z_]*items?|fetch_all|query|entity|parameter_value")
-#: The one load of a run, the function itself, and the load of each function that a caller without the run's input may call.
+#: The one load of a run and of an export, the function itself, and the load of each function that a caller without the run's input may call.
 _LOADS_THE_INPUT = frozenset({
     "flextool/engine/solve/_orchestration/_entry.py", "flextool/input_data/__init__.py", "flextool/input_derivation/__init__.py",
     "flextool/engine/input/_db_loader.py", "flextool/engine/input/_solve_config.py", "flextool/engine/input/_timeline.py",
-    "flextool/engine/input/_spinedb_reader/__init__.py"})
+    "flextool/engine/input/_spinedb_reader/__init__.py", "flextool/export_to_tabular/db_reader.py",
+    "flextool/assistant/inputs/_db.py", "flextool/input_data/_when_free.py"})
 
 
 def _called(node: ast.Call) -> str:
@@ -569,14 +627,15 @@ def _called(node: ast.Call) -> str:
 
 
 def _loads(text: str) -> int:
-    return sum(isinstance(node, ast.Call) and _called(node) == "load_input" for node in ast.walk(ast.parse(text)))
+    return sum(isinstance(node, ast.Call) and _called(node) in ("load_input", "load_when_free") for node in ast.walk(ast.parse(text)))
 
 
-def _database_uses(text: str) -> list[str]:
-    """What in the source *text* touches a database: imports of its packages (also by name) and of what reads one, openers,
-    and calls of its read methods."""
+def _database_uses(text: str, *, modules: tuple[str, ...] = _DB_MODULES, methods: bool = True) -> list[str]:
+    """What in the source *text* touches a database: imports of the *modules* (also by name) and of what reads one, each
+    mention of an opener (``read_database`` of polars has the name of a function of ours, so only as ``pl.read_database``), and
+    with *methods* calls of its read methods."""
     def of_a_database(name: str) -> bool:
-        return any(name == module or name.startswith(f"{module}.") for module in _DB_MODULES)
+        return any(name == module or name.startswith(f"{module}.") for module in modules)
 
     uses = []
     for node in ast.walk(ast.parse(text)):
@@ -585,34 +644,120 @@ def _database_uses(text: str) -> list[str]:
         elif isinstance(node, ast.ImportFrom):
             found = [alias.name for alias in node.names
                      if alias.name in _DB_OPENERS or of_a_database(f"{node.module}.{alias.name}")]
+        elif isinstance(node, ast.Attribute):
+            found = [node.attr] if node.attr in _DB_OPENERS or node.attr == "read_database" else []
         elif isinstance(node, ast.Call):
             called = _called(node)
             if called in ("import_module", "__import__"):
                 found = [text.value for text in node.args[:1] if isinstance(text, ast.Constant) and of_a_database(str(text.value))]
             else:
-                found = [called] if isinstance(node.func, ast.Attribute) and (
-                    called in _DB_OPENERS or _DB_READ.fullmatch(called)) else []
+                found = [called] if methods and isinstance(node.func, ast.Attribute) and _DB_READ.fullmatch(called) else []
         else:
             continue
         uses += [f"{node.lineno}: {name}" for name in found]
     return uses
 
 
-def test_a_run_reads_the_input_database_only_in_the_loader():
-    uses = {path.relative_to(ROOT).as_posix(): _database_uses(path.read_text(encoding="utf-8"))
-            for path in _tracked_python(*_RUN_CODE)}
-    outside = {file: found for file, found in uses.items() if found and file not in _INPUT_LOADER}
+def _in(file: str, *places: str) -> bool:
+    return any(file == place or file.startswith(f"{place.rstrip('/')}/") for place in places)
+
+
+def _refused_uses(file: str, text: str) -> list[str]:
+    """What *file* may not do outside the loader: no use of a database at all in the code of a run and in the assistant; no
+    opening of one elsewhere, where the value types and errors of spinedb-api are allowed."""
+    if _in(file, *_RUN_CODE):
+        return _database_uses(text)
+    if _in(file, _ASSISTANT):
+        return _database_uses(text, methods=False)
+    return _database_uses(text, modules=("sqlite3", "duckdb", "nodal_db"), methods=False)
+
+
+def test_nodal_db_is_imported_only_by_the_loader_of_its_files_and_duckdb_nowhere():
+    """``nodal_db`` is an optional package, and a file must not be opened in two ways at a time.  ``duckdb`` is for tests only."""
+    def importing(module: str) -> list[str]:
+        return [path.relative_to(ROOT).as_posix() for path in _tracked_python("flextool")
+                if any(use.split(": ")[1].split(".")[0] == module for use in
+                       _database_uses(path.read_text(encoding="utf-8"), modules=(module,), methods=False))]
+
+    assert importing("nodal_db") == ["flextool/input_data/nodal.py"]
+    assert importing("duckdb") == []
+
+
+def test_an_input_database_is_read_only_in_the_loader():
+    uses = {file: found for path in _tracked_python("flextool")
+            if (found := _refused_uses(file := path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8")))}
+    outside = {file: found for file, found in uses.items() if not _in(file, *_MAY_OPEN_A_DATABASE)}
     assert not outside, (
-        f"The input database, or a value type of spinedb-api, is used outside the loader: {outside}.  A run reads its input once, "
-        "in flextool/input_data/spine.py; take entities, values and definitions from the InputData of the run "
-        "(flextool/input_data/, docs/dev/architecture.md), and let the loader add what it does not have yet.")
-    idle = sorted(file for file in _INPUT_LOADER if not uses.get(file))
-    assert not idle, f"These files do not use the database: take them off _INPUT_LOADER: {idle}"
+        f"A database is opened, or in the code of a run and the assistant a type of spinedb-api used, outside the loader: {outside}.  "
+        "Everything that needs an input database takes it from flextool.input_data.load_input, with options for how much is read "
+        "(docs/dev/architecture.md); a run has loaded it already, the window keeps its facts in gui/input_facts.py and the "
+        "assistant in its InputDB.  Let the loader add what it does not have yet.  Something else than reading input data: "
+        "_MAY_OPEN_A_DATABASE, with the reason.")
+    idle = sorted(place for place in _MAY_OPEN_A_DATABASE if not any(_in(file, place) for file in uses))
+    assert not idle, f"Nothing here opens a database: take them off _MAY_OPEN_A_DATABASE: {idle}"
 
 
-def test_a_run_loads_its_input_in_one_place():
-    loads = {path.relative_to(ROOT).as_posix(): _loads(path.read_text(encoding="utf-8")) for path in _tracked_python(*_RUN_CODE)}
-    assert {file: count for file, count in loads.items() if count} == dict.fromkeys(_LOADS_THE_INPUT, 1), (
+def _database_writes(text: str) -> list[str]:
+    """Each mention of :data:`_DB_WRITERS` in the source *text*: imported, called or handed on."""
+    writes = []
+    for node in ast.walk(ast.parse(text)):
+        names = ([alias.name for alias in node.names] if isinstance(node, ast.ImportFrom)
+                 else [node.attr] if isinstance(node, ast.Attribute) else [])
+        writes += [f"{node.lineno}: {name}" for name in names if name in _DB_WRITERS]
+    return writes
+
+
+def test_an_input_database_is_written_only_by_the_writer():
+    writes = {path.relative_to(ROOT).as_posix(): found for path in _tracked_python("flextool")
+              if (found := _database_writes(path.read_text(encoding="utf-8")))}
+    outside = {file: found for file, found in writes.items() if not _in(file, *_MAY_WRITE_A_DATABASE)}
+    assert not outside, (
+        f"A Spine database is written outside the writer of input data: {outside}.  Give the changes to "
+        "flextool.input_writer.write_input: it replaces a value as a whole (import_data joins maps and arrays), checks them as a run "
+        "does, and writes all or nothing (docs/dev/architecture.md).  Something else than input data: _MAY_WRITE_A_DATABASE, with "
+        "the reason.")
+    idle = sorted(place for place in _MAY_WRITE_A_DATABASE if not any(_in(file, place) for file in writes))
+    assert not idle, f"Nothing here writes a database: take them off _MAY_WRITE_A_DATABASE: {idle}"
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ("def f(db):\n    db.commit_session('x')\n", ["2: commit_session"]),
+    ("def f(db):\n    db.purge_items('entity')\n", ["2: purge_items"]),
+    ("def f():\n    from spinedb_api import import_data as put\n", ["2: import_data"]),
+    ("import spinedb_api as api\n\n\ndef f(db):\n    return api.import_data(db)\n", ["5: import_data"]),
+    ("from flextool.input_writer import write_input\n\n\ndef f(db):\n    # No import_data.\n    db.add_entity(name='a')\n", []),
+])
+def test_a_write_to_a_database_is_found(text, found):
+    assert _database_writes(text) == found
+
+
+@pytest.mark.parametrize(("file", "text", "refused"), [
+    ("flextool/gui/new.py", "from flextool.update_flextool.db_handle import open_database_mapping\n", True),
+    ("flextool/input_writer/new.py", "from spinedb_api import Map\n", True),
+    ("flextool/gui/new.py", "def f(path):\n    import sqlite3\n", True),
+    ("flextool/cli/new.py", "import spinedb_api as api\n\n\ndef f(url):\n    return api.DatabaseMapping(url)\n", True),
+    ("flextool/gui/new.py", "from flextool.update_flextool.frozen import _connect_ro\n", True),
+    ("flextool/gui/new.py", "import functools\nimport spinedb_api as api\nopener = functools.partial(api.DatabaseMapping)\n", True),
+    ("flextool/gui/new.py", "import spinedb_api\nOpen = spinedb_api.DatabaseMapping\n", True),
+    ("flextool/gui/new.py", "import spinedb_api\n\n\ndef f(url):\n    return spinedb_api.export_data(url)\n", True),
+    ("flextool/gui/new.py", "import polars as pl\n\n\ndef f(q, con):\n    return pl.read_database(q, con)\n", True),
+    ("flextool/gui/new.py", "import polars as pl\n\n\ndef f(q, url):\n    return pl.read_database_uri(q, url)\n", True),
+    ("flextool/gui/new.py", "from flextool.input_data import load_input\nfrom spinedb_api import Map, SpineDBAPIError\n", False),
+    ("flextool/gui/new.py", "from flextool.update_flextool.frozen import read_db_version_ro\n", False),
+    ("flextool/engine/new.py", "from spinedb_api import Map\n", True),
+    ("flextool/assistant/new.py", "from spinedb_api import Map\n", True),
+    ("flextool/assistant/new.py", "def f(db):\n    return db.entity('node', ('west',))\n", False),
+    ("flextool/assistant_window.py", "from spinedb_api import Map\n", False),
+])
+def test_what_is_refused_where(file, text, refused):
+    assert bool(_refused_uses(file, text)) == refused
+
+
+def test_the_input_is_loaded_in_one_place():
+    loads = {path.relative_to(ROOT).as_posix(): _loads(path.read_text(encoding="utf-8"))
+             for path in _tracked_python(*_RUN_CODE, _ASSISTANT)}
+    assert {file: count for file, count in loads.items() if count} == {
+            **dict.fromkeys(_LOADS_THE_INPUT, 1), "flextool/input_data/__init__.py": 3}, (     # (load_input, for two formats, and load_when_free)
         "load_input reads the whole database again: a function of a run takes the InputData that the run has.  Only the files of "
         "_LOADS_THE_INPUT call it, once each.")
 
@@ -626,9 +771,8 @@ def test_a_run_loads_its_input_in_one_place():
     "def f(db):\n    return db.get_parameter_value_items()\n",
     "def f(db):\n    db.fetch_all('entity')\n",
     "def f(db_handle, url):\n    return db_handle.open_database_mapping(url)\n",
-    "from flextool.gui.solve_reader import read_scenario_solves\n",
-    "from flextool.update_flextool import db_values\n",
-    "from flextool.update_flextool.db_values import params_to_dict\n",
+    "from flextool.scenario_solves import read_scenario_solves\n",
+    "from flextool import scenario_solves\n",
     "from flextool.update_flextool.data_version import db_data_version\n",
     "def f(db):\n    return db.get_item('entity', id=1)\n",
     "def f(db):\n    return db.entity(entity_class_name='node', name='west')\n",
@@ -637,6 +781,11 @@ def test_a_run_loads_its_input_in_one_place():
 ])
 def test_a_read_of_the_database_is_found(text):
     assert _database_uses(text)
+
+
+def test_without_its_methods_only_the_imports_and_openers_of_a_database_count():
+    text = "def f(db, handle):\n    db.entity('node', ('west',))\n    from spinedb_api import Map\n    handle.open_read_only('a.sqlite')\n"
+    assert _database_uses(text, methods=False) == ["3: Map", "4: open_read_only"]
 
 
 def test_code_that_reads_the_input_object_is_not_refused():
@@ -683,6 +832,44 @@ def _uses_of_pandas(tree: ast.Module) -> list[tuple[int, str]]:
             continue
         hits += [(node.lineno, name) for name in names if name.split(".")[0] in _NOT_OURS or name in _POLARS_WITH_THEM]
     return hits
+
+
+_SOURCE_SUFFIX = re.compile(r"\*?\.(sqlite|xlsx|xlsm|xls|ods|duckdb)( \*\.\w+)*")
+
+
+def _suffix_tests(tree: ast.AST) -> list[int]:
+    """The lines that compare with the suffix (or the ``file_type``) of an input source, keep a list of them or look files up by one."""
+    lines = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            parts = [node.left, *node.comparators]
+            if any(isinstance(part, ast.Attribute) and part.attr == "file_type" for part in parts):
+                lines.add(node.lineno)
+        elif isinstance(node, (ast.Set, ast.Tuple, ast.List)):
+            parts = node.elts
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("endswith", "glob", "rglob"):
+            parts = node.args
+        else:
+            continue
+        lines |= {part.lineno for part in parts if isinstance(part, ast.Constant) and isinstance(part.value, str)
+                  and _SOURCE_SUFFIX.fullmatch(part.value)}
+    return sorted(lines)
+
+
+def test_only_source_kinds_tests_the_suffix_of_an_input_source():
+    texts = _sources("flextool/gui") | _sources("flextool/assistant") | _sources("flextool/project_package")
+    texts["flextool/project_paths.py"] = (ROOT / "flextool/project_paths.py").read_text(encoding="utf-8")
+    hits = [f"{rel}:{line}" for rel, text in texts.items() for line in _suffix_tests(ast.parse(text))]
+    assert not hits, (f"The suffix of an input source is tested at {hits}.  Ask what the source can do: `source.kind` or "
+                      "`source_kinds.kind_of(path)`, with a new field of SourceKind when none says it.")
+
+
+@pytest.mark.parametrize("line, found", [
+    ('name.endswith(".sqlite")', True), ('name.endswith((".xlsx", ".ods"))', True), ('path.suffix != ".sqlite"', True),
+    ('ext in {".ods"}', True), ('source.file_type == "sqlite"', True), ('folder.glob("*.sqlite")', True), ('[("Excel files", "*.xlsx *.ods")]', True),
+    ('f"{stem}.sqlite"', False), ('path.with_suffix(".xlsx")', False), ('name.endswith(".opt")', False)])
+def test_a_test_on_the_suffix_of_an_input_source_is_found(line, found):
+    assert bool(_suffix_tests(ast.parse(line))) is found
 
 
 def test_the_program_does_not_use_pandas_or_pyarrow():
@@ -845,7 +1032,8 @@ def _tracked_text_files() -> dict[str, str]:
     return texts
 
 
-@pytest.mark.parametrize("names, module", [(_NAMES_BEFORE_V90, "v90_names"), (_NAMES_BEFORE_V91, "v91")])
+@pytest.mark.parametrize("names, module", [(_NAMES_BEFORE_V90, "v90_names"), (_NAMES_BEFORE_V91, "v91")],
+                         ids=["v90_names", "v91"])
 def test_no_name_that_an_upgrade_replaced_is_left(names, module):
     left = {}
     for name, text in _tracked_text_files().items():

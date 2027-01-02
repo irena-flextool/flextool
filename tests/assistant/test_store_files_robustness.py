@@ -10,6 +10,7 @@ with bounded timeouts.  Expected values are worked out by hand from the docstrin
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import multiprocessing
 import os
@@ -141,39 +142,44 @@ def make_old(path: Path, seconds: float = 120.0) -> None:
 
 
 # --- macOS: EINVAL when the folder is removed while the lock file is created ---------------------------------------
-def _open_failing(monkeypatch, path: Path, times: int) -> list[int]:
-    """``os.open`` of *path* raises EINVAL *times* times, as macOS does when a purge removes the folder that moment
-    (CI of PR #362); the calls are counted."""
-    import errno
-
+def _open_failing(monkeypatch, path: Path, *codes: int, then: int = 0) -> list[int]:
+    """``os.open`` of *path* raises these error *codes* one after the other, as macOS does when a purge removes the folder that
+    moment, and after them *then* each time (0: it opens the file); the calls are counted."""
     real_open = os.open
     calls: list[int] = []
 
     def fake_open(file, flags, mode=0o777, *args, **kwargs):
         if Path(file) == path:
             calls.append(flags)
-            if len(calls) <= times:
-                raise OSError(errno.EINVAL, "Invalid argument", str(file))
+            if code := codes[len(calls) - 1] if len(calls) <= len(codes) else then:
+                raise OSError(code, os.strerror(code), str(file))
         return real_open(file, flags, mode, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", fake_open)
     return calls
 
 
-def test_a_lock_created_while_its_folder_is_removed_is_taken_on_the_second_try(tmp_path, monkeypatch):
+@pytest.mark.parametrize("codes", [(errno.EINVAL,), (errno.EINVAL,) * 5, (errno.ENOENT, errno.EINVAL), (errno.EINVAL, errno.ENOENT)])
+def test_a_lock_created_while_its_folder_is_removed_is_taken(tmp_path, monkeypatch, codes):
+    """One removal can answer several times, in either way."""
     lock = _files.PidLock(tmp_path / "conversations" / "p" / "c.json.lock")
-    calls = _open_failing(monkeypatch, lock.path, times=1)
+    calls = _open_failing(monkeypatch, lock.path, *codes)
     assert lock.try_acquire()
-    assert len(calls) == 2 and lock_data(lock.path)["token"] == lock.token
+    assert len(calls) == len(codes) + 1 and lock_data(lock.path)["token"] == lock.token
     lock.release()
 
 
 def test_an_einval_that_persists_is_raised(tmp_path, monkeypatch):
+    """After the time for which a file that another process uses is waited for too."""
+    fake = FakeClock()
+    monkeypatch.setattr(_files, "_sleep", fake.sleep)
+    monkeypatch.setattr(_files, "_clock", fake.clock)
     lock = _files.PidLock(tmp_path / "c.json.lock")
-    calls = _open_failing(monkeypatch, lock.path, times=2)
-    with pytest.raises(OSError, match="Invalid argument"):
+    calls = _open_failing(monkeypatch, lock.path, then=errno.EINVAL)
+    with pytest.raises(OSError, match=os.strerror(errno.EINVAL)):
         lock.try_acquire()
-    assert len(calls) == 2 and lock.token is None
+    assert sum(fake.waits) == pytest.approx(_files.SHARING_TOTAL, abs=0.011)
+    assert len(calls) == len(fake.waits) + 1 and lock.token is None
 
 
 # --- C5-2: Windows PermissionError on lock delete and create ------------------------------------------------------

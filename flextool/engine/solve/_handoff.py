@@ -119,8 +119,8 @@ class SolveHandoff:
     storage_level_plan: pl.DataFrame | None = None
 
     # The CO2 plan of the groups with co2_max_nested_method cap_from_upper_level for the periods of this solve's
-    # plans_to_lower_solve_periods: the cumulative tonnes from the start of the period to the end of each step
-    # ``[group, period, step, value]`` (start 0), and the unused allowance ``[group, period, unused, carried, weight,
+    # plans_to_lower_solve_periods: the cumulative tonnes from this solve's first step of the period to the end of each
+    # step ``[group, period, step, value]`` (start 0), and the unused allowance, with what was realized before this solve ``[group, period, unused, carried, weight,
     # years, total, position, at_end, above, rounding]`` (total true: a co2_max_cumulative row, up to the end of the period).  Producer: ``build_handoff_from_solution``
     # (``_handoff_co2.co2_plan``); consumer: ``solve._run_model._nested_co2`` (the CO2 limits of each roll of a
     # solve this solve contains).  Not carriers.

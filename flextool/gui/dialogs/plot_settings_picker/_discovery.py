@@ -4,34 +4,26 @@ the entities of the solved dispatch output (input DB fallback), merged add-only 
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
 from flextool import project_paths
+from flextool.gui import input_facts
 from flextool.gui.dialogs.plot_settings_picker._helpers import _CATEGORY_SECTIONS, logger
-from flextool.sqlite_url import sqlite_url_string
 
 
 class _PickerDiscovery:
     """Discovery and add-only merge of scenarios, categories and entities (mixin of :class:`PlotSettingsPicker`)."""
 
     # ── Entity discovery (on-open seeding) ────────────────────────
-    def _discover_input_dbs(self) -> list[str]:
-        """Return ``sqlite:///`` URLs for the project's input/intermediate DBs.
+    def _discover_input_dbs(self) -> list[Path]:
+        """The databases that the project's input sources are read from, of every kind and external ones too, as far as they
+        are there (``InputSourceManager.database_paths``).  The project is the settings file's folder."""
+        from flextool.gui.input_sources import InputSourceManager
+        from flextool.gui.settings_io import load_project_settings
 
-        The project root is the settings file's parent directory.  Every
-        ``*.sqlite`` under ``<project>/input_sources`` and
-        ``<project>/intermediate`` is a candidate input DB; URLs are
-        returned in a stable (sorted) order so the union is deterministic.
-        """
-        project_root = self._settings_path.parent
-        urls: list[str] = []
-        for sub in ("input_sources", "intermediate"):
-            db_dir = project_root / sub
-            if not db_dir.is_dir():
-                continue
-            for path in sorted(db_dir.glob("*.sqlite")):
-                if path.is_file() and project_paths.is_used(path):
-                    urls.append(sqlite_url_string(path))
-        return urls
+        project = self._settings_path.parent
+        paths = InputSourceManager(project, load_project_settings(project)).database_paths()
+        return [path for path in paths if path.is_file()]
 
     def _discover_scenario_names(self) -> list[str]:
         """Executed-scenario folder names under ``<project>/output_parquet``.
@@ -247,35 +239,28 @@ class _PickerDiscovery:
 
         * Names: the dispatch entities of the solved ``output_parquet`` (:meth:`_read_dispatch_names` — what the
           plots draw); only when there is NO dispatch output (a project not solved yet) the input DBs
-          (:meth:`_discover_input_dbs` + :meth:`_fetch_entity_union`), without std devs (new entries then order by
-          name).
+          (:meth:`_discover_input_dbs`), without std devs (new entries then order by name).
         * Std devs (:meth:`_std_of_new_names`): only for the names the file's sections (*known*, ``{class ->
           names}``) lack, the one-time order of new entries.
         * Aggregators: the parquet ``group_aggregate`` flowGroups ∪ every input-DB flowGroup whose
-          ``flow_aggregator`` is ``dispatch_plots_only`` or ``both``
-          (:func:`~flextool.scenario_comparison.input_entity_colors.fetch_flow_aggregator_flowgroups`); a DB that
-          cannot be read is logged and skipped.  The set is the flowGroup tab's display filter.
+          ``flow_aggregator`` is ``dispatch_plots_only`` or ``both``.  The set is the flowGroup tab's display filter.
+
+        The names of an input DB come from :func:`flextool.gui.input_facts.plot_names`; one that cannot be read is
+        skipped.
         """
         per_class, folders = self._read_dispatch_names()
         aggregators = set(per_class["flowGroup"])
-        urls = self._discover_input_dbs()
+        inputs = [names for path in self._discover_input_dbs() if (names := input_facts.plot_names(path)) is not None]
         if any(per_class.values()):
             new = {name for cls, names in per_class.items() for name in names - known.get(cls, set())}
             std_by_entity = self._std_of_new_names(new, folders)
         else:
+            from flextool.scenario_comparison.input_entity_colors import RELEVANT_ENTITY_CLASSES
+
             std_by_entity = {}
-            try:
-                per_class = self._fetch_entity_union(urls)
-            except Exception as exc:  # an input DB that cannot be read: no names, the aggregators still read
-                logger.warning("Entity discovery from the input databases failed: %s", exc)
-
-        from flextool.scenario_comparison.input_entity_colors import fetch_flow_aggregator_flowgroups
-
-        for url in urls:
-            try:
-                aggregators |= fetch_flow_aggregator_flowgroups(url)
-            except Exception as exc:  # per-DB read must not break the filter
-                logger.warning("flow_aggregator read failed for %s: %s", url, exc)
+            per_class = {cls: set().union(*(names.entities[cls] for names in inputs)) for cls in RELEVANT_ENTITY_CLASSES}
+        for names in inputs:
+            aggregators |= names.dispatch_flow_groups
         return per_class, std_by_entity, aggregators
 
     def _merge_discovered(
@@ -312,28 +297,6 @@ class _PickerDiscovery:
         if changed:
             data["entities"] = entities
         return changed
-
-    def _fetch_entity_union(self, db_urls: list[str]) -> dict[str, set[str]]:
-        """Union per-class entity names across every input DB (one open each).
-
-        Reuses
-        :func:`flextool.scenario_comparison.input_entity_colors.fetch_entities_by_class`
-        — one :class:`DatabaseMapping` open per DB — and unions the returned
-        per-class name sets across DBs.
-        """
-        from flextool.scenario_comparison.input_entity_colors import (
-            RELEVANT_ENTITY_CLASSES,
-            fetch_entities_by_class,
-        )
-
-        union: dict[str, set[str]] = {
-            cls: set() for cls in RELEVANT_ENTITY_CLASSES
-        }
-        for url in db_urls:
-            per_db = fetch_entities_by_class(url)
-            for cls, names in per_db.items():
-                union[cls].update(names)
-        return union
 
     # NOTE: there is deliberately no "Refresh from DB" action any more.  The
     # on-open discovery (:meth:`_merge_entities_from_sources`) already seeds

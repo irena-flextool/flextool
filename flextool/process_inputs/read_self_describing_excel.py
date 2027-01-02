@@ -15,7 +15,9 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from openpyxl.utils import get_column_letter
 
 from flextool.process_inputs.cell_workbook import open_cell_workbook
 
@@ -89,10 +91,27 @@ EMPTY_MARKER = "(empty)"
 _MARKERS = (NULL_MARKER, EMPTY_MARKER)
 
 
-def _description_record(entity_class: str, entity_byname: tuple[str, ...], description: str) -> dict[str, Any]:
+class Cell(NamedTuple):
+    """A cell of a workbook, for messages; row and column from 0."""
+
+    sheet: str
+    row: int
+    column: int
+
+    @property
+    def name(self) -> str:
+        return f"{get_column_letter(self.column + 1)}{self.row + 1}"
+
+    def __str__(self) -> str:
+        return f"sheet '{self.sheet}', cell {self.name}"
+
+
+def _description_record(entity_class: str, entity_byname: tuple[str, ...], description: str,
+                        cell: tuple[int, int]) -> dict[str, Any]:
     """The record of an entity's description (an ``entity description`` cell)."""
     return {"alternative": None, "entity_class": entity_class, "entity_byname": entity_byname,
-            "param_name": ENTITY_DESCRIPTION, "value": description, "index_value": None, "index_name": None}
+            "param_name": ENTITY_DESCRIPTION, "value": description, "index_value": None, "index_name": None,
+            "cell": cell}
 
 
 def _record_index(val: str, index_val: str | None) -> str | None:
@@ -782,8 +801,8 @@ def parse_scenario_sheet(ws: SheetGrid) -> SheetData:
     if not scenario_names:
         return data
     # Every named scenario, also one without alternatives: a description record (its text from the description row)
-    for scenario_name in scenario_names.values():
-        data.records.append({
+    for c, scenario_name in scenario_names.items():
+        data.records.append({"cell": (1, c),
             "entity_class": "scenario", "entity_byname": (scenario_name,), "param_name": SCENARIO_DESCRIPTION,
             "alternative": None, "value": None, "index_value": None, "index_name": None,
         })
@@ -802,13 +821,14 @@ def parse_scenario_sheet(ws: SheetGrid) -> SheetData:
             if not alt_name:
                 continue
             if is_description:
-                data.records.append({
+                data.records.append({"cell": (r, c),
                     "entity_class": "scenario", "entity_byname": (scenario_name,), "param_name": SCENARIO_DESCRIPTION,
                     "alternative": None, "value": alt_name, "index_value": None, "index_name": None,
                 })
                 continue
 
             data.records.append({
+                "cell": (r, c),
                 "entity_class": "scenario",
                 "entity_byname": (scenario_name,),
                 "param_name": row_label,
@@ -970,11 +990,13 @@ def _extract_stochastic(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
         if not alt or entity is None or not pname:
             continue
         entity_class, entity_byname = entity
+        cell: tuple[int, int] | None = None     # the first of the value: all its records share it
 
         for r in range(meta.data_start_row, max_row):
             val = _cell_value(ws, r, c)
             if not val:
                 continue
+            cell = cell or (r, c)
             # Read all index levels for this row.
             level_vals: list[tuple[str, str | None]] = []
             for col_idx, axis in meta.stoch_index_cols:
@@ -984,7 +1006,7 @@ def _extract_stochastic(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
                 data.records.append({
                     "alternative": alt, "entity_class": entity_class.class_name, "entity_byname": entity_byname,
                     "param_name": pname, "value": _convert_value(val, leaf_dtype),
-                    "index_value": _record_index(val, None), "index_name": None, "data_type": leaf_dtype,
+                    "index_value": _record_index(val, None), "index_name": None, "data_type": leaf_dtype, "cell": cell,
                 })
                 continue
             # A row missing any index level is malformed — skip it.
@@ -1001,6 +1023,7 @@ def _extract_stochastic(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
                 "index_value": level_vals[-1][1],
                 "index_name": level_vals[-1][0],
                 "data_type": leaf_dtype,
+                "cell": cell,
             }
             if len(level_vals) > 1:
                 record["extra_index_values"] = level_vals[:-1]
@@ -1090,8 +1113,9 @@ class SheetData:
     #                            entity_existence (bool or None)
     records: list[dict[str, Any]] = field(default_factory=list)
 
-    # Entity relationships (for link sheets): list of entity_byname tuples
+    # Entity relationships (for link sheets): list of entity_byname tuples, and the (0-based) row of each
     link_entities: list[tuple[str, ...]] = field(default_factory=list)
+    link_rows: list[int] = field(default_factory=list)
 
 
 def extract_sheet_data(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
@@ -1202,7 +1226,8 @@ def _extract_standard(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
         row_has_data = False
         description = _cell_value(ws, r, meta.entity_description_col) if meta.entity_description_col is not None else ""
         if description:
-            data.records.append(_description_record(entity_class.class_name, entity_byname, description))
+            data.records.append(_description_record(entity_class.class_name, entity_byname, description,
+                                                    (r, meta.entity_description_col or 0)))
         for c, pname in meta.param_cols.items():
             if pname == ENTITY_EXISTENCE:
                 continue  # already handled
@@ -1242,6 +1267,7 @@ def _extract_standard(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
                 "index_value": _record_index(val, index_val),
                 "index_name": meta.index_names.get(c) or meta.index_name,
                 "data_type": dtype,
+                "cell": (r, c),
             }
             if extra_index_values:
                 record["extra_index_values"] = list(extra_index_values)
@@ -1258,6 +1284,7 @@ def _extract_standard(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
                 "value": entity_existence,
                 "index_value": None,
                 "index_name": None,
+                "cell": (r, meta.entity_existence_col),
             })
             row_has_data = True
 
@@ -1278,6 +1305,7 @@ def _extract_standard(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
                 "value": None,
                 "index_value": None,
                 "index_name": None,
+                "cell": (r, entity_col),
             })
 
     return data
@@ -1307,9 +1335,11 @@ def _extract_link(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
         if byname not in linked:  # an entity has one row per alternative that sets its activity
             linked.add(byname)
             data.link_entities.append(byname)
+            data.link_rows.append(r)
         description = _cell_value(ws, r, meta.entity_description_col) if meta.entity_description_col is not None else ""
         if description and entity_class:
-            data.records.append(_description_record(entity_class, byname, description))
+            data.records.append(_description_record(entity_class, byname, description,
+                                                    (r, meta.entity_description_col or 0)))
         if meta.alt_col is not None and meta.entity_existence_col is not None and entity_class:
             alt = _cell_value(ws, r, meta.alt_col)
             existence = _cell_value(ws, r, meta.entity_existence_col)
@@ -1318,7 +1348,7 @@ def _extract_link(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
                                             col_1based=meta.entity_existence_col + 1, field_name="entity existence")
                 data.records.append({"alternative": alt, "entity_class": entity_class, "entity_byname": byname,
                                      "param_name": ENTITY_EXISTENCE, "value": active, "index_value": None,
-                                     "index_name": None})
+                                     "index_name": None, "cell": (r, meta.entity_existence_col)})
 
     return data
 
@@ -1410,6 +1440,7 @@ def _extract_transposed(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
         col_dtype = meta.data_types.get(c) or triplet_dtype
 
         # Read time-indexed data
+        cell: tuple[int, int] | None = None     # the first of the value: all its records share it
         for r in range(meta.data_start_row, max_row):
             index_val = _cell_value(ws, r, 0) if meta.index_col_transposed == 0 else None
             val = _cell_value(ws, r, c)
@@ -1418,6 +1449,7 @@ def _extract_transposed(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
 
             # The column / triplet data type converts the value: a string series of numeric-looking entries
             # (``"01"``) stays a string.
+            cell = cell or (r, c)
             value_dtype = col_dtype or "string"
             converted = _convert_value(val, value_dtype)
             data.records.append({
@@ -1429,6 +1461,7 @@ def _extract_transposed(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
                 "index_value": _record_index(val, index_val),
                 "index_name": meta.index_names.get(c) or meta.index_name,
                 "data_type": col_dtype,
+                "cell": cell,
             })
 
     return data

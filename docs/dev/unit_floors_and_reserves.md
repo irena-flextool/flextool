@@ -499,7 +499,7 @@ with the orientation of `nodeBalance_eq` (into the arc's source, out of its sink
    turned a `regular` connection one-way. Now every reader of `delay`
    reads `unit.delay` only (`input_derivation/_specs.py` delay tables,
    `input_derivation/_process_method.py` (the process classification the
-   engine reads), `_derived._delay._delay_distributions_from_source`,
+   engine reads), `_derived._delay.delay_weights`,
    `_projection._topology.process_delayed`), so a connection is modelled as
    if no delay were set, and `_validators.validate_connection_delay` warns
    once per connection with a non-zero delay

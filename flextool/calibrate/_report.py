@@ -31,6 +31,7 @@ import csv
 from pathlib import Path
 
 from flextool.calibrate._loop import CalibResult, IterRecord
+from flextool.calibrate._rescue_files import EARLIER_FILENAME, MARGINS_FILENAME, remove_left
 
 # CSV column orders — pinned here so both the writer and any downstream
 # consumer (and the tests) agree on the exact schema.
@@ -91,13 +92,16 @@ def write_report(result: CalibResult, *, out_dir: Path) -> list[Path]:
     Emits :data:`LONG_FILENAME` (per-``(iteration, node)``) and
     :data:`SUMMARY_FILENAME` (per-iteration) into *out_dir*, creating it if
     needed.  Rows are ordered iterations ascending then nodes sorted, so the
-    output is byte-deterministic for a given result.
+    output is byte-deterministic for a given result.  The files with margins
+    that an earlier calibration, which did not finish, left there go.
 
     Returns the two written paths in ``[long, summary]`` order.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     flagged = set(result.guard_flagged_nodes)
+
+    remove_left(out_dir / MARGINS_FILENAME, out_dir / EARLIER_FILENAME)
 
     long_path = out_dir / LONG_FILENAME
     with long_path.open("w", newline="", encoding="utf-8") as fh:

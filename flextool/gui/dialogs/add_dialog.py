@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import sys
 import threading
 import tkinter as tk
@@ -10,15 +9,16 @@ import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import ttk
 
-from flextool import project_paths
+from flextool import project_paths, source_files
 from flextool._child_python import SAFE_PATH_FLAG
 from flextool._resources import package_data_path
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.dialogs.file_picker import FilePickerDialog
-from flextool.gui.input_sources import SUPPORTED_EXTENSIONS
 from flextool.gui.project_utils import get_projects_dir
+from flextool.gui.source_copy import copy_source
 from flextool.safe_names import typed_name_problem
+from flextool.source_kinds import NODAL, XLSM, XLSX, is_nodal_file, kind_of, kind_of_file, listed_kinds, patterns, source_filetypes, suffixes_text
 from flextool.sqlite_url import sqlite_url_string
 
 logger = logging.getLogger(__name__)
@@ -65,11 +65,13 @@ def _tell_unknown_excel(parent: tk.Misc, filename: str) -> None:
     )
 
 
-def _ask_replace(parent: tk.Misc, filename: str, when: str = "Replacing it deletes the old one.") -> bool:
-    """#67: True when the user agrees to replace *filename* in input_sources."""
+def _ask_replace(parent: tk.Misc, dest: Path, when: str = "Replacing it deletes the old one.") -> bool:
+    """#67: True when the user agrees to replace the file *dest* in input_sources."""
+    if dest.is_symlink():
+        when = f"It is a link to {os.path.realpath(dest)}, which stays as it is: the new file takes the place of the link."
     return message_box.ask(
         parent, "Replace the existing file?",
-        f"'{filename}' is already in this project's input sources. {when}",
+        f"'{dest.name}' is already in this project's input sources. {when}",
         buttons=(("Replace", "replace"), ("Cancel", None)), kind="danger",
     ) == "replace"
 
@@ -101,14 +103,18 @@ def _listed_or_tell(parent: tk.Misc, filename: str) -> bool:
 
 
 def _supported_or_tell(parent: tk.Misc, path: Path) -> bool:
-    """True when *path* has an input-source extension the project lists (``input_sources.SUPPORTED_EXTENSIONS``);
+    """True when *path* is of a kind that the project lists (``source_kinds``);
     otherwise say which ones and return False (a ``.xlsm`` that is not a FlexTool 2.x file, say, which would
     otherwise sit in the project unlisted)."""
-    if path.suffix.lower() in SUPPORTED_EXTENSIONS:
+    if kind_of(path).listed:
         return True
+    if is_nodal_file(path):
+        message_box.tell(parent, "Give the file another name", f"'{path.name}' is a nodal-db file. In a project its name ends "
+                         f"with {NODAL.suffixes[0]}: rename it and add it again.", kind="warning", docs=_DOCS_SOURCES)
+        return False
     message_box.tell(
         parent, "FlexTool does not read this file",
-        f"'{path.name}' is not a FlexTool input source: FlexTool reads .xlsx, .ods and .sqlite files.",
+        f"'{path.name}' is not a FlexTool input source: FlexTool reads {suffixes_text(listed_kinds())} files.",
         "Save it as a .xlsx workbook and add that.",
         kind="warning", docs=_DOCS_SOURCES,
     )
@@ -135,7 +141,7 @@ def _check_new_name(parent: tk.Misc, name: str, dest: Path) -> bool:
     # The typed name with the extension (``dest.name`` of ``input_sources/../x.sqlite`` would be ``x.sqlite``).
     if not _typed_name_or_tell(parent, name + dest.suffix) or not _listed_or_tell(parent, dest.name):
         return False
-    if dest.exists():
+    if os.path.lexists(dest):
         message_box.tell(
             parent, "Choose another file name", f"'{dest.name}' is already in this project's input sources.",
             kind="warning",
@@ -194,7 +200,7 @@ def ask_old_flextool_master(
             title="Select FlexTool 2.0 master workbook (with sensitivity definitions)",
             initialdir=str(initial_dir),
             filetypes=[
-                ("Old FlexTool Excel", "*.xlsm *.xlsx"),
+                ("Old FlexTool Excel", patterns([XLSM, XLSX])),
                 ("All files", "*"),
             ],
             multiple=False,
@@ -220,7 +226,7 @@ def _ask_migration_choice(
         ``"sqlite"`` to convert to Spine DB, ``"excel"`` to migrate and
         keep as Excel, or ``"cancel"`` to do nothing (Cancel, Escape and the window button).
     """
-    if filename.lower().endswith(".xlsx"):
+    if kind_of(filename).rewritten:
         how = ("Convert it to a database (recommended: the database editor can open it), or update the Excel file. "
                "This changes the copy in the project; the file you chose stays as it is.")
         buttons = (("Convert to database", "sqlite"), ("Update Excel", "excel"), ("Cancel", None))
@@ -462,12 +468,7 @@ class AddDialog(tk.Toplevel):
             self,
             title="Select input source files",
             initialdir=str(initial_dir),
-            filetypes=[
-                ("FlexTool inputs", "*.xlsx *.ods *.sqlite"),
-                ("Excel files", "*.xlsx *.ods"),
-                ("SQLite databases", "*.sqlite"),
-                ("All files", "*"),
-            ],
+            filetypes=source_filetypes(),
             multiple=True,
             width=main_window_width,
             height=int(screen_height * 0.75),
@@ -507,6 +508,7 @@ class AddDialog(tk.Toplevel):
         from flextool.process_inputs import (
             detect_excel_format, ExcelFormat, CURRENT_FLEXTOOL_DB_VERSION,
         )
+        from flextool.update_flextool.database_copy import DatabaseCopyError
 
         errors: list[str] = []
         copied_names: list[str] = []
@@ -514,7 +516,7 @@ class AddDialog(tk.Toplevel):
             # Validate Excel files before copying
             needs_migration = False
             migration_choice: str | None = None
-            if fp.suffix.lower() in (".xlsx", ".xlsm", ".ods"):
+            if kind_of_file(fp).workbook:
                 info = detect_excel_format(fp)
 
                 if info.format == ExcelFormat.OLD_V2:
@@ -562,11 +564,14 @@ class AddDialog(tk.Toplevel):
             if not _listed_or_tell(self, name):
                 continue
             dest = self._input_dir / name
-            if dest.exists() and not _ask_replace(self, name):
+            if os.path.lexists(dest) and not _ask_replace(self, dest):
                 continue
             try:
-                shutil.copy2(str(fp), str(dest))
+                copy_source(fp, dest)
                 copied_names.append(name)
+            except DatabaseCopyError as exc:
+                message_box.tell(self, "The file cannot be copied now", str(exc), "Then add it again.", kind="warning")
+                continue
             except OSError as exc:
                 errors.append(f"{fp.name}: {exc}")
                 logger.error("Failed to copy %s: %s", fp, exc)
@@ -632,12 +637,7 @@ class AddDialog(tk.Toplevel):
             self,
             title="Select external input source files",
             initialdir=str(initial_dir),
-            filetypes=[
-                ("FlexTool inputs", "*.xlsx *.ods *.sqlite"),
-                ("Excel files", "*.xlsx *.ods"),
-                ("SQLite databases", "*.sqlite"),
-                ("All files", "*"),
-            ],
+            filetypes=source_filetypes(),
             multiple=True,
             width=main_window_width,
             height=int(screen_height * 0.75),
@@ -672,7 +672,7 @@ class AddDialog(tk.Toplevel):
         errors: list[str] = []
         added_names: list[str] = []
         for fp in outside:
-            if fp.suffix.lower() in (".xlsx", ".xlsm", ".ods"):
+            if kind_of_file(fp).workbook:
                 info = detect_excel_format(fp)
                 if info.format == ExcelFormat.OLD_V2:
                     _tell_ft2_file(self, fp.name)
@@ -758,9 +758,9 @@ class AddDialog(tk.Toplevel):
                 initialize_database,
             )
             from flextool.export_to_tabular.export_to_excel import export_to_excel
-            from flextool.export_to_tabular.db_reader import read_database
             from flextool.export_to_tabular.sheet_config import load_settings
             from flextool.gui.dialogs.group_picker import GroupPickerDialog
+            from flextool.input_data import load_input
 
             # Create a temporary sqlite from the JSON template
             with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
@@ -769,11 +769,11 @@ class AddDialog(tk.Toplevel):
 
             # Read parameter groups + required list, then ask the user
             db_url = sqlite_url_string(tmp_sqlite)
-            dc = read_database(db_url)
+            source = load_input(db_url, alternatives="all", parameters="names", classes=[]).whole.details
             settings = load_settings()
             groups = [
-                {"name": name, **meta}
-                for name, meta in dc.parameter_groups.items()
+                {"name": name, **group._asdict()}
+                for name, group in source.parameter_groups.items()
             ]
             required = settings.get("required_groups", []) or []
 
@@ -864,7 +864,7 @@ class AddDialog(tk.Toplevel):
             title="Select FlexTool 2.0 input data file",
             initialdir=str(initial_dir),
             filetypes=[
-                ("Old FlexTool Excel", "*.xlsm *.xlsx"),
+                ("Old FlexTool Excel", patterns([XLSM, XLSX])),
                 ("All files", "*"),
             ],
             multiple=False,
@@ -887,8 +887,8 @@ class AddDialog(tk.Toplevel):
             return
         dest = self._input_dir / dest_name
 
-        if dest.exists() and not _ask_replace(
-            self, dest_name, "The converted database replaces it when the conversion has succeeded.",
+        if os.path.lexists(dest) and not _ask_replace(
+            self, dest, "The converted database replaces it when the conversion has succeeded.",
         ):
             return
 
@@ -947,7 +947,7 @@ class AddDialog(tk.Toplevel):
                             f"\nConversion failed (exit code {rc}).",
                         )
                     else:
-                        os.replace(work, dest)
+                        source_files.put_in_place(work, dest)
                         mgr.append_stdout(
                             job.job_id, f"Input source '{dest_name}' is ready.")
                 except Exception as exc:
@@ -983,7 +983,7 @@ class AddDialog(tk.Toplevel):
                     alternative_name=_OLD_FLEX_ALTERNATIVE,
                     master=str(master_path) if master_path is not None else None,
                 )
-                os.replace(work, dest)
+                source_files.put_in_place(work, dest)
             except Exception as exc:
                 logger.error("Old FlexTool conversion failed: %s", exc, exc_info=True)
                 message_box.tell(

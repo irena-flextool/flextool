@@ -27,7 +27,9 @@ job kind is funnelled through a single module-global FIFO worker
 (lighter, but serialized for the same simplicity) likewise. The cap is the
 runner, not an incidental side effect — submitting M jobs enqueues M callables
 that the one worker thread drains sequentially. Separate runners for RP and
-calibration mean the two kinds don't block each other, only themselves.
+calibration mean the two kinds don't block each other, only themselves; but a
+calibration waits for the RP jobs that were queued before it for its scenario,
+and does not run when one of them failed (:func:`_failed_before`).
 
 Each job is listed PENDING in the execution window when it is queued
 (``add_auxiliary_job(pending=True)``), and its callable starts it only through
@@ -61,7 +63,7 @@ import re
 import shutil
 import tempfile
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -112,15 +114,10 @@ class RpJobSpec:
     solves: Sequence[str] = field(default_factory=list)
     alternative_name: str | None = None
     alternative_description: str | None = None
-    # Optional post-success hook, invoked with this spec's ``scenario`` AFTER
-    # the RP subprocess exits 0 and the job is finalised SUCCESS. The dialog
-    # uses it to append the freshly written RP alternative onto the scenario's
-    # stack (``add_alternative_to_scenario``) — a step that must NOT run before
-    # the async subprocess finishes, or "Run calibrations" would not see the
-    # new periods. It runs on the RP worker thread (off the Tk thread); any
-    # exception it raises is caught and streamed into the job log rather than
-    # crashing the worker (see ``_run_aux_subprocess``).
-    on_success: Callable[[str], None] | None = None
+    # Where the alternative goes, in one write with the selection: into the
+    # scenario, into a copy of it with this name, or (neither) nowhere.
+    add_to_scenario: bool = False
+    new_scenario: str | None = None
 
 
 @dataclass
@@ -283,6 +280,20 @@ _CALIBRATE_RUNNER = _SerialRunner("flextool-calibrate")
 _RP_RUNNER = _SerialRunner("flextool-rp")
 
 
+@dataclass
+class _Queued:
+    """A job on a runner; *done* is set when the runner is through with it, also when it never started."""
+
+    job: ExecutionJob
+    done: threading.Event = field(default_factory=threading.Event)
+
+
+#: The last selection that was queued for a scenario, by database and scenario: a calibration that is queued before it is done
+#: waits for it.
+_SELECTIONS: dict[tuple[str, str], _Queued] = {}
+_LOOK_EVERY_S = 0.1
+
+
 # --------------------------------------------------------------------------- #
 # The worker body: run one aux-job subprocess to completion
 # --------------------------------------------------------------------------- #
@@ -295,16 +306,42 @@ def _queue_aux_job(
     action_key: str,
     argv: list[str],
     cwd: str,
-    on_success: Callable[[], None] | None = None,
     graceful_stop: bool = False,
-) -> None:
+    after: _Queued | None = None,
+) -> _Queued:
     """List the job PENDING now and queue its run on *run* (see the module docstring).  *graceful_stop*: the
-    process ends cleanly on its stop file (a calibration), so a stop waits for it before killing it."""
+    process ends cleanly on its stop file (a calibration), so a stop waits for it before killing it.  *after*: the
+    job that it waits for."""
     job = mgr.add_auxiliary_job(JobType.OUTPUT_ACTION, display_name, action_key, pending=True)
     # Mark exempt from the memory watchdog (long run, no cap estimate).
     job.watchdog_exempt = True
     job.graceful_stop = graceful_stop
-    run.submit(lambda: _run_aux_subprocess(mgr, job, argv=argv, cwd=cwd, on_success=on_success))
+    queued = _Queued(job)
+
+    def work() -> None:
+        try:
+            _run_aux_subprocess(mgr, job, argv=argv, cwd=cwd, after=after)
+        finally:
+            queued.done.set()
+
+    run.submit(work)
+    return queued
+
+
+def _failed_before(mgr: ExecutionManager, job: ExecutionJob, after: _Queued | None) -> bool:
+    """Wait until the job *after* is done; whether it did not succeed, which the log of *job* then tells and which ends *job*."""
+    if after is None:
+        return False
+    while not after.done.wait(_LOOK_EVERY_S) and job.status is JobStatus.PENDING:
+        pass
+    if job.status is not JobStatus.PENDING or after.job.status is JobStatus.SUCCESS:
+        return False            # (one that was stopped while it waited is not started, and says nothing)
+    if mgr.start_auxiliary_job(job):
+        mgr.append_stdout(job.job_id, f"Not started: the job '{after.job.display_name}', which was queued before it, did not succeed, so the "
+                                      "scenario does not have the new representative periods. Run that job again before the calibration; or "
+                                      "start the calibration again to use the periods that the scenario has.")
+        mgr.finish_job(job.job_id, False)
+    return True
 
 
 def _run_aux_subprocess(
@@ -313,7 +350,7 @@ def _run_aux_subprocess(
     *,
     argv: list[str],
     cwd: str,
-    on_success: Callable[[], None] | None = None,
+    after: _Queued | None = None,
 ) -> None:
     """Start the queued auxiliary *job*, run ``argv`` as a subprocess, stream + finalise.
 
@@ -325,12 +362,9 @@ def _run_aux_subprocess(
     worker thread. A nonzero exit (including the known intermittent exit-144)
     finalises FAILED with the streamed log left intact.
 
-    ``on_success`` (optional) is a zero-arg callable run AFTER the job is
-    finalised SUCCESS, on this same worker thread. It is where post-run wiring
-    (e.g. appending the RP alternative to the scenario stack) belongs, so it
-    cannot run before the subprocess has actually finished. Its own failure is
-    caught and streamed into the job log — it never propagates out of the
-    worker and never flips the already-recorded SUCCESS.
+    A calibration waits for the selection *after*, which was queued before it
+    for its scenario, and fails without a start when that did not succeed: it
+    would size the investments on other periods than the user asked for.
 
     The process gets ``FLEXTOOL_RUN_STOP_FILE`` (a file in a private folder of
     its own), which every ``flextool-run`` supervisor it starts inherits: a
@@ -339,7 +373,7 @@ def _run_aux_subprocess(
     started, its stop thread owns the folder and removes it; otherwise this
     worker removes it at the end.
     """
-    if not mgr.start_auxiliary_job(job):
+    if _failed_before(mgr, job, after) or not mgr.start_auxiliary_job(job):
         return
     display_name = job.display_name
 
@@ -384,18 +418,6 @@ def _run_aux_subprocess(
         if stop_dir is not None and not stop_started:
             shutil.rmtree(stop_dir, ignore_errors=True)
         mgr.finish_job(job.job_id, success)
-
-    # Post-success wiring runs only after a clean, finalised success. A
-    # failure here is surfaced in the job log (not raised) so a broken scenario
-    # hand-off is visible without killing the worker or the other queued jobs.
-    if success and on_success is not None:
-        try:
-            on_success()
-        except Exception as exc:
-            logger.exception("Post-success hook for '%s' failed", display_name)
-            mgr.append_stdout(
-                job.job_id, f"Post-run wiring failed: {exc}"
-            )
 
 
 # --------------------------------------------------------------------------- #
@@ -455,19 +477,14 @@ def launch_rp_jobs(
             solves=list(spec.solves),
             alternative_name=spec.alternative_name,
             alternative_description=spec.alternative_description,
+            add_to_scenario=spec.add_to_scenario,
+            new_scenario=spec.new_scenario,
         )
         display_name = f"RP: {spec.scenario}"
         action_key = f"rp:{spec.scenario}"
-        # Bind the spec's (scenario)->None hook into the zero-arg callable the
-        # worker invokes, capturing this spec's scenario name. ``None`` when no
-        # hook was supplied.
-        hook = spec.on_success
-        scenario = spec.scenario
-        on_success = (
-            (lambda h=hook, s=scenario: h(s)) if hook is not None else None
-        )
-        _queue_aux_job(mgr, run, display_name=display_name, action_key=action_key, argv=argv, cwd=cwd,
-                       on_success=on_success)
+        queued = _queue_aux_job(mgr, run, display_name=display_name, action_key=action_key, argv=argv, cwd=cwd)
+        if spec.add_to_scenario or spec.new_scenario is not None:
+            _SELECTIONS[spec.db_url, spec.new_scenario or spec.scenario] = queued
 
 
 def launch_calibration_jobs(
@@ -514,6 +531,7 @@ def launch_calibration_jobs(
         )
         display_name = f"Calibrate: {spec.scenario}"
         action_key = f"calibrate:{output_subdir}"
+        selection = _SELECTIONS.get((spec.db_url, spec.scenario))
         # The calibrator ends cleanly on its stop file (it puts the earlier calibration back): a stop waits.
         _queue_aux_job(mgr, run, display_name=display_name, action_key=action_key, argv=argv, cwd=cwd,
-                       graceful_stop=True)
+                       graceful_stop=True, after=None if selection is None or selection.done.is_set() else selection)

@@ -80,6 +80,8 @@ def build_rp_command(
     solves: Sequence[str],
     alternative_name: str | None,
     alternative_description: str | None = None,
+    add_to_scenario: bool = False,
+    new_scenario: str | None = None,
 ) -> list[str]:
     """Build the argv for the representative-periods preprocess CLI.
 
@@ -89,6 +91,8 @@ def build_rp_command(
     the list is non-empty (comma-joined); ``--alternative-name`` only when
     truthy. ``--alternative-description`` is emitted only when a description
     is supplied (single argv element, so ``shlex`` quotes the spaces).
+    ``--add-to-scenario`` or ``--new-scenario`` (the name of the copy) says
+    where the alternative goes; without them it is attached to nothing.
     """
     argv: list[str] = [
         python_exe,
@@ -112,6 +116,10 @@ def build_rp_command(
         argv += ["--alternative-name", str(alternative_name)]
     if alternative_description:
         argv += ["--alternative-description", str(alternative_description)]
+    if add_to_scenario:
+        argv.append("--add-to-scenario")
+    if new_scenario is not None:
+        argv += ["--new-scenario", new_scenario]
     return argv
 
 

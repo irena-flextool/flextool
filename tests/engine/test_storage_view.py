@@ -134,42 +134,22 @@ def test_input_derivation_route_sees_the_same_view(reader_with_groups) -> None:
     assert dict(view.node_of) == dict(reader_with_groups.storage_view.node_of)
 
 
-class _CountingMapping:
-    """A mapping proxy that records the keyword arguments of each ``find_parameter_values`` call."""
-
-    def __init__(self, db) -> None:
-        self._db = db
-        self.value_reads: list[dict] = []
-
-    def __getattr__(self, name: str):
-        return getattr(self._db, name)
-
-    def find_parameter_values(self, **kwargs) -> list:
-        self.value_reads.append(kwargs)
-        return self._db.find_parameter_values(**kwargs)
-
-
-@pytest.mark.parametrize("scenario, reads, storages", [
+@pytest.mark.parametrize("scenario, storages", [
     # base: no storage is active (tests.json activates each storage in its own alternative).
-    ("base", [], {}),
-    # battery is a node_is_the_storage storage on node battery: one read of every value, not one per parameter.
-    ("5weeks_battery_intraperiod_blocks", [{}], {"battery": "battery"}),
+    ("base", {}),
+    ("5weeks_battery_intraperiod_blocks", {"battery": "battery"}),
 ])
-def test_the_view_reads_the_values_once_and_not_without_storages(reader_with_groups, scenario, reads,
-                                                                 storages) -> None:
-    """The representative-period tools get the view from one read of the scenario's values (a filtered read queries
-    the database again for each parameter); a scenario without a storage needs no value."""
-    import spinedb_api as api
+def test_the_part_of_the_input_that_the_selection_reads_gives_the_view_of_a_run(reader_with_groups, scenario,
+                                                                                storages) -> None:
+    """The representative-period tools read few classes and parameters, once: the storage view of that is the view of the
+    whole input."""
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
+    from flextool.representative_periods._scenario_input import read_scenario
 
-    from flextool.representative_periods._storage_view_mapping import storage_view_of
-
-    with open_database_mapping(reader_with_groups.db_url) as db:
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scenario))
-        counting = _CountingMapping(db)
-        view = storage_view_of(counting)
-        assert counting.value_reads == reads
-        assert dict(view.node_of) == storages
+    part = with_storages(read_scenario(reader_with_groups.db_url, scenario))[1]
+    assert dict(part.node_of) == storages
+    assert part == with_storages(load_input(reader_with_groups.db_url, scenario))[1]
 
 
 def test_mixed_units_warning_counts_group_storage_members(reader_with_groups, tmp_path) -> None:

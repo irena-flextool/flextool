@@ -7,11 +7,16 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from typing import TYPE_CHECKING
 
+from flextool._child_python import command_line
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import load_global_settings, save_global_settings
 from flextool.gui.dialogs import message_box
-from flextool.gui.main_window._helpers import _DOCS_TROUBLESHOOTING, _DOCS_UPDATING, logger
+from flextool.gui.main_window._helpers import _DOCS_ADDONS, _DOCS_TROUBLESHOOTING, _DOCS_UPDATING, logger
+
+if TYPE_CHECKING:
+    from flextool.update_flextool.addons import Changes
 
 #: How long the status line keeps "… (first start): done." before it goes.
 FIRST_START_DONE_MS = 10_000
@@ -349,59 +354,118 @@ class StartupMixin:
         self._open_project_dialog()
 
     def _on_update_flextool(self) -> None:
-        """Open the Update dialog and, if confirmed, run the update as a job."""
+        """Open the Update dialog; what the user chose there, the update of FlexTool or changes of the add-ons, runs as
+        a job."""
         from flextool.gui.dialogs.update_dialog import UpdateDialog
         from flextool.gui.execution_manager import JobType
-        from flextool.update_flextool import install_info
+        from flextool.update_flextool import addons, install_info
+        from flextool.update_flextool.environment_packages import installed_versions
 
         dlg = UpdateDialog(
             self,
+            version=install_info.flextool_version_label(),
             install_description=install_info.describe_install(),
             is_git=install_info.is_git_install(),
-            toolbox_installed=install_info.toolbox_installed(),
             check_on_startup=self.global_settings.check_updates_on_startup,
             update_available=self._update_available,
             check_fn=install_info.check_for_update,
             post_to_main=self.post_to_main,
+            blockers_fn=self._pip_blockers,
+            newest=self._newest_addons,
         )
         self.wait_window(dlg)
 
         # The dialog may have refreshed availability via its Check button.
+        self._newest_addons = dlg.newest
         self._apply_update_indicator(dlg.update_available)
 
-        # Persist the "check on startup" preference whether or not the user
-        # proceeded with the update.
         if dlg.check_on_startup != self.global_settings.check_updates_on_startup:
             self.global_settings.check_updates_on_startup = dlg.check_on_startup
             save_global_settings(get_projects_dir(), self.global_settings)
 
-        if not dlg.proceed:
-            return
-
-        if dlg.install_toolbox:
-            steps, cwd = install_info.install_toolbox_steps()
-            description = "Install Spine Toolbox"
-            intro = "Installing Spine Toolbox…\n"
-        else:
-            steps, cwd = install_info.upgrade_steps(dlg.include_toolbox)
-            description = "Update FlexTool"
-            intro = (
-                "Updating FlexTool"
-                + (" with Spine Toolbox" if dlg.include_toolbox else "")
-                + "…\n"
+        before = installed_versions()
+        if dlg.action == "addons":
+            changes = dlg.changes
+            self._run_cli_job(
+                [changes.command()],
+                job_type=JobType.UPDATE,
+                description="Change FlexTool's add-ons",
+                action_key="change_addons",
+                intro="Changing FlexTool's add-ons…\n",
+                on_finish=lambda success, output: self._addons_finished(success, changes, before, output),
             )
-        self._run_cli_job(
-            steps,
-            job_type=JobType.UPDATE,
-            description=description,
-            action_key="update_flextool",
-            cwd=cwd,
-            intro=intro,
-            on_finish=self._update_finished,
+        elif dlg.action == "update":
+            steps, cwd = addons.update_steps()
+            code = install_info.code_identity()
+            self._run_cli_job(
+                steps,
+                job_type=JobType.UPDATE,
+                description="Update FlexTool",
+                action_key="update_flextool",
+                cwd=cwd,
+                intro="Updating FlexTool and its installed add-ons…\n",
+                on_finish=lambda success, _output: self._update_finished(success, code, before),
+            )
+
+    def _pip_blockers(self) -> tuple[list[str], list[str]]:
+        """What must end or be closed before pip may change FlexTool's Python environment (on any thread): the jobs of
+        this window, and the open programs."""
+        from flextool.update_flextool import addons
+
+        busy = self.execution_mgr is not None and self.execution_mgr.has_pending_or_running()
+        return ["the scenarios or other jobs that run or wait in the Execution window"] if busy else [], addons.open_now()
+
+    def _pip_runs(self) -> bool:
+        """Whether pip changes FlexTool's packages now; then a message says that what was asked must wait."""
+        if self.execution_mgr is None or not self.execution_mgr.pip_running():
+            return False
+        message_box.tell(
+            self, "Wait until FlexTool's packages are changed",
+            "FlexTool's Python packages are being changed now, and a program that starts meanwhile can find them "
+            "incomplete. The Execution window shows the progress. Try again when that job has ended.",
+        )
+        return True
+
+    def _pip_stop_warning(self) -> list[str]:
+        """What stopping the jobs means while pip changes FlexTool's packages (nothing when it does not)."""
+        if self.execution_mgr is None or not self.execution_mgr.pip_running():
+            return []
+        from flextool.update_flextool import addons
+
+        return ["FlexTool's Python packages are being changed now. If that is stopped, some can be missing, and FlexTool may not "
+                "start. It is better to wait. This command brings them back:", command_line(addons.repair_command())]
+
+    def _addons_finished(self, success: bool, changes: Changes, before: dict[str, str], output: str = "") -> None:
+        """Say what the add-ons job did, by the installed versions *before* it and now; *output* is the job's."""
+        from flextool.update_flextool import addons
+        from flextool.update_flextool.environment_packages import installed_versions, leftovers
+
+        for key in (*changes.add, *changes.remove):
+            addons.settle(addons.addon(key))        # a job that was killed could not do it
+        after = installed_versions()
+        done, lines = addons.result_lines(changes, before, after)
+        conflicts = addons.others_problems(output)
+        if conflicts:
+            lines += [addons.OTHERS_PROBLEMS, *conflicts]
+        if success and done:
+            restart = ("Packages that this window uses were changed too: close FlexTool and start it again."
+                       if addons.restart_needed(before, after) else "FlexTool does not need a restart.")
+            message_box.tell(self, "The add-ons are changed", *lines, restart)
+            return
+        folders = leftovers()
+        if folders:
+            lines.append(addons.leftovers_text(folders))
+        command = addons.next_command(changes, before, after)
+        message_box.tell(
+            self, "The add-ons were not changed as asked", *lines,
+            "The Execution window shows why. When the cause is gone, for example when the network is back, try again in "
+            "Update FlexTool…, or go on by hand with this command:",
+            command_line(command), kind="error", docs=_DOCS_ADDONS,
         )
 
-    def _update_finished(self, success: bool, output: str = "") -> None:
-        """Report update result; prompt for restart only if code actually changed."""
+    def _update_finished(self, success: bool, code: tuple[str | None, str | None], before: dict[str, str]) -> None:
+        """Report the update's result, by FlexTool's version and commit (*code*) and the installed versions *before* it
+        and now; ask for a restart only when something changed."""
         if not success:
             message_box.tell(
                 self, "The update did not finish",
@@ -411,27 +475,24 @@ class StartupMixin:
             )
             return
 
-        # Decide whether anything actually changed, so we don't tell the user to
-        # restart after a no-op update.
-        from flextool.update_flextool import install_info
+        from flextool.update_flextool import addons, install_info
+        from flextool.update_flextool.environment_packages import canonical, installed_versions
 
-        low = output.lower()
-        if install_info.is_git_install():
-            changed = "already up to date" not in low  # git pulled new commits
-        else:
-            changed = "successfully installed" in low  # pip upgraded the wheel
-
-        if not changed:
-            self._apply_update_indicator(False)
+        after = installed_versions()
+        updated = tuple(item.key for item in addons.ADDONS
+                        if before.get(canonical(item.distribution)) != after.get(canonical(item.distribution)))
+        _done, lines = addons.result_lines(addons.Changes(add=updated), before, after)
+        new_code = install_info.code_identity() != code
+        self._apply_update_indicator(False)
+        if not new_code and not addons.restart_needed(before, after):
             message_box.tell(
-                self, "FlexTool is up to date", "You have the latest version, so nothing was changed.",
+                self, "FlexTool is up to date", *(lines or ["You have the latest version, so nothing was changed."]),
             )
             return
-
-        # Something was updated: clear the highlight and ask for a restart.
-        self._apply_update_indicator(False)
         message_box.tell(
             self, "Restart FlexTool to finish the update",
-            "The new version is installed. Close FlexTool and start it again: until then this window runs the "
-            "old version.",
+            ("The new version is installed. Close FlexTool and start it again: until then this window runs the "
+             "old version.") if new_code else
+            "FlexTool has the latest version; packages that it uses were updated. Close FlexTool and start it again.",
+            *lines,
         )

@@ -19,9 +19,13 @@ from pathlib import Path
 
 import pytest
 
-from flextool.gui.data_models import ProjectSettings
-from flextool.gui.input_sources import InputSourceManager
+from spinedb_api import SpineDBAPIError, to_database
+from sqlalchemy.exc import DatabaseError
+
+from flextool._errors import FlexToolConfigError
+from flextool.gui import input_facts
 from flextool.sqlite_url import sqlite_url_string
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 
 
@@ -34,7 +38,11 @@ def _junk(path: Path) -> None:
 
 
 def _spine_database(path: Path) -> None:
+    """A database at this FlexTool's data version with the scenario ``s``."""
     with open_database_mapping(sqlite_url_string(path), create=True) as db:
+        db.add_entity_class(name="model")
+        value, type_ = to_database(FLEXTOOL_DB_VERSION)
+        db.add_parameter_definition(entity_class_name="model", name="version", default_value=value, default_type=type_)
         db.add_scenario(name="s")
         db.commit_session("a scenario")
 
@@ -86,7 +94,8 @@ def test_an_unreadable_source_is_closed_and_unchanged(tmp_path: Path, no_garbage
     make(path)
     before = path.read_bytes()
 
-    assert InputSourceManager(tmp_path, ProjectSettings()).read_scenarios_sqlite(path) is None
+    with pytest.raises((FlexToolConfigError, SpineDBAPIError, DatabaseError)):
+        input_facts.scenarios(path)
 
     assert path.read_bytes() == before
     _assert_closed(path)
@@ -95,7 +104,7 @@ def test_an_unreadable_source_is_closed_and_unchanged(tmp_path: Path, no_garbage
 def test_a_readable_source_is_closed(tmp_path: Path, no_garbage_collection) -> None:
     path = (tmp_path / "x.sqlite").resolve()
     _spine_database(path)
-    assert InputSourceManager(tmp_path, ProjectSettings()).read_scenarios_sqlite(path) == ["s"]
+    assert input_facts.scenarios(path) == ("s",)
     _assert_closed(path)
 
 
@@ -104,5 +113,5 @@ def test_an_empty_file_becomes_a_database_when_the_caller_asks_for_one(tmp_path:
     path = (tmp_path / "x.sqlite").resolve()
     _empty(path)
     _spine_database(path)
-    assert InputSourceManager(tmp_path, ProjectSettings()).read_scenarios_sqlite(path) == ["s"]
+    assert input_facts.scenarios(path) == ("s",)
     _assert_closed(path)

@@ -329,7 +329,7 @@ def _stream_host(lines: list[str], fail_on: str | None = None):
             raise RuntimeError("the log could not take the line")
         lines.append(line)
 
-    return SimpleNamespace(_lock=threading.Lock(), append_stdout=append)
+    return SimpleNamespace(_lock=threading.Lock(), append_stdout=append, _wait_for_pip=lambda _job: True)
 
 
 def test_an_auxiliary_child_is_read_as_utf8_and_its_exit_code_returned(tmp_path) -> None:

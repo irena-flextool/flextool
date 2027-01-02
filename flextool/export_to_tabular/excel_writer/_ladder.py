@@ -157,8 +157,8 @@ def write_ladder_sheet_v2(
                 # depth 2 == period + tier.
                 depth = 1
                 cursor = val
-                while _is_map(cursor) and cursor.values and _is_map(cursor.values[0]):
-                    nested = cursor.values[0]
+                while cursor.size and _is_map(cursor.at(0)):
+                    nested = cursor.at(0)
                     # If the nested Map is the facet leaf (indexes are facet keys),
                     # stop counting.
                     nested_keys = {str(_to_native(k)) for k in nested.indexes}

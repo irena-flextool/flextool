@@ -4,7 +4,7 @@ message, library code raises instead of exiting, and ``flextool-update`` works o
 Seed: ``data/v75_seed_stoch_two_period.json`` migrated to ``FLEXTOOL_DB_VERSION - 1`` (one step from current; never a
 checked-in ``.sqlite``).  A current database is built from the shipped schema JSON.  Expected values follow from the
 data-version rule of ``flextool/update_flextool/data_version.py``: a stamp is a whole number or the file is refused;
-no stamp is version 0 only when the ``model`` class is there (FlexTool 3.0-3.1).
+no stamp is version 0 only with the classes that FlexTool 3.0-3.1 had.
 """
 from __future__ import annotations
 
@@ -273,7 +273,7 @@ def test_an_unreadable_stamp_is_refused_by_every_reader(tmp_path: Path, current_
             dv.db_data_version(mapping)
         with pytest.raises(FlexToolConfigError, match="cannot be read"):
             check_version(mapping, logging.getLogger(__name__))
-    with pytest.raises(dv.DataVersionError, match="cannot be read"):
+    with pytest.raises(FlexToolConfigError, match="cannot be read"):
         read_database(url)
     digest = fz.sha256_of(db)
     with pytest.raises(dv.DataVersionError, match="cannot be read"):
@@ -281,12 +281,13 @@ def test_an_unreadable_stamp_is_refused_by_every_reader(tmp_path: Path, current_
     assert fz.sha256_of(db) == digest
 
 
-def test_no_stamp_is_version_0_only_with_the_model_class(tmp_path: Path) -> None:
-    """A Spine database with the ``model`` class and no stamp is a FlexTool 3.0-3.1 database (0); one without the
-    class is refused; a fraction is refused, not rounded."""
+def test_no_stamp_is_version_0_only_with_flextools_classes(tmp_path: Path) -> None:
+    """A Spine database with the ``model`` class, FlexTool's time structure and no stamp is a FlexTool 3.0-3.1 database
+    (0); one without them is refused; a fraction is refused, not rounded."""
     url = f"sqlite:///{tmp_path / 'pre_stamp.sqlite'}"
     with open_database_mapping(url, create=True) as db:
         db.add_entity_class(name="model")
+        db.add_entity_class(name="timeblockSet")
         db.commit_session("FlexTool 3.0 layout")
     assert dv.read_data_version_ro(tmp_path / "pre_stamp.sqlite") == dv.PRE_STAMP_VERSION == 0
     with open_database_mapping(url) as db:
@@ -300,6 +301,98 @@ def test_no_stamp_is_version_0_only_with_the_model_class(tmp_path: Path) -> None
     with pytest.raises(dv.DataVersionError, match="cannot be read"):
         dv.decode_stamp(*to_database(88.5), "a database")
     assert dv.decode_stamp(*to_database(88.0), "a database") == 88
+
+
+def _of_another_tool(path: Path) -> None:
+    """A Spine database with classes of SpineOpt, which has a ``model`` too."""
+    with open_database_mapping(f"sqlite:///{path}", create=True) as db:
+        for name in ("model", "node", "unit", "connection", "temporal_block"):
+            db.add_entity_class(name=name)
+        db.add_parameter_definition(entity_class_name="model", name="model_start")
+        db.commit_session("not FlexTool")
+
+
+def test_the_advice_to_upgrade_is_given_only_where_the_upgrade_works(tmp_path: Path) -> None:
+    """A FlexTool 3.0 file without a stamp is refused with the advice to migrate it, and after that it is read.  Another
+    tool's database is refused as no FlexTool database, also with an older Spine schema, and the migration leaves it as
+    it is."""
+    from flextool._errors import InputVersionError
+    from flextool.input_data import load_input
+    from tests.update_flextool._raw_seed import build, read_seed
+
+    old = build(read_seed(Path(__file__).parent / "data" / "release_seeds" / "v3_0_0.json"), tmp_path / "old.sqlite")
+    with pytest.raises(InputVersionError, match="flextool-migrate-database"):
+        load_input(old, alternatives="all")
+    migrate_database(str(old))
+    assert load_input(old, alternatives="all").whole.details.version == FLEXTOOL_DB_VERSION
+
+    other = tmp_path / "other.sqlite"
+    _of_another_tool(other)
+    for older_schema in (False, True):
+        if older_schema:
+            with closing(sqlite3.connect(other)) as con:
+                con.execute("UPDATE alembic_version SET version_num = '989fccf80441'")
+                con.commit()
+        with pytest.raises(InputVersionError, match="is not a FlexTool database") as refused:
+            load_input(other, alternatives="all")
+        assert refused.value.state == "no_version" and "migrate" not in str(refused.value).lower()
+        if not older_schema:
+            digest = fz.sha256_of(other)
+            with pytest.raises(dv.NoDataVersionError, match="is not a FlexTool database"):
+                migrate_database(str(other))
+            assert fz.sha256_of(other) == digest
+
+
+def _without_version(path: Path) -> None:
+    with closing(sqlite3.connect(path)) as con:
+        con.execute("PRAGMA foreign_keys = ON")
+        con.execute("DELETE FROM parameter_definition WHERE name = 'version' AND "
+                    "entity_class_id = (SELECT id FROM entity_class WHERE name = 'model')")
+        con.commit()
+
+
+def _before_version_25(path: Path) -> None:
+    """The class names of FlexTool 3.x and a parameter of data version 13."""
+    with open_database_mapping(f"sqlite:///{path}", create=True) as db:
+        for name in ("model", "timeblockSet", "group"):
+            db.add_entity_class(name=name)
+        db.add_parameter_definition(entity_class_name="group", name="share_loss_of_load")
+        db.commit_session("FlexTool 3.x layout")
+
+
+@pytest.mark.parametrize("current, what", [(True, "the class timeset"), (False, "the parameter group.share_loss_of_load")])
+def test_a_lost_stamp_is_refused_and_not_taken_for_version_0(tmp_path: Path, current_db_template: Path, capsys, current,
+                                                             what) -> None:
+    """A database of a later version whose ``model.version`` is gone: the steps from 0 on would write old defaults as
+    values (without its own ``max_share`` values, a unit gave no reserve after them).  The loader, the export and the
+    migration refuse it, none advises to migrate it, and the file stays as it is."""
+    from flextool._errors import InputVersionError
+    from flextool.cli import cmd_migrate_database
+    from flextool.input_data import load_input
+
+    path = tmp_path / "lost.sqlite"
+    if current:
+        _copy(current_db_template, tmp_path, path.name)
+        _without_version(path)
+    else:
+        _before_version_25(path)
+    digest = fz.sha256_of(path)
+    lost = (f"has lost its FlexTool data version: it has no parameter 'version' in the class 'model', but it has {what}, "
+            "which only databases with a version have.")
+    with pytest.raises(dv.LostDataVersionError) as refused:
+        dv.read_data_version_ro(path)
+    assert str(refused.value).startswith(f"{path} {lost}")
+    with open_database_mapping(f"sqlite:///{path}") as db, pytest.raises(dv.LostDataVersionError):
+        dv.db_data_version(db)
+    with pytest.raises(InputVersionError) as refused:
+        load_input(path, alternatives="all")
+    assert str(refused.value).startswith(f"The input database {lost}") and refused.value.state == "unreadable"
+    assert "migrate" not in str(refused.value).lower()
+    with pytest.raises(dv.LostDataVersionError):
+        migrate_database(str(path))
+    assert cmd_migrate_database.main([str(path)]) == 1
+    assert lost in capsys.readouterr().err
+    assert fz.sha256_of(path) == digest and [p.name for p in tmp_path.glob("*.bak")] == []
 
 
 # ── 5. a workbook whose version cannot be read, or is newer, is not imported ─────────────────────────────────────

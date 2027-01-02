@@ -10,7 +10,18 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.input_data import TIME_SERIES, ArrayValue, InputBuilder, MapValue, MapView, UnreadValue
+from flextool.engine.input._input_steps import given_values
+from flextool.input_data import (
+    TIME_SERIES,
+    ArrayValue,
+    InputBuilder,
+    InputChange,
+    MapValue,
+    MapView,
+    SourceDetails,
+    UnreadValue,
+)
+from flextool.input_derivation._validators import validate_value_types
 
 
 def periods(*pairs, label="period"):
@@ -272,6 +283,44 @@ def test_a_repeated_key_of_a_whole_database_value_stops_only_the_scenario_that_u
     assert stored.value.indexes == ["t1", "t1"]
 
 
+def test_a_value_that_could_not_be_read_refuses_its_use_only():
+    b = builder(scenario=None)
+    b.add_value("node", "inflow", ("east",), "low", 1.0, "float")
+    b.add_value("node", "inflow", ("west",), "low", UnreadValue(b"?", "West is broken."), "map")
+    b.add_value("node", "penalty_up", ("west",), "low", UnreadValue(b"{}"), "time_pattern")
+    data = b.build()
+    inflow, penalty = data.values("node", "inflow"), data.values("node", "penalty_up")
+    assert [v.value for v in inflow] == [UnreadValue(b"?", "West is broken."), 1.0] == [inflow.held(0), inflow.held(1)]
+    copied = InputChange(data)
+    copied.add_value("node", "penalty_up", ("east",), inflow.held(0))
+    copied.share_value("node", "penalty_up", ("north",), inflow, 0)
+    for table in (inflow, copied.build().values("node", "penalty_up")):
+        with pytest.raises(FlexToolConfigError, match=r"^West is broken\.$"):
+            table.frame()
+    with pytest.raises(FlexToolConfigError, match=r"^West is broken\.$"):
+        given_values(data, "node", "inflow")
+    with pytest.raises(FlexToolConfigError, match=r"West is broken\."):
+        validate_value_types(data)
+    ((stored,), _) = penalty, penalty.value(0).refuse()  # (a type that no parameter takes: the reader words it)
+    assert stored.value.problem is None and penalty.frame().height == 0
+
+
+def test_the_details_are_what_the_loader_tells():
+    b = builder(scenario=None)
+    b.add_details(
+        SourceDetails(
+            version=7,
+            alternative_descriptions={"low": "dry", "high": ""},
+            entity_descriptions={"node": {("west",): None, ("east",): "windy"}},
+        )
+    )
+    details = b.build().whole.details
+    assert (details.version, details.alternative_descriptions) == (7, {"low": "dry"})
+    assert details.entity_descriptions == {"node": {("east",): "windy"}}
+    assert details.metadata == () and details.activity == {} and details.parameter_groups == {}
+    assert builder().build().whole.details is None
+
+
 def test_entities_and_the_shipped_schema():
     data = builder(read=[("node", "inflow")]).build()
     assert list(data.entities("node")) == [("west",), ("east",)]
@@ -304,3 +353,30 @@ def test_an_input_is_made_without_spinedb_api():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", check=True)
     assert done.stdout.split() == ["False"]
+
+
+NAN = float("nan")
+
+
+@pytest.mark.parametrize("value, type_, key", [
+    (NAN, "float", None),
+    (periods(("p1", 1.0), ("p2", NAN)), "map", "p2"),
+    (MapValue("period", "str", ["p1"], [MapValue("time", "str", ["t1", "t2"], ["text", NAN])]), "map", "p1, t2"),
+    (ArrayValue("i", "float", [1.0, NAN]), "array", "entry 2")])
+def test_a_nan_is_refused_with_its_place(value, type_, key):
+    b = builder()
+    with pytest.raises(FlexToolConfigError) as error:
+        b.add_value("node", "inflow", ("west",), "low", value, type_)
+    assert str(error.value) == (
+        "A value of the input data is NaN (not a number), so FlexTool cannot calculate with it. Give a number, or remove the value."
+        "\nEntity class: node\nEntity: west\nAlternative: low\nParameter: inflow" + (f"\nKey: {key}" if key else ""))
+
+
+def test_infinite_numbers_and_a_nan_that_nothing_is_calculated_with_are_kept():
+    b = builder()
+    both = periods(("p1", float("inf")), ("p2", float("-inf")))  # (their sum is a NaN)
+    b.add_value("node", "inflow", ("west",), "low", both, "map")
+    b.add_value("node", "my_own", ("west",), "low", NAN, "float")
+    data = b.build()
+    assert [v.value.values for v in data.values("node", "inflow").stored()] == [both.values]
+    assert str([v.value for v in data.values("node", "my_own").stored()]) == "[nan]"

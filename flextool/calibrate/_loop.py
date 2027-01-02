@@ -26,20 +26,23 @@ letting the calibrator step on numbers it cannot trust.
 
 from __future__ import annotations
 
-import os
 import shutil
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from flextool import project_paths
+from flextool._errors import FlexToolConfigError
 from flextool.calibrate._db_alt import (
+    Adder,
     calib_alt_name,
-    calib_alt_node_values,
+    keep_calib_alt,
     own_energy_margins,
     restore_calib_alt,
     write_calib_alt,
 )
+from flextool.calibrate._ending import IterationInDatabase, end_unfinished, stop_requested, was_stopped
 from flextool.calibrate._guard import guard_freeze
 from flextool.calibrate._readers import (
     read_curtailment_by_sink,
@@ -47,6 +50,7 @@ from flextool.calibrate._readers import (
     read_residual_unserved_dt,
     read_slack_penalty,
 )
+from flextool.calibrate._rescue_files import EARLIER_FILENAME, MARGINS_FILENAME, save_earlier, save_margins, set_aside
 from flextool.calibrate._sizing import (
     _SHED_TOL_MWH,
     DEFAULT_SIZING,
@@ -56,7 +60,7 @@ from flextool.calibrate._sizing import (
 )
 from flextool.calibrate._solve import run_solve
 from flextool.calibrate._solve_status import assess_solve
-from flextool.run_record import RUN_STOP_FILE_ENV, read_stop_reason
+from flextool.input_writer import KeptValues
 from flextool.safe_names import require_strictly_inside
 
 
@@ -70,22 +74,15 @@ class CalibError(RuntimeError):
 
 
 class CalibStopped(CalibError):
-    """Raised when the calibration was asked to stop: the file named by ``FLEXTOOL_RUN_STOP_FILE`` (the FlexTool
-    window's stop of the job) appeared.  Its ``flextool-run`` supervisors stop their engine on the same file; the
+    """Raised when the calibration was stopped: the file named by ``FLEXTOOL_RUN_STOP_FILE`` (the FlexTool window's stop
+    of the job) appeared, or Ctrl+C.  Its ``flextool-run`` supervisors stop their engine on the same file; the
     calibration ends through the restore of :func:`run_calibration`."""
 
 
-def _stop_requested() -> str | None:
-    """The reason in this process's stop file (``FLEXTOOL_RUN_STOP_FILE``), ``None`` when no stop was asked."""
-    path = os.environ.get(RUN_STOP_FILE_ENV)
-    return read_stop_reason(path) if path else None
-
-
 def _raise_if_stopped(k: int) -> None:
-    reason = _stop_requested()
+    reason = stop_requested()
     if reason is not None:
-        raise CalibStopped(f"stopped at iteration {k} ({reason}); the database keeps the latest calibration "
-                           f"that finished")
+        raise CalibStopped(f"stopped at iteration {k} ({reason})" + ("; the database was not changed" if k == 0 else ""))
 
 
 @dataclass
@@ -166,6 +163,10 @@ class CalibConfig:
         """The result folder of the calibration of *scenario* under ``output_parquet/`` (and
         ``calibration_reports/``, ``out_iter_<k>/``)."""
         return self.out_subdir or scenario
+
+    def report_dir(self, scenario: str) -> Path:
+        """The folder of the calibration's reports."""
+        return Path(self.out_root) / "calibration_reports" / self.folder(scenario)
 
 
 @dataclass
@@ -419,9 +420,12 @@ def run_calibration(
 
     The first write (k = 0) clears the calibration alternative's node values (an
     earlier calibration's margins must not reach the baseline solve); when the
-    run fails (an exception, an interrupt, a stop from the FlexTool window:
-    :class:`CalibStopped`), the earlier values are put back, so the database
-    holds the latest calibration that finished.
+    run does not finish (a failed solve, a database that is lost, Ctrl+C, a stop
+    from the FlexTool window), the margins that its solves gave are saved in a
+    file of the report folder and then the earlier values are put back, so the
+    database holds the latest calibration that finished
+    (:func:`~flextool.calibrate._ending.end_unfinished`).  When that fails too,
+    the earlier margins are saved in a file as well.
 
     A node with an energy margin of its own (``inflow_multiplier`` other than 1,
     ``inflow_adder`` other than 0, read after the baseline write) is never given
@@ -432,25 +436,83 @@ def run_calibration(
     Raises
     ------
     CalibError
-        If any iteration's solve cannot be trusted (fail-closed).
+        If any iteration's solve cannot be trusted (fail-closed), or the database
+        could not be read or written; :class:`CalibStopped` after a stop or Ctrl+C.
+    FlexToolConfigError
+        If the database fails until the first write: nothing was calibrated or changed.
     """
-    earlier = calib_alt_node_values(url, scenario)
+    earlier = keep_calib_alt(url, scenario)
+    # W — the invest-timeline annualisation weight; a fixed property of the
+    # scenario's invest grid, so compute it ONCE and thread it to every
+    # sizing step.
+    W = invest_weight_W(url, scenario)
+    progress = _Progress()
     try:
-        return _calibration_loop(url, scenario, config)
-    except BaseException:
-        restore_calib_alt(url, scenario, earlier)
+        return _calibration_loop(url, scenario, config, W, progress)
+    except BaseException as exc:
+        if not progress.in_database.any:    # (the first write is whole or not at all: there is nothing to put back)
+            raise
+        told = _end_unfinished(url, scenario, config, earlier, progress, exc)
+        if isinstance(exc, (CalibError, FlexToolConfigError, KeyboardInterrupt)):
+            raise (CalibStopped if was_stopped(exc) else CalibError)(told) from exc
+        print(told, file=sys.stderr, flush=True)    # (a fault of the program keeps its traceback)
         raise
 
 
-def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResult:
-    """The iterations of :func:`run_calibration`."""
-    # W — the invest-timeline annualisation weight; a fixed property of the
-    # scenario's invest grid, so compute it ONCE and thread it to every
-    # sizing step.  Reads the DB only here (see _sizing.invest_weight_W).
-    W = invest_weight_W(url, scenario)
+@dataclass
+class _Progress:
+    """How far a calibration has come, for its end before its time."""
 
-    adders: dict[str, float] = {}
-    trajectory: list[IterRecord] = []
+    #: The margins for the next solve; what the solves that can be trusted gave.
+    adders: dict[str, Adder] = field(default_factory=dict)
+    trajectory: list[IterRecord] = field(default_factory=list)
+    in_database: IterationInDatabase = field(default_factory=IterationInDatabase)
+    #: Whether the solve with :attr:`adders` failed.
+    solve_failed: bool = False
+
+    def save(self, out_dir: Path) -> str | None:
+        """Save the margins that were found, and say where; ``None`` when there are none."""
+        if self.solve_failed and self.trajectory[-1:] and (confirmed := self.trajectory[-1].adders):
+            return (f"The energy margins of iteration {self.trajectory[-1].iteration}, the last solve that can be trusted, are "
+                    f"{save_margins(confirmed, out_dir)}.")
+        if not self.adders:
+            return None
+        return f"The energy margins that {len(self.trajectory)} solve(s) gave are {save_margins(self.adders, out_dir)}."
+
+
+def _end_unfinished(url: str, scenario: str, config: CalibConfig, earlier: KeptValues, progress: _Progress, why: BaseException) -> str:
+    """Save the margins of the calibration that ends with *why*, put the *earlier* ones back, and tell it."""
+    alternative, out_dir = calib_alt_name(scenario), config.report_dir(scenario)
+
+    def not_restored(reason: str) -> str:
+        lines = [f"The database could not be brought back to the state before this calibration: {reason}"]
+        if earlier.rows:
+            lines.append(f"The margins of the latest calibration that finished are {save_earlier(earlier, out_dir)}.")
+        try:
+            now = keep_calib_alt(url, scenario, 1.0).rows
+        except (FlexToolConfigError, KeyboardInterrupt):
+            lines.append(f"What the alternative '{alternative}' holds now is not known, as the database could not be read.  The last "
+                         f"margins written to it were those of {progress.in_database} of this calibration (iteration 0 has none).")
+        else:
+            if now == earlier.rows:
+                lines.append(f"The alternative '{alternative}' holds the same as before this calibration.")
+            elif not now:
+                lines.append(f"The alternative '{alternative}' holds no energy margins now: the scenario runs without them.")
+            else:
+                lines.append(f"The alternative '{alternative}' holds the margins of {progress.in_database} of this calibration, which did "
+                             "not finish: calibrate the scenario again before you use them.")
+        return "\n".join(lines)
+
+    return end_unfinished(
+        why, save=lambda: progress.save(out_dir), restore=lambda wait: restore_calib_alt(url, scenario, earlier, wait),
+        restored=lambda: ("The database holds the latest calibration that finished." if earlier.rows else
+                          "The database holds no energy margins of a calibration, as before."),
+        not_restored=not_restored)
+
+
+def _calibration_loop(url: str, scenario: str, config: CalibConfig, W: float, progress: _Progress) -> CalibResult:
+    """The iterations of :func:`run_calibration`; *W* is the annualisation weight of the investment timeline."""
+    adders, trajectory = progress.adders, progress.trajectory
     prev_record: IterRecord | None = None
     # C1c over-build guard state: the PERSISTENT set of nodes frozen as
     # resource-capped (never bumped again once flagged).  The freeze keys off
@@ -497,8 +559,11 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         #    the calib alt from the very first iteration; the alt stack is
         #    then constant across the run).  k=0 also clears the alt's node
         #    values: an earlier calibration of the scenario leaves nothing.
-        write_calib_alt(url, scenario, adders, clear=(k == 0))
+        with progress.in_database.written(k):
+            write_calib_alt(url, scenario, adders, clear=(k == 0))
         if k == 0:
+            report_dir = config.report_dir(scenario)
+            set_aside(report_dir / MARGINS_FILENAME, report_dir / EARLIER_FILENAME)
             own_margins = own_energy_margins(url, scenario)
             if own_margins:
                 listing = ", ".join(f"{node} ({what})" for node, what in own_margins.items())
@@ -525,6 +590,7 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         outcome = assess_solve(run.assess_dir, exit_code=run.returncode)
         if not outcome.succeeded:
             _raise_if_stopped(k)
+            progress.solve_failed = True
             raise CalibError(
                 f"iteration {k} solve not trusted: {outcome.reason}"
             )

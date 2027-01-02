@@ -6,13 +6,18 @@ that can be imported into an initialized Spine database.
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from flextool._errors import FlexToolConfigError
 from flextool._yaml_file import load_yaml_file
+from flextool.input_data import load_when_free
+from flextool.input_writer import WAIT_S, write_input
 from flextool.model_builder.encoding import (
+    changes_of_model_data,
     make_array,
     make_map,
     make_time_series,
@@ -563,8 +568,8 @@ def build_model(
                      If None and no db_url, uses the YAML filename with .json extension.
         seed: Optional random seed for reproducibility.
         db_url: Optional database URL for direct import (e.g. 'sqlite:///path.sqlite').
-                If provided, imports data directly using spinedb_api.  A value that the database already has is
-                replaced; entities and values that this model does not have stay.
+                A value that the database already has is replaced; entities and values that this model does not have
+                stay, and so do the other alternatives of the scenario.  All is written, or nothing.
 
     Returns:
         The generated model data dictionary (with raw Python values).
@@ -591,18 +596,9 @@ def build_model(
 
     # Direct database import
     if db_url is not None:
-        from spinedb_api import import_data
-        from flextool.update_flextool.db_handle import open_database_mapping
-
-        with open_database_mapping(db_url) as db:
-            num, errors = import_data(db, **result, on_conflict="replace")
-            if errors:
-                # A value the database refuses (a parameter name it does not define, a value-list member it
-                # lacks) would be missing from the model: stop instead of committing a partial model.
-                shown = "\n".join(f"  {entry}" for entry in errors[:10])
-                raise RuntimeError(f"Generated model not imported into {db_url}: {len(errors)} errors\n{shown}")
-            print(f"  Database import: {num} items")
-            db.commit_session("Imported generated model")
+        there = load_when_free(db_url, wait=WAIT_S, alternatives="all", parameters="names", classes=[])
+        written = write_input(db_url, changes_of_model_data(result, there.whole.scenarios, there.alternatives), "Imported generated model")
+        print(f"  Database import: {written.changed} items")
         print(f"  Imported to: {db_url}")
 
     return result
@@ -616,7 +612,11 @@ def main() -> None:
     parser.add_argument("--seed", type=int, help="Random seed for reproducibility")
     args = parser.parse_args()
 
-    build_model(args.yaml_file, args.output, args.seed, args.db)
+    try:
+        build_model(args.yaml_file, args.output, args.seed, args.db)
+    except (FlexToolConfigError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from spinedb_api import Array
+from flextool.input_data import ArrayValue
 
 # Set by export_to_excel from export_settings.yaml (configure).
 _settings: dict[str, Any] = {"index_names": {}, "array_index_name": "sequence_index", "index_name_defaults": {}}
@@ -55,7 +55,7 @@ def shape_level_names(entity_class: str, pname: str, depth: int) -> tuple[str, .
 def index_name_of(value: Any, entity_class: str, pname: str, layout: str) -> str:
     """The index name the export writes for a 1-level Map or an Array *value* (``None``: a Map not set yet)."""
     stored = value.index_name if value is not None else None
-    if isinstance(value, Array):
+    if isinstance(value, ArrayValue):
         return stored if stored and stored != "i" else array_index_name()
     if stored and stored != "x":
         return stored

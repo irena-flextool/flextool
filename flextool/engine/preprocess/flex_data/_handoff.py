@@ -415,7 +415,7 @@ def build_handoff_from_solution(
     # weights.  polar_high's ``Solution.dual`` is the HiGHS shadow price ∂obj/∂rhs, so a storage node whose
     # energy is worth +C has dual +C·s·w and price +C.  A step with zero weight has no price (dropped).  This
     # overrides the parent passthrough above whenever this solve has a fix_price node with a price at a fix step.
-    # A solve without valid duals (a MIP, a solver that returns none) hands no price of its own, never 0: warning W-0669.
+    # A solve without valid duals (integers whose second solve failed, a solver that returns none) hands no price of its own, never 0: warning W-0669.
     fp_nodes = priced_storages(nsm_df)
     hands_prices = bool(fp_nodes and sol is not None and flex_data is not None and fs_steps_df is not None
                         and fs_steps_df.height > 0 and {"period", "step"}.issubset(fs_steps_df.columns))

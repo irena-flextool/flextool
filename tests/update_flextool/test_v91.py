@@ -46,9 +46,11 @@ from spinedb_api.exception import NothingToCommit
 
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs import detect_excel_format, workbook_import
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.extensions import remove_from_new
+from tests._support.older_workbook import as_workbook_of
 from tests.db_utils import db_of_workbook, new_db, plain, stored_values
 from tests.update_flextool._rerun import at_version, copy_db, diff, migrate, restamp_file, snapshot, url_of, version_of
 
@@ -558,7 +560,10 @@ def _flat(values: dict) -> dict:
 
 def test_a_workbook_of_version_90_gets_the_values_of_version_91(tmp_path_factory, tmp_path: Path, monkeypatch) -> None:
     """With the sheets and columns that the model needs, as the window writes it; its import is the way of "Update to current version", but for the empty
-    database of version 90, which is there already (``test_extension_workbooks`` has the import make its own)."""
+    database of version 90, which is there already (``test_extension_workbooks`` has the import make its own).
+
+    The export refuses a database of version 90: this one has the schema and the values of 90 and says that it is current, and its workbook gets the version
+    90 afterwards."""
     def prepared(plan, db_path) -> None:
         assert (plan.template, plan.pre_migrate_to) == ("schemas/pre_v26/flextool_template_v25.json", 90)
         copy_db(at_version(tmp_path_factory, 90), db_path)
@@ -572,9 +577,12 @@ def test_a_workbook_of_version_90_gets_the_values_of_version_91(tmp_path_factory
         for (cls, (entity,), name, alternative), value in _flat(BEFORE).items():
             _add(db, cls, entity, name, alternative, value)
         db.commit_session("a model of version 90")
-    xlsx, target = tmp_path / "v90.xlsx", tmp_path / "current.sqlite"
-    export_to_excel(url_of(path), str(xlsx), omit_empty_columns=True, omit_empty_sheets=True, verbose=False)
+    restamp_file(path, FLEXTOOL_DB_VERSION)
+    export_to_excel(url_of(path), str(tmp_path / "stamped.xlsx"), omit_empty_columns=True, omit_empty_sheets=True, verbose=False)
+    xlsx, target = as_workbook_of(90, tmp_path / "stamped.xlsx", tmp_path / "v90.xlsx"), tmp_path / "current.sqlite"
     assert detect_excel_format(xlsx).version == 90
+    book = openpyxl.load_workbook(xlsx)
+    assert {("group", PRECAPACITY), ("solve", SYSTEM)} <= set(_parameters(book)) and ("solve", NETWORK) not in _parameters(book)
     workbook_import.import_workbook(xlsx, target)
     values = {key: value for key, value in stored_values(url_of(target)).items() if key[1] in {("x",), ("y",), ("z",)}}
     assert values == _flat(AFTER)

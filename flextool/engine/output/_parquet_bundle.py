@@ -201,6 +201,8 @@ for _spec in (
        note="MaxInvest-total dual; only emitted when maxInvest_total set."),
     _v("v_dual_maxInvest_units",        ("entity",), has_time=False,
        note="Dual of the units-invested-per-period cap (maxInvest_var_bound[_n]); per unit of v_invest."),
+    _v("v_dual_wholeInvest",            ("entity",), has_time=False,
+       note="Dual of the row that makes an investment whole (wholeInvest_p), its integer fixed; per unit of v_invest."),
     _v("v_dual_maxCumulative",          ("entity",), has_time=False,
        note="Cumulative-cap dual; only emitted when maxCumulative set."),
     _v("v_dual_maxInvestGroup_period",     ("group",), has_time=False,

@@ -1,4 +1,4 @@
-"""Value helpers shared by the sheet writers: native-value conversion, Map / Array tests, :class:`IndexClassifier`
+"""Value helpers shared by the sheet writers: the cell of a value, map / array tests, :class:`IndexClassifier`
 with the classifier the export sets (``_index_classifier``), the extra entity columns, the entity-alternative
 index the export builds (``_entity_alts_index``) and the direction lookup.
 
@@ -10,64 +10,49 @@ import math
 from collections.abc import Hashable, Iterable, Sequence
 from typing import Any
 
-import numpy as np
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, Cell
 from openpyxl.worksheet.worksheet import Worksheet
-
-from spinedb_api import Map, Array
 
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.input_data import ArrayValue, MapValue
 from flextool.process_inputs.read_self_describing_excel import EMPTY_MARKER, NULL_MARKER
 
 
 def _to_native(value: Any) -> Any:
-    """Convert numpy scalar types to native Python types for openpyxl, and a non-finite float to the text ``inf`` /
-    ``-inf`` / ``nan``: openpyxl writes it as an empty cell, which would drop the value (an ``inf`` in a time series
-    leaves a limit out in that step, the last tier of a ladder has quantity ``inf``).  The reader converts the text
-    back in a float column (:func:`read_self_describing_excel._convert_value`)."""
-    if type(value) is str:  # the common cases first: the export converts millions of values
+    """The *value* as it is, but a non-finite float as the text ``inf`` / ``-inf`` / ``nan``: openpyxl writes it as an
+    empty cell, which would drop the value (an ``inf`` in a time series leaves a limit out in that step, the last tier of
+    a ladder has quantity ``inf``).  The reader converts the text back in a float column
+    (:func:`read_self_describing_excel._convert_value`)."""
+    if type(value) is not float or math.isfinite(value):
         return value
-    if type(value) is float and math.isfinite(value):
-        return value
-    if isinstance(value, (float, np.floating)):
-        value = float(value)
-        return value if math.isfinite(value) else ("nan" if math.isnan(value) else ("inf" if value > 0 else "-inf"))
-    if isinstance(value, np.integer):
-        return int(value)
-    if isinstance(value, (np.str_, np.bytes_)):
-        return str(value)
-    if isinstance(value, np.bool_):
-        return bool(value)
-    return value
+    return "nan" if math.isnan(value) else "inf" if value > 0 else "-inf"
 
 
-def _index_texts(indexes: Any) -> list[str]:
-    """The indexes of a Map or Array as text: ``str(_to_native(index))`` for each, in order.
-
-    A NumPy text array (how spinedb_api holds a Map's indexes) converts in one call to the same strings."""
-    if isinstance(indexes, np.ndarray) and indexes.dtype.kind == "U":
-        return indexes.tolist()
+def _index_texts(indexes: list) -> list[str]:
+    """The indexes of a map, or the values of an array, as texts: ``str(_to_native(index))`` for each, in order."""
+    if set(map(type, indexes)) == {str}:  # the common case, without a call per index
+        return list(indexes)
     return [str(_to_native(index)) for index in indexes]
 
 
 def value_marker(value: Any) -> str | None:
     """The marker cell of a value that has no cells of its own: :data:`NULL_MARKER` for a null,
-    :data:`EMPTY_MARKER` for an empty Array or Map and for an empty text; None for any other value."""
+    :data:`EMPTY_MARKER` for an empty array or map and for an empty text; None for any other value."""
     if value is None:
         return NULL_MARKER
     if isinstance(value, str) and not value:
         return EMPTY_MARKER
-    if isinstance(value, Map) and len(value.indexes) == 0:
+    if isinstance(value, MapValue) and not value.size:
         return EMPTY_MARKER
-    if isinstance(value, Array) and len(value.values) == 0:
+    if isinstance(value, ArrayValue) and not value.values:
         return EMPTY_MARKER
     return None
 
 
 def _leaf(value: Any) -> Any:
-    """The cell of a Map's leaf *value*: the marker of a null or an empty text, else :func:`_to_native`.  A leaf that no
+    """The cell of a map's leaf *value*: the marker of a null or an empty text, else :func:`_to_native`.  A leaf that no
     cell can hold (a Map or another type, a text with control characters) gets none: :mod:`.workbook_check` then
     names the value."""
     if type(value) is float and math.isfinite(value):  # the common case first
@@ -172,22 +157,22 @@ def _write_row(ws: Worksheet, row: int, first_col: int, values: Iterable[Any]) -
 
 
 def _is_map(value: Any) -> bool:
-    """Check if a value is a Map."""
-    return isinstance(value, Map)
+    """Check if a value is a map."""
+    return isinstance(value, MapValue)
 
 
 def _is_array(value: Any) -> bool:
-    """Check if a value is an Array."""
-    return isinstance(value, Array)
+    """Check if a value is an array."""
+    return isinstance(value, ArrayValue)
 
 
 def _is_scalar(value: Any) -> bool:
-    """Check if a value is a scalar (float, int, str) — not Map or Array."""
-    return isinstance(value, (int, float, str, np.floating, np.integer, np.str_))
+    """Check if a value is a scalar (float, int, str) — not a map or an array."""
+    return isinstance(value, (int, float, str))
 
 
 class IndexClassifier:
-    """Classifies Map index values as time-indexed or period-indexed.
+    """Classifies a map's index values as time-indexed or period-indexed.
 
     Built once from DatabaseContents by collecting known timestep names
     (from timeline entities) and period names (from solve entities).  Each value is classified once: several
@@ -201,17 +186,17 @@ class IndexClassifier:
         self._classified: dict[int, tuple[Any, bool]] = {}
 
         for (cls, _byname, pname, _alt), val in db_contents.parameter_values.items():
-            if not isinstance(val, Map):
+            if not isinstance(val, MapValue):
                 continue
             # Timeline timestep_duration maps contain all timestep names as indexes
             if cls == "timeline" and pname == "timestep_duration":
                 self.time_indexes.update(_index_texts(val.indexes))
-            # Solve parameters with Map values use period names as indexes
+            # Solve parameters with map values use period names as indexes
             if cls == "solve" and pname != "solver_arguments":
                 self.period_indexes.update(_index_texts(val.indexes))
 
     def is_time_indexed(self, value: Any) -> bool:
-        """Check if a Map value contains time-series data (should go on _t sheet).
+        """Check if a map contains time-series data (should go on _t sheet).
 
         Classification order:
         1. Explicit index_name == "time" → True
@@ -219,19 +204,18 @@ class IndexClassifier:
         3. Cross-reference indexes with known timesteps/periods from the DB
         4. Fallback: large index count (>100) suggests time-series
         """
-        if not isinstance(value, Map) or len(value.indexes) == 0:
+        if not isinstance(value, MapValue) or not value.size:
             return False
         known = self._classified.get(id(value))
         if known is None:
             known = self._classified[id(value)] = (value, self._classify(value))
         return known[1]
 
-    def _classify(self, value: Map) -> bool:
-        """:meth:`is_time_indexed` for a non-empty Map, computed."""
-        iname = getattr(value, "index_name", "")
-        if iname == "time":
+    def _classify(self, value: MapValue) -> bool:
+        """:meth:`is_time_indexed` for a non-empty map, computed."""
+        if value.index_name == "time":
             return True
-        if iname == "period":
+        if value.index_name == "period":
             return False
 
         # Cross-reference with known indexes
@@ -253,13 +237,13 @@ _index_classifier: IndexClassifier | None = None
 
 
 def _is_time_indexed_map(value: Any) -> bool:
-    """Check if a Map value contains time-series data (should go on _t sheet, not _p)."""
+    """Check if a map contains time-series data (should go on _t sheet, not _p)."""
     if _index_classifier is not None:
         return _index_classifier.is_time_indexed(value)
     # Fallback if classifier not initialized
-    if not isinstance(value, Map) or len(value.indexes) == 0:
+    if not isinstance(value, MapValue) or not value.size:
         return False
-    return getattr(value, "index_name", "") == "time"
+    return value.index_name == "time"
 
 
 def _get_extra_columns_for_entity(

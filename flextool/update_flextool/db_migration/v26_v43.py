@@ -14,6 +14,7 @@ from flextool.update_flextool.db_migration.common import (
     _upsert_definition,
     add_floor_alternative,
     add_value_list_manual,
+    _prepare_list_change,
     remove_parameters_manual,
     plan_scenario_writes,
     scenario_alternatives,
@@ -116,6 +117,7 @@ def _migrate_v29(db) -> None:
         ["transfer_methods_group", "dc_power_flow_with_angles"],
     ])
     default_val, default_type = to_database("use_connection_transfer_methods")
+    _prepare_list_change(db, [("group", "transfer_method", "transfer_methods_group")])
     db.add_update_item("parameter_definition", entity_class_name="group", name="transfer_method",
         default_value=default_val, default_type=default_type,
         parameter_value_list_name="transfer_methods_group",

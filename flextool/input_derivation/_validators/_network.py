@@ -1,6 +1,6 @@
 """Checks of groups, nodes and connections: capacity-margin groups, group limit flags, one-variable connections
 across a non-synchronous group, ladder methods, group and connection memberships, node connections, units of
-measure, connection delay and start-up, reserves.
+measure, unit and connection delay, connection start-up, reserves.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -559,6 +559,15 @@ def validate_connection_delay(data: InputData) -> None:
     """
     for hit in first_bad(data.values("connection", "delay"), lambda v: v != 0.0):
         run_warnings.warn("W-0220", hit.entity[0])
+
+
+def validate_unit_delay(data: InputData) -> None:
+    """Raise :class:`FlexToolConfigError` for a unit whose constant ``delay`` is below 0 (0 is no delay)."""
+    errors = [f"unit '{hit.entity[0]}': delay is {hit.number:g} h" for hit in first_bad(data.values("unit", "delay"), lambda v: v < 0.0)
+              if hit.key is None]
+    if errors:
+        raise FlexToolConfigError("; ".join(errors) + ". A delay cannot be negative: it is the time in hours from the input of the unit to its "
+                                  "output. Give 0 or no value for a unit without a delay.")
 
 
 def validate_connection_startup(data: InputData, provider) -> None:

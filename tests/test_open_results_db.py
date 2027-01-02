@@ -23,6 +23,23 @@ def _write_project_folder_file(tmp_path, project_dir):
     return pf
 
 
+@pytest.fixture(autouse=True)
+def _toolbox_is_installed(monkeypatch):
+    """The launcher starts the editor only where Spine Toolbox is installed, which the test environment need not have."""
+    monkeypatch.setattr(mod, "spine_toolbox_available", lambda: True)
+
+
+def test_without_spine_toolbox_it_says_what_is_missing_and_how_to_install_it(tmp_path, monkeypatch, capsys):
+    """After an uninstall: no editor is started; the message has the command."""
+    monkeypatch.setattr(mod, "spine_toolbox_available", lambda: False)
+    monkeypatch.setattr(mod, "launch_db_editor", lambda *_a: pytest.fail("the editor was started"))
+    db = tmp_path / "results.sqlite"
+    db.write_bytes(b"")
+    assert mod.main(["--results-db-url", str(db)]) == 1
+    err = capsys.readouterr().err
+    assert "Spine Toolbox is not installed" in err and "flextool.cli.cmd_update_flextool --add toolbox" in err
+
+
 def test_resolve_results_db_path_absolute_project(tmp_path):
     project = tmp_path / "MyProject"
     project.mkdir()
