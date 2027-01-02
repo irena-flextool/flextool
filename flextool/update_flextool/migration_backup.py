@@ -87,26 +87,17 @@ def _count_names(db_path: Path) -> int:
 
 
 def _by_hand(db_path: Path, backup: Path) -> str:
-    """How to put *backup* in the place of *db_path*.  What SQLite keeps beside the old file would be written into the new one."""
-    journal, wal, names = f"{db_path.name}-journal", f"{db_path.name}-wal", _count_names(db_path)
-    if names > 1:
-        return (f"delete {journal} and {wal}, if they are there, copy the contents of {backup} into {db_path} (with cp, or copy on Windows, in a "
-                f"terminal; the file has {names} names (hard links), and the others would keep the old contents if this one were deleted) and "
-                f"delete {backup.name}")
-    sides = f"and, if they are there, {journal} and {wal}"
-    if backup.parent == db_path.parent:
-        return f"delete {db_path.name} {sides}, and rename {backup.name} to {db_path.name}"
-    return f"delete {db_path} {sides}, and move {backup} to {db_path}"
-
-
-def _set_aside(db_path: Path, backup: Path) -> str:
-    """As :func:`_by_hand`, but nothing is lost: what has the name *db_path* goes to another folder."""
+    """How to put *backup* in the place of *db_path* without losing either: what has the name *db_path* goes to another folder, as
+    nobody can tell for sure which of the two is whole.  What SQLite keeps beside the old file goes with it: it would be written
+    into the new one."""
     sides, names = f"if they are there, {db_path.name}-journal and {db_path.name}-wal", _count_names(db_path)
     if names > 1:
         return (f"copy {db_path.name} to another folder, move there too, {sides}, "
                 f"copy the contents of {backup} into {db_path} (with cp, or copy on Windows, in a terminal; the file has {names} names "
                 f"(hard links), and the others would keep the old contents if this one were moved) and move {backup.name} to another folder")
-    return f"move {db_path.name} and, {sides} to another folder, and rename {backup.name} to {db_path.name}"
+    if backup.parent == db_path.parent:
+        return f"move {db_path.name} and, {sides} to another folder, and rename {backup.name} to {db_path.name}"
+    return f"move {db_path} and, {sides} to another folder, and move {backup} to {db_path}"
 
 
 def _kept_apart(db_path: Path, backup: Path, state: State) -> str:
@@ -120,7 +111,7 @@ def _kept_apart(db_path: Path, backup: Path, state: State) -> str:
         return (f"The database was not put back as it was before the migration, because FlexTool could not see who has saved in it: another "
                 f"program kept it locked, or the migration was interrupted. {db_path} may be half migrated, and what another program saved "
                 f"since is only there. {backup} is the whole database from before the migration. Keep both. To go on, close every program that "
-                f"uses the database, {_set_aside(db_path, backup)} (both in {db_path.parent}); then make the changes that are missing again. "
+                f"uses the database, {_by_hand(db_path, backup)} (both in {db_path.parent}); then make the changes that are missing again. "
                 "They are in the file in the other folder.")
     what, held = {
         State.SAVED: ("another program saved changes in it meanwhile", "half migrated and holds those changes"),

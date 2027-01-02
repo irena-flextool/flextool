@@ -123,7 +123,7 @@ def test_killed_in_a_step_the_copy_is_the_original_and_is_offered(db, upgrade, t
     told = upgrade(db)
     assert backup.read_bytes() == before
     assert f"{db} was not migrated: the pre-migration copy {backup.name}" in told
-    assert "delete m.sqlite and, if they are there, m.sqlite-journal and m.sqlite-wal, and rename m.sqlite.premigration.bak to m.sqlite" in told
+    assert "move m.sqlite and, if they are there, m.sqlite-journal and m.sqlite-wal to another folder, and rename m.sqlite.premigration.bak to m.sqlite" in told
 
 
 @pytest.mark.parametrize("full_length", [False, True])
@@ -201,16 +201,17 @@ def test_the_advice_to_recover_by_hand_names_what_sqlite_left(tmp_path) -> None:
     """A journal left beside the database would be written into the copy that takes its place."""
     path = tmp_path / "m.sqlite"
     for text in (mb.recovery_text(path, mb.backup_path(path)), str(mb.kept_copy_error(path, mb.backup_path(path)))):
-        assert "delete m.sqlite and, if they are there, m.sqlite-journal and m.sqlite-wal, and rename" in text
+        assert "move m.sqlite and, if they are there, m.sqlite-journal and m.sqlite-wal to another folder, and rename" in text
+        assert "delete m.sqlite " not in text
 
 
 def test_the_advice_to_recover_by_hand_keeps_the_other_names_of_the_file(db, tmp_path) -> None:
-    """To delete the one name and rename the copy would leave the other name on the half migrated contents."""
+    """To move the one name away and rename the copy would leave the other name on the half migrated contents."""
     backup = Path(shutil.copy2(db, mb.backup_path(db)))
     _hard_link(db, tmp_path / "other_name.sqlite")
     for text in (mb.recovery_text(db, backup), str(mb.kept_copy_error(db, backup)), mb._kept_apart(db, backup, other_programs.State.SAVED)):
-        assert "has 2 names (hard links)" in text and "delete m.sqlite-journal and m.sqlite-wal, if they are there" in text
-        assert f"copy the contents of {backup} into {db}" in text and "rename" not in text and "delete m.sqlite and" not in text
+        assert "has 2 names (hard links)" in text and "move there too, if they are there, m.sqlite-journal and m.sqlite-wal" in text
+        assert f"copy the contents of {backup} into {db}" in text and "rename" not in text and "delete m.sqlite " not in text
 
 
 # ── another program ──────────────────────────────────────────────────────────────────────────────────────────────

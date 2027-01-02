@@ -106,7 +106,7 @@ def test_a_copy_that_an_older_flextool_left_beside_the_link_is_found(linked, upg
     told = upgrade(link)
     assert _all(tmp_path) == before
     assert f"{real} was not migrated: the pre-migration copy {left.name}" in told
-    assert f"move {left} to {real}" in told and f"delete {real}" in told and f"{link} stays a link" in told
+    assert f"move {left} to {real}" in told and f"move {real} and, if they are there," in told and f"delete {real}" not in told and f"{link} stays a link" in told
 
 
 def test_the_message_says_where_the_kept_copy_is(linked, old_databases, upgrade, tmp_path) -> None:

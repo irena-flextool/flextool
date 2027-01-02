@@ -278,6 +278,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
     nothing yet, the database stays as it is, with those changes, and the message says that it was not upgraded.
   - *Changes that are not in the database file yet* (a database in SQLite's WAL mode that another program has open) were missing in the copy, and in the one of `--copy-to`.  Such a database is now not upgraded until the program is
     closed.
+  - *The advice for putting the copy back by hand* says to move the database to another folder, no longer to delete it, so that neither file is lost when the database turns out to be the good one.
   - *A database with several hard links* is put back under all its names, and a restored file keeps its group.  `--copy-to` and *Upgrade a copy* now work for a read-only database.
 - **The upgrade of a database that is a symbolic link**: when it failed or was stopped, FlexTool said that the database was restored, but the file behind the link stayed half upgraded, and the link was replaced by a copy of the old
   database.  This held for the window, `flextool-migrate-database` and `flextool-update`, also in 4.9.0 and before.  Now the file behind the link is put back as it was, and the link stays.  If such a file of yours was left half upgraded, the copy
