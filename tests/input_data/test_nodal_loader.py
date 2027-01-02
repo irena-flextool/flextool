@@ -3,6 +3,7 @@ wrong with a file in the same words.  The file is stored (``nodal_files/make_cas
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -179,30 +180,54 @@ def _of(parameter: str) -> str:
     return f"parameter_definition_id in (select id from parameter_definition_current where name = '{parameter}')"
 
 
-BROKEN = "its keys or its content are missing in the file, or do not fit together"
+def _axis(parameter: str, table: str) -> str:
+    return f"(select axis1_id from {table} where {_of(parameter)})"
+
+
+#: What makes a value unreadable: the statement, the parameter, its type and the reason in the message.
 UNREADABLE = {
     "another kind of value": (f"update value_scalar set value_kind = 'colour' where {_of('plain')} and value_kind = 'float'",
-                              "plain", BROKEN),
-    "a missing value": (f"update value_scalar set v_float = null where {_of('plain')} and value_kind = 'float'", "plain", BROKEN),
-    "a text for a number key": (f"update axis_label set label = 'soon' where label = '0.5' and axis_id in "
-                                f"(select axis1_id from value_array where {_of('delay')})", "delay", "could not convert string to float: 'soon'"),
-    "too few numbers": (f'update value_array set "values" = [1.0] where {_of("dated")}', "dated", BROKEN),
+                              "plain", "colour", "its content is of the kind 'colour', which nodal-db does not have"),
+    "a missing value": (f"update value_scalar set v_float = null where {_of('plain')} and value_kind = 'float'",
+                        "plain", "float", "its content, or a part of it, is missing"),
+    "a text for a number key": (f"update axis_label set label = 'soon' where label = '0.5' and axis_id in {_axis('delay', 'value_array')}",
+                                "delay", "map", "could not convert string to float: 'soon'"),
+    "too few numbers": (f'update value_array set "values" = [1.0] where {_of("dated")}',
+                        "dated", "map", "it does not have as many values as its keys ask for"),
+    "a level without keys": (f"update value_array set axis2_id = null where {_of('three')}",
+                             "three", "map", "one of its levels has no keys"),
+    "too few keys": (f"delete from axis_label where pos = 0 and axis_id in {_axis('texts', 'value_long')}",
+                     "texts", "map", "keys of one of its levels are missing, or do not fit together"),
+    "a place without a key": (f"update value_long set i1_pos = 9 where i1_pos = 1 and {_of('texts')}",
+                              "texts", "map", "a part of it stands at a place for which there is no key"),
+    "another kind of a part": (f"update value_long set value_kind = 'colour' where i1_pos = 1 and {_of('texts')}",
+                               "texts", "map", "a part of it is of a kind that nodal-db does not have"),
+    "a missing part": (f"update value_long set v_str = null where i1_pos = 1 and {_of('texts')}",
+                       "texts", "map", "its content, or a part of it, is missing"),
 }
 
 
 @pytest.mark.parametrize("case", UNREADABLE)
 def test_an_unreadable_value_stops_a_run_and_not_a_load_of_everything(file, case):
-    statement, parameter, reason = UNREADABLE[case]
+    statement, parameter, type_, reason = UNREADABLE[case]
     change(file, statement)
     with pytest.raises(FlexToolConfigError) as error:
         load_input(file, "low_only")
     cls, entity = ("unit", "plant") if parameter == "delay" else ("farm", "b farm")
     lines = str(error.value).split("\n")
-    assert lines[:5] == ["Input data found in a parameter could not be read.", f"Entity class: {cls}", f"Entity: {entity}",
-                         "Alternative: low", f"Parameter: {parameter}"]
-    assert lines[-1] == f"Reason: {reason}"
+    assert lines == ["Input data found in a parameter could not be read.", f"Entity class: {cls}", f"Entity: {entity}",
+                     "Alternative: low", f"Parameter: {parameter}", f"Parameter type: {type_}", f"Reason: {reason}"]
     kept = {v.alternative: v.value for v in load_input(file, alternatives="all").values(cls, parameter).stored() if v.entity == (entity,)}["low"]
     assert isinstance(kept, UnreadValue) and kept.problem == str(error.value)
+
+
+@pytest.mark.parametrize("reason, says", [  # (those of an axis that the file does not let another program make)
+    ("missing_axis", "the keys of one of its levels are not in the file"),
+    ("unknown_axis_kind", "the keys of one of its levels are of a kind that nodal-db does not have"),
+    ("a word of a later version", "its keys and its content do not fit together")])
+def test_a_reason_that_no_change_of_a_file_gives(reason, says):
+    with pytest.raises(ValueError, match=f"^{says}$"):
+        nodal._broken({"reason": reason, "form": "series", "value_kind": None})
 
 
 def test_a_key_that_stands_twice(file):
@@ -276,14 +301,45 @@ def test_an_old_package_is_named(file, monkeypatch):
         load_input(file, "up")
 
 
+class _OldReader:
+    """A reader of a build before the attribute ``problems``, which finds a fault in one of its functions."""
+
+    def __init__(self, reader, function: str) -> None:
+        self._reader, self._function = reader, function
+
+    def __getattr__(self, name):
+        return self._fault if name == self._function else getattr(self._reader, name)
+
+    def _fault(self, *_):
+        error = nodal_db.Inconsistent("the database is inconsistent")
+        error.what, error.names, error.keys = "broken_value", ["farm.b farm / plain / low"], [(1, 1, 1)]
+        raise error
+
+
+@pytest.mark.parametrize("function", ["structure", "values"])
+def test_a_build_that_does_not_give_the_facts_of_a_fault_is_named_as_an_old_package(file, monkeypatch, function):
+    opened = nodal_db.open
+
+    @contextlib.contextmanager
+    def reader(**options):
+        with opened(str(file)).reader(**options) as real:
+            yield _OldReader(real, function)
+
+    monkeypatch.setattr(nodal_db, "open", lambda _: SimpleNamespace(reader=reader))
+    monkeypatch.setattr(nodal_db, "__version__", "0.1.9")
+    assert _said_without(file) == (
+        "case.duckdb is a nodal-db file. FlexTool reads it with the Python package nodal-db, version 0.2 or newer; "
+        f"version 0.1.9 is installed. {INSTALL}")
+
+
 def test_a_file_that_changes_while_it_is_read_is_named(file, monkeypatch):
-    """Not a file of half one state and half another."""
+    """Not a file of half one state and half another.  A new time alone looks the same as a write."""
     def after_the_opening(path, properties, purpose):
         os.utime(file)
         return FLEXTOOL_DB_VERSION
 
     monkeypatch.setattr(nodal, "_check_version", after_the_opening)
-    with pytest.raises(FlexToolConfigError, match=r"case\.duckdb was changed by another program while FlexTool read it\. Run the step again\."):
+    with pytest.raises(FlexToolConfigError, match=r"case\.duckdb may have been changed by another program while FlexTool read it\. Run the step again\."):
         load_input(file, "up")
 
 

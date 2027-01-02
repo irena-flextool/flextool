@@ -59,41 +59,76 @@ def test_a_value_outside_its_list_in_another_scenario_does_not_stop_this_one(fil
 
 _ID = "(select id from {}_current where name = '{}')"
 _ONE = f"entity_id = (select min(entity_id) from value_scalar where {_of('unit', 'existing')})"
+_CLASS = _ID.format("entity_class", "{}")
+#: The statements that make the file so, and what the message says is wrong.
 NOT_WHOLE = {
-    "an alternative of the scenario": ("delete from alternative where name = 'no_handling_cost'",
-                                       "the scenario 'plan' has an alternative that is not in the file"),
-    "an element": ("delete from entity where name = 'city'", "does not have its elements (unit, node)"),
-    "the entity of a value": (f"update value_scalar set entity_id = 987654 where {_of('unit', 'existing')} and {_ONE}",
-                              "a value of the parameter 'unit.existing' belongs to no entity of the file"),
-    "an entity of another class": (f"update value_scalar set entity_id = {_ID.format('entity', 'city')} where {_of('unit', 'existing')} and {_ONE}",
-                                   "a value of the parameter 'unit.existing' belongs to no entity of the file"),
-    "the alternative of a value": (f"update value_scalar set alternative_id = 987654 where {_of('unit', 'existing')}",
-                                   "a value of the parameter 'unit.existing' belongs to no alternative of the file"),
-    "one of two entities": (f"update entity_element set element_entity_id = {_ID.format('entity', 'steam')} where element_entity_id = "
-                            f"{_ID.format('entity', 'park')}", "' twice"),
-    "a value list": ("delete from parameter_value_list where name = 'node_type'",
-                     "the value list of the parameter 'node.node_type' is not in the file"),
-    "a dimension": ("update entity_class_dimension set dimension_class_id = 987654", "is no class of the file"),
-    "the class of a parameter": ("update parameter_definition set entity_class_id = 987654 where name = 'node_type'",
-                                 "the class of the parameter 'node_type' is not in the file"),
+    "an alternative of the scenario": (["update scenario_alternative set alternative_id = 987654 where rank = 2 and scenario_id = "
+                                        + _ID.format("scenario", "plan")],
+                                       "the scenario 'plan' has an alternative that is not in the file (id 987654)"),
+    "an element": ([f"update entity_element set element_entity_id = 987654 where position = 2 and entity_id = {_ID.format('entity', 'park__city')}"],
+                   "the entity 'park__city' of the class 'unit__outputNode' does not have its elements (unit, node)"),
+    "the entity of a value": ([f"update value_scalar set entity_id = 987654 where {_of('unit', 'existing')} and {_ONE}"],
+                              "a value of the parameter 'unit.existing' belongs to no entity of the file (id 987654)"),
+    "the alternative of a value": ([f"update value_scalar set alternative_id = 987654 where {_of('unit', 'existing')}"],
+                                   "a value of the parameter 'unit.existing' belongs to no alternative of the file (id 987654)"),
+    "an entity of another class": ([f"update value_scalar set entity_id = {_ID.format('entity', 'city')} where {_of('unit', 'existing')} and {_ONE}"],
+                                   "a value of the parameter 'unit.existing' belongs to the entity 'city', which is of another class"),
+    "the parameter of a value": ([f"update value_scalar set parameter_definition_id = 987654 where {_of('node', 'node_type')} and entity_id = "
+                                  + _ID.format("entity", "city")],
+                                 "a value of the entity 'city' belongs to no parameter of the file (id 987654)"),
+    "the parameter and the entity of a value": (
+        [f"update value_scalar set parameter_definition_id = 987654, entity_id = 987655 where {_of('unit', 'existing')} and {_ONE}"],
+        "a value belongs to no parameter of the file (id 987654)"),
+    "the parameter of a default": ([f"update definition_value_scalar set parameter_definition_id = 987654 where {_of('unit', 'efficiency')}"],
+                                   "a default value belongs to no parameter of the file (id 987654)"),
+    "the parameter of a type": ([f"update parameter_type set parameter_definition_id = 987654 where {_of('solve', 'period_timeset')}"],
+                                "an allowed type of value belongs to no parameter of the file (id 987654)"),
+    "a value list": (["update parameter_definition set parameter_value_list_id = 987654 where name = 'node_type'"],
+                     "the value list of the parameter 'node.node_type' is not in the file (id 987654)"),
+    "the list of a member": (["update list_value set parameter_value_list_id = 987654 where id = (select min(id) from list_value)"],
+                             "a member of a value list is in the file, but not the list itself (id 987654)"),
+    "a dimension": (["update entity_class_dimension set dimension_class_id = 987654 where position = 2 and entity_class_id = "
+                     + _CLASS.format("unit__outputNode")],
+                    "dimension 2 of the class 'unit__outputNode' is no class of the file (id 987654)"),
+    "a dimension that is a set": (["update entity_class_dimension set dimension_class_id = null, dimension_class_set_id = 987654 where "
+                                   "position = 2 and entity_class_id = " + _CLASS.format("unit__outputNode")],
+                                  "dimension 2 of the class 'unit__outputNode' is no set of classes of the file (id 987654)"),
+    "a member of a set of classes": (["insert into class_set (id, name, valid_from_commit) values (7, 'things', 1)",
+                                      "insert into class_set_member (class_set_id, member_class_id, valid_from_commit) values (7, 987654, 1)"],
+                                     "a member of the set of classes 'things' is no class of the file (id 987654)"),
+    "the class of a parameter": (["update parameter_definition set entity_class_id = 987654 where name = 'node_type'"],
+                                 "the class of the parameter 'node_type' is not in the file (id 987654)"),
+    "the class of an entity": (["update entity set entity_class_id = 987654 where name = 'city'"],
+                               "the class of the entity 'city' is not in the file (id 987654)"),
+    "one of two entities": ([f"update entity_element set element_entity_id = {_ID.format('entity', 'steam')} where element_entity_id = "
+                             f"{_ID.format('entity', 'park')} and entity_id = {_ID.format('entity', 'park__city')}"],
+                            "the class 'unit__outputNode' has the entity 'steam__city' twice"),
+    "one of two defaults": (["drop index one_current_def_scalar",
+                             f"insert into definition_value_scalar by name select * exclude (cp, cs) from definition_value_scalar where "
+                             f"{_of('unit', 'efficiency')}"],
+                            "the parameter 'unit.efficiency' has two default values"),
+    "one of two values": (["drop index one_current_scalar",
+                           "insert into value_scalar by name select * exclude (ce, cp, ca) from value_scalar where "
+                           f"{_of('node', 'node_type')} and entity_id = {_ID.format('entity', 'city')}"],
+                          "the parameter 'node.node_type' has two values for the entity 'city' in the alternative 'plan'"),
 }
 
 
 @pytest.mark.parametrize("missing", NOT_WHOLE)
 def test_a_file_in_which_something_is_missing_is_refused(file, missing):
-    statement, says = NOT_WHOLE[missing]
-    change(file, statement)
+    statements, says = NOT_WHOLE[missing]
+    change(file, *statements)
     for scenario in ("plan", None):
-        said = _refused(file, scenario)
-        assert said.startswith(f"{file} is not in order: ") and says in said and "convert the Spine database again" in said
+        assert _refused(file, scenario) == (f"{file} is not in order: {says}. Another program left the file like this. Repair it there, or "
+                                            "convert the Spine database again.")
 
 
 _ACTIVE = "update entity_alternative set {} where entity_id = " + _ID.format("entity", "s1")
 
 
 @pytest.mark.parametrize("change_to, says", [
-    ("entity_id = 987654", "the activity of an entity in the alternative 'low' belongs to no entity of the file (#987654)"),
-    ("alternative_id = 987654", "the activity of the entity 's1' of the class 'sleeper' belongs to no alternative of the file (#987654)")],
+    ("entity_id = 987654", "the activity of an entity in the alternative 'low' belongs to no entity of the file (id 987654)"),
+    ("alternative_id = 987654", "the activity of the entity 's1' of the class 'sleeper' belongs to no alternative of the file (id 987654)")],
     ids=["the entity", "the alternative"])
 def test_what_is_missing_for_an_activity_is_named(file, change_to, says):
     change(file, _ACTIVE.format(change_to) + " and alternative_id = " + _ID.format("alternative", "low"))

@@ -106,21 +106,38 @@ def load_input(
 
 def _nodal_db(path: Path) -> Any:
     """The package ``nodal_db``, an optional one."""
-    install = 'Install it with:  pip install "flextool[nodal]"'
-    reads = f"{path.name} is a nodal-db file. FlexTool reads it with the Python package nodal-db,"
     try:
         import nodal_db
     except Exception as exc:  # (a broken package can raise any error)
         why = "is not installed" if isinstance(exc, ModuleNotFoundError) and exc.name == "nodal_db" else f"does not load ({exc})"
-        raise FlexToolConfigError(f"{reads} which {why}. {install}") from exc
+        raise _cannot_read(path, f"which {why}") from exc
     database = getattr(nodal_db, "Database", None)
     if database is None:  # (Python also imports a folder that a removal has left)
-        raise FlexToolConfigError(f"{reads} which is not complete here: a part of it is missing. {install}")
+        raise _cannot_read(path, "which is not complete here: a part of it is missing")
     if not hasattr(database, "reader"):
-        version = getattr(nodal_db, "__version__", None)
-        found = "an older version" if version is None else f"version {version}"
-        raise FlexToolConfigError(f"{reads} version 0.2 or newer; {found} is installed. {install}")
+        raise _too_old(path, nodal_db)
     return nodal_db
+
+
+def _cannot_read(path: Path, why: str) -> FlexToolConfigError:
+    return FlexToolConfigError(f"{path.name} is a nodal-db file. FlexTool reads it with the Python package nodal-db, {why}. "
+                               'Install it with:  pip install "flextool[nodal]"')
+
+
+def _too_old(path: Path, nodal_db: Any) -> FlexToolConfigError:
+    version = getattr(nodal_db, "__version__", None)
+    found = "an older version" if version is None else f"version {version}"
+    return _cannot_read(path, f"version 0.2 or newer; {found} is installed")
+
+
+def _problems(path: Path, exc: Any) -> list[dict[str, Any]]:
+    """The facts of each fault of an ``Inconsistent``. A build that does not give them yet is an old one, which shows only
+    here: the class does not name the attribute."""
+    if not hasattr(exc, "problems"):
+        import nodal_db
+
+        raise _too_old(path, nodal_db) from exc
+    return exc.problems
 
 
 @dataclass(eq=False)
@@ -236,8 +253,8 @@ def _not_readable(nodal_db: Any, path: Path, exc: Exception) -> str:
     """What to say of a file that cannot be read for a reason that no caller looks for."""
     if isinstance(exc, nodal_db.Inconsistent):  # (at the opening; :meth:`_Load._wrong` has the others)
         return _not_in_order(path, f"a table in it is not as nodal-db makes it ({exc.names[0]})")
-    if isinstance(exc, nodal_db.FileChanged):
-        return f"{path} was changed by another program while FlexTool read it. Run the step again."
+    if isinstance(exc, nodal_db.FileChanged):  # (also for a new time alone, which looks the same as a write)
+        return f"{path} may have been changed by another program while FlexTool read it. Run the step again."
     if isinstance(exc, nodal_db.OutOfMemory):
         return f"There is not enough memory to read {path}. DuckDB says: {_first_line(exc.cause)}"
     if isinstance(exc, nodal_db.VersionTooOld):
@@ -340,38 +357,42 @@ class _Load:
         try:
             return self._read(defaults_for)
         except Inconsistent as exc:
-            raise FlexToolConfigError(_not_in_order(self._path, self._wrong(exc))) from exc
+            raise FlexToolConfigError(_not_in_order(self._path, self._wrong(exc.what, _problems(self._path, exc)[0]))) from exc
 
-    def _wrong(self, exc: Any) -> str:
+    def _wrong(self, what: str, problem: dict[str, Any]) -> str:
         """What is missing in the file, or stands twice, in FlexTool's words."""
-        name = next((name for name in exc.names if not name.startswith("#")), exc.names[0])
-        owner = name.rpartition(" / ")[0] or name
-        cls, _, entity = name.partition(".")
-        if exc.what in ("missing_owner", "two_values") and exc.keys:
-            head = _Head(*exc.keys[0])
-            of = f"the parameter '{'.'.join(self._parameters[head.parameter])}'" if head.parameter in self._parameters else "a parameter"
-            if exc.what == "missing_owner":
-                missing = ("parameter" if head.parameter not in self._parameters else
-                           "alternative" if head.alternative not in self._alternatives else "entity")
-                return f"a value of {of} belongs to no {missing} of the file"
-            _, _, byname, alternative = self._place(head)
-            return f"{of} has two values for '{','.join(byname)}' in the alternative '{alternative}'"
-        if exc.what == "missing_class" and name.startswith("#"):
-            return f"the class of {'an entity' if self._parameters else 'the parameter'} '{entity}' is not in the file"
-        if exc.what == "missing_owner":  # (without a key: of the activity of an entity; its class is known when the entity is)
-            of, _, alternative = exc.names[0].rpartition(" / ")
-            if of.startswith("#"):
-                return f"the activity of an entity in the alternative '{alternative}' belongs to no entity of the file ({of})"
-            cls, _, entity = of.partition(".")
-            return f"the activity of the entity '{entity}' of the class '{cls}' belongs to no alternative of the file ({alternative})"
+        kind, cls, entity, missing = problem["kind"], problem["class_name"], problem["entity"], problem["missing"]
+        parameter = f"the parameter '{cls}.{problem['parameter']}'"
+        in_alternative = f"in the alternative '{problem['alternative']}'"
+        id_ = "".join(f" (id {id_})" for id_ in list(missing.values())[:1])
+        if what == "missing_owner":
+            owner = next(iter(missing))
+            if kind == "value" and owner == "entity" and entity is not None:
+                return f"a value of {parameter} belongs to the entity '{entity}', which is of another class"
+            of = {
+                "default": "a default value",
+                "type": "an allowed type of value",
+                "activity": (f"the activity of the entity '{entity}' of the class '{cls}'" if entity is not None else
+                             "the activity of an entity" + (f" {in_alternative}" if "alternative" not in missing else "")),
+                "value": (f"a value of {parameter}" if owner != "parameter" else
+                          f"a value of the entity '{entity}'" if entity is not None else "a value"),
+            }.get(kind, f"'{problem['name']}'")
+            return f"{of} belongs to no {owner} of the file{id_}"
         return {
-            "missing_alternative": f"the scenario '{owner}' has an alternative that is not in the file",
-            "missing_class": f"a dimension of the class '{owner}' is no class of the file",
-            "missing_value_list": f"the value list of the parameter '{owner}' is not in the file",
-            "elements": f"the entity '{entity}' of the class '{cls}' does not have its elements "
-                        f"({', '.join(self._dimensions.get(cls, ())) or 'none'})",
-            "duplicate_entity": f"the class '{cls}' has the entity '{entity}' twice",
-        }.get(exc.what, f"something is missing, or stands twice, at '{name}'")
+            ("missing_class", "parameter"): f"the class of the parameter '{problem['parameter']}' is not in the file{id_}",
+            ("missing_class", "entity"): f"the class of the entity '{entity}' is not in the file{id_}",
+            ("missing_class", "dimension"): f"dimension {problem['position']} of the class '{cls}' is no "
+                                            f"{'set of classes' if 'class_set' in missing else 'class'} of the file{id_}",
+            ("missing_class", "class_set"): f"a member of the set of classes '{problem['class_set']}' is no class of the file{id_}",
+            ("missing_value_list", "parameter"): f"the value list of {parameter} is not in the file{id_}",
+            ("missing_value_list", "list_member"): f"a member of a value list is in the file, but not the list itself{id_}",
+            ("missing_alternative", "scenario"): f"the scenario '{problem['scenario']}' has an alternative that is not in the file{id_}",
+            ("elements", "entity"): f"the entity '{entity}' of the class '{cls}' does not have its elements "
+                                    f"({', '.join(self._dimensions.get(cls, ())) or 'none'})",
+            ("duplicate_entity", "entity"): f"the class '{cls}' has the entity '{entity}' twice",
+            ("two_values", "default"): f"{parameter} has two default values",
+            ("two_values", "value"): f"{parameter} has two values for the entity '{entity}' {in_alternative}",
+        }.get((what, kind), f"something is missing, or stands twice, at '{problem['name']}'")
 
     def _read(self, defaults_for: Purpose | None) -> InputData:
         self._model = model = self._reader.structure()
@@ -495,7 +516,7 @@ class _Load:
     def _read_types(self) -> dict[ParameterKey, tuple[str, ...]]:
         found: dict[ParameterKey, set[tuple[str, int]]] = defaultdict(set)
         for parameter, kind, levels, kinds in _rows(self._model.types, "parameter_id", "value_kind", "levels", "level_kinds"):
-            type_ = {"string": "str", "int": "float"}.get(kind, kind) if not levels else "array" if kinds == ["integer"] else "map"
+            type_ = _type_word(kind) if not levels else "array" if kinds == ["integer"] else "map"
             found[self._parameters[parameter]].add((type_, levels))
         return {
             key: tuple(f"{levels}d_map" if type_ == "map" else type_ for type_, levels in sorted(types))
@@ -550,8 +571,11 @@ class _Load:
         except Inconsistent as exc:
             if exc.what != "broken_value":
                 raise
-            for head in (_Head(*key) for key in exc.keys):
-                self._add(head, "scalar" if to_read.pop(head) == "scalar" else "map", _broken)
+            for problem in _problems(self._path, exc):
+                head = _Head(*problem["key"])
+                del to_read[head]
+                type_ = _type_word(problem["value_kind"]) if problem["form"] == "scalar" else "map"
+                self._add(head, type_, lambda problem=problem: _broken(problem))
             return to_read
         return {}
 
@@ -660,8 +684,28 @@ def _with_payload(table: Any, *columns: str) -> Iterator[tuple]:
     return zip(*(frame.get_column(name).to_list() for name in (*_HEAD, *columns)), _rows(frame, *_PAYLOAD), strict=True)
 
 
-def _broken() -> tuple[Any, str | None]:
-    raise ValueError("its keys or its content are missing in the file, or do not fit together")
+def _type_word(kind: str) -> str:
+    """FlexTool's word for a *kind* of single value."""
+    return {"string": "str", "int": "float"}.get(kind, kind)
+
+
+#: Why a value cannot be read, by nodal-db's word for it.
+_REASONS = {
+    "levels": "one of its levels has no keys",
+    "missing_axis": "the keys of one of its levels are not in the file",
+    "unknown_axis_kind": "the keys of one of its levels are of a kind that nodal-db does not have",
+    "axis_keys": "keys of one of its levels are missing, or do not fit together",
+    "position": "a part of it stands at a place for which there is no key",
+    "length": "it does not have as many values as its keys ask for",
+    "unknown_kind": "a part of it is of a kind that nodal-db does not have",
+    "no_content": "its content, or a part of it, is missing",
+}
+
+
+def _broken(problem: dict[str, Any]) -> tuple[Any, str | None]:
+    if problem["reason"] == "unknown_kind" and problem["form"] == "scalar":
+        raise ValueError(f"its content is of the kind '{problem['value_kind']}', which nodal-db does not have")
+    raise ValueError(_REASONS.get(problem["reason"], "its keys and its content do not fit together"))
 
 
 def _scalar(payload: Sequence) -> tuple[Any, str | None]:
