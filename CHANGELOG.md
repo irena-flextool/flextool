@@ -87,6 +87,18 @@
 - **The penalty costs of inertia and non-synchronous generation were missing in the results where the investment solve leaves these limits out** (since 4.4.0).  Affected are models with a `reduce_system_detail_method` with *inertia* or
   *non_synchronous* in a solve that realizes the investments of a period, and a dispatch solve that has the limits and does not meet them.  The cost tables and the total cost in `summary_solve.csv` had 0 for these penalties; the
   dispatch solve counted them, and the slacks themselves were in the results.  Now the costs are there.
+- **A roll or solve that runs over from one period into the next could take its own last time step for the one before its first** (since 4.2.0).  The run stopped, or ramps and units online were wrong without a message.
+  - *Which models*: the periods use the same timeline, and a solve or roll starts inside a period, goes on into a later one and ends there one time step before the position at which it started.  With a rolling solve this is so when
+    `rolling_solve_horizon` is as long as the `timeset` of the periods (or two, three, ... times as long) and `rolling_solve_jump` is shorter: for example periods of 168 hours, a horizon of 168 and a jump of 24.  A solve that does
+    not roll is hit when its periods have different timesets, for example the second half of the year for p2020 and the first half for p2025.
+  - *Not hit*: a solve with one period, rolls with another horizon over periods of equal length, and periods of which each goes on on the timeline where the one before it ends.  Models without ramp limits, units online and
+    minimum times have the same results as before.
+  - *With units or connections online* (`startup_method` *linear* or *integer*) such a roll stopped the run, with a message about `dt_online_carry` and `dt_ramp_link`.  It now runs.  In a solve that does not roll, a unit that
+    was on in the first hour had to have started there, with the start-up cost and the minimum time, unless it was on in the last hour too.  Now its state before the solve is open, as in other solves.
+  - *With ramp limits only* the run ended as solved.  Example: 8 hours in each period, a horizon of 8 and a jump of 4, a demand of 40 MW, and a unit with 100 MW in p2020, 10 MW in p2025 and a ramp of 10 MW per hour.  In the second roll
+    the unit gave 20, 30, 40 and 40 MW, because the last hour of its look-ahead had 10 MW, although it had 40 MW in the hour before.  Now it gives 40 MW in each hour.
+  - *What you do*: run such models again if they have ramp limits or, in a solve that does not roll, units online.
+  - Where the whole rolling solve ends one time step before the position at which it starts, warning W-0504 came for its first roll, which has nothing before it.  It no longer does.
 
 ## Unreleased (4.10.0)
 

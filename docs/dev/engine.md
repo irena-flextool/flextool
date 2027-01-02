@@ -1370,7 +1370,10 @@ timeline (`jump == 1`): the same period, a period that continues the
 previous one, and the forecast branches that start with such a step. It
 does not carry into a period that does not continue the previous one
 (investment years that reuse one timeset, e.g. 2020 → 2025), across a gap
-or into a representative-block start. The consumer counts elapsed time
+or into a representative-block start. The first step of a solve also names a
+predecessor, the last step of the solve (the wrap of cyclic storages); its
+`jump` is at most 0, also where that step stands just before the first one on
+the timeline (a roll from inside one year into the next). The consumer counts elapsed time
 from the `dt_ramp_carry` roots along `dt_ramp_link` and adds each history
 step's `hours_to_end` (`params/_mintime.py`); it raises when the history
 does not end at the carried step (history and step handed over from

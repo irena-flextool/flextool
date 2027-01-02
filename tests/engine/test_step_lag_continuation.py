@@ -18,6 +18,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from polar_high import Param
 
 from flextool.engine.preprocess.params._derived import dtttdt_with_jump_from_source
 from flextool.engine.input._solve_state import ActiveTimeEntry
@@ -139,6 +140,39 @@ def test_make_step_jump_multi_period_stochastic_continuation() -> None:
         ("p2040_low", "t0005", "t0004", "t0004", "p2040_low", "t0004", 1),
         ("p2040_low", "t0006", "t0005", "t0005", "p2040_low", "t0005", 1),
     ]
+
+
+# A solve (or roll) that starts at a step of one period and ends just before that step in a later period: the last half of
+# p2020 and the first half of p2025, on one timeline.
+TURN_ATL = {"p2020": P2, "p2025": P1}
+TURN_PB = [("p2020", "p2020"), ("p2025", "p2025")]
+# The same with two forecasts of p2025 (its label has no steps).
+TURN_FORECAST_ATL = {"p2020": P2, "p2025_a": P1[0:], "p2025_b": P1[0:]}
+TURN_FORECAST_PB = [("p2020", "p2020"), ("p2025", "p2025"), ("p2025", "p2025_a"), ("p2025", "p2025_b")]
+TURN_FORECAST_SBTB = [("p2025_a", "a"), ("p2025_b", "b"), ("p2020", "a")]
+
+
+def _first_steps(rows) -> dict[str, tuple]:
+    """``{period: (step, period and step before it, jump)}`` of each period's first row."""
+    out: dict[str, tuple] = {}
+    for d, t, _t_prev, _t_in_timeset, d_prev, t_prev, jump in rows:
+        out.setdefault(d, (t, d_prev, t_prev, jump))
+    return out
+
+
+def test_make_step_jump_the_last_step_of_a_solve_is_never_just_before_its_first() -> None:
+    """p2020 t0004 closes on p2025 t0003: one position earlier on the timeline, and the end of the solve.  Before, the jump
+    was 3 - 2 = 1, as for a step that follows.  p2025 t0001 is 0 - 5 from p2020 t0006."""
+    rows = make_step_jump(TURN_ATL, TURN_PB, [])
+    assert _first_steps(rows) == {"p2020": ("t0004", "p2025", "t0003", 0), "p2025": ("t0001", "p2020", "t0006", -5)}
+    assert [r[6] for r in rows] == [0, 1, 1, -5, 1, 1]
+
+
+def test_make_step_jump_never_follows_the_last_step_of_a_forecast() -> None:
+    """The first period closes on the last forecast period: one position earlier on the timeline, and the end of the solve."""
+    assert _first_steps(make_step_jump(TURN_FORECAST_ATL, TURN_FORECAST_PB, TURN_FORECAST_SBTB)) == {
+        "p2020": ("t0004", "p2025_b", "t0003", 0),
+        "p2025_a": ("t0001", "p2020", "t0006", -5), "p2025_b": ("t0001", "p2020", "t0006", -5)}
 
 
 # ---------------------------------------------------------------------------
@@ -315,6 +349,50 @@ def test_dtttdt_raises_when_time_branch_map_missing() -> None:
     with pytest.raises(ValueError, match="solve_branch__time_branch"):
         _lags(StubSource(TL), "mp", WD,
                            provider=StubProvider(frames))
+
+
+@pytest.mark.parametrize("hours", [
+    pytest.param(None, id="positions"),
+    # Without the timeline of the solve, a step follows the one that ends where it starts.  t0001-t0003 end at 6 h.
+    pytest.param((2.0, 2.0, 2.0, 1.0, 1.0, 1.0), id="hours_of_unequal_steps"),
+])
+@pytest.mark.parametrize(("atl", "pb", "sbtb", "last"), [
+    pytest.param(TURN_ATL, TURN_PB, [], "p2025", id="periods"),
+    pytest.param(TURN_FORECAST_ATL, TURN_FORECAST_PB, TURN_FORECAST_SBTB, "p2025_b", id="forecasts"),
+])
+def test_dtttdt_the_last_step_of_a_solve_is_never_just_before_its_first(atl, pb, sbtb, last, hours) -> None:
+    """As make_step_jump: p2020 t0004 closes on the last step t0003 of the solve with the jump 0, not 1."""
+    timeline, lengths = TL, None
+    if hours is not None:
+        timeline = TL.with_columns(pl.Series("value", hours))
+        of_step = dict(zip(TL["t"], hours))
+        lengths = Param(("d", "t"), pl.DataFrame([(d, t, of_step[t]) for d, t in _steps(atl)],
+                                                 schema=["d", "t", "value"], orient="row"))
+    rows = dtttdt_with_jump_from_source(
+        StubSource(timeline), "turn", WD, provider=StubProvider(_frames(_steps(atl), list(atl), pb, sbtb)),
+        step_duration=lengths).rows()
+    first = _first_steps(rows)
+    assert first.pop("p2020") == ("t0004", last, "t0003", 0)
+    assert first == {d: ("t0001", "p2020", "t0006", -5) for d in atl if d != "p2020"}
+    assert rows == make_step_jump(atl, pb, sbtb)
+
+
+def test_no_minimum_time_is_cut_short_where_a_solve_begins() -> None:
+    """W-0504 is for a solve that begins just after a step of its rolling solve that handed it nothing.  The rolling solve
+    has p2020 t0004-t0006 and p2025 t0001-t0003.  Before, its first roll (p2020) had the warning, for p2025 t0003, which comes
+    later.  A roll that begins at t0005 without what came before it has the warning."""
+    from flextool.engine.preprocess.emit._solve_writers import derive_roll_first_step_link
+    from flextool.engine.preprocess.params._mintime import cut_short_lookback_warnings
+
+    complete = make_step_jump(TURN_ATL, TURN_PB, [])
+
+    def warnings(roll: dict) -> list[str]:
+        dt = pl.DataFrame(_steps(roll), schema=["d", "t"], orient="row")
+        return cut_short_lookback_warnings({"min_uptime": [("plant", 4.0)]}, dt, derive_roll_first_step_link(roll, complete),
+                                           None, "roll")
+
+    assert warnings({"p2020": P2}) == []
+    assert len(warnings({"p2020": P2[1:]})) == 1
 
 
 # ---------------------------------------------------------------------------
