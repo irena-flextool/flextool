@@ -51,6 +51,11 @@ CASES: dict[str, tuple[dict, bool]] = {
     "cum_extended": ({**_cumulative(2, 2), "existing": 1.0, **ENDS_LATER, **EXTENDED}, False),
     "cum_short_extended": ({**_cumulative(2, 3), "existing": 1.0, **SHORT, **EXTENDED}, False),
     "cum_later": ({**_cumulative(2, 2), "existing": 1.0, **ENDS_LATER, "construction_lead_time": 5.0}, False),
+    "cum_later_rises": ({**_cumulative(1, 3), "construction_lead_time": 5.0}, False),
+    "cum_later_falls": ({**_cumulative(3, 1), "existing": 2.0, **ENDS_LATER, "construction_lead_time": 5.0}, False),
+    # Three units in p2025, of which one may have been decided then, for p2030.
+    "cum_later_given": ({**_cumulative(1, 3), "construction_lead_time": 5.0,
+                         "cumulative_max_capacity": by_index("period", dict(zip(PERIODS, (100.0, 300.0, 100.0, 100.0))))}, False),
     "cum_more_exists": ({**_cumulative(2, 2), "existing": by_index("period", dict(zip(PERIODS, (1.0, 1.0, 2.0, 0.0))))}, False),
     "cum_least": ({**_cumulative(3, 3, least=(1, 2)), "existing": 1.0, **ENDS_AT_ONCE}, True),
     "cum_automatic": ({**_cumulative(2, 2), "existing": 1.0, "lifetime_method": "reinvest_automatic", "lifetime_technical": 5.0}, True),

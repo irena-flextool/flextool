@@ -49,6 +49,12 @@
   - A solve without `period_timeset` that has a period in both `invest_periods` and `realized_periods` now runs.  Before, it stopped with an error about overlapping `timeset_duration` blocks.
   - The import of FlexTool 3.x workbooks puts the period arrays in the order of time, as it does with the maps since 4.8.4.  Import a workbook again if 4.8.4 to 4.10.0 warned that the periods of its solves do not ascend.
   - Models whose maps and arrays have the same order give the same results as before.
+- **`invest_method` *cumulative_limits* with a `construction_lead_time`: an investment was held to the maximum of the wrong period** (since 4.1.0).  Affected are units, connections and storages whose `cumulative_max_capacity` differs
+  between periods.  One investment could not be larger than the maximum of the period in which it is decided; what counts is the period in which it comes online.  Example: a maximum of 0 in p2020 and 100 MW in p2025, and
+  a lead time of 5 years.  Nothing could be decided in p2020, so there was no capacity in p2025.
+  - *What you saw*: too little investment and higher costs, without a message; or no solution, with a `cumulative_min_capacity` in the later period.
+  - *What changes*: such models can build up to the maximum of the period in which the capacity comes online.  That also holds where the solve does not invest in that period, so a lower maximum there now limits the investment.
+  - Models with a constant maximum or without a lead time give the same results as before.
 
 ## Unreleased (4.10.0)
 
