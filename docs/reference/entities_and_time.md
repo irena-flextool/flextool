@@ -376,8 +376,10 @@ The fuel of a `min_load_efficiency` or `piecewise_linear` unit under `online*` i
 The order of a solve's periods is the order of time: storages, investments, lifetimes and discounting follow it. FlexTool never reads it from the names.
 
  - The period arrays of the solve set it: `invest_periods`, `realized_periods`, `realized_invest_periods` and `plans_to_lower_solve_periods`. Each says how its own periods follow each other. Two arrays of a solve that contradict each other stop the run with an error.
- - Where they do not tell, `periods_available` of the model does, and then the order of the `period_timeset` map. A period that only the map has, such as a look-ahead period, stays after the period that it follows there.
- - `period_timeset` and `years_represented` take this order. If one of them has another, warning W-0561 says so.
+ - Where the arrays do not contradict the order of the `period_timeset` map, the map has the order.
+ - Where they contradict it, the order of the map does not count. A period that no array places, such as a look-ahead period, then takes its place from `periods_available` of the model or from `years_represented`. If these do not tell it either, the run stops with an error: put the map in the order of time, or list all periods of the solve in `periods_available`.
+ - `period_timeset` and `years_represented` take the order of the solve. If one of them has another, warning W-0561 says so.
+ - Give the periods as texts, not as numbers, in the arrays and the maps. Numbers stop the run with an error.
  - With a 2D map that splits a solve, each row orders the periods of its own solve. The order of the rows is the order of the solves.
  - Give all solves of a model the same order. Warning W-0562 names two solves that differ.
 

@@ -196,8 +196,8 @@ def over_run_periods(flex_data, provider) -> None:
     A ladder per period gives tier i's price in period d and its total up to the end of d (rows of a period that the
     run does not solve stay and have no effect).  A ladder without a period has one price, for every period of the run,
     and one quantity for all of them: a total at the last one.  The order of the periods is that of time
-    (``_period_order.period_order``), per commodity: where the solves do not tell it, the ladder's own periods do."""
-    from flextool.engine.input._period_order import period_order
+    (``flextool.period_order``), per commodity: where the solves do not tell it, the ladder's own periods do."""
+    from flextool.period_order import period_order
     from flextool.engine.preprocess._total_periods import listed_periods, solve_periods
 
     selected = getattr(flex_data, "commodity_with_ladder_cumulative", None)

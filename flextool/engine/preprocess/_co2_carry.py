@@ -82,8 +82,8 @@ def co2_totals_over_run(flex_data, provider) -> None:
     """``p_co2_max_cumulative`` ``(g, d)``: the total of each capped group up to the end of period d.  One number stands at the last
     period that the run solves; a period map gives the total of each period (that of a period that the run does not solve stays
     and has no effect, ``inf`` is none).  And ``co2_period_order`` ``(g, d)``: the periods of the run in the order of time, per
-    group: where the solves do not tell it, the group's own map does (``_period_order.period_order``)."""
-    from flextool.engine.input._period_order import period_order
+    group: where the solves do not tell it, the group's own map does (``flextool.period_order``)."""
+    from flextool.period_order import period_order
     from flextool.engine.preprocess._total_periods import co2_totals_given, solve_periods
 
     capped, cap = flex_data.group_co2_max_cumulative, flex_data.p_co2_max_cumulative

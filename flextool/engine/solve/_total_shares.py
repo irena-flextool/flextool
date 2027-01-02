@@ -20,7 +20,7 @@ from pathlib import Path
 
 import polars as pl
 
-from flextool.engine.input._period_order import period_order
+from flextool.period_order import period_order
 from flextool.engine.preprocess._total_periods import co2_totals_given, listed_periods, stretch_shares
 from flextool.engine.preprocess._period_reach import PeriodHours, share_reached
 

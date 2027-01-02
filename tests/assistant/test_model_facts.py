@@ -565,3 +565,21 @@ def test_a_stage_without_solve_mode_rolls(tmp_path: Path) -> None:
     facts = model_facts.input_facts(load_uncached(tmp_path / "tiny.sqlite"), T.SCENARIO)
     assert [(s.name, s.parent, s.mode, s.stage) for s in facts] == [
         ("market", None, "market_design", False), ("rt", "market", "rolling_window", True)]
+
+
+@pytest.mark.parametrize("listed, years, realized, order", [
+    (["p2030", "p2025", "p2020"], ["p2020", "p2025", "p2030"], ["p2020", "p2025"], ["p2020", "p2025", "p2030"]),
+    (["p2030", "p2025", "p2020"], None, ["p2020", "p2025"], ["p2030", "p2025", "p2020"]),       # the run stops: nothing places p2030
+    (["p2030", "p2025", "p2020"], None, ["p2020"], ["p2030", "p2025", "p2020"]),
+    (None, ["p2020", "p2030"], ["p2030", "p2020"], ["p2030", "p2020"])])
+def test_the_periods_are_in_the_order_of_the_run(tmp_path_factory, listed, years, realized, order) -> None:
+    """The arrays of the solve win over the map that they contradict (``flextool.period_order``)."""
+    from flextool.assistant.inputs._db import load_uncached
+    from tests.engine.test_period_order import _given, _solve as given_solve
+    from tests.engine.test_rolling_timeset_weights import _run as toy
+
+    solves = {"s": given_solve(listed, years, realized_periods=realized)}
+    nulls = [("solve", "s", name, None) for name, value in solves["s"].items() if value is None]
+    url = toy(tmp_path_factory, first=2.0, solves=_given(solves), values=[*nulls, ("timeset", "ts_up", "timeset_duration", None)], just_db=True)
+    (facts,) = model_facts.input_facts(load_uncached(Path(url.removeprefix("sqlite:///"))), "s")
+    assert [period for period, _years in facts.periods] == order

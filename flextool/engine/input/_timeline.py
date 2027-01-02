@@ -64,7 +64,7 @@ from flextool.engine.input._active_time import (
 )
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._market_config import stages_of_designs
-from flextool.engine.input._period_order import PERIOD_ARRAYS
+from flextool.period_order import PERIOD_ARRAYS
 from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET, periods_without_map
 from flextool.engine.input._input_steps import given_values, plain_values
 from flextool.engine.input._solve_state import (
@@ -597,8 +597,9 @@ class TimelineConfig:
                     arrays = {name: [period for _key, period in getattr(solve_config, name).get(solve, [])]
                               for name in PERIOD_ARRAYS}
                     available = next(iter(solve_config.periods_available.values()), [])
+                    years = [str(row[0]) for row in solve_config.solve_period_years_represented.get(solve, [])]
                     solve_config.timesets_used_by_solves[solve] = [
-                        (period, timeset_name) for period in periods_without_map(solve, arrays, available)]
+                        (period, timeset_name) for period in periods_without_map(solve, arrays, available, years)]
                 elif not self.timeset_durations:
                     message = (
                         f"Solve '{solve}' has no 'period_timeset' and no "

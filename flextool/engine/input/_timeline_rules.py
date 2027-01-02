@@ -25,7 +25,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from flextool.engine.input._period_order import PERIOD_ARRAYS, solve_order
+from flextool.period_order import PERIOD_ARRAYS, solve_order
 from flextool.input_data import ArrayValue, InputData, MapValue
 
 __all__ = [
@@ -64,6 +64,8 @@ class TimeStructure:
     realized_periods: dict[str, list[str]] = field(default_factory=dict)
     realized_invest_periods: dict[str, list[str]] = field(default_factory=dict)
     plans_to_lower_solve_periods: dict[str, list[str]] = field(default_factory=dict)
+    #: The periods of ``solve.years_represented`` per solve, in authored order.
+    years_represented: dict[str, list[str]] = field(default_factory=dict)
     #: ``model.periods_available`` per model.
     periods_available: dict[str, list[str]] = field(default_factory=dict)
     #: Solves named by some ``solve.contains_solves``.
@@ -106,6 +108,8 @@ def time_structure(data: InputData) -> TimeStructure:
         realized_periods=arrays("solve", "realized_periods"),
         realized_invest_periods=arrays("solve", "realized_invest_periods"),
         plans_to_lower_solve_periods=arrays("solve", "plans_to_lower_solve_periods"),
+        years_represented={solve: [str(period) for period in value.indexes]
+                           for solve, value in given("solve", "years_represented").items() if isinstance(value, MapValue)},
         periods_available=arrays("model", "periods_available"),
         contained_solves=frozenset(s for solves in arrays("solve", "contains_solves").values() for s in solves),
     )
@@ -139,10 +143,11 @@ def solves_that_run(data: InputData, structure: TimeStructure) -> list[str]:
     return seen
 
 
-def periods_without_map(solve: str, arrays: Mapping[str, Sequence[str]], available: Sequence[str]) -> list[str]:
+def periods_without_map(solve: str, arrays: Mapping[str, Sequence[str]], available: Sequence[str], years: Sequence[str]) -> list[str]:
     """Rule 5b: the periods of a solve without ``period_timeset``, its invest and its realized ones, in the order of time
-    (:func:`~flextool.engine.input._period_order.solve_order` of its *arrays* and the model's *available* periods)."""
-    return solve_order(f"solve '{solve}'", [*arrays["invest_periods"], *arrays["realized_periods"]], arrays, available)
+    (:func:`~flextool.period_order.solve_order` of its *arrays*, the model's *available* periods and its *years*)."""
+    return solve_order(f"solve '{solve}'", [*arrays["invest_periods"], *arrays["realized_periods"]], arrays, available, years,
+                       mapped=False)
 
 
 def rule5_model_solves(ts: TimeStructure) -> tuple[str | None, list[str]]:
@@ -181,7 +186,8 @@ def solve_period_timesets(solve: str, ts: TimeStructure) -> list[tuple[str, str]
     if len(with_block) != 1:
         return None
     available = ts.periods_available.get(model, [])
-    periods = (periods_without_map(solve, {name: getattr(ts, name).get(solve, []) for name in PERIOD_ARRAYS}, available)
+    periods = (periods_without_map(solve, {name: getattr(ts, name).get(solve, []) for name in PERIOD_ARRAYS}, available,
+                                   ts.years_represented.get(solve, []))
                or list(dict.fromkeys(available)))
     if not periods:
         return None

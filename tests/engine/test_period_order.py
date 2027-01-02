@@ -1,4 +1,4 @@
-"""The period arrays of a solve set the order of its periods (``engine/input/_period_order.py``): over ``period_timeset`` and
+"""The period arrays of a solve set the order of its periods (``flextool/period_order.py``, ``engine/input/_period_order.py``): over ``period_timeset`` and
 ``years_represented`` (warning W-0561), in the solves of a 2-D period map, and without a map.  Expected values are by hand."""
 from __future__ import annotations
 
@@ -7,11 +7,12 @@ import logging
 import pytest
 import spinedb_api as api
 
-from flextool.engine.input._period_order import solve_order, with_ordered_periods
+from flextool.engine.input._period_order import with_ordered_periods
 from flextool.engine.input._solve_config import SolveConfig
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._timeline import TimelineConfig
 from flextool.input_data import load_input
+from flextool.period_order import solve_order
 from tests._support.coded_warnings import capture_coded
 from tests.engine.test_roll_lengths_of_a_shared_period import STORAGE
 from tests.engine.test_rolling_timeset_weights import _map, _run
@@ -82,22 +83,88 @@ def test_maps_in_the_order_of_the_arrays_stay_as_they_are(tmp_path_factory):
     assert ordered is data and warned == []
 
 
-def test_both_maps_take_the_order_and_a_look_ahead_period_stays_behind_its_neighbour(tmp_path_factory):
-    """p2030 is in no array; it follows p2025 in the map, so it follows it in the run."""
+def _shown(warned) -> list[tuple]:
+    return [(call.code, *(call.fmt[name] for name in ("parameter", "used", "given"))) for call in warned]
+
+
+def test_both_maps_take_the_order_of_the_arrays(tmp_path_factory):
     _data, _ordered, config, warned = _load(tmp_path_factory, {
-        "s1": _solve([P25, P30, P20], [P25, P20], realized_periods=[P20, P25], invest_periods=[P20])})
-    assert (_periods(config, "s1"), _years(config, "s1")) == ([P20, P25, P30], [P20, P25])
-    assert [(call.code, call.fmt["parameter"], call.fmt["used"], call.fmt["given"]) for call in warned] == [
-        ("W-0561", "period_timeset", "p2020, p2025, p2030", "p2025, p2030, p2020"),
-        ("W-0561", "years_represented", "p2020, p2025", "p2025, p2020")]
+        "s1": _solve([P25, P20], [P25, P20, P30], realized_periods=[P20, P25], invest_periods=[P20])})
+    assert (_periods(config, "s1"), _years(config, "s1")) == ([P20, P25], [P20, P25, P30])      # (the solve does not have p2030)
+    assert _shown(warned) == [("W-0561", "period_timeset", "p2020, p2025", "p2025, p2020"),
+                              ("W-0561", "years_represented", "p2020, p2025", "p2025, p2020")]
 
 
-def test_periods_available_orders_what_the_arrays_leave_open(tmp_path_factory):
-    solves = {"s1": _solve([P30, P25, P20], realized_periods=[P20, P25])}
-    available = ("model", "flextool", "periods_available")
-    for given, expected in (([P20, P25, P30], [P20, P25, P30]), ([P30, P25, P20], [P30, P20, P25])):
-        _data, _ordered, config, _warned = _load(tmp_path_factory, solves, [(*available, api.Array(given))])
-        assert _periods(config, "s1") == expected
+def test_a_warning_says_what_to_do_with_an_input_from_a_3x_workbook(coded_log):
+    """The import of 4.8.4 to 4.10.0 put the map in the order of time, but not the arrays."""
+    from flextool import run_warnings
+
+    run_warnings.warn_grouped("W-0561", solve="s", parameter="period_timeset", used="p10, p2", given="p2, p10")
+    assert ("solve 's' runs its periods as p10, p2; its period_timeset has p2, p10 (from a 3.x workbook: import again) [W-0561]"
+            in coded_log())
+
+
+#: The arrays have p2020 before p2025, the map has them the other way round, and p2030 is only in the map (look-ahead).
+LOOK_AHEAD = {"realized_periods": [P20, P25]}
+
+
+@pytest.mark.parametrize("listed", [[P30, P25, P20], [P25, P30, P20], [P25, P20, P30]])
+@pytest.mark.parametrize("told_by", ["years_represented", "periods_available", "invest_periods"])
+def test_a_period_takes_its_place_from_what_is_right(tmp_path_factory, listed, told_by):
+    """A map that the arrays contradict does not tell where p2030 is; only the map gets the warning."""
+    right = [P20, P25, P30]
+    solve = _solve(listed, right if told_by == "years_represented" else None, **LOOK_AHEAD,
+                   **({"invest_periods": right} if told_by == "invest_periods" else {}))
+    values = [("model", "flextool", "periods_available", api.Array(right))] if told_by == "periods_available" else []
+    _data, _ordered, config, warned = _load(tmp_path_factory, {"s1": solve}, values)
+    assert _periods(config, "s1") == right
+    assert _shown(warned) == [("W-0561", "period_timeset", ", ".join(right), ", ".join(listed))]
+
+
+@pytest.mark.parametrize("years, available", [(None, None), ([P25, P30, P20], [P30, P25, P20]), ([P20, P25], [P20, P25])])
+def test_a_period_that_only_a_contradicted_map_has_is_an_error(tmp_path_factory, years, available):
+    """The other two do not tell either: not given, against the arrays, or without one of the periods."""
+    values = [("model", "flextool", "periods_available", api.Array(available))] if available else []
+    with pytest.raises(FlexToolConfigError) as error:
+        _load(tmp_path_factory, {"s1": _solve([P30, P25, P20], years, **LOOK_AHEAD)}, values)
+    assert str(error.value) == (
+        "solve 's1': realized_periods has period 'p2020' before 'p2025', but period_timeset has 'p2025' before 'p2020', so the order of "
+        "period_timeset cannot be used, and period p2030 has no place in the order of time. Put the periods of period_timeset in the order of "
+        "time, or list all periods of the solve in that order in periods_available of the model (or in one of the period arrays of the solve: "
+        "invest_periods, realized_periods, realized_invest_periods, plans_to_lower_solve_periods).")
+
+
+@pytest.mark.parametrize("arrays, named", [
+    ({"realized_periods": ["a", "b"]}, "periods c, d have"),
+    ({"realized_periods": ["a", "b"], "invest_periods": ["c", "d"]}, "periods d, c, b, a have"),
+    ({"realized_periods": ["a", "b", "c"], "invest_periods": ["c"]}, "period d has"),
+    ({"realized_periods": ["a", "c", "d"], "invest_periods": ["b", "c"]}, "periods b, a have"),
+])
+def test_the_error_names_the_periods_without_a_place(arrays, named):
+    with pytest.raises(FlexToolConfigError, match=f"and {named} no place"):
+        solve_order("solve 's'", ["d", "c", "b", "a"] if named != "periods c, d have" else ["b", "a", "c", "d"], arrays)
+
+
+@pytest.mark.parametrize("arrays", [{"realized_periods": [P25]}, {"realized_periods": [P30, P20], "invest_periods": [P25]}])
+def test_a_map_that_the_arrays_do_not_contradict_stays(tmp_path_factory, arrays):
+    """periods_available has the order p2020, p2025, p2030, but may keep the periods of other models: it has no say here."""
+    solves = {"s1": _solve([P30, P25, P20], [P30, P25, P20], **{"realized_periods": None, **arrays})}
+    data, ordered, _config, warned = _load(tmp_path_factory, solves, [("model", "flextool", "periods_available", api.Array([P20, P25, P30]))])
+    assert ordered is data and warned == []
+
+
+@pytest.mark.parametrize("name", ["realized_periods", "invest_periods", "period_timeset", "years_represented"])
+def test_periods_given_as_numbers_are_an_error(tmp_path_factory, name):
+    """Numbers in an array matched no period: the solve ran, and its results were empty.  In the map they stopped the run with an internal
+    error."""
+    maps = {key: _map({2025.0: value, 2030.0: value}, "period") for key, value in (("period_timeset", "ts"), ("years_represented", 1.0))}
+    solve = {**_solve(["2025", "2030"], ["2025", "2030"], realized_periods=["2025", "2030"]),
+             name: maps.get(name, api.Array([2025.0, 2030.0]))}
+    with pytest.raises(FlexToolConfigError) as error:
+        _load(tmp_path_factory, {"s1": solve})
+    assert str(error.value) == (
+        f"solve 's1': {name} has its periods as numbers (2025.0, 2030.0). The names of periods are texts, and no number is equal to one: "
+        "give the periods as texts, for example '2025'.")
 
 
 def test_arrays_that_contradict_each_other_are_an_error(tmp_path_factory):
@@ -129,6 +196,13 @@ def test_without_maps_the_arrays_set_the_order_together(tmp_path_factory):
     _data, _ordered, config, warned = _load(tmp_path_factory, {"s1": _solve(None, invest_periods=[P25], realized_periods=[P20, P25])},
                                             [("timeset", "ts_up", "timeset_duration", None)])
     assert (_periods(config, "s1"), _years(config, "s1"), warned) == ([P20, P25], [P20, P25], [])
+
+
+def test_without_a_map_right_years_tell_the_order(tmp_path_factory):
+    """No array has both periods.  The years are right, so they stay as they are."""
+    data, ordered, config, warned = _load(tmp_path_factory, {"s1": _solve(None, [P20, P30], invest_periods=[P30], realized_periods=[P20])},
+                                          [("timeset", "ts_up", "timeset_duration", None)])
+    assert ordered is data and (_periods(config, "s1"), _years(config, "s1"), warned) == ([P20, P30], [P20, P30], [])
 
 
 def test_years_without_a_map_follow_the_order_of_the_solve(tmp_path_factory):

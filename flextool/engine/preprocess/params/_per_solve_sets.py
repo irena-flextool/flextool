@@ -155,6 +155,10 @@ def time_structure_from_source(source: "InputSource") -> TimeStructure:
     if p_ts is not None:
         for name, d, ts in p_ts.select("name", "period", "value").iter_rows():
             period_timeset.setdefault(str(name), []).append((str(d), str(ts)))
+    years: dict[str, list[str]] = {}
+    if (p_years := _try_param(source, "solve", "years_represented")) is not None:
+        for name, d in p_years.select("name", "period").iter_rows():
+            years.setdefault(str(name), []).append(str(d))
     ts_dur = _try_param(source, "timeset", "timeset_duration")
     tl_dur = _try_param(source, "timeline", "timestep_duration")
     return TimeStructure(
@@ -170,6 +174,7 @@ def time_structure_from_source(source: "InputSource") -> TimeStructure:
         realized_periods=_array_values(source, "solve", "realized_periods"),
         realized_invest_periods=_array_values(source, "solve", "realized_invest_periods"),
         plans_to_lower_solve_periods=_array_values(source, "solve", "plans_to_lower_solve_periods"),
+        years_represented=years,
         periods_available=_array_values(source, "model", "periods_available"),
         contained_solves=frozenset(
             s for values in _array_values(source, "solve", "contains_solves").values() for s in values),

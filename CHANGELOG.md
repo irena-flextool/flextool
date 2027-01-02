@@ -40,14 +40,19 @@
     taken from the replaced run.  Where the storage solves share the first period and the rolls below them look ahead differently far, it could be another level than the one in the results.  Example: a battery began with 20 MWh and ended
     with 0; now it ends with 20, and the costs are higher by the 20 MWh.
   - The table `storage_plan_dt_ep` and the raw output of `output_horizon` no longer have the rolls that are left out.
-- **The period arrays of a solve set the order of its periods, which is the order of time.**  These are `invest_periods`, `realized_periods`, `realized_invest_periods` and `plans_to_lower_solve_periods`, then `periods_available` of
-  the model.  Until now the order of the map `period_timeset` counted: a map with p2025 above p2020 gave wrong results without a word, as storages, lifetimes and discounting ran from p2025 to p2020.
-  - Where `period_timeset` or `years_represented` has another order, the arrays win, and the new warning W-0561 names the solve and both orders.  A period that is in no array stays after the period that it follows in the map.
+- **The period arrays of a solve set the order of its periods, which is the order of time.**  These are `invest_periods`, `realized_periods`, `realized_invest_periods` and `plans_to_lower_solve_periods`.  Until now the order of the map `period_timeset` counted: a map with p2025 above p2020 gave wrong results without a word, as storages, lifetimes and discounting ran from p2025 to p2020.
+  - Where `period_timeset` or `years_represented` has another order, the arrays win, and the new warning W-0561 names the solve and both orders.  A map that the arrays do not contradict keeps its order.
+  - In a map that the arrays contradict, a period that no array places takes its place from `periods_available` of the model or from `years_represented`.  Without them the run stops with an error that names the period and says where
+    to list it.
   - Arrays of one solve that contradict each other stop the run with an error.  Warning W-0562 names two solves that order the same periods differently.
   - Two arrays that share the periods of a solve between them (`invest_periods` p2030, `realized_periods` p2020, p2030) gave p2030 before p2020 in a solve without `period_timeset`, and in the solves of a 2-D map.  Now p2020 is first.
     The years of a solve without `years_represented` are counted in the order of its periods too.
   - A solve without `period_timeset` that has a period in both `invest_periods` and `realized_periods` now runs.  Before, it stopped with an error about overlapping `timeset_duration` blocks.
-  - The import of FlexTool 3.x workbooks puts the period arrays in the order of time, as it does with the maps since 4.8.4.  Import a workbook again if 4.8.4 to 4.10.0 warned that the periods of its solves do not ascend.
+  - *What you do*: if your database comes from a FlexTool 3.x workbook and W-0561 appears, import the workbook again.  The import of 4.8.4 to 4.10.0 put the maps in the order of time, but not the arrays, so results that were right can
+    now be wrong.  The import puts both in the order of time now.
+  - Periods given as numbers in the period arrays, `period_timeset` or `years_represented` stop the run with an error that names the parameter.  Before, a solve with numbers in
+    `realized_periods` ran without a message, and its results were empty.
+  - The AI assistant gives the periods of a solve in the order of the run.
   - Models whose maps and arrays have the same order give the same results as before.
 - **`invest_method` *cumulative_limits* with a `construction_lead_time`: an investment was held to the maximum of the wrong period** (since 4.1.0).  Affected are units, connections and storages.  An investment could not be larger
   than the `cumulative_max_capacity` of the period in which it is decided, and where the solve cannot invest in the period in which it comes online, the maximum of that period did not count.  Example: a maximum of 0 in p2020
@@ -60,13 +65,15 @@
 - **A constant `delay` on one unit beside a map of delays on another stopped the run** (since 4.0.0) with `could not convert string to float: 'None'`.  Each unit's `delay` is now read by itself.  Before, a map with one delay of weight 1
   in place of the constant was the way around it; it gives the same results.
 - **A negative constant `delay` of a unit stops the run with an input error** that names the unit.  Before, it stopped with an internal message about missing delay durations.
-- **A solve that holds time that an earlier solve has realized: an error with a limit per period, else a warning.**  Affected are sequences in the `solves` of a model in which a later solve holds a period that an earlier one has
-  realized, and does not realize it itself.  With a finite `co2_max_annual` or `price_ladder_annual`, or a *period_total* user constraint, in that period, the run now stops before the first solve.  The limit counted the time twice:
-  with a cap of 4380 t and nothing emitted in p1, the next solve could plan 8760 t there, and base its storage use and investments on it.
+- **A solve that holds time that an earlier solve has realized: an error with a limit per period, else a warning.**  Affected are sequences, in the `solves` of a model or in the `contains_solves` of one solve, in which a later solve
+  holds a period that an earlier one has realized, and does not realize it itself.  With a finite `co2_max_annual` or `price_ladder_annual`, a `max_cumulative_flow` or `min_cumulative_flow` of a flow group, or a *period_total* user
+  constraint, in that period, the run now stops before the first solve.  The limit counted the time twice: with a cap of 4380 t and nothing emitted in p1, the next solve could plan 8760 t there, and base its storage use and investments on it.
   - Without such a limit, warning W-0563 names the solves and the storages that are bound over the periods: they can bring energy that nobody bought from the repeated time into the results.
-  - *What you do*: let each solve start at the first hour that it realizes ([Solve sequences](docs/how_to/solve_sequences.md)).  Look-ahead, periods that a later solve realizes again, nested solves and limits over the whole run are
-    as before.
-- **Solves in reverse order of time give a warning** (W-0564) in models with a storage that is bound over the periods, as the storage level jumps between them.
+  - *What you do*: let each solve start at the first hour that it realizes ([Solve sequences](docs/how_to/solve_sequences.md)).  Where an investment solve has realized a period that a later solve only
+    looks ahead to, the message names the ways out.  Other look-ahead, periods that a later solve realizes again, a solve and the solves that it contains, `co2_max_cumulative` and `price_ladder_cumulative` are as before.
+  - Warning W-0502 (a state that is not carried) no longer comes for such a pair of solves beside W-0563, nor in a model in which nothing goes over from one period to the next.
+- **Solves in reverse order of time give a warning** (W-0564) in models with a storage whose level goes over from solve to solve, as the level jumps between them.  It comes where the period arrays or `periods_available` of the model tell
+  the order.
 - **A contained solve whose periods are not in `plans_to_lower_solve_periods` of the solve above it** stopped the run with an `IndexError` or "has no time steps".  It now runs without a plan, and note W-0565 says so.  If the solve above
   does not have its periods at all, an error names both solves and the periods.
 - **Solves that share a period may run out of the order of time where nothing goes over from one period to the next.**  Since 4.8.2 such models stopped with an error also without storages, or with storages bound within a period.  The error
