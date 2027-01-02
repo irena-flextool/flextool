@@ -58,6 +58,15 @@
   - Models without a lead time give the same results as before, and so do the limits of groups.
 - **A constant `delay` on one unit beside a map of delays on another stopped the run** (since 4.0.0) with `could not convert string to float: 'None'`.  Each unit's `delay` is now read by itself.  Before, a map with one delay of weight 1
   in place of the constant was the way around it; it gives the same results.
+- **A solve that holds time that an earlier solve has realized: an error with a limit per period, else a warning.**  Affected are sequences in the `solves` of a model in which a later solve holds a period that an earlier one has
+  realized, and does not realize it itself.  With a finite `co2_max_annual` or `price_ladder_annual`, or a *period_total* user constraint, in that period, the run now stops before the first solve.  The limit counted the time twice:
+  with a cap of 4380 t and nothing emitted in p1, the next solve could plan 8760 t there, and base its storage use and investments on it.
+  - Without such a limit, warning W-0563 names the solves and the storages that are bound over the periods: they can bring energy that nobody bought from the repeated time into the results.
+  - *What you do*: let each solve start at the first hour that it realizes ([Solve sequences](docs/how_to/solve_sequences.md)).  Look-ahead, periods that a later solve realizes again, nested solves and limits over the whole run are
+    as before.
+- **Solves in reverse order of time give a warning** (W-0564) in models with a storage that is bound over the periods, as the storage level jumps between them.
+- **Solves that share a period may run out of the order of time where nothing goes over from one period to the next.**  Since 4.8.2 such models stopped with an error also without storages, or with storages bound within a period.  The error
+  remains for storages bound over the periods, units online, ramps, minimum times, delays and window limits, and where a fixed start or end level of a storage would fall in the wrong period.
 
 ## Unreleased (4.10.0)
 

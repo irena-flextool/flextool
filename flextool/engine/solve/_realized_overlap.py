@@ -503,6 +503,59 @@ def run_solve_periods(all_solves: Sequence[str], sub_solve_periods: Mapping[str,
     return {cs: list(periods) for cs, periods in held.items()}
 
 
+def _cells_of(span: Span) -> Callable[[str, Any], frozenset]:
+    """``(period, step) -> the hours of the base timeline that the step covers`` by *span*; its name when *span* cannot place it."""
+    placed: dict[tuple, frozenset] = {}
+
+    def cells(period: str, step: Any) -> frozenset:
+        key = (period, step.timestep, str(step.duration))
+        if key not in placed:
+            at = span(*key)
+            placed[key] = frozenset([step.timestep] if at is None else [(at[0], k) for k in range(at[1], at[2])])
+        return placed[key]
+    return cells
+
+
+@dataclass(frozen=True)
+class HeldAgain:
+    """Time of *periods* that the complete solve *later* holds and another one, *earlier*, has realized.  *ahead*: the other
+    periods that *later* holds."""
+
+    later: str
+    earlier: str
+    periods: tuple[str, ...]
+    ahead: tuple[str, ...]
+
+
+def held_again(all_solves: Sequence[str], complete_solve: Mapping[str, str],
+               windows: Mapping[str, Mapping[str, Sequence[Any]]],
+               realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
+               realized_periods_by_solve: Mapping[str, Collection[str]], span: Span,
+               tree: Callable[[str], str]) -> list[HeldAgain]:
+    """The time that a solve holds after a solve of another *tree* (``{sub-solve: the solve of model.solves that it belongs to}``)
+    has realized it: one entry per pair of complete solves, in run order.  Call it on the resolved *realized_time_lists*: time that
+    the later solve, or a solve below it, realizes again is its own.  The other arguments: :func:`period_hours`."""
+    cells = _cells_of(span)
+    done: dict[str, dict[tuple[str, str], set]] = {}        # {period: {(tree, complete solve): the hours it has realized}}
+    again: dict[tuple[str, str], dict[str, None]] = {}
+    held: dict[str, dict[str, None]] = {}
+    for solve in all_solves:
+        cs, root = complete_solve.get(solve, solve), tree(solve)
+        for p, steps in windows.get(solve, {}).items():
+            held.setdefault(cs, {})[p] = None
+            others = [(by, hours) for (of, by), hours in done.get(p, {}).items() if of != root]
+            own = frozenset().union(*(cells(p, step) for step in steps)) if others else frozenset()
+            for by, hours in others:
+                if not hours.isdisjoint(own):
+                    again.setdefault((cs, by), {})[p] = None
+        for p, steps in realized_time_lists.get(solve, {}).items():
+            if p in realized_periods_by_solve.get(solve, ()):
+                done.setdefault(p, {}).setdefault((root, cs), set()).update(*(cells(p, step) for step in steps))
+    repeated = {cs: {p for (later, _by), periods in again.items() if later == cs for p in periods} for cs in held}
+    return [HeldAgain(later, earlier, tuple(periods), tuple(p for p in held[later] if p not in repeated[later]))
+            for (later, earlier), periods in again.items()]
+
+
 def look_ahead_steps(all_solves: Sequence[str], complete_solve: Mapping[str, str],
                      windows: Mapping[str, Mapping[str, Sequence[Any]]],
                      realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
@@ -511,10 +564,10 @@ def look_ahead_steps(all_solves: Sequence[str], complete_solve: Mapping[str, str
     """``{sub-solve: {period: [its steps that neither it nor another roll of its solve realizes]}}``, without the empty ones.
     What its realization solve realizes (*siblings* ``{realization sub-solve: the sub-solve it realizes}``) counts as its own.
     The other arguments: :func:`period_hours`."""
-    def placed(period: str, steps: Iterable[Any]) -> "Iterable[tuple[Any, set]]":
-        for step in steps:
-            at = span(period, step.timestep, str(step.duration))
-            yield step, {step.timestep} if at is None else {(at[0], k) for k in range(at[1], at[2])}
+    cells_of = _cells_of(span)
+
+    def placed(period: str, steps: Iterable[Any]) -> "Iterable[tuple[Any, frozenset]]":
+        return ((step, cells_of(period, step)) for step in steps)
 
     def instance(solve: str) -> tuple[str, "str | None"]:
         return complete_solve.get(solve, solve), parent.get(solve)
@@ -558,14 +611,7 @@ def period_hours(
     *plans* ``{sub-solve: the earlier sub-solves whose plan it realizes}`` (``_realization.plans_realized``); *ahead*:
     :func:`look_ahead_steps`; *parent* ``{sub-solve: the sub-solve that contains it}``; *hours_of*: what a step of a
     complete solve counts for (its duration, weighted by the solve's ``timeset_weights``)."""
-    placed: dict[tuple, frozenset] = {}
-
-    def cells(period: str, step: Any) -> frozenset:
-        key = (period, step.timestep, str(step.duration))
-        if key not in placed:
-            at = span(*key)
-            placed[key] = frozenset([step.timestep] if at is None else [(at[0], k) for k in range(at[1], at[2])])
-        return placed[key]
+    cells = _cells_of(span)
 
     def hours(cs: str, period: str, steps: Iterable[Any]) -> float:
         return float(sum(hours_of(cs, period, step) for step in steps))

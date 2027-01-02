@@ -30,7 +30,7 @@ A row of ``co2_max_annual`` has ``above`` and ``rounding`` too, of U's plan for 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Sequence
 
 import polars as pl
 
@@ -141,8 +141,8 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
         return
     upper = _upper_steps(parent, active_time_lists, time_index)
     _check_span(state=state, solve_periods=[d for d in solve_periods if d in in_plan],
-                capped=lambda d: bool({g for g in total_groups if d in planned.get(g, {})} or _period_capped(
-                    getattr(state, "input_source", None), {g for g in period_groups if d in planned.get(g, {})}, [d])),
+                capped=lambda d: bool({g for g in total_groups if d in planned.get(g, {})} or limited_in(
+                    getattr(state, "input_source", None), "group", "co2_max_annual", {g for g in period_groups if d in planned.get(g, {})}, [d])),
                 complete_solve_name=complete_solve_name, parent_complete=parent_complete, upper=upper,
                 complete_active_time_list=complete_active_time_list, time_index=time_index, warned=warned,
                 stochastic=bool((state.solve.stochastic_branches or {}).get(parent_complete)))
@@ -285,23 +285,23 @@ def _check_span(*, state, solve_periods: list, capped: Callable[[str], bool], co
                f"stochastic_branches of '{parent_complete}'." if stochastic else ""))
 
 
-def _period_capped(source, groups: set, periods: list) -> set:
-    """The ``groups`` with a finite ``co2_max_annual`` in some of ``periods`` (a constant, or a period map's value;
-    ``inf`` is no limit)."""
-    if not groups or source is None:
+def limited_in(source, entity_class: str, parameter: str, names: Collection[str], periods: Sequence[str], *,
+               default: bool = False) -> set[str]:
+    """The entities *names* with a finite *parameter* in some of *periods* (a constant, or a period map's value; ``inf`` is no
+    limit).  *default*: what holds for an entity without a value."""
+    if not names or source is None:
         return set()
     from flextool.engine.input._param_shapes import resolve_param_shape
 
-    resolved = resolve_param_shape(source, "group", "co2_max_annual")
+    resolved = resolve_param_shape(source, entity_class, parameter)
     frame = resolved.frame if resolved is not None else None
     if frame is None or frame.height == 0:
-        return set()
-    name = resolved.entity_dim_columns[0]
-    value = pl.col("value").cast(pl.Float64, strict=False)
-    rows = frame.filter(pl.col(name).cast(pl.Utf8).is_in(sorted(groups)) & value.is_finite())
-    if resolved.period_index_column is not None:
-        rows = rows.filter(pl.col(resolved.period_index_column).cast(pl.Utf8).is_in(periods))
-    return set(rows[name].cast(pl.Utf8).to_list())
+        return set(names) if default else set()
+    given = frame.select(name=pl.col(resolved.entity_dim_columns[0]).cast(pl.Utf8), finite=pl.col("value").cast(pl.Float64, strict=False).is_finite(),
+                         period=pl.lit(None, pl.Utf8) if resolved.period_index_column is None
+                         else pl.col(resolved.period_index_column).cast(pl.Utf8)).filter(pl.col("name").is_in(sorted(names)))
+    limited = given.filter(pl.col("finite") & (pl.col("period").is_null() | pl.col("period").is_in(list(periods))))
+    return set(limited["name"]) | (set(names) - set(given["name"]) if default else set())
 
 
 def check_co2_plan_sources(solve_cfg, provider, rp_weights, source=None) -> None:
@@ -317,7 +317,7 @@ def check_co2_plan_sources(solve_cfg, provider, rp_weights, source=None) -> None
         periods = sorted({str(p) for _k, p in rows or ()})
         if not periods or not solve_cfg.contains_solves.get(upper):
             continue
-        groups = sorted(total_groups | _period_capped(source, period_groups, periods))
+        groups = sorted(total_groups | limited_in(source, "group", "co2_max_annual", period_groups, periods))
         if not groups:
             continue
         timesets = [ts for _p, ts in solve_cfg.timesets_used_by_solves.get(upper, ()) or ()]

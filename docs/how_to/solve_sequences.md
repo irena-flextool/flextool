@@ -61,22 +61,34 @@ See [Slack and penalty values](../results.md#slack-and-penalty-values).
 
 ### Time that an earlier solve has already realized
 
-A solve of a sequence can hold time that an earlier solve has realized, for example when every solve holds all the
-periods and each realizes one of them. It plans that time again, but this plan is not realized: the results, their
-costs, the quantities bought on a cumulative price ladder and the emissions under `co2_max_cumulative` come from the solve that
-realized the time.
+**Let each solve of a sequence start at the first hour that it realizes.** Time after the realized part (look-ahead) does no harm:
+p2020 and p2025 in the first solve, p2025 and p2030 in the second. Storages that are bound over the periods then go on from the level that the
+earlier solve realized.
 
-**A storage can bring energy out of such a plan that nobody bought.** The later solve can buy fuel in the time it only
-plans, fill a storage with it and use the storage in the time that it does realize. Example: solve 1 holds and
-realizes p1, solve 2 holds p1 and p2 and realizes p2, and fuel is cheap in p1 and expensive in p2. Solve 1 does not see
-p2 and buys what p1 needs. Solve 2 fills the storage in its own p1 and empties it in p2. The results then show less
-purchase than use: the difference is at most what the storages hold where the repeated time ends. You can see it as a
-jump of the storage level between the two solves. This is so for every price, not only for price ladders. On a
-cumulative price ladder it can happen at equal prices too, because the repeated plan buys the cheapest tier without a
-limit.
+A solve can also hold time that an earlier solve has realized, for example when every solve holds all the periods and each
+realizes one of them. It plans that time again, but this plan is not realized: the results, their costs, the quantities bought on a
+price ladder and the emissions come from the solve that realized the time. What the run does then depends on the model:
 
-**The way out: let each solve start at the first hour that it realizes.** A storage that is bound over the periods then
-starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm.
+- **With a limit per period in the repeated time, the run stops with an error.** This is a finite `co2_max_annual` or
+  `price_ladder_annual`, or a user constraint with `constraint_period_method` *period_total*. The limit would count the time twice, once as
+  realized and once as planned, and the later solve could plan more than the limit allows. Example: nothing is emitted in p1 under a
+  `co2_max_annual` of 4380 t, and the next solve plans 8760 t in p1 to fill a storage for p2. The message names the solves, the
+  periods and the limit.
+- **With a storage that is bound over the periods, the run warns** (W-0563). The later solve can buy fuel in the time it only
+  plans, fill the storage with it and use the storage in the time that it does realize. Example: solve 1 holds and realizes p1,
+  solve 2 holds p1 and p2 and realizes p2, and fuel is cheap in p1 and expensive in p2. Solve 2 fills the storage in its own p1 and
+  empties it in p2. The results then show less purchase than use: the difference is at most what the storages hold where the repeated
+  time ends, and the storage level jumps there between the two solves.
+- **Otherwise it does no harm.** Limits over the whole run (`co2_max_cumulative`, `price_ladder_cumulative`) count the repeated
+  time right, and storages that are bound within a period (*bind_within_period*) or a block take nothing out of it.
+
+To change such a sequence, take the periods that an earlier solve has realized out of `period_timeset` and the other period
+parameters of the later solve. This holds for an investment solve after a dispatch solve too: what has been built and retired is carried
+to it, so it does not need the finished periods. An investment solve that holds all periods *before* the dispatch solves is fine, and so
+is a period that a later solve realizes again: the last solve wins.
+
+**List the solves in the order of time.** When a solve for p3 comes before one for p1 and p2, a storage that is bound over the periods
+cannot carry its level from p2 to p3. The run warns (W-0564).
 
 ### AC lines that the investment solve decides
 

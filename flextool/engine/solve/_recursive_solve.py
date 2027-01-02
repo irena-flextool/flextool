@@ -704,9 +704,12 @@ class RecursiveSolveBuilder:
         self.logger.error(message)
         raise FlexToolConfigError(message)
 
-    def check_shared_time(self) -> None:
+    def check_shared_time(self, *, carries: bool = True, fixed_ends: bool = False) -> None:
         """After the last tree: stop the run when several solves hand down the same time to a rolling solve, and its results
-        would not continue from each other.
+        would not continue from each other.  *carries*: whether the model has anything that goes over from one period to the next
+        (``_run_model._sequence_checks.carried_over_periods``); without it the solves may run in any order.  *fixed_ends*:
+        whether a storage has a fixed level at the start or the end of the model; it is right when the first solve whose results stay
+        has the first period.
 
         The rolls of a later run take the place of those of an earlier one (W-0500 or W-0506 says so).  That is right where
         each solve has the whole of the shared period, so that it is planned and dispatched again from its start, and where
@@ -720,6 +723,7 @@ class RecursiveSolveBuilder:
                     runs.setdefault(period, []).append(name)
             order = [period for period in self.steps_to_run[solve] if period in runs]
             at = {name: k for k, name in enumerate(above)}
+            stays = [at[runs[period][-1]] for period in order]      # the containing solve whose run of the period counts
             for k, period in enumerate(order):
                 pairs = [(one, other) for one, other in itertools.combinations(runs[period], 2)
                          if not above[one][period].steps.isdisjoint(above[other][period].steps)]
@@ -736,7 +740,12 @@ class RecursiveSolveBuilder:
                 first, last = at[runs[period][0]], at[runs[period][-1]]
                 breaks = [(before, period) for before in order[:k] if first < at[runs[before][0]] <= last]
                 breaks += [(period, after) for after in order[k + 1:] if first <= at[runs[after][-1]] < last]
-                if breaks:
+                if breaks and not carries and fixed_ends and stays[0] > min(stays):
+                    self._stop_shared_time(solve, (runs[period][0], runs[period][-1]), period, (
+                        f"they do not follow the time: period {order[0]} does not run first, so the level that a storage has at the "
+                        f"start or the end of the model (storage_start_end_method) would be that of another period. Put the containing "
+                        f"solves in the order of their periods."))
+                if breaks and carries:
                     earlier, later = breaks[0]
                     self._stop_shared_time(solve, (runs[period][0], runs[period][-1]), period, (
                         f"they do not follow the time: period {later} would not continue from the last results of period "

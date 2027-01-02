@@ -40,6 +40,7 @@ from flextool.engine.solve._realized_overlap import (
     spans_of_time_index,
     run_solve_periods,
     realized_period_hours,
+    held_again,
     replaced_rolls,
     replaced_rolls_lines,
     split_period_hours,
@@ -78,6 +79,13 @@ from flextool.engine.solve._run_model._step_weights import StepWeights, plans_fo
 from flextool.engine.solve._run_model._nested_co2 import (
     check_co2_plan_sources,
     co2_plan_quota,
+)
+from flextool.engine.solve._run_model._sequence_checks import (
+    carried_over_periods,
+    check_held_again,
+    order_of_time,
+    solve_trees,
+    warn_reverse_order,
 )
 from flextool.engine.solve._run_model._rp_methods import (
     _check_rp_solve,
@@ -191,7 +199,9 @@ def native_run_model(state, solver) -> int:
         active_time_lists.update(result.active_time_lists)
         plan_time_lists.update(result.plan_time_lists)
         realized_time_lists.update(copy.deepcopy(result.realized_time_lists))
-    solve_builder.check_shared_time()
+    _input_provider, _input_source = getattr(state, "cascade_input_provider", None), getattr(state, "input_source", None)
+    _carries_over = carried_over_periods(_input_provider, _input_source)
+    solve_builder.check_shared_time(carries=bool(_carries_over.storages or _carries_over.other), fixed_ends=_carries_over.fixed_ends)
 
     # ------------------------------------------------------------------
     # 1b. The rolls of an author-declared rolling realization solve run right after the rolls they realize, with
@@ -483,6 +493,17 @@ def native_run_model(state, solver) -> int:
     # A solve with representative periods or a rolling solve cannot hand a CO2 plan (co2_max_nested_method).
     check_co2_plan_sources(state.solve, getattr(state, "cascade_input_provider", None), state.timeline.rp_weights,
                            getattr(state, "input_source", None))
+    # Solves of model.solves that hold time which an earlier one has realized, or that go back in time.
+    _tree = solve_trees(all_solves, complete_solve, parent_roll, realization_parent, state.solve.market_rolls)
+    _order = order_of_time(_run_solve_periods.values(), next(iter(state.solve.periods_available.values()), []))
+    check_held_again(
+        held_again(all_solves, complete_solve, _sub_solve_windows, realized_time_lists, _realized_period_names,
+                   spans_of_time_index(_time_index), _tree.__getitem__), _order, _carries_over.storages, _input_provider, _input_source)
+    _realized_by_tree: dict[str, dict[str, None]] = {}
+    for _s in all_solves:
+        _realized_by_tree.setdefault(_tree[_s], {}).update(dict.fromkeys(
+            _p for _p, _steps in realized_time_lists.get(_s, {}).items() if _steps and _p in _realized_period_names.get(_s, ())))
+    warn_reverse_order({_s: list(_ps) for _s, _ps in _realized_by_tree.items()}, _order, _carries_over.storages)
     # A limit over the periods of the run (a cumulative price ladder, co2_max_cumulative) is divided by years over the solves
     # that hold some of them, and the log says how.
     report_divided_totals(

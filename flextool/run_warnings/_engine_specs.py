@@ -895,6 +895,39 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0563",
+        message="solve '{later}' plans {periods} again after '{earlier}'{more}: storages can add free energy",
+        title="A solve holds time that an earlier solve has realized",
+        topic=_SOLVES,
+        body=(
+            "A later solve in the `solves` of the model holds periods that an earlier solve has realized, and it does not realize them "
+            "itself. It plans them anew, without regard to what was realized. The named storages are bound over the periods "
+            "(`storage_binding_method`), so they can be filled in the repeated time and emptied in the time that the later solve realizes. "
+            "This energy is in the results, but not its fuel, its costs or its emissions. The level of the storage jumps between the two "
+            "solves, by at most what the storage holds. The warning names the first such pair of solves; the debug log names them all. "
+            "Where `co2_max_annual`, `price_ladder_annual` or a *period_total* user constraint applies in the repeated time, the run "
+            "stops with an error instead.\n\n"
+            "**How to fix:** let each solve start at the first hour that it realizes: take the periods that an earlier solve has realized "
+            "out of its `period_timeset` and its other period parameters. Its storages then start from the realized level. Periods after "
+            "the realized ones (look-ahead) can stay. See [Solve sequences](../how_to/solve_sequences.md)."
+        ),
+    ),
+    WarningSpec(
+        code="W-0564",
+        message="solve '{later}' runs {early} after '{earlier}' has run {late}: the storage level jumps",
+        title="Solves in reverse order of time",
+        topic=_SOLVES,
+        body=(
+            "The solves run in the order of the `solves` of the model, and the named later solve realizes a period that lies before one that "
+            "the earlier solve has realized. The named storages are bound over the periods (`storage_binding_method`), and their level "
+            "cannot go from one solve to the next: the later period did not start from the end of the earlier one, as that had not been "
+            "solved. The results have a jump of the level there, which is energy that comes from nowhere or is lost. The warning names the "
+            "first such pair of solves; the debug log names them all and gives the order of time.\n\n"
+            "**How to fix:** put the solves in the order of their periods in the `solves` of the model. If the order of time in the debug log is wrong, "
+            "correct the order of the periods in the solves (`realized_periods`, `invest_periods`, `period_timeset`)."
+        ),
+    ),
+    WarningSpec(
         code="W-0570",
         message="benders solve '{solve}' is last, final solve off: its periods have no dispatch results",
         title="Benders solve without dispatch results",
