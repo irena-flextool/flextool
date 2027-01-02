@@ -96,7 +96,7 @@ def test_both_maps_take_the_order_of_the_arrays(tmp_path_factory):
 
 
 def test_a_warning_says_what_to_do_with_an_input_from_a_3x_workbook(coded_log):
-    """The import of 4.8.4 to 4.10.0 put the map in the order of time, but not the arrays."""
+    """The import of 4.8.4 and 4.9.0 put the map in the order of time, but not the arrays."""
     from flextool import run_warnings
 
     run_warnings.warn_grouped("W-0561", solve="s", parameter="period_timeset", used="p10, p2", given="p2, p10")

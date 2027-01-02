@@ -878,7 +878,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "**How to fix:** if the run has the order of time, put the periods of the map in the same order. If not, list the periods in "
             "the order of time in the period arrays.\n\n"
             "**If the database was imported from a FlexTool 3.x workbook**, import the workbook again, or put the arrays in the order of "
-            "time. FlexTool 4.8.4 to 4.10.0 put the periods of `period_timeset` in the order of time, but left the arrays in the order "
+            "time. FlexTool 4.8.4 and 4.9.0 put the periods of `period_timeset` in the order of time, but left the arrays in the order "
             "of the sheet. The run now follows the arrays, so its results can be wrong although those of the earlier versions were right."
         ),
     ),
