@@ -39,11 +39,12 @@ def ctrl_c_at(question: str, argv: list[str], folder: Path) -> tuple[int, str]:
         while time.monotonic() < until:
             if select.select([terminal], [], [], 0.2)[0]:
                 try:
-                    shown += os.read(terminal, 65536)
-                except OSError:         # the other side is closed: the program has ended
+                    more = os.read(terminal, 65536)
+                except OSError:
+                    more = b""
+                if not more:            # the other side is closed (an error on Linux, nothing to read on macOS): the program has ended
                     return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), shown.decode().replace("\r\n", "\n")
-                if not shown:
-                    break
+                shown += more
             elif question.encode() in shown and not pressed:        # (it waits for the answer)
                 os.write(terminal, b"\x03")
                 pressed, until = True, time.monotonic() + TO_END
@@ -52,6 +53,25 @@ def ctrl_c_at(question: str, argv: list[str], folder: Path) -> tuple[int, str]:
         pytest.fail(f"{'still running after Ctrl+C' if pressed else 'never asked'}: {shown.decode()[-2000:]}")
     finally:
         os.close(terminal)
+
+
+@pytest.mark.parametrize("system", ["Linux", "macOS"])
+def test_the_end_of_the_program_is_seen(tmp_path, monkeypatch, system):
+    """The terminal of a program that has ended gives an error on Linux, and an empty read on macOS."""
+    read = os.read
+
+    def read_there(terminal: int, size: int) -> bytes:
+        try:
+            shown = read(terminal, size)
+        except OSError:
+            shown = b""
+        if not shown and system == "Linux":
+            raise OSError(5, "Input/output error")
+        return shown
+
+    monkeypatch.setattr(os, "read", read_there)
+    monkeypatch.setattr(sys.modules[__name__], "TO_ASK", 20)
+    assert ctrl_c_at("never asked", ["-c", "import sys; print('done'); sys.exit(3)"], tmp_path) == (3, "done\n")
 
 
 @pytest.mark.parametrize("command", ["direct", "any workbook", "workflow"])
