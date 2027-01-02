@@ -26,7 +26,6 @@ import logging
 import os
 import shutil
 import sqlite3
-import time
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -34,7 +33,7 @@ from pathlib import Path
 from flextool._atomic_write import copy_file_atomic, flush_to_disk, retry_sharing, temp_writer
 from flextool.source_files import side_files
 from flextool.update_flextool import other_programs
-from flextool.update_flextool.left_journal import is_busy
+from flextool.update_flextool.left_journal import is_busy, may_write, wal_that_stays
 from flextool.update_flextool.other_programs import OtherPrograms
 
 logger = logging.getLogger(__name__)
@@ -147,19 +146,12 @@ def refuse_kept_copy(db_path: Path, asked: Path | None = None) -> None:
 def refuse_open_wal(db_path: Path) -> None:
     """Raise :class:`MigrationBackupError` when changes of *db_path* are in ``<db>-wal`` and not in the file, which alone is copied.
     SQLite takes those of a program that is gone in; one that has the database open is waited for shortly."""
-    wal = db_path.with_name(db_path.name + "-wal")
-    end = time.monotonic() + other_programs.SHORT_WAIT_S
-    while wal.exists():
-        with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(db_path, timeout=0)) as connection:
-            connection.execute("SELECT count(*) FROM sqlite_master").fetchall()
-        if time.monotonic() > end and wal.exists():
-            raise _open_wal_error(db_path, wal)
-        if wal.exists():
-            time.sleep(0.1)
+    if wal := wal_that_stays(db_path, other_programs.SHORT_WAIT_S):
+        raise _open_wal_error(db_path, wal)
 
 
 def _open_wal_error(db_path: Path, wal: Path) -> MigrationBackupError:
-    alone = "" if os.access(db_path, os.W_OK) and os.access(db_path.parent, os.W_OK) else (
+    alone = "" if may_write(db_path) else (
         " If none has it open, get the permission to write the file and its folder: FlexTool then takes the changes in.")
     return MigrationBackupError(
         f"{db_path} was not migrated: another program has it open, and what that program saves goes into {wal.name} beside it first, not "

@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from flextool import project_package
+from flextool.gui import source_copy
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.dialogs import add_dialog, migration_consent_dialog
 from flextool.gui.input_sources import FrozenMigration, InputSourceManager
@@ -76,7 +77,7 @@ def _contents(folder: Path) -> dict[str, object]:
 @pytest.fixture
 def add(project: Path, monkeypatch):
     """``AddDialog._copy_files`` of the project, without the window; the user answers "Replace".  ``asked`` has the questions."""
-    monkeypatch.setattr(add_dialog, "_complete_or_tell", lambda *_: True)
+    monkeypatch.setattr(source_copy, "_why_not_whole", lambda *_: "")       # (the files are made up)
     host = SimpleNamespace(_input_dir=project / "input_sources", files_to_convert=[], files_to_update_xlsx=[], asked=[], told=[])
     monkeypatch.setattr(add_dialog.message_box, "ask", lambda _parent, _title, *text, **_: host.asked.append(" ".join(text)) or "replace")
     monkeypatch.setattr(add_dialog.message_box, "tell", lambda _parent, *text, **_: host.told.append(" ".join(text)))
@@ -205,6 +206,53 @@ def test_a_converted_link_is_moved_as_a_link(project, names, link, converter, tm
     assert _contents(project / "input_sources") == {}
     assert {name: (tmp_path / "shared" / name).read_bytes() for name in names} == before
     assert there == "nothing" or _bytes(earlier.parent) == before_earlier
+
+
+@pytest.mark.parametrize("answer", ["overwrite", "rename"])
+@pytest.mark.parametrize("leads", ["to the file", "to the file by another link", "to a link"])
+def test_a_link_to_the_file_of_its_name_in_converted(project, converter, tmp_path, answer, leads):
+    """There is nothing to move: the file is in the folder already, and the link goes."""
+    converter.answer = answer
+    there = project / "converted" / "m.xlsx"
+    there.parent.mkdir()
+    if leads == "to a link":
+        (tmp_path / "shared" / "real.xlsx").write_bytes(b"the only one")
+        _link(there, tmp_path / "shared" / "real.xlsx")
+    else:
+        there.write_bytes(b"the only one")
+    target = there
+    if leads == "to the file by another link":
+        target = _link(tmp_path / "shared" / "current.xlsx", there)
+    source = _link(project / "input_sources" / "m.xlsx", Path(os.path.relpath(target, project / "input_sources")))
+    before = _contents(project / "converted"), _contents(tmp_path / "shared")
+    assert converter._move_to_converted(source, there.parent)
+    assert (_contents(project / "converted"), _contents(tmp_path / "shared")) == before
+    assert there.read_bytes() == b"the only one" and _contents(project / "input_sources") == {}
+
+
+@pytest.mark.parametrize("answer", ["overwrite", "rename"])
+def test_the_link_in_converted_that_leads_to_the_source(project, converter, answer):
+    """The file takes the place of the link to it."""
+    converter.answer = answer
+    source, there = project / "input_sources" / "m.xlsx", project / "converted" / "m.xlsx"
+    source.write_bytes(b"the only one")
+    there.parent.mkdir()
+    _link(there, Path("../input_sources/m.xlsx"))
+    assert converter._move_to_converted(source, there.parent)
+    assert _contents(project / "converted") == {"m.xlsx": b"the only one"} and _contents(project / "input_sources") == {}
+
+
+@pytest.mark.parametrize("target", ["real.xlsx", "../../../shared/real.xlsx"], ids=["a neighbour", "outside the project"])
+def test_a_relative_link_leads_to_its_file_after_the_move(project, converter, tmp_path, target):
+    source = project / "input_sources" / "m.xlsx"
+    real = Path(os.path.normpath(source.parent / target))
+    real.write_bytes(b"the file")
+    _link(source, Path(target))
+    assert source.read_bytes() == b"the file"
+    assert converter._move_to_converted(source, project / "converted")
+    moved = project / "converted" / "m.xlsx"
+    assert moved.is_symlink() and os.path.samefile(moved, real) and not os.path.lexists(source)
+    assert not os.path.isabs(os.readlink(moved))  # (so it goes along when the project folder is moved)
 
 
 # -- other places that write a file with a name in input_sources/

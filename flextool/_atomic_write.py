@@ -144,13 +144,17 @@ def write_text_atomic(path: Path, text: str, *, private: bool = False) -> None:
 
 
 # --- copying a file ----------------------------------------------------------------------------------------------
-def copy_file_atomic(source: Path, target: Path) -> None:
-    """Make *target* a copy of *source* (its mode and times too, and its owner and group where this user may give them away) through
-    a temp file and ``os.replace``: under the name *target* there is a whole copy, on the disk, or none."""
+def copy_file_atomic(source: Path, target: Path, *, keep_owner: bool = True, finish: Callable[[Path], None] | None = None) -> None:
+    """Make *target* a copy of *source* (its mode and times too, and with *keep_owner* its owner and group where this user may give
+    them away) through a temp file and ``os.replace``: under the name *target* there is a whole copy, on the disk, or what was there
+    before.  *finish* gets the temp file when the copy is made, and an error of it leaves *target* as it was."""
     temp = temp_name(target)
     try:
         shutil.copy2(source, temp)
-        _give_to(temp, *_owner(source))
+        if keep_owner:
+            _give_to(temp, *_owner(source))
+        if finish is not None:
+            finish(temp)
         flush_to_disk(temp)
     except BaseException:
         with contextlib.suppress(OSError):

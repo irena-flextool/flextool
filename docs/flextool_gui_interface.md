@@ -136,7 +136,7 @@ folder FlexTool was started from: `time_settings_only.sqlite`, the seed of the [
 FlexTool was started from. Both copy the files you choose into the project's `input_sources/` folder. To give the
 copy another name, type it in the section's **New name** field before you click its button and choose one file: the copy keeps the file's extension (`tutorial` or `tutorial.sqlite` both give
 `tutorial.sqlite`); the field is emptied once the copy is made. With the field empty, every chosen file keeps its own name. A line at the bottom of the dialog names the files just added. A file already in the input sources
-with that name is replaced only after you agree. An older `.xlsx` asks first whether to convert it to a database or
+with that name is replaced only after you agree, and stays until the new copy is complete. A database that another program is writing is not copied: close it there and add it again. An older `.xlsx` asks first whether to convert it to a database or
 update it as Excel (the update keeps the copy as it was, see [Excel sources of an older version](#excel-sources-of-an-older-version)); an older `.ods` is only converted; an older `.sqlite` is migrated when the list is refreshed (above).
 
 ### Reference a file outside the project

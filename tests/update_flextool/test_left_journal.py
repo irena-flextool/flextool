@@ -116,6 +116,7 @@ def test_a_reader_waits_for_a_commit_and_then_says_that_the_file_is_locked(db):
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the rights of a POSIX file")
 def test_what_cannot_be_taken_back_is_told(tmp_path, db, read_only):
     leave_unfinished_commit(db)
+    half = digest(db)
     target, mode = (db, 0o444) if read_only == "file" else (tmp_path, 0o555)
     rights = target.stat().st_mode
     target.chmod(mode)
@@ -123,11 +124,13 @@ def test_what_cannot_be_taken_back_is_told(tmp_path, db, read_only):
         with pytest.raises(SpineDBAPIError) as error:
             load_input(db, alternatives="all")
         assert not being_written(db)
+        assert (digest(db), journal_of(db).exists()) == (half, True)     # (nothing is written where the user may not finish it)
     finally:
         target.chmod(rights)
     said = str(error.value)
     assert said.startswith(f"Could not open '{db}': a change that a program began to write to the file was not finished, and it ")
     assert f"keep {db.name}-journal beside it" in said and "SELECT" not in said
+    assert "the file or its folder is read-only" in said
     assert west(db)
 
 

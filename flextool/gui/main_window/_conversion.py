@@ -918,14 +918,16 @@ class ConversionMixin:
         return True
 
     def _move_to_converted(self, source_path: Path, converted_dir: Path) -> bool:
-        """Move source file to converted/ folder, handling conflicts.
+        """Move source file to converted/ folder, handling conflicts.  When one of the two names is a link to the other, the
+        file gets or keeps its name there and the link goes, so there is nothing to ask.
 
         Returns True if moved successfully, False otherwise.
         """
         converted_dir.mkdir(parents=True, exist_ok=True)
         dest = converted_dir / source_path.name
 
-        if os.path.lexists(dest):
+        linked = source_files.leads_to(source_path, dest) or source_files.leads_to(dest, source_path)
+        if os.path.lexists(dest) and not linked:
             action = self._ask_file_conflict(dest)
             if action == "cancel":
                 return False
@@ -935,6 +937,11 @@ class ConversionMixin:
                 source_files.delete_file(dest)
 
         try:
+            if source_files.leads_to(source_path, dest):
+                source_files.delete_file(source_path)
+                return True
+            if linked:
+                source_files.delete_file(dest)
             source_files.move_file(source_path, dest)
             return True
         except OSError as exc:

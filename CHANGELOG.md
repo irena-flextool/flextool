@@ -255,6 +255,15 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **An input source that is a symbolic link: the shared file behind it stays as it is.**  Also in 4.9.0 and before, for links that you have put in the `input_sources` folder of a project yourself.  When you added another file of the same
   name and answered *Replace*, the new file was written into the file behind the link, which other projects may use too, and its old contents were lost.  Now the link is replaced by the new file, and the question says where the link
   leads.  Also new: what a stopped program left beside a database (`model.sqlite-journal`, `model.sqlite-wal`) is moved, replaced and deleted together with the database.
+  - *Convert* lost the file when the source was a link to the file of the same name in the `converted` folder and you answered *Replace it*; with the other answer the link then led to itself.  Now the file stays there and the
+    link goes.  A relative link still leads to its file after it has been moved to `converted`.
+- **A file that you add to a project, or that replaces one there, comes over whole** (*Add*, *Copy into project and upgrade*; also wrong in 4.9.0 and before).
+  - *A program was stopped while it saved in the database*: the copy was damaged, without a word, while the original was sound.  Now the unfinished change is taken back first, in the copy alone where you may not write the
+    original or its folder; a project package is made of such a database too.
+  - *A database that another program is writing*, or that has changes in `<database>-wal` beside it that are not in the file yet, is not copied, and the message says what to do.  Its copy lacked those changes.
+  - *The disk was full, or the copy failed for another reason, when you answered Replace*: the old file was lost.  Now it stays, with what belongs to it, until the new one is complete.
+  - *The copy of a read-only file* can be written, so that it can be edited and upgraded.
+  - *Windows*: a file that another program, such as a virus scanner, holds for a moment is tried again.
 - **The copy from before the upgrade of a database loses nothing any more** (`<database>.premigration.bak`; also in 4.9.0 and before, in the window and in all commands).
   - *FlexTool was killed, or the power went, while it wrote the copy*: the database was unchanged and the copy cut off, but the next attempt advised you to put the copy in the place of the database.  Who did that lost the
     database.  Now a file of that name is always whole, and the next upgrade goes on.  A cut-off copy that an

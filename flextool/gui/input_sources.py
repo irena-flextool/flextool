@@ -993,7 +993,7 @@ class InputSourceManager:
         success. The caller is responsible for persisting ``self.settings``.
         """
         if path is not None and path.is_symlink():
-            return path, self._copy_in(source_files.file_behind(path), path)
+            return path, self._copy_in(path, path)
 
         rel_path = self.settings.external_refs.get(source_name)
         if rel_path is None:
@@ -1016,10 +1016,14 @@ class InputSourceManager:
 
     @staticmethod
     def _copy_in(src: Path, dst: Path) -> str | None:
-        """Copy *src* to *dst* in ``input_sources/``, one that can be upgraded also when *src* is read-only; the error, if any."""
+        """Copy *src* to *dst* in ``input_sources/``; the error, if any."""
+        from flextool.gui.source_copy import copy_source
+        from flextool.update_flextool.database_copy import DatabaseCopyError
+
         try:
-            source_files.copy_file(src, dst)
-            source_files.make_writable(dst)
+            copy_source(src, dst)
+        except DatabaseCopyError as exc:
+            return str(exc)
         except OSError as exc:
             return f"Failed to copy {dst.name}: {exc}"
         return None

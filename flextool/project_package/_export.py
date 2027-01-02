@@ -187,11 +187,18 @@ def _sqlite_has_writer_files(path: Path) -> bool:
 
 def _sqlite_snapshot(path: Path, dest: Path) -> None:
     """A consistent copy of the database *path* in *dest*, read through a read-only connection."""
+    from flextool.update_flextool.database_copy import DatabaseCopyError, copy_whole
     from flextool.update_flextool.frozen import _connect_ro
+    from flextool.update_flextool.left_journal import JournalLeftError
 
     try:
         with closing(_connect_ro(path, 30)) as src, closing(sqlite3.connect(dest)) as dst:
             src.backup(dst)
+    except JournalLeftError:        # (it can be taken back in the copy)
+        try:
+            copy_whole(path, dest)
+        except DatabaseCopyError as exc:
+            raise PackageError(f"{exc} Then export again.") from exc
     except sqlite3.Error as exc:
         raise PackageError(f"Unable to take a consistent copy of {path} ({exc}). It may be in the middle of a "
                            "change: close the program that writes to it (the database editor, an import) and "
