@@ -90,19 +90,26 @@ reason = "a run always names its scenario (the command takes it from the filter 
 sites = ["flextool/input_data/spine.py::_scenario_of", "flextool/input_data/nodal.py::load_input"]
 
 [[group]]
-reason = "the cases of the tool are Spine databases, none is a nodal-db file: tests/input_data/test_nodal_loader.py and test_nodal_edited.py have these messages, but for a lack of memory and what nodal-db has no name for (_not_readable) and two values of one parameter (_Load._wrong)"
+reason = "the cases of the tool are Spine databases, none is a nodal-db file: tests/input_data/test_nodal_loader.py and test_nodal_edited.py have these messages, but for a lack of memory and what nodal-db has no name for (_not_readable)"
 sites = [
   "flextool/input_data/_request.py::filtered_scenario",
   "flextool/input_data/nodal.py::_nodal_db",
+  "flextool/input_data/nodal.py::_problems",
+  "flextool/input_data/nodal.py::_turn",
   "flextool/input_data/nodal.py::_open",
   "flextool/input_data/nodal.py::_check_version",
   "flextool/input_data/nodal.py::_Load.read",
   "flextool/input_data/nodal.py::_Load._read",
+  "flextool/input_data/nodal.py::_Load._refuse_class_sets",
   "flextool/input_data/nodal.py::_Load._check_defaults",
   "flextool/input_data/nodal.py::_Load._add",
   "flextool/input_data/nodal.py::_Load._check_listed",
   "flextool/input_data/nodal.py::_broken",
 ]
+
+[[group]]
+reason = "a fault of a nodal-db file that is not in one value: nodal-db finds it when it is asked for the keys of the values, before the values themselves are read"
+sites = ["flextool/input_data/nodal.py::_Load._read_some"]
 
 [[group]]
 reason = "a nodal-db file with a default, a key or a duration in a form that no file of the tests has: no test reaches them either"
