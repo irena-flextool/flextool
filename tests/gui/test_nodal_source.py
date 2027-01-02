@@ -72,6 +72,20 @@ def _read(project: Path):
     return source
 
 
+@pytest.fixture
+def openings(monkeypatch) -> list[tuple[float, float | None]]:
+    """``(wait, time limit)`` of each time that FlexTool opens a nodal-db file from now on.  Only a read has a time limit: a look
+    whether the file is free has none."""
+    seen, opened = [], nodal._open
+
+    def noted(path: Path, wait: float, time_limit: float | None = None):
+        seen.append((wait, time_limit))
+        return opened(path, wait, time_limit)
+
+    monkeypatch.setattr(nodal, "_open", noted)
+    return seen
+
+
 @contextlib.contextmanager
 def _open_in_a_program(file: Path) -> Iterator[None]:
     with subprocess.Popen([sys.executable, "-c", WRITER, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -146,7 +160,7 @@ def test_an_open_file_is_read_when_it_is_free(project, file):
     assert (source.status, source.scenarios) == ("ok", SCENARIOS)
 
 
-def test_a_file_that_flextool_reads_elsewhere_is_not_said_to_be_open_in_another_program(project, file, tmp_path, monkeypatch):
+def test_a_file_that_flextool_reads_elsewhere_is_not_said_to_be_open_in_another_program(project, file, tmp_path, monkeypatch, openings):
     """The AI assistant reads it, say, for longer than each of the others waits."""
     from flextool.assistant.errors import ToolError
     from flextool.assistant.inputs import _db
@@ -159,8 +173,8 @@ def test_a_file_that_flextool_reads_elsewhere_is_not_said_to_be_open_in_another_
         assert (source.status, source.scenarios, manager.locked) == ("editing", [], set())
         assert editing_tip(source) == ("FlexTool is still reading case.duckdb for something else. Its scenarios are listed when that "
                                        "is done; their ticks are kept.")
-        begun = time.monotonic()
-        assert not manager.read_again(source) and time.monotonic() - begun < 0.5  # (the window does not wait at each look)
+        openings.clear()
+        assert not manager.read_again(source) and openings == [(0, None)]  # (the window does not wait at each look)
         with pytest.raises(input_facts.DatabaseBusy, match=r"^FlexTool is still reading case\.duckdb for something else\. Try again"):
             input_facts.scenarios(file)
         with pytest.raises(project_package.PackageError, match=r"^FlexTool is still reading case\.duckdb for something else\. Export"):
@@ -276,13 +290,14 @@ def test_a_file_that_is_gone(project, file, tmp_path):
     assert (source.status, source.reason) == ("error", "case.duckdb is not there any more.")
 
 
-def test_a_file_that_takes_too_long_to_read(project, file, monkeypatch):
+def test_a_file_that_takes_too_long_to_read(project, file, monkeypatch, openings):
     monkeypatch.setattr(input_facts, "READ_LIMIT_S", 0.5)
     monkeypatch.setattr(nodal, "_check_version", lambda *_: time.sleep(0.8))
     source = _read(project)
     assert source.status == "error" and "was not read within 0.5 seconds" in source.reason
-    begun = time.monotonic()
-    assert "was not read within" in _read(project).reason and time.monotonic() - begun < 0.4  # (not tried again at once)
+    again = _read(project)
+    assert (again.status, again.reason) == ("error", source.reason)
+    assert [limit for _, limit in openings if limit is not None] == [0.5]  # (read once: the second look gives the kept error)
 
 
 # -- the window --------------------------------------------------------------------------------------------------------
