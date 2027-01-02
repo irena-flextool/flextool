@@ -401,8 +401,9 @@ def _invest_period_need(flex_data: object, dt: "pl.DataFrame | None", dt_invest:
 
 
 def require_invest_period_coverage(source: "InputSource", flex_data: object, active_solve: str | None) -> None:
-    """The period check of ``invest_max_period`` / ``invest_min_period`` (unit, node, connection and group) of
-    a model with a construction lead time, once the solve's lead-time sets are built.
+    """The period check of ``invest_max_period`` / ``invest_min_period`` (unit, node, connection and group) and
+    ``cumulative_max_capacity`` / ``cumulative_min_capacity`` (unit, node and connection) of a model with a construction
+    lead time, once the solve's lead-time sets are built.
 
         online[e] = { d ∈ dt_invest.d : (e, o, d) ∈ edd_invest_commission }        (e an entity)
         online[g] = ∪_{e : (g, e) ∈ group_entity} online[e]                     (g a group)
@@ -410,7 +411,8 @@ def require_invest_period_coverage(source: "InputSource", flex_data: object, act
     A per-period investment limit applies in the period ``d`` in which an investment starts to operate
     (``model/_lead_time.period_limit``, ``_cumulative_invest._group_period_limit_online``: the rows are the
     ``d`` of ``edd_invest_commission``, ``(e, o, o)`` for a decision without a lead time), so a period map must
-    cover ``online`` and not the decision periods.  Without lead-time rows in the solve (no decision of it has
+    cover ``online`` and not the decision periods.  The cumulative limits of an entity apply in both
+    (``_derived._invest_apply._add_online_cumulative``); pass 1b checked the decision periods.  Without lead-time rows in the solve (no decision of it has
     a lead time) the rows are the investment periods, as checked in pass 1b of a model without a lead time.
     No-op for a model without a lead time (pass 1b checked it) or a solve without investment periods.
     """
@@ -440,5 +442,7 @@ def require_invest_period_coverage(source: "InputSource", flex_data: object, act
         need_g = PeriodNeed({g: frozenset(v) for g, v in groups.items()}, "online", active_solve)
     ed_invest_max_period_from_source(source, period_filter=dt_invest, need_periods=need_e)
     ed_invest_min_period_from_source(source, period_filter=dt_invest, need_periods=need_e)
+    ed_cumulative_max_capacity_from_source(source, period_filter=dt_invest, need_periods=need_e)
+    ed_cumulative_min_capacity_from_source(source, period_filter=dt_invest, need_periods=need_e)
     p_group_invest_max_period_from_source(source, period_filter=dt_invest, need_periods=need_g)
     p_group_invest_min_period_from_source(source, period_filter=dt_invest, need_periods=need_g)

@@ -419,7 +419,8 @@ def _eq_cumulative_capacity(b: _Build) -> None:
     #   max: ∀ (p,d) ∈ ed_invest_cumulative ∩ v_invest_p entities, p ∈ authors(cumulative_max_capacity) —
     #        a period the author's own map leaves out is a configuration error (FA-12), not "no limit";
     #        a period whose cumulative_max_capacity is inf has no row (no limit there)
-    #       
+    #   ed_invest_cumulative: the investment periods of the solve, and the periods in which its investments with a
+    #   construction lead time come online (_derived._invest_apply._add_online_cumulative)
     #   min: ∀ (p,d) ∈ ed_invest_cumulative ∩ v_invest_p entities ∩ cumulative_min_capacity.frame
     #   _n: the node analogue with v_invest_n / v_divest_n and state_unitsize[n].
     # Keeps the capacity of an entity in a period (existing + invested and still alive − every
