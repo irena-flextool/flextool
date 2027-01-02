@@ -1,6 +1,5 @@
 """The parameters, sets and variables of a run without the level of the solve: one row per step or period."""
 from types import SimpleNamespace
-from typing import Literal
 
 import polars as pl
 
@@ -109,18 +108,21 @@ _PAR_DROP = [
     # of the solves that realize the period's dispatch (_reduce_share_per_period).
 ]
 
-# Parameters: the first solve that has a row wins.
+# Parameters per period: of the solves that have a value the first wins, for each column.
 #
-# Use this bucket ONLY for params that are invariant across rolls (so
-# either keep choice would yield the same result).  Do NOT use this
-# bucket for params whose value evolves across rolls — see _PAR_DROP
-# above and the comment there.
+# Use this bucket ONLY for params that are the same in every solve that has
+# them.  A solve that leaves a part of the model out
+# (reduce_unit_detail_method, reduce_system_detail_method) has a row for its
+# periods without a value: it must not hide the value of the solve that
+# realizes the dispatch.  Do NOT use this bucket for params whose value
+# evolves across rolls — see _PAR_DROP above and the comment there.
 _PAR_DEDUP = [
     'years_represented_d',
     'process_startup_cost',
     'process_ramp_cost',
     'entity_fixed_cost',
     'group_penalty_inertia', 'group_penalty_non_synchronous',
+    'process_node_startup_energy',
 ]
 
 
@@ -166,19 +168,19 @@ _V_REALIZING_SOLVE = frozenset({
 
 
 class _WithoutSolve:
-    """Tables without their row level ``solve``: of several solves that have a row, the one of the *first* or the *last*.  Tables with the
-    same labels of the rows (the same frame) share them afterwards too."""
+    """Tables without their row level ``solve``: of several solves that have a row, the one of the last.  Tables with the same labels of
+    the rows (the same frame) share them afterwards too."""
 
     def __init__(self) -> None:
-        self._known: dict[tuple[int, str], tuple[pl.DataFrame, pl.DataFrame, "pl.Series | None"]] = {}
+        self._known: dict[int, tuple[pl.DataFrame, pl.DataFrame, "pl.Series | None"]] = {}
 
-    def __call__(self, table: ResultTable, keep: 'Literal["first", "last"]' = "last") -> ResultTable:
+    def __call__(self, table: ResultTable) -> ResultTable:
         if "solve" not in table.rows.columns:
             return table
-        key = (id(table.rows), keep)
+        key = id(table.rows)
         if key not in self._known:                  # with the frame, whose id must stay its
             rows = table.rows.drop("solve").with_row_index("__row")
-            kept = one_per(rows, rows.columns[1:], keep=keep)
+            kept = one_per(rows, rows.columns[1:], keep="last")
             self._known[key] = (table.rows, kept.drop("__row"), None if kept.height == rows.height else kept["__row"])
         _, rows, places = self._known[key]
         return ResultTable(rows, table.columns, table.values, table.name) if places is None else table.at_rows(places, rows)
@@ -305,17 +307,13 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     for attr in _PAR_DROP:
         setattr(par, attr, without_solve(getattr(par, attr)))
     for attr in _PAR_DEDUP:
-        setattr(par, attr, without_solve(getattr(par, attr), "first"))
+        setattr(par, attr, getattr(par, attr).first_rows(["period"]))
 
     # process_ramp_limit (solve, period): the ramp speeds of each solve's ramp-limit sets; the solve level stays (the
     # ramp envelope reads the row of the solve that realized each step, s.solve_period_time), the rows of a solve
     # that several rolls persist for one period are one.
     limit = par.process_ramp_limit.rows.with_row_index("__row")
     par.process_ramp_limit = par.process_ramp_limit.at_rows(one_per(limit, ["solve", "period"], keep="last")["__row"])
-
-    # process_node_startup_energy is the same in every solve that has it; a solve whose reduce_unit_detail_method
-    # left out the start-ups has no value (empty): the first value per period and (process, node).
-    par.process_node_startup_energy = par.process_node_startup_energy.first_rows(["period"])
 
     # The length of each period is that of the solves that realize its dispatch (s.d_realized_period still has its solves here).
     par.complete_period_share_of_year = _reduce_share_per_period(par.complete_period_share_of_year, s.d_realized_period)

@@ -84,6 +84,9 @@
   - *What changes*: the results are divided by the time that the dispatch solves realize.  *Time in use in years* in `summary_solve.csv` and the table `period_share_of_year__d` show it.  Run such a scenario again.
   - The solves themselves were right: investments, dispatch, prices and objectives are as before.  So are the results where the investment solve holds as many hours as the dispatch or fewer, for example sample weeks before a full year, and the
     length of a period that no solve dispatches.
+- **The penalty costs of inertia and non-synchronous generation were missing in the results where the investment solve leaves these limits out** (since 4.4.0).  Affected are models with a `reduce_system_detail_method` with *inertia* or
+  *non_synchronous* in a solve that realizes the investments of a period, and a dispatch solve that has the limits and does not meet them.  The cost tables and the total cost in `summary_solve.csv` had 0 for these penalties; the
+  dispatch solve counted them, and the slacks themselves were in the results.  Now the costs are there.
 
 ## Unreleased (4.10.0)
 

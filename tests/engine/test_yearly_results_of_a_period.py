@@ -91,3 +91,19 @@ def test_an_investment_solve_alone(tmp_path_factory):
     got = _results(tmp_path_factory, {"U": {**_solve("late"), "realized_periods": api.Array([]), **INVEST}}, ["U"],
                    entities=NEW_UNIT["entities"], values=NEW_UNIT["values"])
     assert [float(v) for v in got.summary["Time in use in years"]] == pytest.approx([4 * HOUR], rel=1e-6)
+
+
+def test_the_penalties_that_an_investment_solve_leaves_out(tmp_path_factory):
+    """U leaves out inertia and the non-synchronous limit, so it has no penalty for them; D1 has both.  Half of the 10 MW may be
+    non-synchronous and all is: 5 MW * 8760 h * 70 CUR/MWh = 3.066 M CUR.  No unit has inertia: 5000 MWs * 8760 h * 3 CUR/MWs =
+    131.4 M CUR."""
+    got = _results(tmp_path_factory, {"U": _solve("late", "D1", **INVEST, reduce_system_detail_method="inertia_non_synchronous"),
+                                      "D1": _solve("early")}, ["U"], entities=[("group", "sys"), ("group__node", ("sys", "e"))], values=[
+        *(("group", "sys", name, value) for name, value in {
+            "has_non_synchronous": "yes", "non_synchronous_limit": 0.5, "penalty_non_synchronous": 70.0,
+            "has_inertia": "yes", "inertia_limit": 5000.0, "penalty_inertia": 3.0}.items()),
+        *(("unit__outputNode", (unit, "e"), "is_non_synchronous", "yes") for unit in ("coal", "clean"))])
+    costs = got.table("annualized_costs_d_p")
+    assert costs["('s', 'non-synchronous slack penalty')"].to_list() == pytest.approx([3.066], rel=1e-6)
+    assert costs["('s', 'inertia slack penalty')"].to_list() == pytest.approx([131.4], rel=1e-6)
+    assert float(got.summary["Penalty (slack) costs for realized periods (M CUR)"][0]) == pytest.approx(134.466, rel=1e-6)
