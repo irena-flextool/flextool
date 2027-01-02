@@ -134,3 +134,11 @@ sites = [
   "flextool/engine/input/_spinedb_reader/_unroll.py::_read",
   "flextool/engine/input/_input_steps.py::given_values",
 ]
+
+[[group]]
+reason = "no case has periods as numbers, two solves that order the same periods differently, or a negative delay: tests/engine/test_period_order.py and test_unit_delay.py have these messages"
+sites = [
+  "W-0562",
+  "flextool/engine/input/_period_order.py::_as_text",
+  "flextool/input_derivation/_validators/_network.py::validate_unit_delay",
+]
