@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable, Literal
 
 from flextool.gui.dialogs import message_box
+from flextool.source_files import file_behind
 
 _DOCS_MIGRATION = "flextool_gui_interface.md#migration-and-frozen-databases"
 
@@ -15,7 +16,8 @@ def ask_external_migration_consent(
     parent: tk.Misc,
     external_files: list[tuple[str, Path, int, int]],
 ) -> Literal["in_place", "copy_to_project", "cancel"]:
-    """Ask the user how to migrate external (non-project) input source files.
+    """Ask the user how to migrate input source files outside the project: external references, and links in
+    ``input_sources/`` that lead out of it (the question names the file that is changed, not the link).
 
     ``external_files`` is a list of ``(source_name, abs_path,
     current_version, target_version)`` tuples; all entries share the
@@ -35,7 +37,7 @@ def ask_external_migration_consent(
             if current_version == target_version
             else f"version {current_version} to {target_version}"
         )
-        lines.append(f"{source_name}: {abs_path} ({change})")
+        lines.append(f"{source_name}: {file_behind(abs_path)} ({change})")
     answer = message_box.ask(
         parent, "Upgrade files outside the project?",
         f"These files are outside the project folder, and this FlexTool needs data version {target_version}:",
@@ -79,7 +81,7 @@ def ask_frozen_migration_choice(
         answer = message_box.ask(
             parent, "This frozen database needs an upgrade",
             f"{source_name} is frozen ('{label}', {found}); this FlexTool needs version {target_version}.",
-            str(path),
+            str(file_behind(path)),
             f"Upgrade a copy (recommended): FlexTool adds the copy {copy_name} as a new input source, so its "
             "results go to new folders. The frozen file stays as it is.",
             f"Upgrade in place changes the frozen file itself; Cancel leaves it as it is, and {source_name} "

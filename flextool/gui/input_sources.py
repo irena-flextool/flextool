@@ -8,6 +8,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable, Iterable, Iterator
+from stat import S_IWUSR
 from typing import TYPE_CHECKING, Any
 
 from flextool import project_paths, source_files
@@ -102,6 +103,11 @@ def _relative_posix(target: Path, base: Path) -> str:
     return Path(rel).as_posix()
 
 
+def _leads_nowhere(path: Path) -> bool:
+    """Whether *path* is a link whose file is away (it is listed, so that the user sees why it does not run)."""
+    return path.is_symlink() and not path.exists()
+
+
 class InputSourceManager:
     """Manages input source files and their scenario discovery.
 
@@ -158,10 +164,11 @@ class InputSourceManager:
         self, wanted: Callable[[SourceKind], bool],
     ) -> Iterator[tuple[str, Path, SourceKind, str | None]]:
         """``(name, path, kind, external path)`` of each file whose kind is *wanted*: the files in ``input_sources/``,
-        then the external references, which may be gone (their path as the settings have it; ``None`` for the
-        others)."""
+        then the external references (their path as the settings have it; ``None`` for the others).  A reference may be
+        gone, and so may the file behind a link."""
         if self.input_dir.is_dir():
-            files = [f for f in sorted(self.input_dir.iterdir()) if f.is_file() and wanted(kind_of_file(f))]
+            files = [f for f in sorted(self.input_dir.iterdir())
+                     if (f.is_file() or _leads_nowhere(f)) and wanted(kind_of_file(f))]
             for path in project_paths.input_files(files):
                 yield path.name, path, kind_of_file(path), None
         project_paths.external_refs(self.settings.external_refs, self.project_path)
@@ -592,7 +599,8 @@ class InputSourceManager:
         ``editing``: what is in it is not known now (:meth:`read_again` reads it later)."""
         filepath = self.resolve_path(source)
         if not filepath.exists():
-            source.status, source.reason = "error", f"{filepath.name} is not there any more."
+            source.status, source.reason = "error", (
+                source_files.missing_text(filepath) if filepath.is_symlink() else f"{filepath.name} is not there any more.")
             return
         if source.kind.workbook:
             source.data_version = self.workbook_info(filepath).version
@@ -752,9 +760,10 @@ class InputSourceManager:
 
         target_version = get_target_flextool_version()
 
-        candidates = [(name, path, rel_path is not None)
+        # A link that leads out of the project is the user's to decide about, as an external reference is.
+        candidates = [(name, path, rel_path is not None or self._leads_out(path))
                       for name, path, _kind, rel_path in self._source_files(lambda kind: kind.upgraded)
-                      if rel_path is None or path.is_file()]
+                      if path.is_file()]
 
         self._remove_leftover_locks(path for _name, path, _external in candidates)
         from flextool.update_flextool.frozen import read_db_version_ro
@@ -870,7 +879,13 @@ class InputSourceManager:
 
     def _registered_sqlite_paths(self) -> list[Path]:
         return [path for _name, path, _kind, rel_path in self._source_files(lambda kind: kind.spine_database)
-                if rel_path is None or path.is_file()]
+                if path.is_file()]
+
+    def _leads_out(self, path: Path) -> bool:
+        """Whether *path* in ``input_sources/`` is a link to a file outside the project folder, where others may use it too.
+        (A link to another file of the project leads to a file of the project's own.)"""
+        file = source_files.file_behind(path)
+        return path.is_symlink() and not any(file.is_relative_to(folder.resolve()) for folder in (self.project_path, self.input_dir))
 
     def _sha256(self, path: Path) -> str:
         from flextool.update_flextool.frozen import sha256_of
@@ -970,13 +985,17 @@ class InputSourceManager:
         source.frozen_note = note
 
     def copy_external_to_project(
-        self, source_name: str
+        self, source_name: str, path: Path | None = None
     ) -> tuple[Path, str | None]:
-        """Copy an external sqlite into ``input_sources/`` and drop the ref.
+        """Copy an external sqlite into ``input_sources/`` and drop the ref.  When *path* is a link in
+        ``input_sources/`` (:meth:`_leads_out`), the copy of the file behind it takes its place.
 
         Returns ``(destination_path, error)``. ``error`` is ``None`` on
         success. The caller is responsible for persisting ``self.settings``.
         """
+        if path is not None and path.is_symlink():
+            return path, self._copy_in(source_files.file_behind(path), path)
+
         rel_path = self.settings.external_refs.get(source_name)
         if rel_path is None:
             return (Path(), f"External reference '{source_name}' not found.")
@@ -991,13 +1010,20 @@ class InputSourceManager:
                 f"already exists in input_sources.",
             )
 
+        error = self._copy_in(src, dst)
+        if error is None:
+            del self.settings.external_refs[source_name]
+        return (dst, error)
+
+    @staticmethod
+    def _copy_in(src: Path, dst: Path) -> str | None:
+        """Copy *src* to *dst* in ``input_sources/``, one that can be upgraded also when *src* is read-only; the error, if any."""
         try:
             source_files.copy_file(src, dst)
+            dst.chmod(dst.stat().st_mode | S_IWUSR)
         except OSError as exc:
-            return (dst, f"Failed to copy {source_name}: {exc}")
-
-        del self.settings.external_refs[source_name]
-        return (dst, None)
+            return f"Failed to copy {dst.name}: {exc}"
+        return None
 
     # ── Private helpers ───────────────────────────────────────────────
 
@@ -1122,6 +1148,7 @@ class InputSourceManager:
         if kind.spine_database:
             from flextool.update_flextool.left_journal import being_written
 
+            filepath = source_files.file_behind(filepath)   # (where SQLite keeps what is beside it)
             return filepath.with_name(filepath.name + "-wal").exists() or being_written(filepath)
 
         return False

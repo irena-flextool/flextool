@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from flextool import project_paths
+from flextool.source_files import file_behind
 from flextool.source_kinds import kind_of_file
 
 logger = logging.getLogger(__name__)
@@ -62,7 +63,7 @@ def after_upgrade(upgrade, mode: str) -> Offer | None:
 
     if project_paths.active() or mode != "plain" or not crossed_storage_class(upgrade):
         return None
-    path = Path(upgrade.path)
+    path = file_behind(Path(upgrade.path))
     try:
         plan = flatten_in_place(path, dry_run=True)
     except Exception as exc:

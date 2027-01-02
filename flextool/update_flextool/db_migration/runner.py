@@ -125,7 +125,7 @@ def migrate_database(
 
     A local file is migrated all or nothing: it is copied aside before the first step and copied back when any step
     fails or the migration is cancelled (:func:`~flextool.update_flextool.migration_backup.restored_on_failure`), so
-    it is never left half migrated.
+    it is never left half migrated.  Of a symbolic link, the file behind it is migrated, and the link stays as it is.
 
     Args:
         database_path: Path or URL to the SQLite database.
@@ -159,18 +159,27 @@ def migrate_database(
     :class:`~flextool.update_flextool.data_version.DataVersionError` for a database whose data version cannot be
     read or is newer than this FlexTool's (:class:`~flextool.update_flextool.data_version.NewerDataVersionError`;
     a local file is then not locked, copied or opened), and :class:`~flextool._errors.InputInUseError` for a local file that
-    another program uses for half an hour.  The file is unchanged in each case.
+    another program uses for half an hour, and :class:`~flextool.update_flextool.migration_backup.MigrationBackupError` for one that
+    this user may not write or whose copy cannot be made.  The file is unchanged in each case.
     """
     from pathlib import Path
 
     from flextool.update_flextool.data_version import refuse_newer
     from flextool.update_flextool.frozen import FrozenCheckError, read_db_version_ro, sqlite_path_from
-    from flextool.update_flextool.migrate_before_run import migration_lock
+    from flextool.source_files import file_behind, missing_text
+    from flextool.update_flextool.migrate_before_run import migration_lock, refuse_unwritable
     from flextool.update_flextool.migration_backup import refuse_kept_copy
 
     if up_to is not None and up_to > FLEXTOOL_DB_VERSION:
         raise ValueError(f"Cannot migrate {database_path} to data version {up_to}: this FlexTool has the steps up to "
                          f"version {FLEXTOOL_DB_VERSION}.")
+    path = sqlite_path_from(database_path)
+    if path is not None and path.is_symlink():
+        if not path.is_file():
+            raise FileNotFoundError(missing_text(path))
+        print(f"{path} is a link to {file_behind(path)}")
+        path = file_behind(path)
+        database_path = sqlite_url_string(path)
     if database_path.startswith('sqlite://') or database_path.startswith('http://'):
         mapping_name = database_path
     elif Path(database_path).is_file() and Path(database_path).suffix.lower() == ".sqlite":
@@ -179,7 +188,6 @@ def migrate_database(
         raise FileNotFoundError(f"No sqlite file at {database_path} (FlexTool migrates .sqlite files).")
 
     # A database newer than this FlexTool is left as it is: no lock, no copy, no open for writing.
-    path = sqlite_path_from(database_path)
     local = path is not None and path.is_file()
     if local:
         version = read_db_version_ro(path)
@@ -205,6 +213,8 @@ def migrate_database(
         if current is not None:
             print(database_path + " already up-to-date at version " + str(current))
             return
+    if local:
+        refuse_unwritable(path)
     with migration_lock(path) if local else contextlib.nullcontext():
         if local:
             # Another migration may have migrated the file while this one waited.  Otherwise a pre-migration copy

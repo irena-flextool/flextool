@@ -12,13 +12,17 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from flextool.source_files import file_behind
+
 
 class JournalLeftError(sqlite3.OperationalError):
     """An unfinished commit that cannot be taken back; the message says why, without the path of the file."""
 
 
 def journal_of(path: Path) -> Path:
-    return path.with_name(path.name + "-journal")
+    """SQLite's journal of the file *path*: of a symbolic link, beside the file behind it."""
+    file = file_behind(path)
+    return file.with_name(file.name + "-journal")
 
 
 def is_left_behind(exc: BaseException) -> bool:

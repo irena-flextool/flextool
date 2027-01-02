@@ -93,6 +93,18 @@ def migration_lock(path: Path) -> Iterator[None]:
             held.discard(key)
 
 
+def refuse_unwritable(path: Path) -> None:
+    """Raise ``MigrationBackupError`` when this user may not write the database file *path* or its folder, where the lock and the
+    copy before the migration go: nothing is made there then."""
+    from flextool.update_flextool.migration_backup import MigrationBackupError
+
+    for closed, what in ((path, "the file"), (path.parent, f"in its folder {path.parent}, where the copy from before the migration goes")):
+        if not os.access(closed, os.W_OK):
+            raise MigrationBackupError(
+                f"{path} was not migrated: this user may not write {what}. The database is unchanged. Get the permission to write "
+                "there, or make a copy of the database in a folder of your own and use that.")
+
+
 def migrate_before_run(database: str) -> int | None:
     """Migrate the local sqlite database *database* (URL or path) if it is not current; return the version it had.
 
@@ -102,7 +114,7 @@ def migrate_before_run(database: str) -> int | None:
     a missing file, another URL or a nodal-db file of another version).  Raises :class:`~flextool.update_flextool.frozen.FrozenDatabaseError` for a frozen
     database that would have to be migrated, and :class:`~flextool._file_lock.FileLockError` when the lock cannot be
     taken, and :class:`~flextool.update_flextool.migration_backup.MigrationBackupError` when a pre-migration copy of
-    an earlier migration is still there.
+    an earlier migration is still there or the file or its folder cannot be written.
     """
     from flextool.update_flextool.frozen import FrozenCheckError, frozen_guard, sqlite_path_from
 
@@ -113,6 +125,7 @@ def migrate_before_run(database: str) -> int | None:
     needed, _version = _needed(path)
     if needed is None:
         return None
+    refuse_unwritable(path)
     # Refuse a frozen database before waiting for the lock (checked again under it).  A marker that cannot be read
     # now (another migration is committing, or the file is half migrated) is checked again under the lock.
     try:
@@ -127,7 +140,7 @@ def migrate_or_report(database: str) -> int:
     """:func:`migrate_before_run` for a command line (``flextool-run --migrate``, the workflow runner): ``0`` when
     the database is current now; otherwise the one-line message on the standard error and the exit code,
     :data:`EXIT_FROZEN` for a frozen database, ``1`` when it was not migrated (the lock could not be taken, another
-    program went on using the file, or a pre-migration copy of an earlier migration is still there) or a failed migration could not be put back."""
+    program went on using the file, this user may not write it, or a pre-migration copy of an earlier migration is still there) or a failed migration could not be put back."""
     import sys
 
     from flextool.update_flextool.frozen import FrozenDatabaseError

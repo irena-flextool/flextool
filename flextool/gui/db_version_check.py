@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 from typing import Callable
 
+from flextool.source_files import file_behind, missing_text
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import MigrationCancelled
 from flextool.sqlite_url import sqlite_url_string
@@ -97,7 +98,8 @@ def check_and_upgrade_database(
     backup is deleted; if the migration is cancelled or fails, the backup is
     restored so the database is always left either fully upgraded or exactly
     as it was found.  The backup is taken lazily — a database that needs no
-    upgrade is never copied.
+    upgrade is never copied.  Of a symbolic link, the file behind it is upgraded and its backup
+    stands beside that file; the messages name both.
 
     Args:
         db_path: Path to the ``.sqlite`` file.
@@ -139,7 +141,13 @@ def check_and_upgrade_database(
     # migration is committing) is checked again under the migration lock.
     from flextool._file_lock import FileLockError
     from flextool.update_flextool.frozen import FrozenCheckError, FrozenDatabaseError, frozen_guard, is_current_ro
-    from flextool.update_flextool.migrate_before_run import migration_lock
+    from flextool.update_flextool.migrate_before_run import migration_lock, refuse_unwritable
+
+    source, db_path = db_path, file_behind(db_path)
+    name = f"{source.name} (a link to {db_path})" if source.is_symlink() else source.name
+    if not db_path.is_file():
+        messages.append(f"{source.name}: not upgraded: {missing_text(source)}")
+        return was_upgraded, True, messages
 
     def _guard() -> bool:
         """Whether the migration may go on; adds the frozen refusal to *messages*."""
@@ -168,32 +176,38 @@ def check_and_upgrade_database(
     # (shared with flextool-run --migrate and flextool-migrate-database); the
     # state is read again under it, as another process may have migrated it.
     try:
-        with migration_lock(Path(db_path)):
+        refuse_unwritable(db_path)
+        with migration_lock(db_path):
             if is_current_ro(db_path):
                 return was_upgraded, failed, messages
             # A pre-migration copy left by an earlier migration may be the only intact original; the file itself may
             # be half migrated or truncated (then even the frozen check cannot read it).  Name the copy first.  Only
             # with the lock held: a migration in progress has its own copy beside the file.
-            kept = backup_path(Path(db_path))
+            kept = backup_path(db_path)
             if kept.exists():
-                messages.append(str(kept_copy_error(Path(db_path), kept)))
+                messages.append(str(kept_copy_error(db_path, kept)))
                 return was_upgraded, True, messages
             if not _guard():
                 return was_upgraded, failed, messages
-            return _upgrade_locked(db_path, messages, progress_callback, cancel_check, allow_frozen)
+            return _upgrade_locked(db_path, name, messages, progress_callback, cancel_check, allow_frozen)
+    except MigrationBackupError as exc:
+        messages.append(str(exc))
+        return was_upgraded, True, messages
     except FileLockError as exc:
-        messages.append(f"{Path(db_path).name}: not migrated: {exc}")
+        messages.append(f"{name}: not migrated: {exc}")
         return was_upgraded, True, messages
 
 
 def _upgrade_locked(
     db_path: Path,
+    name: str,
     messages: list[str],
     progress_callback: Callable[[int, int, int], None] | None,
     cancel_check: Callable[[], bool] | None,
     allow_frozen: bool,
 ) -> tuple[bool, bool, list[str]]:
-    """The upgrade of :func:`check_and_upgrade_database`, run while holding the migration lock."""
+    """The upgrade of :func:`check_and_upgrade_database`, run while holding the migration lock; the messages call the file
+    *name*."""
     from flextool.update_flextool.db_handle import open_database_mapping
 
     from flextool.gui.input_facts import PROBE_WAIT_S, DatabaseBusy
@@ -212,7 +226,7 @@ def _upgrade_locked(
         schema_current = True
     except Exception as exc:
         if is_locked(exc):
-            messages.append(f"{db_path.name}: not upgraded: {DatabaseBusy(db_path)}")
+            messages.append(f"{name}: not upgraded: {DatabaseBusy(db_path)}")
             return was_upgraded, True, messages
         schema_current = False
 
@@ -232,7 +246,7 @@ def _upgrade_locked(
             return True
         except Exception as exc:
             backup_error = (str(exc) if isinstance(exc, MigrationBackupError) else
-                            f"{db_path.name} was not migrated: its pre-migration copy could not be made ({exc}). "
+                            f"{name} was not migrated: its pre-migration copy could not be made ({exc}). "
                             "The database is unchanged.")
             logger.error("Could not create migration backup for %s", db_path, exc_info=True)
             return False
@@ -245,7 +259,7 @@ def _upgrade_locked(
                 return was_upgraded, True, messages
             with open_database_mapping(db_url, create=False, upgrade=True):
                 pass
-            messages.append(f"{db_path.name}: SpineDB schema upgraded to latest version.")
+            messages.append(f"{name}: SpineDB schema upgraded to latest version.")
             was_upgraded = True
             logger.info("SpineDB schema upgraded for %s", db_path)
 
@@ -257,7 +271,7 @@ def _upgrade_locked(
             try:
                 read_data_version_ro(db_path)
             except DataVersionError as exc:
-                messages.append(f"{db_path.name}: not migrated: {exc}")
+                messages.append(f"{name}: not migrated: {exc}")
         elif version_before < FLEXTOOL_DB_VERSION:
             if not _ensure_backup():
                 messages.append(backup_error)
@@ -277,7 +291,7 @@ def _upgrade_locked(
             version_after = _read_flextool_version(db_url)
             if version_after is not None and version_after > version_before:
                 messages.append(
-                    f"{db_path.name}: FlexTool data upgraded from version "
+                    f"{name}: FlexTool data upgraded from version "
                     f"{version_before} to {version_after}."
                 )
                 was_upgraded = True
@@ -293,13 +307,13 @@ def _upgrade_locked(
         was_upgraded = False
         if backup is not None and restore_from_backup(db_path, backup):
             messages.append(
-                f"{db_path.name}: migration cancelled — the database was "
+                f"{name}: migration cancelled — the database was "
                 f"restored to its original state. Re-run to migrate it."
             )
         else:
             failed = True
             messages.append(
-                f"{db_path.name}: migration cancelled, but the database could "
+                f"{name}: migration cancelled, but the database could "
                 f"NOT be restored automatically. Do not use it. "
                 f"{_recovery(db_path, backup)} Please report this at {ISSUE_TRACKER_URL}."
             )
@@ -317,7 +331,7 @@ def _upgrade_locked(
         failed = True
         if backup is not None and restore_from_backup(db_path, backup):
             messages.append(
-                f"{db_path.name}: migration FAILED — the database was restored "
+                f"{name}: migration FAILED — the database was restored "
                 f"to its original state, so it is safe to keep using the "
                 f"unmigrated copy. Please report this at {ISSUE_TRACKER_URL}: "
                 f"copy the traceback below and, if possible, share the database "
@@ -325,7 +339,7 @@ def _upgrade_locked(
             )
         else:
             messages.append(
-                f"{db_path.name}: migration FAILED and the database could NOT be "
+                f"{name}: migration FAILED and the database could NOT be "
                 f"restored automatically. Do not use it. {_recovery(db_path, backup)} "
                 f"Please report this at {ISSUE_TRACKER_URL}: copy the "
                 f"traceback below and, if possible, share the database file."
@@ -341,7 +355,7 @@ def _upgrade_locked(
             if completed:
                 kept = keep_or_remove_backup(db_path, backup, version_before, version_after)
                 if kept is not None:
-                    messages.append(f"{db_path.name}: the database before the migration is kept as {kept.name}.")
+                    messages.append(f"{name}: the database before the migration is kept as {kept}.")
             elif backup.exists():
                 print(recovery_text(db_path, backup), flush=True)
 

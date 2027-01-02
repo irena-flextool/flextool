@@ -255,6 +255,13 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
 - **An input source that is a symbolic link: the shared file behind it stays as it is.**  Also in 4.9.0 and before, for links that you have put in the `input_sources` folder of a project yourself.  When you added another file of the same
   name and answered *Replace*, the new file was written into the file behind the link, which other projects may use too, and its old contents were lost.  Now the link is replaced by the new file, and the question says where the link
   leads.  Also new: what a stopped program left beside a database (`model.sqlite-journal`, `model.sqlite-wal`) is moved, replaced and deleted together with the database.
+- **The upgrade of a database that is a symbolic link**: when it failed or was stopped, FlexTool said that the database was restored, but the file behind the link stayed half upgraded, and the link was replaced by a copy of the old
+  database.  This held for the window, `flextool-migrate-database` and `flextool-update`, also in 4.9.0 and before.  Now the file behind the link is put back as it was, and the link stays.  If such a file of yours was left half upgraded, the copy
+  that took the place of the link is the original.
+  - *Before the upgrade* the window asks about a link to a file outside the project, as about an external source: upgrade that file, or put an upgraded copy in the place of the link.
+  - *The copy from before the upgrade* stands beside the file behind the link, and the message gives its whole path.
+  - *A file that you may not write* (or whose folder you may not write) is not upgraded, and the message says so, for a link and for any other database.
+  - *A link whose file is away* stays in the list of input sources, in red, and says where it leads.  A linked database that another program is writing shows as being edited.
 
 ## Release 4.9.0 (31.12.2026) — N-1 security of the network (security-constrained unit commitment); new lines in whole units; the input is read once, so runs start much faster; fixes in retirements, units with several outputs, DC power flow and inertia (data version 91)
 

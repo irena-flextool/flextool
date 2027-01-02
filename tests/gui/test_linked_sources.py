@@ -15,17 +15,21 @@ import pytest
 
 from flextool import project_package
 from flextool.gui.data_models import ProjectSettings
-from flextool.gui.dialogs import add_dialog
+from flextool.gui.dialogs import add_dialog, migration_consent_dialog
 from flextool.gui.input_sources import FrozenMigration, InputSourceManager
 from flextool.gui.main_window import _conversion, _source_actions
 from flextool.gui.settings_io import save_project_settings
-from flextool.update_flextool.frozen import migrate_copy
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
+from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.frozen import migrate_copy, read_db_version_ro
+from tests.db_utils import json_to_db
 from tests.gui.window_kit import make_project
 
 #: A file name and the one that a program keeps beside it.
 KINDS = [("m.sqlite", "m.sqlite-journal"), ("m.sqlite", "m.sqlite-wal"), ("m.duckdb", "m.duckdb.wal")]
 #: The first bytes of a DuckDB file, which tell a nodal-db file, and a text to tell one file from another.
 NODAL = b"checksumDUCK"
+SEED = Path(__file__).parents[1] / "update_flextool" / "data" / "v75_seed_stoch_two_period.json"
 
 
 @pytest.fixture
@@ -240,3 +244,110 @@ def test_a_package_has_the_changes_beside_the_database_behind_a_link(project, tm
     project_package.import_project(tmp_path / "p.zip", project.parent, "Unpacked")
     with closing(sqlite3.connect(project.parent / "Unpacked" / "input_sources" / "m.sqlite")) as unpacked:
         assert unpacked.execute("select name from sqlite_master").fetchall() == [("of_the_program",)]
+
+
+# -- upgrading it: the question before, the row in the list
+
+
+@pytest.fixture
+def old_database(tmp_path: Path) -> Path:
+    """A database one data version behind, in ``shared``."""
+    path = tmp_path / "shared" / "shared.sqlite"
+    path.parent.mkdir(exist_ok=True)
+    migrate_database(json_to_db(SEED, path), up_to=FLEXTOOL_DB_VERSION - 1, backup=False)
+    return path
+
+
+def _plan(project: Path, **settings) -> tuple[InputSourceManager, list, list]:
+    manager = InputSourceManager(project, ProjectSettings(**settings))
+    internal, external, _frozen, notes = manager.plan_db_migrations()
+    assert notes == []
+    return manager, internal, external
+
+
+def test_the_upgrade_of_a_linked_file_outside_the_project_is_asked_about(project, old_database, monkeypatch):
+    link = _link(project / "input_sources" / "m.sqlite", old_database)
+    _manager, internal, external = _plan(project)
+    assert internal == [] and external == [("m.sqlite", link, FLEXTOOL_DB_VERSION - 1, FLEXTOOL_DB_VERSION)]
+    shown: list[str] = []
+    monkeypatch.setattr(migration_consent_dialog.message_box, "ask", lambda _parent, _title, *text, **_: shown.append(str(text)))
+    assert migration_consent_dialog.ask_external_migration_consent(None, external) == "cancel"
+    assert str(old_database.resolve()) in shown[0] and str(link) not in shown[0]
+
+
+def test_the_upgrade_of_a_linked_file_inside_the_project_is_not_asked_about(project, old_database):
+    (project / "own").mkdir()
+    own = old_database.rename(project / "own" / "m.sqlite")
+    link = _link(project / "input_sources" / "m.sqlite", own)
+    assert _plan(project)[1:] == ([("m.sqlite", link)], [])
+
+
+def test_a_linked_file_is_copied_into_the_project_in_place_of_the_link(project, old_database, tmp_path):
+    """An external source of the same name stays one.  The copy of a read-only file can be written."""
+    other = tmp_path / "m.sqlite"
+    other.write_bytes(old_database.read_bytes())
+    link = _link(project / "input_sources" / "m.sqlite", old_database)
+    old_database.chmod(0o444)
+    before = _bytes(tmp_path / "shared")
+    manager, _internal, external = _plan(project, external_refs={"m.sqlite": "../../m.sqlite"})
+    assert [path for _name, path, *_ in external] == [link, other.resolve()]
+    assert manager.copy_external_to_project("m.sqlite", link) == (link, None)
+    assert _contents(project / "input_sources") == {"m.sqlite": before["shared.sqlite"]} and _bytes(tmp_path / "shared") == before
+    assert os.access(link, os.W_OK) and manager.settings.external_refs == {"m.sqlite": "../../m.sqlite"}
+
+
+def test_a_link_to_a_file_that_is_away_is_listed_with_where_it_leads(project, tmp_path):
+    away = tmp_path / "shared" / "away.sqlite"
+    link = _link(project / "input_sources" / "m.sqlite", away)
+    manager, internal, external = _plan(project)
+    source, = manager.refresh()
+    assert internal == external == [] and source.status == "error"
+    assert source.reason == f"{link} is a link to {away.resolve()}, which is not there."
+
+
+@pytest.mark.parametrize("mode", ["delete", "wal"])
+def test_a_linked_database_that_a_program_writes_is_being_edited(project, old_database, mode):
+    _link(project / "input_sources" / "m.sqlite", old_database)
+    with closing(sqlite3.connect(old_database, isolation_level=None)) as writer:
+        writer.execute(f"pragma journal_mode = {mode}")
+        writer.execute("begin immediate")
+        writer.execute("create table of_the_program(a)")
+        manager = InputSourceManager(project, ProjectSettings())
+        assert manager._check_lock(project / "input_sources" / "m.sqlite")
+        writer.execute("rollback")
+        writer.execute("pragma journal_mode = delete")
+    assert not manager._check_lock(project / "input_sources" / "m.sqlite")
+
+
+def test_an_unfinished_commit_beside_a_linked_file_is_taken_back(project, old_database):
+    """What a killed program left: the journal stands beside the file behind the link."""
+    before = old_database.read_bytes()
+    with closing(sqlite3.connect(old_database, isolation_level=None)) as writer:
+        writer.execute("pragma cache_size = 1")
+        writer.execute("begin")
+        writer.execute("create table of_the_program(a)")
+        writer.execute("insert into of_the_program select randomblob(4000) from (select 1 from entity limit 20), (select 1 union select 2)")
+        half, journal = old_database.read_bytes(), old_database.with_name("shared.sqlite-journal").read_bytes()
+        writer.execute("rollback")
+    assert half != before
+    old_database.write_bytes(half)
+    old_database.with_name("shared.sqlite-journal").write_bytes(journal)
+    _link(project / "input_sources" / "m.sqlite", old_database)
+    assert len(_plan(project)[2]) == 1 and old_database.read_bytes() == before
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("answer", ["in_place", "copy_to_project", "cancel"])
+def test_the_answer_decides_which_file_the_window_upgrades(project, old_database, tmp_path, open_window, monkeypatch, answer):
+    save_project_settings(project, ProjectSettings())
+    link = _link(project / "input_sources" / "m.sqlite", old_database)
+    before = _contents(tmp_path / "shared")
+    asked: list[list] = []
+    monkeypatch.setattr(_source_actions, "ask_external_migration_consent", lambda _window, files: asked.append(files) or answer)
+    main = open_window(project.name)
+    assert [name for name, *_ in asked[0]] == ["m.sqlite"]
+    source, = main.input_source_mgr.scan_input_sources()
+    assert source.key in main.input_sources_tree.get_children()
+    assert read_db_version_ro(link) == FLEXTOOL_DB_VERSION - (answer == "cancel")
+    assert link.is_symlink() == (answer != "copy_to_project")
+    assert (_contents(tmp_path / "shared") == before) == (answer != "in_place")

@@ -222,7 +222,7 @@ def test_an_upgrade_leaves_a_locked_database_alone(project):
     messages: list[str] = []
     begun = time.monotonic()
     with _locked(file):
-        assert _upgrade_locked(file, messages, None, None, False) == (False, True, messages)
+        assert _upgrade_locked(file, file.name, messages, None, None, False) == (False, True, messages)
     assert time.monotonic() - begun < 10
     assert len(messages) == 1 and "c.sqlite: not upgraded: c.sqlite is being written by another program" in messages[0]
     assert file.read_bytes() == before and sorted(p.name for p in file.parent.iterdir()) == ["a.sqlite", "c.sqlite"]

@@ -1,8 +1,9 @@
 """Replacing, moving and deleting a file of ``input_sources/``, with what a database program keeps beside it.
 
 A source can be a symbolic link to a file that others use too.  These functions act on the name in the project: of a link, the link
-is replaced, moved or deleted, and the file behind it and the files beside that one stay as they are.  Whoever *reads* a nodal-db file
-asks ``source_kinds.wal_of`` instead, which goes to the file behind the link.  Whether a name is free, ``os.path.lexists`` tells:
+is replaced, moved or deleted, and the file behind it and the files beside that one stay as they are.  Whoever *writes in* the file, as
+the upgrade of a database does, works on :func:`file_behind` from the start, as what belongs to it (a copy to put back, a journal, a
+lock) stands there.  Whoever reads a nodal-db file asks ``source_kinds.wal_of``, which goes there too.  Whether a name is free, ``os.path.lexists`` tells:
 ``Path.exists`` is false for a link that leads nowhere, and a copy to that name would go through the link."""
 
 from __future__ import annotations
@@ -15,6 +16,16 @@ from flextool._atomic_write import temp_name
 
 #: What the programs add to the name of a file: DuckDB for changes that are not in the file yet, and SQLite for the same.
 _SIDES = (".wal", "-journal", "-wal", "-shm")
+
+
+def file_behind(path: Path) -> Path:
+    """The file that a program opens under the name *path*: of a link, the one at the end of the chain of links, there or not."""
+    return Path(os.path.realpath(path)) if path.is_symlink() else path
+
+
+def missing_text(path: Path) -> str:
+    """That there is no file to open under the name *path*, in a sentence."""
+    return f"{path} is a link to {file_behind(path)}, which is not there." if path.is_symlink() else f"There is no file at {path}."
 
 
 def side_files(path: Path) -> list[Path]:

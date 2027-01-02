@@ -92,7 +92,7 @@ def upgrade_one(
     *mode* ``"plain"``, ``"frozen_in_place"`` or ``"frozen_copy"`` (then *copy_path* is the copy).  The data
     version is read read-only before (from *path*) and after (from the copy for a frozen copy); an after-read
     that fails on an upgraded file counts as the target version.  The behaviour-change markers are read the same
-    way (plain SQLite, while no mapping is open), and the kept copies beside *path* (the new one is the copy the
+    way (plain SQLite, while no mapping is open), and the kept copies beside the file (of a link, the one behind it; the new one is the copy the
     upgrade kept): the result names the notices the upgrade added and, with the
     minimum_time_method notice the units it could not decide, with the storage_start_end_method notice the nodes,
     with the lifetime_method notice the units, connections and storages; either read failing lists none.
@@ -104,7 +104,8 @@ def upgrade_one(
 
     before = _read_flextool_version(sqlite_url_string(path))
     before_m = read_markers_ro(path)
-    kept_before = set(path.parent.glob(f"{glob.escape(path.name)}.v*.bak"))
+    file = source_files.file_behind(path)
+    kept_before = set(file.parent.glob(f"{glob.escape(file.name)}.v*.bak"))
     if mode == "frozen_copy":
         assert copy_path is not None
         upgraded, failed, messages = _migrate_frozen_copy(
@@ -137,7 +138,7 @@ def upgrade_one(
                 undecided_nodes = undecided_names(after_m, "storage_fix_method_rewritten")
             if "lifetime_method_written" in notices:
                 undecided_lifetime = undecided_names(after_m, "lifetime_method_written", columns=2)
-    kept = sorted(set(path.parent.glob(f"{glob.escape(path.name)}.v*.bak")) - kept_before)
+    kept = sorted(set(file.parent.glob(f"{glob.escape(file.name)}.v*.bak")) - kept_before)
     return UpgradeResult(name, result_path, before, after, copy_of, upgraded, failed, list(messages),
                          notices, undecided, undecided_nodes, undecided_lifetime, kept[0] if kept else None)
 
@@ -285,8 +286,8 @@ class SourceActionsMixin:
                 final_list.append((name, abs_path, "plain", None))
         elif consent == "copy_to_project":
             settings_changed = False
-            for name, _abs_path, _curr, _tgt in external_to_migrate:
-                dst, error = mgr.copy_external_to_project(name)
+            for name, abs_path, _curr, _tgt in external_to_migrate:
+                dst, error = mgr.copy_external_to_project(name, abs_path)
                 if error is None:
                     final_list.append((name, dst, "plain", None))
                     settings_changed = True

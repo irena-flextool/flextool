@@ -39,6 +39,7 @@ from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.exc import DatabaseError
 
 from flextool._errors import FlexToolConfigError
+from flextool.source_files import missing_text
 from flextool.source_kinds import is_nodal_file, only_read_text
 from flextool.sqlite_url import (
     SQLITE_PREFIX,
@@ -222,7 +223,8 @@ def _refuse_what_cannot_be_opened(target: str | URL, *, create: bool) -> None:
     if create:
         return
     if not os.path.exists(database):
-        raise DatabaseNotOpenedError(f"Could not open '{database}': the database file does not exist.")
+        raise DatabaseNotOpenedError(f"Could not open '{database}': " + (
+            missing_text(Path(database)) if os.path.islink(database) else "the database file does not exist."))
     if os.path.getsize(database) == 0:
         raise DatabaseNotOpenedError(f"Could not open '{database}': the database file is empty.")
 

@@ -4,7 +4,8 @@ A migration commits step by step (each step's commit also carries the previous s
 part way would leave a half-migrated file.  :func:`restored_on_failure` copies the file to ``<db>.premigration.bak``
 (beside it, as large as it) before the first write and, on any exception (a cancellation or Ctrl+C too), moves that
 copy back over the file in one atomic rename.  :func:`~flextool.update_flextool.db_migration.migrate_database` and the window's upgrade
-(:mod:`flextool.gui.db_version_check`) both use it.
+(:mod:`flextool.gui.db_version_check`) both use it, for the file behind a symbolic link (``source_files.file_behind``): the copies
+stand beside that file, and the link stays a link.
 
 A migration that crosses :data:`KEPT_COPY_VERSION` (the storage class of 4.8.0: a user may go back to 4.7.x) keeps that
 copy on success as ``<db>.v<old version>.bak`` (:func:`keep_or_remove_backup`), never over an existing one.  A test
@@ -25,6 +26,9 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
+from flextool._atomic_write import retry_sharing
+from flextool.source_files import side_files
+
 logger = logging.getLogger(__name__)
 
 #: Windows refuses a rename over a file another program holds open; only there is the restore a copy instead.
@@ -32,7 +36,8 @@ _WINDOWS = os.name == "nt"
 
 
 class MigrationBackupError(RuntimeError):
-    """The pre-migration copy could not be made, so the database was not migrated (and is unchanged)."""
+    """The pre-migration copy could not be made, or the file cannot be written at all, so the database was not migrated (and is
+    unchanged)."""
 
 
 class MigrationRestoreError(RuntimeError):
@@ -124,17 +129,15 @@ def restore_from_backup(db_path: Path, backup: Path) -> bool:
     The copy replaces the file in one rename (``os.replace``: atomic, needs no space), so the file is either the
     migrated one or the original, never a mix.  Only where Windows refuses the rename because another program holds
     the file is the copy written over it instead (said on the console); the copy is deleted only after that write
-    has completed.  Stale SQLite ``-wal`` / ``-shm`` sidecars are removed first so the restored file is not shadowed
-    by a write-ahead log of the aborted migration.  A failure is logged and gives ``False`` (the copy is kept); an
+    has completed.  What SQLite left beside the file of the aborted migration (:func:`~flextool.source_files.side_files`: a journal
+    when a commit or its rollback failed) is removed first: it would be written into the restored file.  A failure is logged and gives ``False`` (the copy is kept); an
     interruption propagates (the copy is kept unless the rename completed).
     """
     try:
-        for suffix in ("-wal", "-shm"):
-            side = db_path.with_name(db_path.name + suffix)
-            if side.exists():
-                side.unlink()
+        for side in side_files(db_path):
+            side.unlink(missing_ok=True)
         try:
-            os.replace(backup, db_path)
+            retry_sharing(lambda: os.replace(backup, db_path))
         except PermissionError:
             if not _WINDOWS:
                 raise
