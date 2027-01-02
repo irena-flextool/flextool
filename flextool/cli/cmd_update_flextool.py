@@ -1,6 +1,8 @@
 import argparse
 import sys
 
+from flextool.cli._console import ask
+
 
 def _parser() -> argparse.ArgumentParser:
     from flextool.update_flextool.addons import ADDONS
@@ -59,7 +61,7 @@ def _list_addons() -> int:
 
 def _agreed() -> bool:
     try:
-        return input("Go on? [y/N] ").strip().lower() in ("y", "yes")
+        return ask("Go on? [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
         print("No answer: nothing was removed (--yes does not ask).")
         return False

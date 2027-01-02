@@ -444,6 +444,17 @@ class _Stopped(Exception):
     """Ctrl+C came while pip ran; pip has ended."""
 
 
+class _StoppedAtQuestion(KeyboardInterrupt):
+    """Ctrl+C came at the question of a step, which has changed nothing yet."""
+
+
+def _ask(agree: Callable[[], bool]) -> bool:
+    try:
+        return agree()
+    except KeyboardInterrupt:
+        raise _StoppedAtQuestion from None
+
+
 def _end_of(process: subprocess.Popen) -> int:
     """The exit code of *process* when it ends.  Waits in short steps: while a library such as polars has its own
     handler for Ctrl+C (and on Windows always), one long wait would notice it only after the process has ended."""
@@ -556,7 +567,7 @@ def _remove(item: Addon, keep_packages: bool, agree: Callable[[], bool]) -> bool
         _say(unsure_text(plan))
     elif not keep_packages:
         _say("\n".join(filter(None, (stay_text(plan), NOT_KNOWN if plan.only_needed_by_it else ""))))
-    if not agree():
+    if not _ask(agree):
         return False
     _record(item, {"rest": [canonical(p.name) for p in removed if p is not plan.package]})
     # The add-on by itself: when pip does not remove it, the packages that it needs stay.
@@ -574,7 +585,7 @@ def _clean_up(agree: Callable[[], bool]) -> bool:
     _say("These folders are what a stopped pip left, and are deleted:" if folders else "There is nothing to clean up.")
     for folder in folders:
         _say(f"  {folder}")
-    if folders and not agree():
+    if folders and not _ask(agree):
         return False
     for folder in folders:
         try:
@@ -593,7 +604,7 @@ def _clean_up(agree: Callable[[], bool]) -> bool:
 
 def run(changes: Changes, agree: Callable[[], bool] = lambda: True) -> int:
     """Install, remove and clean up as *changes* says; the exit code (0: all done).  *agree* is asked before anything
-    is deleted.
+    is deleted; Ctrl+C there goes on to the caller as ``KeyboardInterrupt``.
 
     Nothing is changed while a program of this environment is open, unless *changes* says so.  After each step ``pip
     check`` is compared with the one before it, and what was done is told from the installed versions, not from pip's
@@ -629,6 +640,8 @@ def _step(step: Changes, agree: Callable[[], bool]) -> bool:
     try:
         ok = (_clean_up(agree) if step.clean_up else _install(addon(step.add[0])) if step.add else
               _remove(addon(step.remove[0]), step.keep_packages, agree))
+    except _StoppedAtQuestion:          # nothing to finish or to compare
+        raise
     except (_Stopped, KeyboardInterrupt):
         stopped = True
     for item in map(addon, (*step.add, *step.remove)):

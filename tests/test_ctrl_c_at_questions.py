@@ -19,6 +19,7 @@ from flextool._child_python import child_env
 from flextool.process_inputs.refused_items import EXIT_REFUSED
 from tests.db_utils import new_db
 from tests.process_inputs.test_refused_items import ODD, workbook
+from tests.update_flextool.test_addons import MadeUp
 
 pty = pytest.importorskip("pty", reason="no pseudo-terminals on Windows")
 
@@ -80,6 +81,42 @@ def test_nothing_is_trusted(tmp_path):
     assert status == 1
     assert "Nothing changed." in shown
     assert "Traceback" not in shown
+
+
+#: ``flextool-update`` on the made-up packages below the folder ``argv[1]``: it has no pip and does not look at the open programs.
+_UPDATE = """
+import sys
+from flextool.cli.cmd_update_flextool import main
+from flextool.update_flextool import addons, environment_packages
+
+prefix, *words = sys.argv[1:]
+sys.prefix = prefix
+environment_packages._search_path = lambda: [prefix + "/site-packages"]
+addons.open_programs = lambda _programs: []
+addons._pip = lambda _argv: print("pip ran")
+addons._pip_problems = dict
+sys.exit(main(words))
+"""
+
+
+@pytest.mark.parametrize("words", [("--remove", "toolbox"), ("--clean-up",)])
+def test_no_package_is_removed(tmp_path, words):
+    made_up = MadeUp(tmp_path / "env")
+    made_up.add("flextool", 'spinetoolbox; extra == "toolbox"', extras=("toolbox",))
+    made_up.add("spinetoolbox", "a")
+    made_up.add("a")
+    if words == ("--clean-up",):
+        made_up.leftover("a")
+
+    def files():
+        return {path: path.read_bytes() for path in (tmp_path / "env").rglob("*") if path.is_file()}
+
+    before = files()
+    status, shown = ctrl_c_at("Go on? [y/N]", ["-c", _UPDATE, str(tmp_path / "env"), *words], tmp_path)
+    assert shown.split("Go on? [y/N]")[1].replace("^C", "").strip() == "Stopped. 'flextool-update --list' tells what is installed."
+    assert status == 130
+    assert "pip ran" not in shown
+    assert files() == before
 
 
 @pytest.mark.parametrize("read", ["read_line", "secret"])

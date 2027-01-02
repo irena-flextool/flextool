@@ -674,3 +674,16 @@ def test_a_removal_asks_and_no_is_no(made_up, monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda _question: "n")
     assert cmd_update_flextool.main(["--remove", "toolbox"]) == 1
     assert "version 1.0 is still installed" in capsys.readouterr().out
+
+
+def test_a_removal_without_an_answer_removes_nothing(made_up, monkeypatch, capsys):
+    def no_answer(_question):
+        raise EOFError
+
+    made_up.add("flextool", 'spinetoolbox; extra == "toolbox"', extras=("toolbox",))
+    made_up.add("spinetoolbox")
+    monkeypatch.setattr(addons, "_pip", lambda _argv: pytest.fail("pip ran"))
+    monkeypatch.setattr(addons, "_pip_problems", dict)
+    monkeypatch.setattr("builtins.input", no_answer)
+    assert cmd_update_flextool.main(["--remove", "toolbox"]) == 1
+    assert "No answer: nothing was removed (--yes does not ask)." in capsys.readouterr().out
