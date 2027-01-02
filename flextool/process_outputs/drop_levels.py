@@ -1,6 +1,5 @@
 """The parameters, sets and variables of a run without the level of the solve: one row per step or period."""
 from types import SimpleNamespace
-from typing import Literal
 
 import polars as pl
 
@@ -105,48 +104,53 @@ _PAR_DROP = [
     # entity_user_existing — the user's existing capacity aged over its
     # lifetime, the same in every solve (the fixed cost of existing capacity).
     'entity_user_existing',
-    # NOTE: complete_period_share_of_year is intentionally NOT in this
-    # bucket — it needs an order-INDEPENDENT max-per-period reduction,
-    # done explicitly in drop_levels() below.  See the comment there.
+    # NOTE: complete_period_share_of_year is not in this bucket: it is that
+    # of the solves that realize the period's dispatch (_reduce_share_per_period).
 ]
 
-# Parameters: the first solve that has a row wins.
+# Parameters per period: of the solves that have a value the first wins, for each column.
 #
-# Use this bucket ONLY for params that are invariant across rolls (so
-# either keep choice would yield the same result).  Do NOT use this
-# bucket for params whose value evolves across rolls — see _PAR_DROP
-# above and the comment there.
+# Use this bucket ONLY for params that are the same in every solve that has
+# them.  A solve that leaves a part of the model out
+# (reduce_unit_detail_method, reduce_system_detail_method) has a row for its
+# periods without a value: it must not hide the value of the solve that
+# realizes the dispatch.  Do NOT use this bucket for params whose value
+# evolves across rolls — see _PAR_DROP above and the comment there.
 _PAR_DEDUP = [
     'years_represented_d',
     'process_startup_cost',
     'process_ramp_cost',
     'entity_fixed_cost',
     'group_penalty_inertia', 'group_penalty_non_synchronous',
+    'process_node_startup_energy',
 ]
 
 
-def _reduce_share_per_period(share: ResultTable) -> ResultTable:
-    """Collapse ``complete_period_share_of_year`` to one value per period.
+#: Relative difference above which two dispatch solves give a period different lengths (more than the rounding of the stored tables).
+_SAME_LENGTH = 1e-6
 
-    ``complete_period_share_of_year`` is the per-period annualisation
-    denominator for DISPATCH outputs (energy/cost = Σ power·dur ÷ share).
-    It is NOT invariant across sub-solves: an invest sub-solve whose
-    period samples a representative window (e.g. 3×24 h) carries
-    ``share = 72/8760 ≈ 0.0082``, while the dispatch sub-solve that
-    realises the same period over the full year carries ``share = 1``.
 
-    BOTH sub-solves persist a row for the realised period, so a plain
-    ``keep='first'/'last'`` dedup is **order-dependent**: with the invest row
-    last it picks the 0.0082 window share, inflating every period total by
-    ``8760/(sampled hours)`` (≈121.7× for a 3-day window).
+def _reduce_share_per_period(share: ResultTable, d_realized_period: pl.DataFrame) -> ResultTable:
+    """``complete_period_share_of_year`` with one value per period: the length of the solves that realize its dispatch.
 
-    The dispatch sub-solve covers the full period, so its share is always
-    ≥ any sampling sub-solve's for the same period.  Reducing by **max per
-    period** therefore deterministically selects the realising-dispatch
-    share whatever the order of the solves.  The periods stay in the order
-    they first appear.
+    It is what the yearly tables divide the sums over the realized steps by, so it has to be the length that these steps stand for.
+    An investment solve stores a row for its period too, and its time says nothing about the results: a sample is shorter than the
+    dispatch, a plan for more time than the run realizes is longer.  Its share counts only for a period that no solve dispatches (of
+    several such solves the largest).  *d_realized_period*: the ``(solve, period)`` of the realized dispatch.
+
+    All solves that realize a part of a period give it the same length: the rolls of one solve that of the complete solve, several
+    solves the hours that they realize together (``_realized_overlap.split_period_hours``).  If they do not, no length is
+    right for the sum over their steps: a ``ValueError``.  The periods stay in the order they first appear.
     """
-    return share.max_rows(["period"])
+    counted = _keep_realizing_solve_rows(share, d_realized_period)
+    dispatch = counted.factors().join(d_realized_period, on=["solve", "period"], how="semi", maintain_order="left")
+    for (period,), of in dispatch.group_by("period", maintain_order=True):
+        if of["value"].max() - of["value"].min() > _SAME_LENGTH * of["value"].max():
+            shares = ", ".join(f"{solve}: {value:.6g}" for solve, value in of.unique("value", keep="first", maintain_order=True).select("solve", "value").iter_rows())
+            raise ValueError(f"The solves that realize the dispatch of period '{period}' give it different shares of a year ({shares}), so "
+                             "its yearly results have no common length. If these are results of an earlier FlexTool version, run the "
+                             "scenario again; otherwise this is an error in FlexTool.")
+    return counted.max_rows(["period"]).on_rows(share.rows.select("period").unique(maintain_order=True), missing="empty")
 
 
 # Investment-axis variables (``period_source`` invest / invest_branches in read_highs_solution): a period's value
@@ -164,19 +168,19 @@ _V_REALIZING_SOLVE = frozenset({
 
 
 class _WithoutSolve:
-    """Tables without their row level ``solve``: of several solves that have a row, the one of the *first* or the *last*.  Tables with the
-    same labels of the rows (the same frame) share them afterwards too."""
+    """Tables without their row level ``solve``: of several solves that have a row, the one of the last.  Tables with the same labels of
+    the rows (the same frame) share them afterwards too."""
 
     def __init__(self) -> None:
-        self._known: dict[tuple[int, str], tuple[pl.DataFrame, pl.DataFrame, "pl.Series | None"]] = {}
+        self._known: dict[int, tuple[pl.DataFrame, pl.DataFrame, "pl.Series | None"]] = {}
 
-    def __call__(self, table: ResultTable, keep: 'Literal["first", "last"]' = "last") -> ResultTable:
+    def __call__(self, table: ResultTable) -> ResultTable:
         if "solve" not in table.rows.columns:
             return table
-        key = (id(table.rows), keep)
+        key = id(table.rows)
         if key not in self._known:                  # with the frame, whose id must stay its
             rows = table.rows.drop("solve").with_row_index("__row")
-            kept = one_per(rows, rows.columns[1:], keep=keep)
+            kept = one_per(rows, rows.columns[1:], keep="last")
             self._known[key] = (table.rows, kept.drop("__row"), None if kept.height == rows.height else kept["__row"])
         _, rows, places = self._known[key]
         return ResultTable(rows, table.columns, table.values, table.name) if places is None else table.at_rows(places, rows)
@@ -187,20 +191,21 @@ def of_last_solve(table: ResultTable) -> ResultTable:
     return _WithoutSolve()(table)
 
 
-def _keep_realizing_solve_rows(table: ResultTable, d_realize_invest: pl.DataFrame) -> ResultTable:
-    """The rows of the solves that realize the investment of their period, for a period some solve realizes.
+def _keep_realizing_solve_rows(table: ResultTable, realized: pl.DataFrame) -> ResultTable:
+    """The rows of the solves that realize their period, for a period some solve realizes.  *realized*: the ``(solve, period)`` of the
+    realized investments (``d_realize_invest``, for the investment tables) or of the realized dispatch.
 
     A solve writes a ``v_invest`` / ``v_divest`` / ``vq_capacity_margin`` row (and an investment dual row) for
     every period on its dispatch axis, also a 0 row for a period whose investment an earlier solve realized
     (``realized_invest_periods`` of that solve, outside its ``realized_periods``).  Of several solves the last one
     wins, which would be that later 0 row, so the rows of a period realized by some solve are cut to the
     realizing solves' rows first (their last one still wins).  A period no solve realizes keeps all its rows (as
-    before).  ``d_realize_invest`` still has its solves here.
+    before).
     """
-    if table.is_empty or not d_realize_invest.height:
+    if table.is_empty or not realized.height:
         return table
     rows = table.rows.select("solve", "period").with_row_index("__row")
-    kept = pl.concat([rows.join(d_realize_invest, on="period", how="anti"), rows.join(d_realize_invest, on=["solve", "period"], how="semi")])
+    kept = pl.concat([rows.join(realized, on="period", how="anti"), rows.join(realized, on=["solve", "period"], how="semi")])
     return table if kept.height == rows.height else table.at_rows(kept["__row"].sort())
 
 
@@ -302,7 +307,7 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     for attr in _PAR_DROP:
         setattr(par, attr, without_solve(getattr(par, attr)))
     for attr in _PAR_DEDUP:
-        setattr(par, attr, without_solve(getattr(par, attr), "first"))
+        setattr(par, attr, getattr(par, attr).first_rows(["period"]))
 
     # process_ramp_limit (solve, period): the ramp speeds of each solve's ramp-limit sets; the solve level stays (the
     # ramp envelope reads the row of the solve that realized each step, s.solve_period_time), the rows of a solve
@@ -310,14 +315,8 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     limit = par.process_ramp_limit.rows.with_row_index("__row")
     par.process_ramp_limit = par.process_ramp_limit.at_rows(one_per(limit, ["solve", "period"], keep="last")["__row"])
 
-    # process_node_startup_energy is the same in every solve that has it; a solve whose reduce_unit_detail_method
-    # left out the start-ups has no value (empty): the first value per period and (process, node).
-    par.process_node_startup_energy = par.process_node_startup_energy.first_rows(["period"])
-
-    # complete_period_share_of_year — order-independent max-per-period
-    # reduction (deterministic across multi-solve union order).  See
-    # _reduce_share_per_period for the full rationale.
-    par.complete_period_share_of_year = _reduce_share_per_period(par.complete_period_share_of_year)
+    # The length of each period is that of the solves that realize its dispatch (s.d_realized_period still has its solves here).
+    par.complete_period_share_of_year = _reduce_share_per_period(par.complete_period_share_of_year, s.d_realized_period)
 
     # (solve, period) of the realized dispatch and of the realized investments, for the solve label of the tables (#210).
     s.solve_period = s.d_realized_period

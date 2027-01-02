@@ -33,7 +33,7 @@ WINDOW_TOTAL = "window_total"
 WINDOW_FLOW_LIMITS: dict[str, str] = {"max_window_flow": "upper", "min_window_flow": "lower"}
 
 
-def _names(source: "InputSource", entity_class: str, name: str) -> set[str]:
+def names_with_value(source: "InputSource", entity_class: str, name: str) -> set[str]:
     """The entities of ``entity_class`` with an explicit value of ``name`` (the parameter has no default)."""
     try:
         frame = source.parameter(entity_class, name)
@@ -58,13 +58,13 @@ def window_total_constraints(source: "InputSource") -> list[str]:
 
 def _check_pairs(source: "InputSource", window_cns: list[str]) -> None:
     """A window limit without its window length, or a window length without a limit: error naming the entities."""
-    windows = _names(source, "flowGroup", FLOW_WINDOW)
-    limits = set().union(*(_names(source, "flowGroup", name) for name in WINDOW_FLOW_LIMITS))
+    windows = names_with_value(source, "flowGroup", FLOW_WINDOW)
+    limits = set().union(*(names_with_value(source, "flowGroup", name) for name in WINDOW_FLOW_LIMITS))
     problems = [f"flowGroup '{g}': max_window_flow / min_window_flow without flow_window"
                 for g in sorted(limits - windows)]
     problems += [f"flowGroup '{g}': flow_window without max_window_flow or min_window_flow"
                  for g in sorted(windows - limits)]
-    lengths = _names(source, "constraint", CONSTRAINT_WINDOW)
+    lengths = names_with_value(source, "constraint", CONSTRAINT_WINDOW)
     problems += [f"constraint '{cn}': constraint_period_method window_total without constraint_window"
                  for cn in window_cns if cn not in lengths]
     problems += [f"constraint '{cn}': constraint_window without constraint_period_method window_total"
@@ -81,7 +81,7 @@ def _window_constant(source: "InputSource", window_cns: list[str], dt: pl.DataFr
     greater_than or equal constraint, ``-inf`` of a less_than or equal one) is an error."""
     from flextool.engine.preprocess.params._direct import constraint_sense_from_source
 
-    others = frozenset((cn,) for cn in _names(source, "constraint", "constant") if cn not in set(window_cns))
+    others = frozenset((cn,) for cn in names_with_value(source, "constraint", "constant") if cn not in set(window_cns))
     view = _view_without(source, "constraint", "constant", others, "window_total_constant") if others else source
     param = require_period_coverage_time(resolve_param_shape(view, "constraint", "constant", period_filter=dt), "cn",
                                          dt, entity_class="constraint", parameter_name="constant", need_periods=need)
@@ -130,4 +130,4 @@ def apply_window_limits(source: "InputSource", flex_data, dt: "pl.DataFrame | No
 
 
 __all__ = ["CONSTRAINT_WINDOW", "FLOW_WINDOW", "WINDOW_FLOW_LIMITS", "WINDOW_TOTAL", "apply_window_limits",
-           "window_total_constraints"]
+           "names_with_value", "window_total_constraints"]

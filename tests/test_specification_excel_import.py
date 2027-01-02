@@ -481,6 +481,19 @@ def test_time_steps_and_periods_keep_the_order_of_the_sheet(tmp_path):
     assert list(v[("solve", "s1", "period_timeset", "Base")].indexes) == ["p2", "p10"]
 
 
+def test_the_period_arrays_get_the_order_of_the_maps(tmp_path):
+    """The rows of a solve have p10 before p2.  Its maps are put in the order of time, and so are the arrays, which set the order."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    _write_column_sheet(wb, "solve_period", _current_columns("solve_period"), [
+        dict(alternative="Base", solve="s1", period=p, period_timeset="ts1", years_represented=5, realize_dispatch="yes") for p in ("p10", "p2")])
+    wb.save(tmp_path / "turned.xlsx")
+    _import(tmp_path / "turned.xlsx", tmp_path / "turned.sqlite")
+    v = _values(tmp_path / "turned.sqlite")
+    assert list(v[("solve", "s1", "period_timeset", "Base")].indexes) == ["p2", "p10"]
+    assert list(v[("solve", "s1", "realized_periods", "Base")].values) == ["p2", "p10"]
+
+
 def test_a_date_or_a_text_among_numbers_is_left_out_with_its_place(tmp_path, capsys):
     """``fixed_cost`` of ``connection_p`` has no type in the specification: until 4.8.3 a date there stopped the import ("Object of
     type datetime is not JSON serializable"); in the other columns a line of the log gave the number of the column."""

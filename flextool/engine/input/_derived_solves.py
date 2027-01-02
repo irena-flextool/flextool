@@ -7,6 +7,8 @@ import copy
 from collections.abc import Iterable
 from typing import Any
 
+from flextool.period_order import PERIOD_ARRAYS
+
 
 # ---------------------------------------------------------------------------
 # Solves made from another solve: the per-solve field registry
@@ -86,12 +88,7 @@ OTHER_DICT_FIELDS: dict[str, str] = {
 }
 
 #: The period parameters a 2-D map splits into solves of their own, with their :class:`SolveConfig` field.
-SPLIT_PERIOD_PARAMS: dict[str, str] = {
-    "invest_periods": "invest_periods",
-    "realized_periods": "realized_periods",
-    "realized_invest_periods": "realized_invest_periods",
-    "plans_to_lower_solve_periods": "plans_to_lower_solve_periods",
-}
+SPLIT_PERIOD_PARAMS: dict[str, str] = {name: name for name in PERIOD_ARRAYS}
 
 #: The fields the engine-automatic realization solve ``<solve>__realized_dispatch`` does not take from its parent:
 #: it is a deterministic, fixed-capacity, monolithic dispatch (no investment, no forecasts, no decomposition, no

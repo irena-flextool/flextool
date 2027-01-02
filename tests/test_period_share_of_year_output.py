@@ -1,7 +1,7 @@
 """``period_share_of_year__d``: the share of a year each realised period covers, the divisor of the ``…__d`` tables.
 
-The value is ``complete_period_share_of_year`` of the solve that realises the period (``drop_levels.
-_reduce_share_per_period``: the largest share over the solves), for the realised periods only.  Expected values
+The value is ``complete_period_share_of_year`` of the solves that realise the dispatch of the period (``drop_levels.
+_reduce_share_per_period``), for the realised periods only.  Expected values
 are the periods' hours over 8760:
 
 * ``coal`` — one 48-h dispatch period: 48 / 8760 = 0.005479…;
@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import polars as pl
 import pytest
 
 from flextool.engine import run_chain_from_db
@@ -75,7 +76,8 @@ def test_full_year_dispatch_after_sampled_investment() -> None:
     csoy = pd.Series([1.0, 72 / 8760, 72 / 8760],
                      index=pd.MultiIndex.from_tuples([("dispatch", "p2020"), ("invest", "p2020"),
                                                       ("invest", "p2025")], names=["solve", "period"]))
-    par = SimpleNamespace(complete_period_share_of_year=_reduce_share_per_period(table(csoy)))
+    par = SimpleNamespace(complete_period_share_of_year=_reduce_share_per_period(
+        table(csoy), pl.DataFrame({"solve": ["dispatch"], "period": ["p2020"]})))
     s = SimpleNamespace(d_realized_period=pd.Index(["p2020"], name="period"))
     frame = read_frame(period_share_of_year_d(given(par), given(s)))
     assert frame.index.name == "period" and frame.columns.name == "param"

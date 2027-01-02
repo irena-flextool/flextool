@@ -348,7 +348,7 @@ def _apply_lead_time_sets(flex_data: object,
     the longest lead time of the entity's decisions) of a solve where some investment decision has a construction
     lead time (offered or not); all ``None`` otherwise, so the model keeps the formulation without lead times.
 
-    Then checks the period maps of the per-period investment limits against the periods in which the solve's
+    Then checks the period maps of the investment limits against the periods in which the solve's
     investments start to operate (:func:`._direct.require_invest_period_coverage`)."""
     _set_lead_time_sets(flex_data, source, active_solve, ed_inv, commission_lf, period_in_use, workdir,
                         lineage=lineage)

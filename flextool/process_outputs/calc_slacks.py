@@ -90,8 +90,8 @@ def compute_slacks(par, s, v, r) -> None:
     # (model/_reserve.py: MW = v_reserve · unitsize[p]).  A capacity held, not an energy: no step_duration.
     r.reserves_dt = v.reserve.times_column(par.entity_unitsize.factors(process=par.entity_unitsize.rows.columns[0]), missing="empty")
     # Average MW held over the period (item 188): Σ_t w·Δt·MW / Σ_t w·Δt over the period's realized steps,
-    # w = timestep_weight (the ratio rule of the period shares; complete_period_share_of_year, the max over the
-    # solves after a rolling union, is not needed).  Steps whose solve left reserves out
+    # w = timestep_weight (the ratio rule of the period shares; complete_period_share_of_year is not
+    # needed).  Steps whose solve left reserves out
     # (reduce_system_detail_method) are zero-filled by the variable reader; they are left out of both sums, so a
     # period shared with a solve that kept reserves is not averaged with 0 MW.
     r.reserves_d = reserve_period_average(r.reserves_dt, par, getattr(s, 'reduced_cells', None))

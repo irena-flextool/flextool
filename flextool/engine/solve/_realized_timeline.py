@@ -298,11 +298,14 @@ class RealizedTimeline:
     """
 
     def __init__(self, place: Callable[[str, str, float], "Cell | None"], *, siblings: "dict | None" = None,
-                 scope_of: "dict | None" = None, parent_roll: "dict | None" = None) -> None:
+                 scope_of: "dict | None" = None, parent_roll: "dict | None" = None,
+                 said_before: "Callable[[str, str], bool]" = lambda _solve, _writer: False) -> None:
         self._place = place
         self._siblings = dict(siblings or {})
         self._scope_of = dict(scope_of or {})
         self._parent_roll = dict(parent_roll or {})
+        #: ``(sub-solve, the writer of an end that it cannot continue from) → whether W-0502 has nothing to add``
+        self._said_before = said_before
         self._ends: list[_EndWrite] = []
         self._read: dict[str, RealizedEnd] = {}
         self._written: dict[str, RealizedEnd] = {}
@@ -795,7 +798,7 @@ class RealizedTimeline:
                 continue
             chain.left_out.append(write)
             key = (solve, write.writer)
-            if key not in self._warned:
+            if key not in self._warned and not self._said_before(*key):
                 self._warned.add(key)
                 from flextool import run_warnings
                 run_warnings.warn_grouped(

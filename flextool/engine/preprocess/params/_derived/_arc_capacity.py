@@ -2,6 +2,7 @@
 limit and :func:`wire_arc_capacity_params`."""
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -29,7 +30,7 @@ from flextool.engine.preprocess.params._derived._process_method import (
     process_indirect_set,
     process_output_flows,
 )
-from flextool.engine.preprocess.params._derived._delay import _delay_distributions_from_source
+from flextool.engine.preprocess.params._derived._delay import delay_weights
 from flextool.input_derivation._method_constants import METHOD_INDIRECT
 
 
@@ -148,15 +149,8 @@ def _delay_fuel_factor_lf(source: "InputSource") -> pl.LazyFrame:
     """
     empty = pl.LazyFrame(schema={"p": schema_dtype(_enums, "p"),
                                  "delay_factor": pl.Float64})
-    dist = _delay_distributions_from_source(source)
-    if dist is None:
-        return empty
-    weighted, single, processes = dist
-    max_w: dict[str, float] = {p: 1.0 for p, _ in single}
-    for (p, _), w in weighted.items():
-        max_w[p] = max(max_w.get(p, 0.0), w)
-    factors = {p: 1.0 / w for p, w in max_w.items()
-               if p in processes and w > 0.0}
+    largest = {p: max(weights.values()) for p, weights in delay_weights(source).items()}
+    factors = {p: 1.0 / w for p, w in largest.items() if w > 0.0}
     if not factors:
         return empty
     return (pl.LazyFrame({"p": list(factors),
@@ -537,18 +531,20 @@ def _cumulative_count_lf(source: "InputSource", p_entity_max_units: "Param", exi
     """``[p, d, standing]`` (Utf8 keys): the most units that a process with ``cumulative_limits`` can have in service in ``d``, whatever the
     solve retires and builds again; None without such a process.
 
-    ``m[p,o]`` (``p_entity_max_units``) is the maximum in units, which holds for the capacity in service in each period o in which the solve
-    decides.  With O[d] = the decisions in service in d::
+    ``m[p,o]`` (``p_entity_max_units``) is the maximum in units of the period in which the decision of o comes online: o itself, or a later one
+    with a ``construction_lead_time``.  The maximum holds for the capacity in service in each period in which the solve decides.  With
+    O[d] = the decisions in service in d::
 
-        standing[p,d] = m[p,d]                                                                      where the solve decides in d
+        standing[p,d] = cumulative_max_capacity[p,d] / unitsize[p]   (m[p,d] without a lead time)            where the solve decides in d
                       = max_{o ∈ O[d]} (m[p,o] + max(existing[p,d] − existing[p,o], 0)) + extended[p,d]     else, p without a lead time
-                      = existing[p,d] + Σ_{o ∈ O[d]} m[p,o] + extended[p,d]                                 else, p with one
+                      = existing[p,d] + Σ_{o ∈ O[d]} m[p,o] + extended[p,d]                                 else, p with one, also where the
+                                                                                                            maximum in d is inf
 
     After the last decision o still in service nothing is added but existing capacity that starts later and life extensions
-    (:func:`_extended_count_lf`, an investment counted with m).  With a ``construction_lead_time`` a decision is not in service in its own
-    period, whose maximum then says nothing about it, and what earlier solves decided can replace existing capacity that ends."""
+    (:func:`_extended_count_lf`, an investment counted with m).  With a ``construction_lead_time`` what earlier solves decided can replace existing capacity that ends."""
     from flextool.engine.preprocess.params._derived._invest_sets import _entity_method_pairs
     from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
+    from flextool.engine.preprocess.params._period_values import _ed_period_value_map
 
     limited = sorted(e for e, method in _entity_method_pairs(source) if method == "cumulative_limits")
     if not limited:
@@ -574,7 +570,17 @@ def _cumulative_count_lf(source: "InputSource", p_entity_max_units: "Param", exi
         extended = _extended_count_lf(*extensions, existing, decided.select("p", d_invest="o", inc="m"), unitsize)
         after = (after.join(extended.filter(pl.col("p").is_in(limited)), on=["p", "d"], how="full", coalesce=True)
                  .select("p", "d", standing=pl.col("standing").fill_null(0.0) + pl.col("inc").fill_null(0.0)))
-    return (after.join(decided.select("p", d="o", own="m"), on=["p", "d"], how="full", coalesce=True)
+    deciding = decided.select("p", d="o", own="m")
+    if later:
+        periods = decided.select("o").unique(maintain_order=True).collect()["o"].to_list()
+        maxima = [(p, d, v) for (p, d), v in _ed_period_value_map(source, "cumulative_max_capacity", periods).items()
+                  if p in later and math.isfinite(v)]
+        given = (pl.LazyFrame(maxima, schema={"p": pl.Utf8, "d": pl.Utf8, "most": pl.Float64}, orient="row")
+                 .join(unitsize.lazy().select(pl.col("p").cast(pl.Utf8), "us"), on="p", how="inner").filter(pl.col("us") != 0.0)
+                 .select("p", "d", given=pl.col("most") / pl.col("us")))
+        deciding = (deciding.join(given, on=["p", "d"], how="left")
+                    .select("p", "d", own=pl.when(pl.col("p").is_in(later)).then(pl.col("given")).otherwise(pl.col("own"))))
+    return (after.join(deciding, on=["p", "d"], how="full", coalesce=True)
             .select("p", "d", standing=pl.coalesce("own", "standing")))
 
 

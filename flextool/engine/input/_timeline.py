@@ -64,7 +64,8 @@ from flextool.engine.input._active_time import (
 )
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._market_config import stages_of_designs
-from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
+from flextool.period_order import PERIOD_ARRAYS
+from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET, periods_without_map
 from flextool.engine.input._input_steps import given_values, plain_values
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
@@ -592,18 +593,13 @@ class TimelineConfig:
                 solve_config.timesets_used_by_solves.keys()
             ):
                 if len(self.timeset_durations) == 1:
-                    period__timeset_list: list[tuple[str, str]] = []
                     timeset_name = list(self.timeset_durations.keys())[0]
-                    for period_tuple in (
-                        solve_config.invest_periods.get(solve, [])
-                        + solve_config.realized_periods.get(solve, [])
-                    ):
-                        period__timeset_list.append(
-                            (period_tuple[1], timeset_name)
-                        )
-                    solve_config.timesets_used_by_solves[solve] = (
-                        period__timeset_list
-                    )
+                    arrays = {name: [period for _key, period in getattr(solve_config, name).get(solve, [])]
+                              for name in PERIOD_ARRAYS}
+                    available = next(iter(solve_config.periods_available.values()), [])
+                    years = [str(row[0]) for row in solve_config.solve_period_years_represented.get(solve, [])]
+                    solve_config.timesets_used_by_solves[solve] = [
+                        (period, timeset_name) for period in periods_without_map(solve, arrays, available, years)]
                 elif not self.timeset_durations:
                     message = (
                         f"Solve '{solve}' has no 'period_timeset' and no "
@@ -656,8 +652,10 @@ class TimelineConfig:
             # Ordered de-dup (first occurrence) — a set here would make
             # the seeded row order vary with PYTHONHASHSEED.
             # The period of each ``(key, period)`` tuple (the key of a split solve is its 2-D map row name).
-            all_periods = list(
-                dict.fromkeys(tup[1] for tup in all_periods_tuples)
+            # They are counted in the order of the solve.
+            place = {period: at for at, (period, _timeset) in enumerate(solve_config.timesets_used_by_solves.get(solve, []))}
+            all_periods = sorted(
+                dict.fromkeys(tup[1] for tup in all_periods_tuples), key=lambda period: place.get(period, len(place))
             )
             # Membership check OUTSIDE the loop: the first append below
             # inserts the solve key into the defaultdict, so an in-loop

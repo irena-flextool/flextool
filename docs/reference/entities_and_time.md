@@ -43,7 +43,7 @@ with a name that breaks these rules stops when it reads its input, naming every 
 
 ### Timesteps and periods
 
-FlexTool has two different kinds of time varying parameters. The first one represents a regular timeline based on timesteps. The duration of each timestep can be defined by the user. There can be multiple timelines in the database - the user needs to define which timeline to use (and what parts of the timeline should be used, as will be explained later). The timestep names in the timeline are defined by the user - they can be abstract like 't0001' or follow a datetime format of choice. The order of the timestep_duration map is the order of time, so the names need not sort in that order as text ('t1', 't2', ..., 't10' works as well as 't0001', 't0002', ...); the same holds for period names, whose order is the order a solve lists them in. However, the timestep names between different timelines must remain unique (usually there should be only one timeline in a database and therefore no issues).
+FlexTool has two different kinds of time varying parameters. The first one represents a regular timeline based on timesteps. The duration of each timestep can be defined by the user. There can be multiple timelines in the database - the user needs to define which timeline to use (and what parts of the timeline should be used, as will be explained later). The timestep names in the timeline are defined by the user - they can be abstract like 't0001' or follow a datetime format of choice. The order of the timestep_duration map is the order of time, so the names need not sort in that order as text ('t1', 't2', ..., 't10' works as well as 't0001', 't0002', ...); the same holds for period names, whose order is the order a solve lists them in (see [The order of the periods](#the-order-of-the-periods)). However, the timestep names between different timelines must remain unique (usually there should be only one timeline in a database and therefore no issues).
 
 The second time varying dimension is `period`, which is typically used to depict assumptions about the future. One model can include multiple `solves` that the model will solve in sequence (to allow multi-stage modelling). Each solve can include multiple `periods` (so that the user can change parameter values for different parts of the future).
 
@@ -82,7 +82,7 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
   
 - `solve`: each solve is built from an array of periods (e.g. one period for 2025 and another for 2030). Periods use timesets to connect with a timeline. Parameters are split into two parameter-group tags in the master template — `solve_basics` (knobs a typical user touches) and `solve_advanced` (rolling/nested/stochastic structures, solver options, cross-solve handoff). The split is purely cosmetic in the Spine DB editor; behaviour is identical.
 
-  - *period_timeset*: map of periods with associated timesets that will be included in the solve. Index: period name, value: timeset name.
+  - *period_timeset*: map of periods with associated timesets that will be included in the solve. Index: period name, value: timeset name. The order of the periods in the map counts only where the period arrays do not tell it, see [The order of the periods](#the-order-of-the-periods).
   - *new_stepduration*: [hours] Creates a new `timeline` for this `solve`, with time steps of this length. See also the group-level `new_stepduration` for flex-temporal decomposition.
 
     **How the data is combined.** Each time series gets one value per new time step, combined over the time steps of the timeline that form it by a rule that depends on what the value is:
@@ -100,11 +100,11 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
 
     **Rules and errors.** The `new_stepduration` must be a whole multiple of the timeline's time steps. On a timeline with time steps of different lengths, every new time step must end where a time step of the timeline ends. FlexTool stops with an error otherwise. All timesets used by the solve must resolve to the same underlying timeline. A timeset used by this solve cannot be used by a solve without `new_stepduration` or with a different one.
 
-  - *realized_periods*: these are the periods the model will 'realize' - i.e., what periods will be reported in the results from this solve. A solve that also holds time that an earlier solve has realized plans it again, see [Time that an earlier solve has already realized](../how_to/solve_sequences.md#time-that-an-earlier-solve-has-already-realized)
+  - *realized_periods*: these are the periods the model will 'realize' - i.e., what periods will be reported in the results from this solve. List them in the order of time, as in the other period arrays: see [The order of the periods](#the-order-of-the-periods). A solve that also holds time that an earlier solve has realized plans it again, see [Time that an earlier solve has already realized](../how_to/solve_sequences.md#time-that-an-earlier-solve-has-already-realized)
   - *realized_invest_periods* Array of the periods that will realize the investment decisions. If this is not defined when the invest_periods exist, the realized_periods that are also invest_periods are used to realize the invests as well. Every realized investment period must be one of the solve's invest_periods: FlexTool stops with an error naming the solve and the periods otherwise (also for a solve that has realized_invest_periods but no invest_periods). When invest_periods is a 2D map, realized_invest_periods must be a 2D map with the same solve names.
   - *invest_periods*: array of periods in which investments can be decided in this solve (applies only to entities that can be invested in). With a construction lead time, the capacity comes online later.
   - *invest_periods*, *realized_invest_periods*, *realized_periods* and *plans_to_lower_solve_periods* can also be a 2D map that splits the solve into one solve per row: the first column names the solve (it becomes `<solve>_<name>`), the second lists its periods. Each of these split solves has every other parameter of the solve (`stochastic_branches`, `new_stepduration`, `dispatch_realization_method`, the solver settings, ...), the timesets of its own periods, and of a 1D period list only its own periods; `years_represented` gives the years of its own periods, and like every solve it discounts from the start of the run. See [How to use Nested Rolling window solves](../how_to/solve_sequences.md#how-to-use-nested-rolling-window-solves-investments-and-long-term-storage). Only a solve in `model.solves` can be split, a split solve's name must not be the name of another solve, and each period can be realized by one split solve only; FlexTool stops with an error otherwise. `period_timeset` cannot be a 2D map.
-  - *years_represented*: Map to indicate how many years the period represents before the next period in the solve. Used for discounting: every solve discounts from the start of the run (the first period of the model's first solve), with the years of the earlier solves' periods before its own. Can be below one (multiple periods in one year). Index: period (or no index name), value: years. An index with another name is an error.
+  - *years_represented*: Map to indicate how many years the period represents before the next period in the solve. Used for discounting: every solve discounts from the start of the run (the first period of the model's first solve), with the years of the earlier solves' periods before its own. Can be below one (multiple periods in one year). Index: period (or no index name), value: years. An index with another name is an error. The years are counted in the order of the solve's periods, see [The order of the periods](#the-order-of-the-periods).
   - *solver*: choice of a solver. HiGHS is the default and only fully supported backend (called via the `highspy` Python bindings). Gurobi, CPLEX, Xpress and COPT can be used by licensed users, with their own options in `solver_arguments`; see [Solvers](../solvers/index.md).
   - *solver_arguments*: Map of solver option name → value, forwarded verbatim to the active solver. This is where the former `highs_*` shortcuts now live. For HiGHS, set `solver` to choose the method ('simplex' or 'ipm' which is interior point method; use 'choose' for MIP models, since 'simplex' and 'ipm' will not work), `parallel` ('on' or 'off') to control parallelisation of single solves (it can be better to turn it off when executing multiple scenarios in parallel), and `presolve` ('on' or 'off') to toggle presolve (which can have a large impact on solution time when solves are large). These only affect speed, not results.
   - *solve_mode*: a single solve or a set of rolling optimisation windows solved in a sequence; with the extension *complex solves* also `market_design` (see market stages below)
@@ -115,7 +115,7 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
 
     - *rolling_solve_jump*: Hours, (Required if rolling_window solve). Interval between the start points of the rolls. Also the output interval. This should be smaller than the horizon
     - *rolling_solve_horizon*: Hours, (Required if rolling_window solve). The length of the horizon of the roll. How long into the future the roll sees. For an individual roll, horizon is the solve length and jump is the output length.
-    - *rolling_duration*: Hours, (Optional). Duration of rolling, if not stated, assumed to be the whole timeline of the solve. It must be above 0 (a 0 stops the run with an input error). It also ends the solves that this one contains; a solve contained in a rolling solve does not use its own
+    - *rolling_duration*: Hours, (Optional). Duration of rolling, if not stated, assumed to be the whole timeline of the solve. It must be above 0 (a 0 stops the run with an input error). If it is shorter than the solve, the yearly results are too small, because they still count the whole time of the solve (6 of 8 hours rolled: three quarters). It also ends the solves that this one contains; a solve contained in a rolling solve does not use its own
 
   - Nested solve sequence parameters:
 
@@ -370,6 +370,20 @@ feature out. A period shared with a solve that kept the feature keeps its per-pe
 steps of the solve that left it out count as 0. Its row is labelled with the last solve that realized the period,
 which may be the one that left the feature out. The costs stay: a left-out feature costs nothing in the solve.
 The fuel of a `min_load_efficiency` or `piecewise_linear` unit under `online*` is its output divided by its full-load efficiency (see "Online variables" above for full load).
+
+### The order of the periods
+
+The order of a solve's periods is the order of time: storages, investments, lifetimes and discounting follow it. FlexTool never reads it from the names.
+
+ - The period arrays of the solve set it: `invest_periods`, `realized_periods`, `realized_invest_periods` and `plans_to_lower_solve_periods`. Each says how its own periods follow each other. Two arrays of a solve that contradict each other stop the run with an error.
+ - Where the arrays do not contradict the order of the `period_timeset` map, the map has the order.
+ - Where they contradict it, the order of the map does not count. A period that no array places, such as a look-ahead period, then takes its place from `periods_available` of the model or from `years_represented`. If these do not tell it either, the run stops with an error: put the map in the order of time, or list all periods of the solve in `periods_available`.
+ - `period_timeset` and `years_represented` take the order of the solve. If one of them has another, warning W-0561 says so.
+ - Give the periods as texts, not as numbers, in the arrays and the maps. Numbers stop the run with an error.
+ - With a 2D map that splits a solve, each row orders the periods of its own solve. The order of the rows is the order of the solves.
+ - Give all solves of a model the same order. Warning W-0562 names two solves that differ.
+
+For example, with `realized_periods` p2020, p2025 and a `period_timeset` with p2025 above p2020, the run starts with p2020.
 
 ### Time structure assumptions
 

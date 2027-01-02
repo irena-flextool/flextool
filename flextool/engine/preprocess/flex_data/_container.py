@@ -924,7 +924,7 @@ class FlexData:
     # The same purchases × years_represented / period_share of the solve that realized them.
     p_ladder_cum_realized_represented: Param | None = None       # (c, i, d)
     # The periods of the run (run_periods, below) per commodity in the order of time, the order of its totals
-    # (_total_periods.period_order).
+    # (_period_order.period_order).
     ladder_period_order: pl.DataFrame | None = None              # (c, d)
 
     # ─── The periods of the run (limits that are a total over them: model/_run_totals) ─────

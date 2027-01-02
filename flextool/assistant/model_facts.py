@@ -34,15 +34,17 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from flextool._errors import FlexToolConfigError
 from flextool.assistant.errors import ToolError
 from flextool.assistant.inputs._values import readable
+from flextool.period_order import PERIOD_ARRAYS, solve_order
 
 if TYPE_CHECKING:
     from flextool.assistant.context import AssistantContext, ContextSnapshot
 
 #: The version of the facts: bumped whenever what the facts say or how they are worded changes (the evaluation
 #: runner records it with each cell, ``tools/assistant_eval_run.py`` ``setting_key``).
-FACTS_VERSION = 4
+FACTS_VERSION = 5
 #: The first line of the facts in the context block (the scenario is named on the block's Scenario line).
 HEADER = "Model facts (from the scenario's input data and latest run):"
 #: The most tokens (``budget.approx_tokens``, text) the facts may take, header included.
@@ -311,6 +313,23 @@ def _fans(raw: Any) -> tuple[BranchFan, ...]:
     return tuple(out)
 
 
+def _in_order_of_time(data: _Data, solve: str, pairs: list[tuple[str, str]], *, mapped: bool) -> list[tuple[str, str]]:
+    """The ``(period, timeset)`` rows *pairs* of *solve* in the order in which the run has them (:mod:`flextool.period_order`); as they
+    are for a 2-D period map (its solves have an order each) and where the run stops on the order.  *mapped*: whether they are those of
+    ``period_timeset``."""
+    given = {name: value for name in PERIOD_ARRAYS if (value := data.value("solve", solve, name)) is not None}
+    if any(hasattr(value, "indexes") and any(hasattr(v, "values") for v in value.values) for value in given.values()):
+        return pairs
+    years = data.value("solve", solve, "years_represented")
+    available = next((names for model in data.active["model"] if (names := _names(data.value("model", model, "periods_available")))), [])
+    try:
+        order = solve_order(solve, [period for period, _ts in pairs], {name: _names(value) for name, value in given.items()}, available,
+                            [str(period) for period, _y in _items(years)] if years is not None else [], mapped=mapped)
+    except FlexToolConfigError:
+        return pairs
+    return sorted(pairs, key=lambda row: order.index(row[0]))
+
+
 def input_facts(db: Any, scenario: str) -> tuple[SolveFacts, ...]:
     """The :class:`SolveFacts` of the scenario's solve sequence, from the input database *db* (an
     :class:`~flextool.assistant.inputs._db.InputDB`)."""
@@ -344,14 +363,14 @@ def input_facts(db: Any, scenario: str) -> tuple[SolveFacts, ...]:
     for solve in data.active["solve"]:
         raw = data.value("solve", solve, "period_timeset")
         pairs = [(str(p), str(ts)) for p, ts in _items(raw)] if raw is not None else []
-        if not pairs:
+        if not (mapped := bool(pairs)):
             listed = _names(data.value("solve", solve, "invest_periods")) + \
                 _names(data.value("solve", solve, "realized_periods"))
             with_blocks = [ts for ts in data.active["timeset"] if blocks.get(ts)]
             if len(with_blocks) == 1:             # the engine's rule: the sole timeset
                 pairs = [(p, with_blocks[0]) for p in dict.fromkeys(listed)]
-        period_timesets[solve] = pairs
         step_durations[solve] = _number(data.value("solve", solve, "new_stepduration"))
+        period_timesets[solve] = _in_order_of_time(data, solve, pairs, mapped=mapped)
     timesets_of = {solve: [ts for _p, ts in pairs] for solve, pairs in period_timesets.items()}
 
     out = []

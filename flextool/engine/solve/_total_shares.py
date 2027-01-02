@@ -20,10 +20,11 @@ from pathlib import Path
 
 import polars as pl
 
-from flextool.engine.preprocess._total_periods import co2_totals_given, listed_periods, period_order, stretch_shares
+from flextool.period_order import period_order
+from flextool.engine.preprocess._total_periods import co2_totals_given, listed_periods, stretch_shares
 from flextool.engine.preprocess._period_reach import PeriodHours, share_reached
 
-_ON_LADDER = "solve_data/commodity_with_ladder_cumulative"
+_ON_LADDER = "solve_data/commodity_with_ladder_{}"
 
 #: How many solves the console line names per total (the debug log names them all).
 _SHARES_SHOWN = 4
@@ -31,18 +32,19 @@ _SHARES_SHOWN = 4
 
 def has_total_over_the_run(provider) -> bool:
     """Whether the run has a limit over its periods: a commodity with ``price_method`` *price_ladder_cumulative* or a group
-    of :func:`co2_cumulative_groups` (also when there is no *provider* to tell)."""
-    if provider is None or (provider.has(_ON_LADDER) and provider.get(_ON_LADDER).height > 0):
+    of :func:`co2_capped_groups` (also when there is no *provider* to tell)."""
+    on_ladder = _ON_LADDER.format("cumulative")
+    if provider is None or (provider.has(on_ladder) and provider.get(on_ladder).height > 0):
         return True
-    return bool(co2_cumulative_groups(provider))
+    return bool(co2_capped_groups(provider))
 
 
-def co2_cumulative_groups(provider) -> list[str]:
-    """The groups whose ``co2_method`` caps the cumulative emissions and that hold a node of a commodity with CO2: those that can have a
-    ``co2_max_cumulative`` row (``flex_data._load_co2._load_co2_cap_cumulative`` also needs an emitter)."""
+def co2_capped_groups(provider, kind: str = "cumulative") -> list[str]:
+    """The groups whose ``co2_method`` caps the cumulative emissions (*kind*; *annual*: those of a period) and that hold a node of a
+    commodity with CO2: those that can have a ``co2_max_<kind>`` row (``flex_data._load_co2`` also needs an emitter)."""
     from flextool.engine.preprocess.emit._mid_sets import derive_commodity_node_co2
 
-    keys = ("solve_data/group_co2_max_cumulative", "input/group__node")
+    keys = (f"solve_data/group_co2_max_{kind}", "input/group__node")
     if not all(provider.has(key) and provider.get(key).height > 0 for key in keys):
         return []
     capped, members = (provider.get(key) for key in keys)
@@ -51,11 +53,11 @@ def co2_cumulative_groups(provider) -> list[str]:
 
 
 def _limited_groups(provider) -> dict[str, tuple[pl.DataFrame, list[str]]]:
-    """``{group: ([period, tier, total] of its finite totals, the periods of its own map)}`` of :func:`co2_cumulative_groups`; a
+    """``{group: ([period, tier, total] of its finite totals, the periods of its own map)}`` of :func:`co2_capped_groups`; a
     null period for one number, the tier empty (the form of a ladder's totals)."""
     given = co2_totals_given(provider)
     out = {}
-    for group in co2_cumulative_groups(provider):
+    for group in co2_capped_groups(provider):
         totals = given.get(group, {})
         finite = [(period, "", total) for period, total in totals.items() if math.isfinite(total)]
         if finite:
@@ -87,12 +89,12 @@ def _sub_solve_reaches(period_hours: Mapping[str, Mapping[str, PeriodHours]],
     return out
 
 
-def _limited_tiers(provider) -> pl.DataFrame | None:
+def limited_tiers(provider, kind: str = "cumulative") -> pl.DataFrame | None:
     """``[commodity, period, tier, total]`` of the finite quantities, in the order of the ladders' own maps, of the commodities
-    bought on a cumulative ladder (``price_method`` *price_ladder_cumulative*, a node); None without one."""
+    bought on a ladder (``price_method`` *price_ladder_<kind>*, a node); None without one."""
     from flextool.engine.model._commodity_ladder import _INF_SENTINEL
 
-    keys = (_ON_LADDER, "input/commodity_ladder_cumulative", "input/commodity__node")
+    keys = (_ON_LADDER.format(kind), f"input/commodity_ladder_{kind}", "input/commodity__node")
     if provider is None or not all(provider.has(key) for key in keys):
         return None
     on_ladder, ladder, nodes = (provider.get(key) for key in keys)
@@ -175,7 +177,7 @@ def report_divided_totals(period_hours: Mapping[str, Mapping[str, PeriodHours]],
     own_limit = [r for r in reaches if r.name not in follows_plan]
     # (what is divided, whose, its totals, the periods in the order of time, the sub-solves that share it)
     limits: list[tuple[str, str, pl.DataFrame, list[str], list[SubSolveReach]]] = []
-    if (limited := _limited_tiers(provider)) is not None:
+    if (limited := limited_tiers(provider)) is not None:
         one_quantity = sorted(set(limited.filter(pl.col("period").is_null())["commodity"].to_list()))
         if one_quantity and list(years.values()) != [1.0]:
             # One period of one year kept its results.

@@ -12,11 +12,12 @@ from polar_high import Param
 
 from flextool.engine.input._axis_enums import schema_dtype
 from flextool.engine.input._constants import HOURS_PER_YEAR
+from flextool.input_data import MapValue
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
 
-from flextool.engine.preprocess.params._derived._scope import _enums, _try_param
+from flextool.engine.preprocess.params._derived._scope import _enums
 
 
 # ---------------------------------------------------------------------------
@@ -24,126 +25,37 @@ from flextool.engine.preprocess.params._derived._scope import _enums, _try_param
 # ---------------------------------------------------------------------------
 
 
-def _delay_distributions_from_source(
-    source: "InputSource",
-) -> tuple[dict[tuple[str, str], float],
-            set[tuple[str, str]],
-            set[str]] | None:
-    """Read ``unit.delay`` from the source and classify into:
+def delay_weights(source: "InputSource") -> dict[str, dict[float, float]]:
+    """``{unit: {delay (h): weight}}`` of ``unit.delay``: a constant is one delay with the weight 1 (none at 0 and below), a map
+    gives a weight for each of its delays.  Each unit's value is read by itself (``explicit_values``), so a constant on one
+    unit stands beside a map on another.
 
-    * ``weighted`` — (p, td) → weight when value is a 1d_map.  These are
-      multi-duration distributions.
-    * ``single`` — (p, td) when value is a scalar.  Single delay duration.
-    * ``processes`` — set of all delayed processes (union of both).
-
-    Returns ``None`` if no delays are defined.
-
-    ``connection.delay`` is not read: connection delay is not implemented
-    and is ignored (``input_derivation`` warns about it), so a connection
-    is modelled exactly as without a delay.
-
-    flextool's input writer (input_writer.py:638-648) emits the same
-    distinction via ``filter_in_type``: 1d_map → ``p_process_delay_weighted``,
-    scalar → ``process_delay_single``.
-    """
-    weighted: dict[tuple[str, str], float] = {}
-    single: set[tuple[str, str]] = set()
-    processes: set[str] = set()
-    found_any = False
-    for ec in ("unit",):
-        df = _try_param(source, ec, "delay")
-        if df is None or df.height == 0:
-            continue
-        found_any = True
-        cols = df.columns
-        # Distinguish 1d_map shape (entity, key, value — three cols) from
-        # scalar shape (entity, value — two cols).  The SpineDbReader
-        # uses generic key names for 1d_map (typically `constraint` or
-        # similar from the shape registry); we detect by column count.
-        if len(cols) >= 3:
-            # 1d_map: name, <key>, value.
-            key_col = next((c for c in cols
-                              if c not in ("name", "value")),
-                            None)
-            if key_col is None:
-                continue
-            for row in df.iter_rows(named=True):
-                p = row["name"]
-                kv = row[key_col]
-                v = row["value"]
-                try:
-                    fv = float(v)
-                except (TypeError, ValueError):
-                    continue
-                # The CSV writer formats the delay duration via
-                # repr(float(x)), so the string key matches when we
-                # round-trip via float.
-                try:
-                    td = repr(float(kv))
-                except (TypeError, ValueError):
-                    td = str(kv)
-                weighted[(p, td)] = fv
-                processes.add(p)
+    ``connection.delay`` is not read: connection delay is not implemented and is ignored (``input_derivation`` warns
+    about it), so a connection is modelled exactly as without a delay."""
+    try:
+        values = source.explicit_values("unit", "delay")
+    except KeyError:
+        return {}
+    out: dict[str, dict[float, float]] = {}
+    for (unit,), value in values.items():
+        if isinstance(value, MapValue):
+            weights = {float(delay): float(weight) for delay, weight in zip(value.indexes, value.values) if weight is not None}
         else:
-            # Scalar entry — value IS the delay duration.
-            for row in df.iter_rows(named=True):
-                p = row["name"]
-                v = row["value"]
-                if v is None:
-                    continue
-                try:
-                    fv = float(v)
-                except (TypeError, ValueError):
-                    continue
-                # 0 and negative durations don't activate delay.
-                if fv <= 0.0:
-                    continue
-                td = repr(fv)
-                single.add((p, td))
-                processes.add(p)
-    if not found_any:
-        return None
-    return weighted, single, processes
+            weights = {} if value is None or float(value) <= 0.0 else {float(value): 1.0}
+        if weights:
+            out[unit] = weights
+    return out
 
 
 def p_process_delay_weight_from_source(
     source: "InputSource",
 ) -> "Param | None":
-    """Per-(p, td) delay weight.
-
-    Algorithm — mirror of
-    ``preprocessing/process_arc_unions.py:write_p_process_delay_weight:2105-2141``::
-
-        p_process_delay_weight[p, td] = 1.0 if (p, td) ∈ process_delay_single
-                                         else p_process_delay_weighted[p, td]
-
-    The set ``process_delayed__duration`` is the union of the two sources;
-    every row in that set produces an output value.
-
-    Returns ``None`` when no delays are defined (no fixture rows on
-    either source).
-    """
-    info = _delay_distributions_from_source(source)
-    if info is None:
-        return None
-    weighted, single, _ = info
-    rows: list[tuple[str, float, float]] = []
-    # Order: weighted entries first, then single-only (mirrors flextool's
-    # union which preserves first-occurrence order across the two sources).
-    seen: set[tuple[str, str]] = set()
-    for (p, td), v in weighted.items():
-        rows.append((p, float(td), 1.0 if (p, td) in single else v))
-        seen.add((p, td))
-    for (p, td) in single:
-        if (p, td) not in seen:
-            rows.append((p, float(td), 1.0))
+    """``p_process_delay_weight`` ``(p, td)``: :func:`delay_weights` as a Param; ``None`` when no unit has a delay."""
+    rows = [(p, td, weight) for p, weights in delay_weights(source).items() for td, weight in weights.items()]
     if not rows:
         return None
-    out = pl.DataFrame(rows, schema={"p": schema_dtype(_enums, "p"),
-                                       "td": pl.Float64,
-                                       "value": pl.Float64},
-                       orient="row")
-    return Param(("p", "td"), out)
+    return Param(("p", "td"), pl.DataFrame(
+        rows, schema={"p": schema_dtype(_enums, "p"), "td": pl.Float64, "value": pl.Float64}, orient="row"))
 
 
 def process_delayed__duration_from_weight(
@@ -154,7 +66,7 @@ def process_delayed__duration_from_weight(
     process_delay_single``).
 
     Built from the keys of ``p_process_delay_weight`` (non-zero weights),
-    i.e. from the same ``_delay_distributions_from_source`` read as the
+    i.e. from the same :func:`delay_weights` read as the
     weights and ``dtt__delay_duration``: a scalar ``delay`` gives
     ``(p, delay)`` and a map gives one row per duration.  ``td`` therefore
     has exactly the dtype and values of ``p_process_delay_weight.td`` and

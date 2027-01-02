@@ -2,7 +2,7 @@
 
 For each period of the solve's ``plans_to_lower_solve_periods`` and each group with *cap_from_upper_level* and a CO2
 limit in the solve: the cumulative CO2 (tonnes, net of removal, as the limit rows count it) planned by the end of each
-step, and the solve's unused allowance.  The cascade turns them into each lower roll's limit
+step, the solve's unused allowance, and what was realized before the solve.  The cascade turns them into each lower roll's limit
 (``solve._run_model._nested_co2``)."""
 from __future__ import annotations
 
@@ -61,13 +61,14 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
 
     ``co2_plan`` ``[group, period, step, value]``: per group with *cap_from_upper_level* and a CO2 limit row in this
     solve, per period of ``plan_steps`` (``plan_timesteps``: the steps of the periods of the solve's
-    ``plans_to_lower_solve_periods``), the cumulative tonnes P[g,d,τ] from the start of the period to the end of
-    step τ (:func:`~flextool.engine.preprocess.emit._co2_accumulators.co2_contributions`, every step, 0 where
+    ``plans_to_lower_solve_periods``), the cumulative tonnes P[g,d,τ] from the solve's first step of the period to the
+    end of step τ (:func:`~flextool.engine.preprocess.emit._co2_accumulators.co2_contributions`, every step, 0 where
     nothing is emitted), in step order.
 
     ``co2_plan_allowance`` ``[group, period, unused, carried, weight, years, total, position, at_end, above, rounding]``: per (g, d) of a
     ``co2_max_annual`` row, ``unused`` = M_per = max(0, RHS[g,d]·period_share[d] − P[g,d](end)) tonnes (RHS: the row's own
-    right-hand side, ``core._co2._co2_annual_cap_with_carry``) and ``above`` = max(0, P / period_share − RHS) / f_d_k, the tonnes a
+    right-hand side, ``core._co2._co2_annual_cap_with_carry``), ``carried`` = the tonnes that earlier solves realized in d, which
+    that right-hand side has taken off, and ``above`` = max(0, P / period_share − RHS) / f_d_k, the tonnes a
     year above the cap in the unit of a fee ladder; per (g, d) of a plan period ``weight`` = what a tonne of it
     counts in the ``co2_max_cumulative`` rows (years_represented[d] / period_share[d], null in a period that counts nothing: an
     earlier solve realized hours that this one holds again) and ``years`` = years_represented[d]; with ``total`` true per
@@ -96,6 +97,7 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     if not planned_groups:
         return None, None
 
+    from flextool.engine.model._common import branch_periods_inherit
     from flextool.engine.model._run_totals import forecast_paths
     from flextool.engine.model.core._co2 import co2_cumulative_limits
     from flextool.engine.preprocess.emit._co2_accumulators import co2_contributions, rounding_of
@@ -125,11 +127,16 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     rows: list[tuple] = []
     unused: dict[tuple[str, str], float] = {}
     above_period: dict[tuple[str, str], float] = {}
+    before_solve: dict[tuple[str, str], float] = {}
     if period_capped is not None and period_capped.height > 0:
         from flextool.engine.model.core._co2 import _co2_annual_cap_with_carry
 
         rhs = keys_utf8(_co2_annual_cap_with_carry(flex_data).frame)
         part = _period_values(getattr(flex_data, "p_co2_f_d_k", None))
+        tonnes = getattr(flex_data, "p_co2_cum_realized_tonnes", None)
+        if tonnes is not None:
+            before_solve = {(g, d): float(v) for g, d, v in keys_utf8(branch_periods_inherit(flex_data, tonnes.frame, ("g",)))
+                            .select("g", "d", "value").iter_rows()}
         for g, d, value in rhs.select("g", "d", "value").iter_rows():
             if g in groups and (g, d) in end and value is not None and d in share:
                 unused[(g, d)] = max(0.0, float(value) * share[d] - end[(g, d)])
@@ -140,7 +147,7 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     for g, d in sorted(end):
         w = limits.counted.get(d) if limits is not None else None
         position = limits.order[g].index(d) if g in total_capped else None
-        rows.append((g, d, unused.get((g, d)), None, w, years.get(d, 1.0), False, position, None,
+        rows.append((g, d, unused.get((g, d)), before_solve.get((g, d), 0.0), w, years.get(d, 1.0), False, position, None,
                      above_period.get((g, d)), rounding.get((g, d), 0.0)))
     if limits is not None:
         branch = getattr(flex_data, "period_branch", None)

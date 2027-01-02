@@ -503,7 +503,7 @@ def input_sets(par, s, v, r, debug):
 
 def period_share_of_year_d(par, s) -> ResultTable:
     """Per realised period, the share of a year it covers: the ``complete_period_share_of_year`` the annualised
-    (``_d``) tables were divided by — the realising solve's share (``drop_levels._reduce_share_per_period``),
+    (``_d``) tables were divided by — that of the solves that realise its dispatch (``drop_levels._reduce_share_per_period``),
     filtered to ``s.d_realized_period``."""
     realized = pl.col("period").is_in(s.d_realized_period["period"].to_list())
     return par.complete_period_share_of_year.where(rows=realized).under("param", "period_share_of_year")

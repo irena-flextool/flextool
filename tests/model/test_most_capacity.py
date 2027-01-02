@@ -29,7 +29,7 @@ EXTENDED = {"life_extension_years": 5.0, "life_extension_cost": 0.01}
 def _cumulative(*units: float, least=()) -> dict:
     limits = {"cumulative_max_capacity": units, **({"cumulative_min_capacity": least} if least else {})}
     return {"invest_method": "cumulative_limits",
-            **{name: by_index("period", {d: 100.0 * n for d, n in zip(DECIDES, of)}) for name, of in limits.items()}}
+            **{name: by_index("period", {d: 100.0 * n for d, n in zip(PERIODS, of)}) for name, of in limits.items()}}
 
 
 TOTAL = {"invest_method": "invest_total", "invest_max_total": 200.0}
@@ -50,7 +50,11 @@ CASES: dict[str, tuple[dict, bool]] = {
     "cum_short": ({**_cumulative(2, 3), "existing": 1.0, **SHORT}, True),
     "cum_extended": ({**_cumulative(2, 2), "existing": 1.0, **ENDS_LATER, **EXTENDED}, False),
     "cum_short_extended": ({**_cumulative(2, 3), "existing": 1.0, **SHORT, **EXTENDED}, False),
-    "cum_later": ({**_cumulative(2, 2), "existing": 1.0, **ENDS_LATER, "construction_lead_time": 5.0}, False),
+    "cum_later": ({**_cumulative(2, 2, 3), "existing": 1.0, **ENDS_LATER, "construction_lead_time": 5.0}, False),
+    "cum_later_rises": ({**_cumulative(1, 3, 4), "construction_lead_time": 5.0}, False),
+    "cum_later_falls": ({**_cumulative(3, 1, 2), "existing": 2.0, **ENDS_LATER, "construction_lead_time": 5.0}, False),
+    # Three units stand in p2025 and end with it.
+    "cum_later_short": ({**_cumulative(1, 3, 1), **SHORT, "construction_lead_time": 5.0}, False),
     "cum_more_exists": ({**_cumulative(2, 2), "existing": by_index("period", dict(zip(PERIODS, (1.0, 1.0, 2.0, 0.0))))}, False),
     "cum_least": ({**_cumulative(3, 3, least=(1, 2)), "existing": 1.0, **ENDS_AT_ONCE}, True),
     "cum_automatic": ({**_cumulative(2, 2), "existing": 1.0, "lifetime_method": "reinvest_automatic", "lifetime_technical": 5.0}, True),

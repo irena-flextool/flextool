@@ -1220,12 +1220,18 @@ realization solve: the solve it realizes, which runs right before it).
 | `fix_storage_usage` | `[node, period, step, p_fix_storage_usage]` | Parent's realized-usage allowance bound on the child via `node_storage_usage_fix_le`. |
 
 **A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one set of
-`timeset_weights` (a step has the weight of the first of the solves that holds it, `_step_weights.StepWeights.share`) and one length:
+`timeset_weights` (a step has the weight of the first of the solves that holds it, `_step_weights.StepWeights.share`; a
+solve that only plans the period keeps its own, times one factor that makes its counted hours those of the time that it holds or that
+the solves below it realize, so its limits are what is left of the period's and the factor cancels in its costs; a market stage with
+`fixes` takes the weights of its steps) and one length:
 the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
 `solve_data/split_period_hours`).  In every sub-solve whose complete solve realizes a part of such a period,
 `complete_period_share_of_year` and `p_period_share` are those hours / 8760 and `p_window_fraction` the sub-solve's
 own part of them, so the objective, the carries above (`f_d_k`, the `represented` and `weight` columns) and the
-outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
+outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  The forecasts of such a sub-solve have the
+length of the period they branch from, so the jump and the look-ahead of a realization roll weigh alike.  A stochastic solve that
+only plans the period (its realization solve realizes it) keeps its own hours: all its steps weigh the same, and in its limits the length
+cancels (`f_d_k` = (realized + planned hours) / own hours can then be above 1).  A period realized by one
 complete solve keeps the solve's own share; `complete_hours_in_period` stays the solve's own hours (the inflow
 scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees is not split.  A limit
 that is a total over the run (the cumulative price ladder, `co2_max_cumulative`: `model/_run_totals`) counts what was
@@ -1279,7 +1285,9 @@ increments written by the sub-solves that started before it, folded in write ord
 `weight` takes the latest write).  A realization sibling reads what its parent could: every realization roll,
 also the first, counts what earlier solves realized.  Run order, not the sub-solve's first step, bounds a total: a
 solve may hold periods that earlier solves realized, and the realized
-cells of a run are disjoint (`_realized_overlap`, last wins).  The outputs' "realized so far" (the CO2 fee
+cells of a run are disjoint (`_realized_overlap`, last wins).  A contained roll that loses all its steps to a
+later run would count nothing and hand on no level, so its next roll would use the plan twice: it is not solved, nor is a storage roll
+that contains only such rolls (`_realized_overlap.replaced_rolls`).  The outputs' "realized so far" (the CO2 fee
 settlement, the flow-group fee report) add the solve's own part to what it read with the same fold (`add_totals`).
 
 **End states** (`RealizedEnd`): after each sub-solve the cascade builds its realized end
@@ -1362,7 +1370,10 @@ timeline (`jump == 1`): the same period, a period that continues the
 previous one, and the forecast branches that start with such a step. It
 does not carry into a period that does not continue the previous one
 (investment years that reuse one timeset, e.g. 2020 → 2025), across a gap
-or into a representative-block start. The consumer counts elapsed time
+or into a representative-block start. The first step of a solve also names a
+predecessor, the last step of the solve (the wrap of cyclic storages); its
+`jump` is at most 0, also where that step stands just before the first one on
+the timeline (a roll from inside one year into the next). The consumer counts elapsed time
 from the `dt_ramp_carry` roots along `dt_ramp_link` and adds each history
 step's `hours_to_end` (`params/_mintime.py`); it raises when the history
 does not end at the carried step (history and step handed over from

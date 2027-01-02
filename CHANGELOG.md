@@ -84,6 +84,68 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   Of a file that was changed after it was made, a run refuses what a Spine database does not take, such as a value outside its list of allowed values.
 
 ### Fixes
+- **A CO2 plan for the later part of a period left the dispatch below it too little CO2** (since 4.8.0), in models with `co2_max_annual` and `co2_max_nested_method` *cap_from_upper_level* in which an earlier solve realizes the
+  first part of the period.  What that solve had emitted was taken off twice: of 8 t for the period, with 3 t emitted before the plan, the dispatch got 2 t instead of 5 t.
+  - Demand was unmet, generation too expensive, or there was no solution; with `fee_above_co2_max_annual` the dispatch avoided emissions as if the fee were due already.  Run such models again.
+  - In the table `group__co2_plan__period__t` the `limit` now counts from the start of the period, as `realised` does.
+- **A solve that only plans a later part of a period had wrong limits for it** (since 4.8.0): `co2_max_annual`, `price_ladder_annual` and user constraints with *period_total*.  Affected are models in which several solves realize
+  parts of one period and another one, for example a storage solve, holds a part of it and realizes nothing, if its time steps are a sample or the realizing solves have unequal `timeset_weights`.
+  - The plan can change, and the dispatch below with it.  With *cap_from_upper_level* and unequal weights the period could end above or below `co2_max_annual`.  Run such models again.
+  - A market design stage that fixes decisions for later stages now takes the weights of the solves that realize the period, also when it has its own, so it can plan differently.  Before, it could fix more generation than the
+    limit left for the real-time stage.  An annual limit is still split by time over the rolls of the later stages, so demand can also stay unmet where it was met before.
+- **A rolling solve with forecasts weighed its look-ahead too much in a period that it shares with another solve** (since 4.8.0), in models with `stochastic_branches` and `dispatch_realization_method` *within_solve*.  If the solve
+  held half of the period, a MWh in the forecasts cost twice as much as one in the realized steps.
+  - Storages kept too much energy, and start-ups and ramps were chosen for the look-ahead.  A roll could use more than was left of a limit per period, and a later one then had too little or no solution; of a limit over the whole
+    run it used too little.  Fees for exceeding a limit were wrong too.  Run such models again.
+- **Ramps and units online at a change of period: a solve or roll could take its own last time step for the one before its first** (since 4.2.0).  The run stopped, or the results were wrong without a message.
+  - *Affected* are models with ramp limits, units or connections online or minimum times, whose periods use the same timeline, if a solve or roll starts inside a period and ends in a later one, one time step before the position at
+    which it started.  In a rolling solve, `rolling_solve_horizon` is then as long as the `timeset` of the periods, or a multiple of it, and `rolling_solve_jump` is shorter, for example periods and a horizon of 168 hours and a
+    jump of 24.  In another solve, the periods have different timesets, for example the second half of the year for p2020 and the first half for p2025.
+  - *Rolls with units or connections online* stopped with a message about `dt_online_carry` and `dt_ramp_link`.  They now run.
+  - *With ramp limits only*, the first hour was held to a ramp from the last one.  *In a solve that does not roll*, a unit on in the first hour had to start there, with the start-up cost and the minimum time, unless it was on in
+    the last hour too.  Run such models again.
+- **The yearly results were too small where an investment solve holds more hours of a period than the run dispatches** (since 4.0.0).  Energy, costs, CO2, fees and all other results per year were divided by the time of the
+  investment solve, for example 12 hours, and not by that of the dispatch, for example 4.  Run such a scenario again.  Investments, dispatch, prices and objectives were right.
+  - Still too small are the results of one solve that dispatches the period and realizes only a part of its own time, for example with `rolling_duration`.
+- **The penalty costs of inertia and non-synchronous generation were 0 in the results where the investment solve leaves these limits out** with `reduce_system_detail_method` (since 4.4.0) and a dispatch solve does not meet them.
+  The cost tables and the total cost in `summary_solve.csv` now have them.  The dispatch and the slacks were right.
+- **`invest_method` *cumulative_limits* with a `construction_lead_time`: an investment was held to the maximum of the wrong period** (since 4.1.0), for units, connections and storages.  The `cumulative_max_capacity` of the period
+  of the decision counted.  That of the period in which the capacity comes online did not, if the solve cannot invest there.  There was too little investment, or more capacity than the maximum, without a message.  Run such models
+  again.
+  - Now the maximum of the period in which the capacity comes online counts.  Where the solve cannot invest in that period, it limits only the new capacity (built minus retired), to what it leaves beside existing capacity.
+    Existing capacity above it can stay or be replaced in full, and there is no minimum.
+  - *What you do*: give a period map of `cumulative_max_capacity` a value for the periods in which investments come online too (`inf` is no maximum).  Without one the run stops with an error that names them.
+- **The periods of a solve could run in the wrong order**, which is the order of time for storages, lifetimes and discounting.  Until now that of the map `period_timeset` counted: with p2025 above p2020 the results were wrong
+  without a message.  Now the period arrays of the solve set it (`invest_periods`, `realized_periods`, `realized_invest_periods`, `plans_to_lower_solve_periods`).
+  - *Databases from a FlexTool 3.x workbook*: the import of 4.8.4 and 4.9.0 put the maps in the order of time, but not the arrays, so results that were right can now be wrong.  If warning W-0561 appears, import the workbook again;
+    the import now puts both in order.
+  - W-0561 names a solve whose `period_timeset` or `years_represented` has another order than the run.  If that of the run is wrong, correct the arrays.  W-0562 names two solves that order the same periods differently.
+  - The run stops with an error if arrays of one solve contradict each other, or if they contradict the map and nothing places one of its periods: list that one in `periods_available` of the model.
+  - Without `period_timeset`, and with a 2-D map, `invest_periods` p2030 and `realized_periods` p2020, p2030 gave p2030 before p2020.  Now p2020 is first, also where the years are counted for a solve without `years_represented`.
+  - Periods given as numbers in the arrays, `period_timeset` or `years_represented` stop the run with an error; write them as texts.  Until now, numbers in `realized_periods` gave empty results, and with numbers in
+    `years_represented` every period counted as one year, so the total costs could be too low.
+  - A solve without `period_timeset` that has a period in both `invest_periods` and `realized_periods` now runs; it stopped with an error about overlapping `timeset_duration` blocks.
+- **A CO2 plan for only some of the hours stops the run with an error** (`co2_max_nested_method` *cap_from_upper_level*).  Since 4.8.0 such models gave wrong results: a plan for half of the hours gave the dispatch half of
+  `co2_max_annual`, and demand was not met.  Affected are models in which the solve with the plan and the one that it contains start and end at the same time in a period with a limit, but one leaves out hours in between that the
+  other has.
+  - *What you do*: give both solves the same hours of the period (their time steps can differ in length), or set `co2_max_nested_method` to *evenly_over_time*.
+- **A solve that only looks at a period that an earlier solve has realized stops the run if the period has a limit**: a finite `co2_max_annual` or `price_ladder_annual`, a `max_cumulative_flow` or `min_cumulative_flow` of a flow
+  group, or a *period_total* user constraint.  Until now the limit counted the time twice: with a cap of 4380 t the later solve could plan 8760 t, and base its storage use and investments on it.  A `co2_max_annual` or flow limit
+  of 0 is no error.  A solve and the solves that it contains are as before.
+  - Without such a limit, warning W-0563 names the storages bound over the periods: they can bring energy that nobody bought from the repeated time into the results.
+  - *What you do*: let each solve start at the first hour that it realizes ([Solve sequences](how_to/solve_sequences.md)).
+- **Two storage solves that share a period, above a rolling dispatch, had no solution with `storage_nested_method` *fix_usage* and a plan that fills the storage** (since 4.6.0).  The dispatch of the shared period now runs below
+  the later storage solve only, whatever the `storage_nested_method`, and not below both.  This also takes less time.
+  - Results change only for a storage with `storage_start_end_method` *fix_nothing*, if the storage solves share the first period and the rolls below them look ahead differently far.  It could end below the level at which it
+    began, for example at 0 MWh instead of 20; now it does not, and the costs are higher.
+  - The log names the rolls that are left out.  The table `storage_plan_dt_ep` and the raw output of `output_horizon` no longer have them.
+- **Solves that share a period stopped the run when they were out of the order of time** (since 4.8.2), also where nothing goes over from one period to the next.  Such models now run.  The error remains for storages bound over the
+  periods, units online, ramps, minimum times, delays and window limits, and where a fixed start or end level of a storage would fall in the wrong period.
+- **A contained solve whose periods are not in `plans_to_lower_solve_periods` of the solve above it** stopped the run with an `IndexError` or "has no time steps".  It now runs without a plan, as note W-0565 says.  If the solve
+  above does not have its periods at all, an error names both solves and the periods.
+- **A constant `delay` on one unit beside a map of delays on another** stopped the run (since 4.0.0) with `could not convert string to float: 'None'`.  Such models now run.
+- **Messages**: warning W-0564 comes for solves in reverse order of time if the level of a storage goes over from solve to solve, as it jumps between them.  A negative constant `delay` is an input error that names the unit; the
+  run stopped with an internal message.  W-0502, W-0504, W-0506 and W-0500 no longer come in some cases in which nothing was wrong.  The AI assistant gives the periods of a solve in the order of the run.
 - **A `NaN` in the input stops the run**, with the entity, the parameter, the alternative and the key of the value.  Until now most such models ended as solved, with every result zero.  As for a value that cannot be read, this
   holds only for values that the scenario uses, and for FlexTool's own parameters.  Infinite numbers are still allowed.  The export to Excel names a `NaN` too instead of writing it, as the import refuses it.
 - **Net-load iteration with settings that you had used before: it solved with the representative periods of other settings.**  This concerns the command `python -m flextool.representative_periods.netload_iterate`, also in 4.9.0.
@@ -184,6 +246,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   - `profile` by period, or by period and time: with an index name other than *period*, *time* or none on a level, **the profile was 0**.  A two-level map is now always read as period and time; a one-level map
     with a name of your own is read by its keys, like one without a name.
   - Keys that are no period or time step are now an input error in maps with such names too (`profile`, `existing`, `inflow` and others, and the periods of a price ladder).
+  - A period map without an index name in `max_cumulative_flow` or `min_cumulative_flow` of a flow group stopped the run with "rhs Param has duplicate keys".  Such models now run, as with the name *period*.
 - **A stray key in a time series stops the run**: a key such as `time`, `period`, the index name or the period above it, among keys that are valid time steps or as the only key, is now an
   input error, like any other key that is no time step.  Until now its value was left out without a message, so a model that ran can stop.  The message names
   the entity, the parameter, the alternative and the key: remove the key, or rename it to the time step that it stands for.

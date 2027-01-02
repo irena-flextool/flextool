@@ -17,6 +17,12 @@ Two kinds of overlap can occur between the solves of one model run
   that realizes only a part of an earlier solve's step is an error: the
   step's results cannot be split by hour.
 
+* **Rolls that run for nothing.**  Of a dispatch solve contained in two storage
+  solves that share a period, the rolls below the first one lose all their
+  results in that period to those below the second.  :func:`replaced_rolls`
+  finds them (and the storage rolls that contain no other), and the run leaves
+  them out; :func:`replaced_rolls_lines` says so in the log.
+
 * **Time that nobody realizes.**  A solve of the run realizes a period, but
   some of its time steps are in no roll (a containing solve that does not
   have them, or not the period at all).  :func:`unrealized_steps` finds them and
@@ -226,6 +232,81 @@ def resolve_realized_dispatch_overlap(
     return out
 
 
+def replaced_rolls(solves: Sequence[str], overlaps: Iterable[DispatchOverlap], realizes: Callable[[str], bool],
+                   parent_roll: Mapping[str, str | None], complete_solve: Mapping[str, str],
+                   may_go: Callable[[str], bool]) -> set[str]:
+    """The sub-solves whose results a later run of the same time replaces whole: nothing would use what they find.
+
+    Call it after :func:`resolve_realized_dispatch_overlap` (*overlaps*).  Such a roll is contained in another sub-solve and
+    *realizes* nothing any more; or it realizes nothing and every sub-solve that it contains is such a roll.  The running
+    totals, the storage levels and the units online come from realized steps only, so it hands none of them on.  That is also
+    why it must not run: its next roll would start from the level before the shared period, and would have the energy and the
+    emissions of the plan that it used up already to use again.  One thing is not taken from realized steps, the level that a
+    storage with a free start began the model with (``_nested_storage._record_model_start``, the first roll to record it wins):
+    a replaced roll that ran would set the level that the end of the model has to reach.
+
+    *solves*: the run order, a containing sub-solve before those it contains.  *may_go* (by complete solve): a rolling solve
+    that decides nothing but dispatch.  A roll stays when a later roll of its solve instance (the rolls of one solve in one
+    containing sub-solve) stays, which goes on from it."""
+    lost = {overlap.earlier_solve for overlap in overlaps}
+    contained: dict[str, list[str]] = {}
+    for solve in solves:
+        if (above := parent_roll.get(solve)) is not None:
+            contained.setdefault(above, []).append(solve)
+    gone: set[str] = set()
+    goes_on: set[tuple[str, str | None]] = set()     # the solve instances with a later roll that stays
+    for solve in reversed(solves):
+        instance = (complete_solve[solve], parent_roll.get(solve))
+        below = contained.get(solve)
+        for_nothing = all(s in gone for s in below) if below else solve in lost and instance[1] is not None
+        if for_nothing and instance not in goes_on and may_go(complete_solve[solve]) and not realizes(solve):
+            gone.add(solve)
+        else:
+            goes_on.add(instance)
+    return gone
+
+
+def replaced_rolls_lines(gone: Collection[str], overlaps: Iterable[DispatchOverlap], parent_roll: Mapping[str, str | None],
+                         complete_solve: Mapping[str, str]) -> list[str]:
+    """The lines of the log for the rolls of :func:`replaced_rolls`: one per dispatch solve, the solve that contains it and the
+    solve that dispatches the time instead, then one per containing solve that has rolls among them.  Where that gives both solves of a line
+    the same name, they are named up to the level at which they differ."""
+    def named(solve: str, levels: int = 2) -> str:
+        names, at = [], solve
+        while at is not None and len(names) < levels:
+            names.append(f"'{complete_solve[at]}'")
+            at = parent_roll.get(at)
+        return " in ".join(names)
+
+    def both(earlier: str, later: str) -> tuple[str, str]:
+        levels, found = 2, (named(earlier), named(later))
+        while found[0] == found[1]:
+            levels += 1
+            more = named(earlier, levels), named(later, levels)
+            if more == found:       # no level above
+                break
+            found = more
+        return found
+
+    lost: dict[tuple[str, str], list[DispatchOverlap]] = {}
+    for overlap in overlaps:
+        if overlap.earlier_solve in gone:
+            lost.setdefault(both(overlap.earlier_solve, overlap.later_solve), []).append(overlap)
+    lines = []
+    for (earlier, later), records in lost.items():
+        rolls = len({overlap.earlier_solve for overlap in records})
+        periods = ", ".join(dict.fromkeys(overlap.period for overlap in records))
+        lines.append(f"Not solved: {_plural(rolls, 'roll')} of solve {earlier} ({periods}), because solve {later} dispatches "
+                     "the same time later")
+    dispatch = {overlap.earlier_solve for records in lost.values() for overlap in records}
+    above: dict[str, int] = {}
+    for solve in gone:
+        if solve not in dispatch:
+            above[named(solve)] = above.get(named(solve), 0) + 1
+    return lines + [f"Not solved: {_plural(rolls, 'roll')} of solve {solve}, because all the rolls in it are left out"
+                    for solve, rolls in sorted(above.items())]
+
+
 def partial_overlap_message(found: Sequence[PartialOverlap]) -> str:
     """The error of :func:`resolve_realized_dispatch_overlap` for the steps later solves realize only a part of (the
     first three named, the rest counted)."""
@@ -267,7 +348,8 @@ def warn_realized_dispatch_overlaps(
     number of periods and time steps; each ``(earlier, later, period)`` overlap goes to the debug log.
 
     Args:
-        overlaps: output of :func:`resolve_realized_dispatch_overlap`.
+        overlaps: output of :func:`resolve_realized_dispatch_overlap`, without the rolls that the run leaves out because
+            a later run of the same solve takes their place, as meant (:func:`replaced_rolls_lines` tells of them).
         silent_pairs: ``(earlier, later)`` pairs whose overlap the engine
             itself created on purpose and that must not warn — the
             auto-spawned ``<solve>__realized_dispatch`` sibling (and its
@@ -435,6 +517,61 @@ def run_solve_periods(all_solves: Sequence[str], sub_solve_periods: Mapping[str,
     return {cs: list(periods) for cs, periods in held.items()}
 
 
+def _cells_of(span: Span) -> Callable[[str, Any], frozenset]:
+    """``(period, step) -> the hours of the base timeline that the step covers`` by *span*; its name when *span* cannot place it."""
+    placed: dict[tuple, frozenset] = {}
+
+    def cells(period: str, step: Any) -> frozenset:
+        key = (period, step.timestep, str(step.duration))
+        if key not in placed:
+            at = span(*key)
+            placed[key] = frozenset([step.timestep] if at is None else [(at[0], k) for k in range(at[1], at[2])])
+        return placed[key]
+    return cells
+
+
+@dataclass(frozen=True)
+class HeldAgain:
+    """Time of *periods* that the complete solve *later* holds and another one, *earlier*, has realized.  *ahead*: the other
+    periods that *later* holds."""
+
+    later: str
+    earlier: str
+    periods: tuple[str, ...]
+    ahead: tuple[str, ...]
+
+
+def held_again(all_solves: Sequence[str], complete_solve: Mapping[str, str],
+               windows: Mapping[str, Mapping[str, Sequence[Any]]],
+               realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
+               realized_periods_by_solve: Mapping[str, Collection[str]], span: Span,
+               place: Callable[[str], tuple[str, ...]]) -> list[HeldAgain]:
+    """The time that a solve holds after another solve has realized it: one entry per pair of complete solves, in run order.  Solves that
+    are above or below each other, or in the same *place* (``_run_model._sequence_checks.solve_paths``), plan the same time on purpose
+    and do not count.  Call it on the resolved *realized_time_lists*: time that the later solve, or a solve below it, realizes again is
+    its own.  The other arguments: :func:`period_hours`; leave the rolls that do not run (:func:`replaced_rolls`) out of *all_solves*."""
+    cells = _cells_of(span)
+    done: dict[str, dict[tuple[tuple[str, ...], str], set]] = {}        # {period: {(place, complete solve): the hours it has realized}}
+    again: dict[tuple[str, str], dict[str, None]] = {}
+    held: dict[str, dict[str, None]] = {}
+    for solve in all_solves:
+        cs, own_place = complete_solve.get(solve, solve), place(solve)
+        for p, steps in windows.get(solve, {}).items():
+            held.setdefault(cs, {})[p] = None
+            others = [(by, hours) for (of, by), hours in done.get(p, {}).items()
+                      if of[:len(own_place)] != own_place[:len(of)]]
+            own = frozenset().union(*(cells(p, step) for step in steps)) if others else frozenset()
+            for by, hours in others:
+                if not hours.isdisjoint(own):
+                    again.setdefault((cs, by), {})[p] = None
+        for p, steps in realized_time_lists.get(solve, {}).items():
+            if p in realized_periods_by_solve.get(solve, ()):
+                done.setdefault(p, {}).setdefault((own_place, cs), set()).update(*(cells(p, step) for step in steps))
+    repeated = {cs: {p for (later, _by), periods in again.items() if later == cs for p in periods} for cs in held}
+    return [HeldAgain(later, earlier, tuple(periods), tuple(p for p in held[later] if p not in repeated[later]))
+            for (later, earlier), periods in again.items()]
+
+
 def look_ahead_steps(all_solves: Sequence[str], complete_solve: Mapping[str, str],
                      windows: Mapping[str, Mapping[str, Sequence[Any]]],
                      realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
@@ -443,10 +580,10 @@ def look_ahead_steps(all_solves: Sequence[str], complete_solve: Mapping[str, str
     """``{sub-solve: {period: [its steps that neither it nor another roll of its solve realizes]}}``, without the empty ones.
     What its realization solve realizes (*siblings* ``{realization sub-solve: the sub-solve it realizes}``) counts as its own.
     The other arguments: :func:`period_hours`."""
-    def placed(period: str, steps: Iterable[Any]) -> "Iterable[tuple[Any, set]]":
-        for step in steps:
-            at = span(period, step.timestep, str(step.duration))
-            yield step, {step.timestep} if at is None else {(at[0], k) for k in range(at[1], at[2])}
+    cells_of = _cells_of(span)
+
+    def placed(period: str, steps: Iterable[Any]) -> "Iterable[tuple[Any, frozenset]]":
+        return ((step, cells_of(period, step)) for step in steps)
 
     def instance(solve: str) -> tuple[str, "str | None"]:
         return complete_solve.get(solve, solve), parent.get(solve)
@@ -490,14 +627,7 @@ def period_hours(
     *plans* ``{sub-solve: the earlier sub-solves whose plan it realizes}`` (``_realization.plans_realized``); *ahead*:
     :func:`look_ahead_steps`; *parent* ``{sub-solve: the sub-solve that contains it}``; *hours_of*: what a step of a
     complete solve counts for (its duration, weighted by the solve's ``timeset_weights``)."""
-    placed: dict[tuple, frozenset] = {}
-
-    def cells(period: str, step: Any) -> frozenset:
-        key = (period, step.timestep, str(step.duration))
-        if key not in placed:
-            at = span(*key)
-            placed[key] = frozenset([step.timestep] if at is None else [(at[0], k) for k in range(at[1], at[2])])
-        return placed[key]
+    cells = _cells_of(span)
 
     def hours(cs: str, period: str, steps: Iterable[Any]) -> float:
         return float(sum(hours_of(cs, period, step) for step in steps))

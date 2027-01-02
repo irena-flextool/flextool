@@ -45,8 +45,10 @@ import polars as pl
 
 from flextool.engine.input._axis_enums import alias_to_axis
 from flextool.engine.input._constants import HOURS_PER_YEAR
+from flextool.engine.input._param_shapes import solve_years_represented
 from flextool.engine.input._timeline_rules import TimeStructure, solve_period_timesets
 from flextool.engine.preprocess.params._projection._common import _try_param, _try_param_in_map_order
+from flextool.input_data import ArrayValue
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -137,15 +139,14 @@ def _names(source: "InputSource", entity_class: str) -> list[str]:
 
 
 def _array_values(source: "InputSource", entity_class: str, parameter: str) -> dict[str, list[str]]:
-    """``{entity: [value, ...]}`` of a 1-D array parameter in array order; other shapes are left out."""
-    frame = _try_param(source, entity_class, parameter)
-    if frame is None or len(frame.columns) != 3 or frame.columns[0] != "name" or frame.columns[2] != "value":
+    """``{entity: [value, ...]}`` of a 1-D array parameter in array order; other shapes are left out.  Each entity's value is read
+    by itself (``explicit_values``): an array on one solve stands beside a 2-D map on another."""
+    try:
+        values = source.explicit_values(entity_class, parameter)
+    except KeyError:
         return {}
-    index_col = frame.columns[1]
-    out: dict[str, list[str]] = {}
-    for name, value in frame.sort("name", index_col, maintain_order=True).select("name", "value").iter_rows():
-        out.setdefault(str(name), []).append(str(value))
-    return out
+    return {name: [str(entry) for entry in value.values if entry is not None]
+            for (name,), value in values.items() if isinstance(value, ArrayValue) and value.values}
 
 
 def time_structure_from_source(source: "InputSource") -> TimeStructure:
@@ -155,6 +156,10 @@ def time_structure_from_source(source: "InputSource") -> TimeStructure:
     if p_ts is not None:
         for name, d, ts in p_ts.select("name", "period", "value").iter_rows():
             period_timeset.setdefault(str(name), []).append((str(d), str(ts)))
+    years: dict[str, list[str]] = {}
+    if (p_years := solve_years_represented(source)) is not None:
+        for name, d in p_years.select("name", "period").iter_rows():
+            years.setdefault(str(name), []).append(str(d))
     ts_dur = _try_param(source, "timeset", "timeset_duration")
     tl_dur = _try_param(source, "timeline", "timestep_duration")
     return TimeStructure(
@@ -168,6 +173,9 @@ def time_structure_from_source(source: "InputSource") -> TimeStructure:
         n_timelines=tl_dur.get_column("name").n_unique() if tl_dur is not None else 0,
         invest_periods=_array_values(source, "solve", "invest_periods"),
         realized_periods=_array_values(source, "solve", "realized_periods"),
+        realized_invest_periods=_array_values(source, "solve", "realized_invest_periods"),
+        plans_to_lower_solve_periods=_array_values(source, "solve", "plans_to_lower_solve_periods"),
+        years_represented=years,
         periods_available=_array_values(source, "model", "periods_available"),
         contained_solves=frozenset(
             s for values in _array_values(source, "solve", "contains_solves").values() for s in values),

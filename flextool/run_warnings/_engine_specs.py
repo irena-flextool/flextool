@@ -10,7 +10,7 @@ the registry merges them.
 * W-054x what the solver's outcome means (notes after a solve that ended optimal, but not cleanly); from W-0543
   the scaling guard (the solver's accuracy on the LP it gets)
 * W-055x warm start and how the solves are run (in this process or a separate one)
-* W-0560 solves (continued from W-050x)
+* W-056x solves (continued from W-050x)
 * W-057x the results of a Benders solve: its final solve (the whole model with the Benders investments fixed)
 * W-058x W-0580..W-0583 storage notes (continued from W-053x); from W-0584 (and W-059x) the overflow of the full
   sub-ranges (W-050x solves, W-051x inputs, W-052x lifetimes: the topic of each code says which)
@@ -143,6 +143,9 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "a roll realizes time steps that a later roll realizes again, and the later roll's results are kept. "
             "The line counts the time steps and periods over all pairs of rolls; the debug log names each pair "
             "and period.\n\n"
+            "Where several solves contain the rolling solve and share a period, its rolls below the earlier one are left out "
+            "(the log says so). A roll that still has to run there, for example because it also has time outside the shared "
+            "period, is counted here; that is no mistake.\n\n"
             "**How to fix:** check the solve's `rolling_jump`, `rolling_horizon` and `rolling_duration`, and its "
             "`realized_periods`: each roll should realize only the `rolling_jump` time steps before the next "
             "roll starts."
@@ -858,6 +861,91 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "**How to fix:** give the containing solve the missing periods, and a timeset that covers the time of the "
             "contained solve (`period_timeset`; its time steps may be longer, `new_stepduration`). If the time is left out "
             "on purpose, take it out of the contained solve (`realized_periods`, `period_timeset`)."
+        ),
+    ),
+    WarningSpec(
+        code="W-0561",
+        message="solve '{solve}' runs its periods as {used}; its {parameter} has {given} "
+                "(from a 3.x workbook: import again)",
+        title="A map has the periods in another order than the run",
+        topic=_SOLVES,
+        entityless=True,
+        body=(
+            "The order of the periods of a solve is the order of time: storages, investments, lifetimes and discounting follow "
+            "it. The period arrays of the solve set it (`invest_periods`, `realized_periods`, `realized_invest_periods` and "
+            "`plans_to_lower_solve_periods`), and `period_timeset` where they do not contradict it. The named map has the periods in "
+            "another order, which the run does not use. The debug log gives both orders in full.\n\n"
+            "**How to fix:** if the run has the order of time, put the periods of the map in the same order. If not, list the periods in "
+            "the order of time in the period arrays.\n\n"
+            "**If the database was imported from a FlexTool 3.x workbook**, import the workbook again, or put the arrays in the order of "
+            "time. FlexTool 4.8.4 and 4.9.0 put the periods of `period_timeset` in the order of time, but left the arrays in the order "
+            "of the sheet. The run now follows the arrays, so its results can be wrong although those of the earlier versions were right."
+        ),
+    ),
+    WarningSpec(
+        code="W-0562",
+        message="solves '{first}' and '{second}' order the periods {one} and {two} differently",
+        title="Two solves have the periods in different orders",
+        topic=_SOLVES,
+        entityless=True,
+        body=(
+            "The order of the periods of a solve is the order of time, and the two named solves of the run contradict each other. "
+            "Each solve runs in its own order. The years of the run, which the discounting and the lifetimes use, are counted in "
+            "the order in which the solves of the run first have the periods. The warning names the first such pair only; the debug "
+            "log gives the whole order of both solves.\n\n"
+            "**How to fix:** list the periods in the order of time in the period arrays (`realized_periods`, `invest_periods`, "
+            "`realized_invest_periods`, `plans_to_lower_solve_periods`) of every solve, and in `period_timeset`."
+        ),
+    ),
+    WarningSpec(
+        code="W-0563",
+        message="solve '{later}' plans {periods} again after '{earlier}'{more}: storages can add free energy",
+        title="A solve holds time that an earlier solve has realized",
+        topic=_SOLVES,
+        body=(
+            "A later solve holds periods that an earlier solve has realized, and it does not realize them itself. Both are in the `solves` of "
+            "the model, or in the `contains_solves` of the same solve. It plans them anew, without regard to what was realized. The named storages are bound over the periods "
+            "(`storage_binding_method`), so they can be filled in the repeated time and emptied in the time that the later solve realizes. "
+            "This energy is in the results, but not its fuel, its costs or its emissions. The level of the storage jumps between the two "
+            "solves, by at most what the storage holds. The warning names the first such pair of solves; the debug log names them all. "
+            "Where `co2_max_annual`, `price_ladder_annual`, `max_cumulative_flow` or `min_cumulative_flow` of a flow group, or a *period_total* "
+            "user constraint applies in the repeated time, the run stops with an error instead.\n\n"
+            "**How to fix:** let each solve start at the first hour that it realizes: take the periods that an earlier solve has realized "
+            "out of its `period_timeset` and its other period parameters. Its storages then start from the realized level. Periods after "
+            "the realized ones (look-ahead) can stay. See [Solve sequences](../how_to/solve_sequences.md)."
+        ),
+    ),
+    WarningSpec(
+        code="W-0564",
+        message="solve '{later}' runs {early} after '{earlier}' has run {late}: the storage level jumps",
+        title="Solves in reverse order of time",
+        topic=_SOLVES,
+        body=(
+            "The solves run in the order of the `solves` of the model, and the named later solve realizes a period that lies before one that "
+            "the earlier solve has realized. The named storages are bound over the periods (`storage_binding_method`), and their level "
+            "cannot go from one solve to the next: the later period did not start from the end of the earlier one, as that had not been "
+            "solved. The results have a jump of the level there, which is energy that comes from nowhere or is lost. The warning names the "
+            "first such pair of solves; the debug log names them all.\n\n"
+            "The order of time is that of the period arrays of the solves (`realized_periods`, `invest_periods`, `realized_invest_periods`, "
+            "`plans_to_lower_solve_periods`) and of `periods_available` of the model. Where they do not tell how the two periods follow each "
+            "other, there is no warning.\n\n"
+            "**How to fix:** put the solves in the order of their periods in the `solves` of the model. If the two periods are not in "
+            "this order in time, correct the arrays."
+        ),
+    ),
+    WarningSpec(
+        code="W-0565",
+        message="solve '{solve}' runs {periods} without a plan from '{above}'",
+        title="A contained solve runs without a plan",
+        topic=_SOLVES,
+        severity=NOTE,
+        entityless=True,
+        body=(
+            "The named solve is contained in another one (`contains_solves`), which holds its periods but lists none of them in "
+            "`plans_to_lower_solve_periods` (nor in `realized_periods` or `realized_invest_periods`). It runs these periods without a plan: no "
+            "storage levels, use or prices, and no planned CO2. Its storages go on from the level that the solves before it realized, "
+            "and the limits hold as in a solve of its own.\n\n"
+            "**How to fix:** nothing, if it was meant. Otherwise add the periods to `plans_to_lower_solve_periods` of the containing solve."
         ),
     ),
     WarningSpec(

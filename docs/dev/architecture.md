@@ -404,7 +404,8 @@ this package.
 
 | Input | Made by | Read by |
 |---|---|---|
-| As loaded | `load_input` | The checks of the names and values that the user gave, `SolveConfig`, `TimelineConfig`, the behaviour-change notices |
+| As loaded | `load_input` | The checks of the names and values that the user gave, the behaviour-change notices |
+| ... with `period_timeset` and `years_represented` of the solves in the order of their period arrays | `_period_order.with_ordered_periods` (the rule: `flextool/period_order.py`), after the input checks | `SolveConfig`, `TimelineConfig`, `SpineDbReader` |
 | Storages as nodes and connections | `_storage_step.with_storages` | The checks that ask what a storage is in the model, the axis names |
 | ... and without the `startup_only` arcs | `_input_steps.without_startup_only_arcs` | The input frames, DC power flow with N-1 security, process method, part-load curves, commodity ladders, `SpineDbReader` |
 | ... and with FlexTool's own solves | `_input_steps.with_derived_solves`, `without_solve_values` | `SpineDbReader`, once the run has made them (the solves of a 2-D period map, the realization solve) |
