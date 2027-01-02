@@ -1,21 +1,13 @@
-"""Order-independence of the multi-solve ``complete_period_share_of_year``
-reduction (the intermittent 121× period over-count regression).
+"""One length per period from the ``complete_period_share_of_year`` of several solves (``drop_levels._reduce_share_per_period``).
 
-In a nested invest→dispatch run BOTH sub-solves persist a row for the
-realised period: the invest sub-solve a *sampled-window* share
-(e.g. 72 h / 8760 ≈ 0.0082) and the dispatch sub-solve the *full-year*
-share (1.0).  A plain ``keep='first'/'last'`` dedup depends on the order
-of the solves: in the wrong one it keeps the 0.0082 window share and every DISPATCH period total
-(energy/cost = Σ power·dur ÷ share) is inflated by 8760/72 ≈ 121.7×.
-
-``_reduce_share_per_period`` collapses by MAX per period, which picks the
-full-coverage dispatch share deterministically regardless of order.  These
-tests assert that property directly, in BOTH union orders, so the fix
-cannot silently regress to the order-dependent behaviour.
+An investment solve and the dispatch solves below or after it all store a share for the period.  The dispatch tables (Σ power · dur ÷ share)
+need that of the solves that realize the dispatch, whatever the order of the solves, and whether the investment solve holds less time (a
+sample of 72 h: the results were 8760 / 72 ≈ 121.7 times too large) or more time than the run realizes (the results were too small).
 """
 from __future__ import annotations
 
 import pandas as pd
+import polars as pl
 import pytest
 
 from flextool.process_outputs import drop_levels
@@ -27,7 +19,10 @@ _DISPATCH_SHARE = 1.0                  # full-year dispatch
 
 
 def _reduce_share_per_period(share: pd.Series) -> pd.Series:
-    return frame(drop_levels._reduce_share_per_period(table(share)))
+    """The reduced *share*; the solves whose name starts with ``dispatch`` realize the dispatch of their periods."""
+    realized = [key for key in share.index if key[0].startswith("dispatch")]
+    return frame(drop_levels._reduce_share_per_period(
+        table(share), pl.DataFrame(realized, schema={"solve": pl.String, "period": pl.String}, orient="row")))
 
 
 def _share_series(rows: list[tuple[str, str, float]]) -> pd.Series:
@@ -90,3 +85,16 @@ def test_multi_period_mixed_order():
     assert list(out.index) == ["p2025", "p2020"]      # first-appearance order
     assert out.loc["p2020"] == pytest.approx(1.0, rel=1e-12)
     assert out.loc["p2025"] == pytest.approx(1.0, rel=1e-12)
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["invest_first", "dispatch_first"])
+def test_a_planning_solve_with_more_time_than_the_run_realizes(order):
+    # 8 h planned, 4 h realized by two solves that share the period.
+    rows = [("invest", "p2020", 8 / 8760), ("dispatch_a", "p2020", 4 / 8760), ("dispatch_b", "p2020", 4 / 8760)]
+    out = _reduce_share_per_period(_share_series(rows[::order]))
+    assert out.to_dict() == {"p2020": pytest.approx(4 / 8760, rel=1e-12)}
+
+
+def test_dispatch_solves_that_disagree_stop_the_results():
+    with pytest.raises(ValueError, match="'p2020' give it different shares of a year .dispatch_a: 0.5, dispatch_b: 0.25."):
+        _reduce_share_per_period(_share_series([("dispatch_a", "p2020", 0.5), ("dispatch_b", "p2020", 0.25)]))

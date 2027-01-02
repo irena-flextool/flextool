@@ -15,7 +15,8 @@
     *cap_from_upper_level* and unequal weights, the period could end below `co2_max_annual` or above it; now the limit holds.
   - A planning solve keeps its own `timeset_weights`.  Its costs, investments and storage plan are as before where no such limit binds.
   - A stage of a market design that fixes decisions for later stages takes the weights of the solves that realize the period, also when it has weights of its own.  It could fix more generation than the limit left for the
-    real-time stage, which then had unmet demand.
+    real-time stage, which then had unmet demand.  A day-ahead stage that had weights of its own can now plan differently, and an annual limit is still split by time over the rolls of the later stages, so demand can also stay unmet
+    where it was met before.
   - A planning solve that holds the whole period, and periods that one solve realizes, are as before.
 - **`co2_max_nested_method` *cap_from_upper_level*: a CO2 plan for only some of the hours stops the run with an error** (since 4.8.0).  Affected are models in which the solve that hands down the plan and the solve that it contains
   start and end at the same time in a period, but one of them leaves out hours in between, for example an investment solve with two weeks of a month above a dispatch of the whole month.  Such models ran until now, with wrong
@@ -78,6 +79,11 @@
   does not have its periods at all, an error names both solves and the periods.
 - **Solves that share a period may run out of the order of time where nothing goes over from one period to the next.**  Since 4.8.2 such models stopped with an error also without storages, or with storages bound within a period.  The error
   remains for storages bound over the periods, units online, ramps, minimum times, delays and window limits, and where a fixed start or end level of a storage would fall in the wrong period.
+- **The yearly results were too small where an investment solve holds more hours of a period than the run dispatches** (since 4.0.0).  Energy, costs, CO2, fees and every other result per year were divided by the longest time that any
+  solve has of the period, also when that solve realizes only the investments.  Example: an investment solve on 12 hours and a dispatch of 4 of them gave 29,200 MWh a year instead of 87,600.
+  - *What changes*: the results are divided by the time that the dispatch solves realize.  *Time in use in years* in `summary_solve.csv` and the table `period_share_of_year__d` show it.  Run such a scenario again.
+  - The solves themselves were right: investments, dispatch, prices and objectives are as before.  So are the results where the investment solve holds as many hours as the dispatch or fewer, for example sample weeks before a full year, and the
+    length of a period that no solve dispatches.
 
 ## Unreleased (4.10.0)
 

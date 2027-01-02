@@ -146,6 +146,10 @@ one set of weights for the period:
 - If one of the solves has `representative_period_weights` and another has unequal `timeset_weights` for the same time steps,
   the run stops with an error, because these time steps have no common weight.
 
+The yearly results of a period (energy, costs and CO2 a year, and *Time in use in years* in `summary_solve.csv`) count the time that the
+dispatch solves realize, whatever time a planning solve holds. Only a period that no solve dispatches has the length that it has in the solve
+that realizes its investments.
+
 ## How to make an LP investment and a detailed dispatch check
 
 Representative periods (`representative_period_weights`, the `*_blended_weights` storage binding methods,
