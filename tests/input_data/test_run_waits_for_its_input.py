@@ -7,7 +7,6 @@ import logging
 import sqlite3
 import subprocess
 import sys
-import threading
 from contextlib import closing
 
 import pytest
@@ -21,6 +20,7 @@ from flextool._resources import package_data_path
 from tests.db_utils import new_db
 from tests.input_data.test_load_when_free import _locked, _wait_told
 from tests.input_data._nodal import WRITER, needs_nodal_db
+from tests.input_data._waits import count_the_turns, when_told
 
 WAIT = 0.3
 
@@ -30,6 +30,7 @@ def short_wait(monkeypatch):
     monkeypatch.setattr(_when_free, "SAY_AFTER", 0.1)
     monkeypatch.setattr(_entry, "LONGEST_WAIT", WAIT)
     monkeypatch.setattr(_output_settings, "LONGEST_WAIT", WAIT)
+    count_the_turns(monkeypatch)
 
 
 def _run(tmp_path, monkeypatch, caplog, file, *more) -> tuple[object, list[str], str]:
@@ -74,11 +75,8 @@ def test_a_run_names_the_nodal_db_file_that_it_waits_for(tmp_path, monkeypatch, 
 def test_a_run_goes_on_when_the_database_is_free_and_says_nothing_of_a_free_one(tmp_path, monkeypatch, caplog, spine):
     """The database has no model, which is the error of a run that has read it."""
     monkeypatch.setattr(_entry, "LONGEST_WAIT", 60.0)
-    with closing(_locked(spine)) as other:
-        release = threading.Timer(1.0, other.execute, ["ROLLBACK"])
-        release.start()
+    with closing(_locked(spine)) as other, when_told(lambda: other.execute("ROLLBACK")):
         code, waited, log = _run(tmp_path, monkeypatch, caplog, spine)
-        release.join()
     assert (code, len(waited)) == (1, 1) and "in use by another program" not in log
     caplog.clear()
     assert _run(tmp_path, monkeypatch, caplog, spine)[:2] == (1, [])

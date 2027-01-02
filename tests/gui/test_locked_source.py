@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sqlite3
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -24,7 +25,7 @@ from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.db_version_check import _upgrade_locked
 from flextool.gui.dialogs import calibrate_dialog
 from flextool.gui.settings_io import load_project_settings
-from flextool.update_flextool import FLEXTOOL_DB_VERSION, frozen
+from flextool.update_flextool import FLEXTOOL_DB_VERSION, frozen, other_programs
 from flextool.update_flextool.frozen import lock_wait, locked_ro
 from flextool.update_flextool.other_programs import OtherPrograms
 from tests.db_utils import leave_unfinished_commit, new_db
@@ -53,6 +54,21 @@ def project(tmp_path: Path) -> Path:
                         input_source_numbers={A: 1, C: 2})
 
 
+def _waits_of_the_window(patch: pytest.MonkeyPatch, name: str) -> list[float]:
+    """The seconds that SQLite may wait for a lock in each connection that the window's own thread opens to the database *name*."""
+    waits: list[float] = []
+    connect = sqlite3.connect
+
+    def noting(database, timeout=5.0, *args, **kwargs):
+        if name in str(database) and threading.current_thread() is threading.main_thread():
+            waits.append(timeout)
+        return connect(database, timeout, *args, **kwargs)
+
+    patch.setattr(sqlite3, "connect", noting)
+    patch.setattr(sqlite3.dbapi2, "connect", noting)         # (the one that Spine's library uses)
+    return waits
+
+
 def _status(window, source: str) -> str:
     return window.input_sources_tree.set(source, "status")
 
@@ -63,13 +79,14 @@ def _saved(project: Path) -> tuple[set[str], list[str]]:
 
 
 def test_a_source_locked_when_the_project_opens_keeps_its_settings_and_is_read_when_it_is_free(
-        open_window, project: Path) -> None:
+        open_window, project: Path, monkeypatch) -> None:
     window = open_window()
     with _locked(project / C):
-        began = time.monotonic()
-        window._switch_project("P")
-        window.update()
-        assert time.monotonic() - began < 4        # (12.6 s with a wait of 5 s in each probe)
+        with monkeypatch.context() as patch:
+            waits = _waits_of_the_window(patch, "c.sqlite")
+            window._switch_project("P")
+            window.update()
+        assert waits and sum(waits) < 4        # (12.6 s with a wait of 5 s in each probe)
         assert (_status(window, A), _status(window, C)) == ("✓", "▶")
         assert sorted(column(window.available_tree, "scenario_name")) == ["s1", "s2"]
         assert _saved(project) == ({"1|s1", "2|u1"}, ["2|u2", "2|u1"])
@@ -215,8 +232,9 @@ def test_the_short_wait_ends_with_its_block(tmp_path: Path, monkeypatch) -> None
     assert not any(locked_ro(tmp_path / name) for name in ("x.sqlite", "junk.sqlite", "none.sqlite"))
 
 
-def test_an_upgrade_leaves_a_locked_database_alone(project):
+def test_an_upgrade_leaves_a_locked_database_alone(project, monkeypatch):
     """Spine would wait for the lock for half an hour, without a word."""
+    monkeypatch.setattr(other_programs, "SHORT_WAIT_S", 0.1)
     file = project / C
     _set_version(file, FLEXTOOL_DB_VERSION - 1)
     before = file.read_bytes()

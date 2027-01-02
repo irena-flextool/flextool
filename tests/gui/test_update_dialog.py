@@ -266,6 +266,8 @@ def test_nothing_starts_while_pip_changes_the_packages(told, tmp_path, monkeypat
     worker = threading.Thread(
         target=lambda: ended.append(manager.stream_child(plot, [sys.executable, "-c", "print('drawn')"], cwd=tmp_path)))
     worker.start()
+    while worker.is_alive() and not plot.stdout_lines:
+        worker.join(0.01)
     worker.join(0.5)
     assert worker.is_alive() and plot.stdout_lines == ["Waits until FlexTool's Python packages are changed."]
     manager.finish_job(update.job_id, True)

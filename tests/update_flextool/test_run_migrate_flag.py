@@ -24,6 +24,7 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool import frozen as fz
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.migrate_before_run import migrate_before_run, migrate_or_report, migration_lock, migration_lock_path
+from tests.input_data._waits import count_the_turns, when_told
 from tests.update_flextool._rerun import build_v75b, url_of
 
 REPO = Path(__file__).resolve().parents[2]
@@ -168,6 +169,7 @@ def test_a_migration_names_the_database_that_another_program_is_writing_to(
     """The other program lets the version be read, so the migration comes to its own writing."""
     monkeypatch.setattr(_when_free, "SAY_AFTER", 0.1)
     monkeypatch.setattr(_request, "LONGEST_WAIT", 0.3)
+    count_the_turns(monkeypatch)
     db = _copy(old_db_template, tmp_path / "db").resolve()
     writer = sqlite3.connect(db, isolation_level=None, check_same_thread=False)
     try:
@@ -179,10 +181,8 @@ def test_a_migration_names_the_database_that_another_program_is_writing_to(
         assert caplog.messages.count(f"Waiting for {db}: another program is using it (at most 0.3 s).") == 1
         assert [file.name for file in db.parent.iterdir()] == ["model.sqlite"] and fz.read_db_version_ro(db) == OLD
         monkeypatch.setattr(_request, "LONGEST_WAIT", 60.0)
-        release = threading.Timer(0.5, writer.execute, ["ROLLBACK"])
-        release.start()
-        assert migrate_or_report(str(db)) == 0
-        release.join()
+        with when_told(lambda: writer.execute("ROLLBACK")):
+            assert migrate_or_report(str(db)) == 0
     finally:
         writer.close()
     assert fz.read_db_version_ro(db) == FLEXTOOL_DB_VERSION

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-import threading
 from contextlib import closing
 
 import pytest
@@ -12,6 +11,7 @@ import pytest
 from flextool._errors import FlexToolConfigError
 from flextool.input_data import _when_free, load_when_free
 from tests.db_utils import new_db
+from tests.input_data._waits import Clock, count_the_turns, when_told
 
 
 @pytest.fixture
@@ -35,6 +35,7 @@ def _wait_told(records) -> list[str]:
 @pytest.mark.parametrize("say_after, told", [(30.0, 0), (0.1, 1)])
 def test_a_database_that_stays_locked_is_named(path, monkeypatch, caplog, say_after, told):
     monkeypatch.setattr(_when_free, "SAY_AFTER", say_after)
+    count_the_turns(monkeypatch)
     with closing(_locked(path)), caplog.at_level(logging.WARNING), pytest.raises(FlexToolConfigError) as error:
         load_when_free(f"sqlite:///{path.as_posix()}", "s", wait=0.3)
     assert str(error.value) == "in.sqlite is in use by another program (waited 0.3 s): close it, or let it finish, and run the step again."
@@ -43,12 +44,8 @@ def test_a_database_that_stays_locked_is_named(path, monkeypatch, caplog, say_af
 
 def test_a_database_that_becomes_free_is_read(path, monkeypatch, caplog):
     monkeypatch.setattr(_when_free, "SAY_AFTER", 0.1)
-    with closing(_locked(path)) as other:
-        release = threading.Timer(0.5, other.execute, ["ROLLBACK"])
-        release.start()
-        with caplog.at_level(logging.WARNING):
-            data = load_when_free(path, "s", wait=60.0, classes=["node"])
-        release.join()
+    with closing(_locked(path)) as other, when_told(lambda: other.execute("ROLLBACK")), caplog.at_level(logging.WARNING):
+        data = load_when_free(path, "s", wait=60.0, classes=["node"])
     assert list(data.entities("node")) == [("west",)] and len(_wait_told(caplog.records)) == 1
 
 
@@ -57,22 +54,9 @@ def test_another_error_is_that_of_the_loader(path):
         load_when_free(path, "no_such", wait=0.1)
 
 
-class _Clock:
-    """The time of ``Waiting``, which goes on only in the attempts and the pauses."""
-
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def monotonic(self) -> float:
-        return self.now
-
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
-
-
 def _turns(monkeypatch, wait, lasting) -> tuple[list[float], float]:
     """The turns of a wait on a database that stays locked, and the time of its end; the *n*-th attempt lasts *lasting(n, turn)*."""
-    clock, turns = _Clock(), []
+    clock, turns = Clock(), []
     monkeypatch.setattr(_when_free, "time", clock)
 
     def attempt(seconds: float) -> None:

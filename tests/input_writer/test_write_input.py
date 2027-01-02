@@ -48,6 +48,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.left_journal import JournalLeftError, journal_of
 from tests.db_utils import database_rows, new_db
+from tests.input_data._waits import count_the_turns, when_told
 
 WEST = ("west",)
 MODEL = {"entities": [("node", "west"), ("model", "m")]}
@@ -267,7 +268,8 @@ def test_an_error_after_the_commit_is_no_failed_write(db, monkeypatch, caplog):
     can_be_renamed(db)
 
 
-def test_a_locked_file_is_named_and_a_write_waits_for_it(db):
+def test_a_locked_file_is_named_and_a_write_waits_for_it(db, monkeypatch):
+    monkeypatch.setattr(_when_free, "SAY_AFTER", 0.1)
     holder = sqlite3.connect(db, isolation_level=None, check_same_thread=False)
     try:
         holder.execute("BEGIN IMMEDIATE")
@@ -278,10 +280,8 @@ def test_a_locked_file_is_named_and_a_write_waits_for_it(db):
             "calib.sqlite is in use by another program (waited 0.5 s): close it, or let it finish, and run the step again.  "
             "It was not changed.")
         assert digest(db) == before
-        release = threading.Timer(0.3, holder.execute, ["ROLLBACK"])
-        release.start()
-        assert write_input(db, [west("inflow", 1.0)], "released", wait=5).changed == 1
-        release.join()
+        with when_told(lambda: holder.execute("ROLLBACK")):
+            assert write_input(db, [west("inflow", 1.0)], "released", wait=60).changed == 1
     finally:
         holder.close()
     can_be_renamed(db)
@@ -290,6 +290,7 @@ def test_a_locked_file_is_named_and_a_write_waits_for_it(db):
 def test_a_reader_at_the_time_of_the_commit_is_waited_for_too(db, monkeypatch, caplog):
     """A running read lets the write begin and stops its commit; a wait that may last longer says so."""
     monkeypatch.setattr(_when_free, "SAY_AFTER", 0.2)
+    count_the_turns(monkeypatch)
     reader = sqlite3.connect(db, isolation_level=None, check_same_thread=False)
     try:
         reader.execute("BEGIN")

@@ -23,6 +23,7 @@ from flextool.source_kinds import NODAL, file_state, is_nodal_file, kind_of_file
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
 from tests.input_data._nodal import PROPERTY, WRITER, change, needs_nodal_db, read_by_flextool, stopped_writer
+from tests.input_data._waits import count_the_turns, when_told
 from tests.input_data.nodal_files.case import rows
 
 nodal_db = needs_nodal_db()
@@ -380,11 +381,10 @@ def test_what_an_address_cannot_ask_of_a_nodal_db_file_is_refused(file, address,
         load_input(f"sqlite:///{file}{address}", **options)
 
 
-def test_a_file_that_becomes_free_is_read(file, writer):
-    release = threading.Timer(0.5, writer.stdin.close)
-    release.start()
-    assert load_when_free(file, "up", wait=60.0).scenario == "up"
-    release.join()
+def test_a_file_that_becomes_free_is_read(file, writer, monkeypatch):
+    monkeypatch.setattr(_when_free, "SAY_AFTER", 0.1)
+    with when_told(writer.stdin.close):
+        assert load_when_free(file, "up", wait=60.0).scenario == "up"
 
 
 def test_the_file_is_free_after_a_load_and_after_an_error(file):
@@ -469,6 +469,7 @@ def test_a_second_read_goes_on_when_the_first_has_ended(file):
 def test_the_wait_for_a_read_of_this_program_can_be_stopped_and_names_no_other_program(file, monkeypatch, caplog):
     """What :func:`load_when_free` says and does, whichever lock the read waits for."""
     monkeypatch.setattr(_when_free, "SAY_AFTER", 0.2)
+    count_the_turns(monkeypatch)
     asked_to_stop = iter([None, "the window closes"])
     with read_by_flextool(file), pytest.raises(_when_free.WaitStopped) as stopped:
         load_when_free(file, "up", wait=_when_free.Wait(60.0, lambda: next(asked_to_stop)))
