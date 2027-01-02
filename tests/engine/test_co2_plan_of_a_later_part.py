@@ -189,3 +189,28 @@ def test_solves_with_gaps_in_their_time(tmp_path_factory, upper, lower, lacks):
     nested = list(run().values())
     assert [_coal(s) for s in nested] == pytest.approx([4.0, 4.0], abs=1e-6)
     assert _of_group(nested[1:], "p_co2_plan_quota_annual") == pytest.approx([4.0], abs=1e-6)
+
+
+@pytest.mark.parametrize("gaps_in, stops", [("p1", False), ("p2", True)], ids=["no_cap", "capped"])
+def test_gaps_matter_only_in_a_period_with_a_cap(tmp_path_factory, gaps_in, stops):
+    """U lacks t4-t5 of one of its two periods.  The cap is for p2 only: 8 t.  Demand 9 MWh a period, of which 2 in t7-t8, where clean power
+    can run.  With the gaps in p1 the plan for p2 holds: all of it, 7 + 1 t in 4 rolls.  p1 has no limit, 9 t."""
+    def run():
+        periods = {"years_represented": _map({"p1": 1.0, "p2": 1.0}, "period")}
+        both = api.Array(["p1", "p2"])
+        return _run(tmp_path_factory, first=2.0, top=["U"], timesets={"all": ("t1", 8, None)}, solves={
+            "U": {**periods, "period_timeset": _map({p: "gaps" if p == gaps_in else "all" for p in ("p1", "p2")}, "period"),
+                  "contains_solves": api.Array(["L"]), "realized_periods": api.Array([]), "plans_to_lower_solve_periods": both},
+            "L": {**periods, **ROLLS, "period_timeset": _map({"p1": "all", "p2": "all"}, "period"), "realized_periods": both}},
+            entities=[("group", "g"), ("group__node", ("g", "mine")), ("timeset", "gaps")],
+            values=[("timeset", "gaps", "timeline", "tl"), ("timeset", "gaps", "timeset_duration", _map({"t1": 3.0, "t6": 3.0}, "time")),
+                    ("node", "e", "inflow", _map({f"t{i}": -1.5 if i < 3 else -1.0 for i in range(1, 9)}, "time")),
+                    ("unit", "clean", "availability", _map({f"t{i}": float(i > 6) for i in range(1, 9)}, "time")),
+                    ("group", "g", "co2_method", "annual"), ("group", "g", "co2_max_annual", _map({"p1": float("inf"), "p2": CAP}, "period")),
+                    ("group", "g", "co2_max_nested_method", "cap_from_upper_level")])
+    if stops:
+        with pytest.raises(FlexToolConfigError, match="CO2 plan for p2 to solve.*'U' does not hold t4 of p2 and 1 more"):
+            run()
+        return
+    _u, *rolls = run().values()
+    assert [_coal(s) for s in rolls] == pytest.approx([3.0, 2.0, 2.0, 2.0, 3.0, 2.0, 2.0, 1.0], abs=1e-6)

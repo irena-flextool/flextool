@@ -20,7 +20,7 @@
   start and end at the same time in a period, but one of them leaves out hours in between, for example an investment solve with two weeks of a month above a dispatch of the whole month.  Such models ran until now, with wrong
   results: a plan for half of the hours gave the dispatch half of `co2_max_annual`, and demand was not met.
   - *What you do*: the message names the first time step that is missing.  Give both solves the same hours of the period (their time steps can differ in length), or set `co2_max_nested_method` to *evenly_over_time*.
-  - Two solves that leave out the same hours run as before.
+  - Two solves that leave out the same hours run as before, and so do gaps in a period without a limit (`co2_max_annual` `inf`).
 - **A rolling solve with forecasts weighed its look-ahead too much in a period that it shares with another solve** (since 4.8.0).  Affected are models in which several solves realize parts of one period, and one of them has
   `solve_mode` *rolling_window*, `stochastic_branches` and `dispatch_realization_method` *within_solve*.  In each roll the steps that it realizes counted as a part of the whole period, but the forecasts after them as a part
   of the shorter time that this solve holds.  Example: the solve holds half of the period; a MWh in the forecasts then cost twice as much as a MWh in the steps before them.

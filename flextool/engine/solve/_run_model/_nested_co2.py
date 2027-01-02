@@ -30,6 +30,7 @@ A row of ``co2_max_annual`` has ``above`` and ``rounding`` too, of U's plan for 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 import polars as pl
 
@@ -140,6 +141,8 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
         return
     upper = _upper_steps(parent, active_time_lists, time_index)
     _check_span(state=state, solve_periods=[d for d in solve_periods if d in in_plan],
+                capped=lambda d: bool({g for g in total_groups if d in planned.get(g, {})} or _period_capped(
+                    getattr(state, "input_source", None), {g for g in period_groups if d in planned.get(g, {})}, [d])),
                 complete_solve_name=complete_solve_name, parent_complete=parent_complete, upper=upper,
                 complete_active_time_list=complete_active_time_list, time_index=time_index, warned=warned,
                 stochastic=bool((state.solve.stochastic_branches or {}).get(parent_complete)))
@@ -243,13 +246,14 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
     _put(provider, rows)
 
 
-def _check_span(*, state, solve_periods: list, complete_solve_name: str, parent_complete: "str | None",
+def _check_span(*, state, solve_periods: list, capped: Callable[[str], bool], complete_solve_name: str, parent_complete: "str | None",
                 upper: list, complete_active_time_list: dict, time_index, warned: set,
                 stochastic: bool = False) -> None:
     """Raise once per solve when U's steps of a planned period do not cover the same hours of the same base timeline
     as the solve's complete steps of it: the plan cannot be placed on the solve's time (another timeline), the
     solve holds only part of the period (a chain of solves that splits it), or one of them holds a sample of the other's
-    hours, so that the plan is for another amount of time.  The same gaps in both are fine."""
+    hours, so that the plan is for another amount of time.  The same gaps in both are fine, and so is any time in a period without a
+    limit that follows the plan (*capped*: a finite ``co2_max_annual`` there, or a ``co2_max_cumulative``)."""
     if ("co2_span", complete_solve_name) in warned:
         return
     warned.add(("co2_span", complete_solve_name))
@@ -259,8 +263,9 @@ def _check_span(*, state, solve_periods: list, complete_solve_name: str, parent_
         steps = complete_active_time_list.get(d) or []
         mine = _time(time_index.span(d, str(step.timestep), step.duration) for step in steps)
         theirs = _time(u[:4] for u in rows)
-        if not mine or mine != theirs:
-            bad.append(d)
+        if mine and mine == theirs or not capped(d):
+            continue
+        bad.append(d)
         if {at[:2] for at in mine} == {at[:2] for at in theirs}:    # one timeline: name the first step that one of them lacks
             for name, lacks in ((parent_complete, mine - theirs), (complete_solve_name, theirs - mine)):
                 if lacks:
