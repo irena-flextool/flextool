@@ -865,8 +865,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
     ),
     WarningSpec(
         code="W-0561",
-        message="solve '{solve}' runs its periods as {used}; its {parameter} has {given} "
-                "(from a 3.x workbook: import again)",
+        message="solve '{solve}' runs its periods as {used}; its {parameter} has {given}",
         title="A map has the periods in another order than the run",
         topic=_SOLVES,
         entityless=True,
@@ -876,10 +875,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "`plans_to_lower_solve_periods`), and `period_timeset` where they do not contradict it. The named map has the periods in "
             "another order, which the run does not use. The debug log gives both orders in full.\n\n"
             "**How to fix:** if the run has the order of time, put the periods of the map in the same order. If not, list the periods in "
-            "the order of time in the period arrays.\n\n"
-            "**If the database was imported from a FlexTool 3.x workbook**, import the workbook again, or put the arrays in the order of "
-            "time. FlexTool 4.8.4 and 4.9.0 put the periods of `period_timeset` in the order of time, but left the arrays in the order "
-            "of the sheet. The run now follows the arrays, so its results can be wrong although those of the earlier versions were right."
+            "the order of time in the period arrays."
         ),
     ),
     WarningSpec(

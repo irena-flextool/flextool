@@ -94,9 +94,7 @@ def _warn_map_order(solve: str, parameter: str, used: list[str], given: list[str
         "W-0561", solve=solve, parameter=parameter, used=_short(used), given=_short(given), details=(
             f"solve '{solve}': {parameter} has the periods in the order {', '.join(given)}; the run has them in the order "
             f"{', '.join(used)}. If this is the order of time, put {parameter} in the same order; if not, list them in the order of "
-            f"time in the period arrays of the solve ({', '.join(PERIOD_ARRAYS)}). If the database was imported from a FlexTool 3.x "
-            "workbook, import the workbook again: the import of FlexTool 4.8.4 and 4.9.0 could leave the arrays in the order of the "
-            "sheet."))
+            f"time in the period arrays of the solve ({', '.join(PERIOD_ARRAYS)})."))
 
 
 def _warn_solves_differ(orders: Mapping[str, Sequence[str]]) -> None:
