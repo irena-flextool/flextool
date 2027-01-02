@@ -29,7 +29,7 @@ Modules, by topic:
 - ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps, per-period price
   ladders without a period of the solves that run.
 - ``_network``: groups, nodes and connections (capacity margin, group limits and memberships, node connections,
-  connection node pairs, units of measure, connection delay and start-up, reserves, ladder methods).
+  connection node pairs, units of measure, unit and connection delay, connection start-up, reserves, ladder methods).
 - ``_processes``: unit inputs (min-load and piecewise efficiency, whole units, start-up inputs, input shares,
   output minimum coefficients, zero conversion coefficients).
 - ``_names``: entity and solve names the model cannot carry (``,``, quotes; file-name rules for solves; a unit and a
@@ -62,6 +62,7 @@ from flextool.input_derivation._validators._network import (
     node_units_of_measure as node_units_of_measure,
     validate_capacity_margin_groups,
     validate_connection_delay,
+    validate_unit_delay,
     validate_connection_node_memberships,
     validate_connection_nodes,
     validate_connection_startup as validate_connection_startup,
@@ -109,6 +110,7 @@ __all__ = [
     "warn_node_connections",
     "validate_units_of_measure",
     "validate_connection_delay",
+    "validate_unit_delay",
     "validate_unit_input_shares",
     "validate_min_share_of_min_load",
     "validate_node_inflow_not_period",

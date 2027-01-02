@@ -22,6 +22,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import (
     CHP, CHP_CHAIN, COAL, b64, demand, flow, make_db, no_ratio_constraint,
@@ -173,6 +174,12 @@ def test_a_delay_of_zero_is_no_delay(tmp_path_factory) -> None:
         steps.append(list(run(tmp_path_factory, url, scen).values())[-1])
     assert_same_lp(*steps)
     assert steps[1].flex_data.process_delayed is None
+
+
+def test_a_negative_delay_is_an_input_error(tmp_path_factory) -> None:
+    """Before, the check of the delay tables stopped the run ("no delay durations")."""
+    with pytest.raises(FlexToolConfigError, match=rf"unit '{CHP}': delay is -1 h\. A delay cannot be negative"):
+        _solve(tmp_path_factory, "dly_negative", b64(-1.0, "float"))
 
 
 @pytest.mark.parametrize("kind", ["constant", "map"])

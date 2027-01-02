@@ -269,15 +269,29 @@ def replaced_rolls(solves: Sequence[str], overlaps: Iterable[DispatchOverlap], r
 def replaced_rolls_lines(gone: Collection[str], overlaps: Iterable[DispatchOverlap], parent_roll: Mapping[str, str | None],
                          complete_solve: Mapping[str, str]) -> list[str]:
     """The lines of the log for the rolls of :func:`replaced_rolls`: one per dispatch solve, the solve that contains it and the
-    solve that dispatches the time instead, then one per containing solve that has rolls among them."""
-    def named(solve: str) -> str:
-        above = parent_roll.get(solve)
-        return f"'{complete_solve[solve]}'" + ("" if above is None else f" in '{complete_solve[above]}'")
+    solve that dispatches the time instead, then one per containing solve that has rolls among them.  Where that gives both solves of a line
+    the same name, they are named up to the level at which they differ."""
+    def named(solve: str, levels: int = 2) -> str:
+        names, at = [], solve
+        while at is not None and len(names) < levels:
+            names.append(f"'{complete_solve[at]}'")
+            at = parent_roll.get(at)
+        return " in ".join(names)
+
+    def both(earlier: str, later: str) -> tuple[str, str]:
+        levels, found = 2, (named(earlier), named(later))
+        while found[0] == found[1]:
+            levels += 1
+            more = named(earlier, levels), named(later, levels)
+            if more == found:       # no level above
+                break
+            found = more
+        return found
 
     lost: dict[tuple[str, str], list[DispatchOverlap]] = {}
     for overlap in overlaps:
         if overlap.earlier_solve in gone:
-            lost.setdefault((named(overlap.earlier_solve), named(overlap.later_solve)), []).append(overlap)
+            lost.setdefault(both(overlap.earlier_solve, overlap.later_solve), []).append(overlap)
     lines = []
     for (earlier, later), records in lost.items():
         rolls = len({overlap.earlier_solve for overlap in records})

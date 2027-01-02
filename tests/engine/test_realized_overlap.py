@@ -548,6 +548,16 @@ def test_the_log_names_the_rolls_that_are_left_out():
         "Not solved: 1 roll of solve 's3', because all the rolls in it are left out"]
 
 
+def test_the_log_names_enough_levels_to_tell_the_solves_apart():
+    """t1 and t2 both contain mid, which contains dp."""
+    parent = {"t1_0": None, "mid_0": "t1_0", "dp_0": "mid_0", "dp_1": "mid_0", "t2_0": None, "mid_1": "t2_0", "dp_2": "mid_1"}
+    complete = {solve: solve.split("_")[0] for solve in parent}
+    overlaps = [DispatchOverlap("dp_0", "dp_2", "q", 2), DispatchOverlap("dp_1", "dp_2", "q", 1)]
+    assert replaced_rolls_lines({"dp_0", "dp_1", "mid_0"}, overlaps, parent, complete) == [
+        "Not solved: 2 rolls of solve 'dp' in 'mid' in 't1' (q), because solve 'dp' in 'mid' in 't2' dispatches the same time later",
+        "Not solved: 1 roll of solve 'mid' in 't1', because all the rolls in it are left out"]
+
+
 def test_a_roll_that_keeps_a_part_of_its_time_stays():
     """a_1 has the end of p, which nobody else realizes, and the start of q."""
     parent = {"s1": None, "a_0": "s1", "a_1": "s1", "a_2": "s1", "s2": None, "a_3": "s2"}
