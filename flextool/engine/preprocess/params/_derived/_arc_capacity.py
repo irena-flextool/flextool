@@ -30,7 +30,7 @@ from flextool.engine.preprocess.params._derived._process_method import (
     process_indirect_set,
     process_output_flows,
 )
-from flextool.engine.preprocess.params._derived._delay import _delay_distributions_from_source
+from flextool.engine.preprocess.params._derived._delay import delay_weights
 from flextool.input_derivation._method_constants import METHOD_INDIRECT
 
 
@@ -149,15 +149,8 @@ def _delay_fuel_factor_lf(source: "InputSource") -> pl.LazyFrame:
     """
     empty = pl.LazyFrame(schema={"p": schema_dtype(_enums, "p"),
                                  "delay_factor": pl.Float64})
-    dist = _delay_distributions_from_source(source)
-    if dist is None:
-        return empty
-    weighted, single, processes = dist
-    max_w: dict[str, float] = {p: 1.0 for p, _ in single}
-    for (p, _), w in weighted.items():
-        max_w[p] = max(max_w.get(p, 0.0), w)
-    factors = {p: 1.0 / w for p, w in max_w.items()
-               if p in processes and w > 0.0}
+    largest = {p: max(weights.values()) for p, weights in delay_weights(source).items()}
+    factors = {p: 1.0 / w for p, w in largest.items() if w > 0.0}
     if not factors:
         return empty
     return (pl.LazyFrame({"p": list(factors),

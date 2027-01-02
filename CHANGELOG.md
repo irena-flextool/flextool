@@ -55,6 +55,8 @@
   - *What you saw*: too little investment and higher costs, without a message; or no solution, with a `cumulative_min_capacity` in the later period.
   - *What changes*: such models can build up to the maximum of the period in which the capacity comes online.  That also holds where the solve does not invest in that period, so a lower maximum there now limits the investment.
   - Models with a constant maximum or without a lead time give the same results as before.
+- **A constant `delay` on one unit beside a map of delays on another stopped the run** (since 4.0.0) with `could not convert string to float: 'None'`.  Each unit's `delay` is now read by itself.  Before, a map with one delay of weight 1
+  in place of the constant was the way around it; it gives the same results.
 
 ## Unreleased (4.10.0)
 
