@@ -32,6 +32,7 @@ from flextool.engine.model._common import (
     _entities_of_kind,
     _entity_rows,
     _has_rows,
+    _period_branch_pairs,
     _var_view,
     branch_periods_inherit,
     chain_prior,
@@ -402,6 +403,27 @@ def _eq_min_divest_total(b: _Build) -> None:
         )
 
 
+def _online_only(d, decided: pl.DataFrame) -> pl.DataFrame:
+    """``[e, d]``: the periods in which investments of the solve come online and in which it cannot invest (none without a construction lead
+    time).
+
+        { (e,d) ∈ edd_invest_commission : e ∈ decided, no (e,δ) ∈ decided with label(δ) = label(d) }
+
+    ``decided`` is ``ed_invest_cumulative``.  A period label whose forecasts are in the set is left out: the decisions, the retirements and the
+    capacity are those of the forecasts."""
+    online = d.edd_invest_commission
+    if not _has_rows(online):
+        return decided.clear()
+    labels = dict(pairs.select("br", "anchor").iter_rows()) if (pairs := _period_branch_pairs(d)) is not None else {}
+    label = pl.col("d").cast(pl.Utf8).replace(labels).alias("label")
+    decided, online = align_join_dtypes(decided, online.select("e", "d").unique(maintain_order=True), ["e", "d"])
+    online = (online.join(decided, on="e", how="semi").with_columns(label)
+              .join(decided.with_columns(label), on=["e", "label"], how="anti"))
+    forecasts = online.filter(pl.col("d").cast(pl.Utf8) != pl.col("label")).select("e", "label").unique()
+    return (online.join(forecasts.rename({"label": "of"}), left_on=["e", pl.col("d").cast(pl.Utf8)], right_on=["e", "of"], how="anti")
+            .select("e", "d").sort("e", "d"))
+
+
 def _eq_cumulative_capacity(b: _Build) -> None:
     """{max,min}Cumulative_capacity_{p,n}: total capacity of an entity per period, from above and below."""
     d = b.d
@@ -409,23 +431,27 @@ def _eq_cumulative_capacity(b: _Build) -> None:
     if not _has_rows(idx) or not _has_rows(edd):
         return
     existing = b.cap.existing_mw_e
+    online = _online_only(d, idx)
 
     # ─── EQ. ─── {max,min}Cumulative_capacity_{p,n} ──────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # invested[p,d] · unitsize[p]
     #   − retired[p,d] · unitsize[p]
-    #   ≤ cumulative_max_capacity[p,d] − existing[p,d]        (maxCumulative_capacity_p)
-    #   ≥ cumulative_min_capacity[p,d] − existing[p,d]        (minCumulative_capacity_p)
-    #   max: ∀ (p,d) ∈ ed_invest_cumulative ∩ v_invest_p entities, p ∈ authors(cumulative_max_capacity) —
+    #   ≤ cumulative_max_capacity[p,d] − existing[p,d]                   (maxCumulative_capacity_p, (p,d) ∈ ed_invest_cumulative)
+    #   ≤ max(cumulative_max_capacity[p,d] − existing[p,d], 0)           (maxCumulative_capacity_p, (p,d) ∈ online)
+    #   ≥ cumulative_min_capacity[p,d] − existing[p,d]                   (minCumulative_capacity_p)
+    #   max: ∀ (p,d) ∈ (ed_invest_cumulative ∪ online) ∩ v_invest_p entities, p ∈ authors(cumulative_max_capacity) —
     #        a period the author's own map leaves out is a configuration error (FA-12), not "no limit";
     #        a period whose cumulative_max_capacity is inf has no row (no limit there)
-    #   ed_invest_cumulative: the investment periods of the solve, and the periods in which its investments with a
-    #   construction lead time come online (_derived._invest_apply._add_online_cumulative)
+    #   ed_invest_cumulative: the investment periods of the solve
+    #   online: the other periods in which its investments with a construction lead time come online (_online_only)
     #   min: ∀ (p,d) ∈ ed_invest_cumulative ∩ v_invest_p entities ∩ cumulative_min_capacity.frame
     #   _n: the node analogue with v_invest_n / v_divest_n and state_unitsize[n].
     # Keeps the capacity of an entity in a period (existing + invested and still alive − every
     # retirement up to and including d, #29, processes and storage nodes) within its cumulative
     # limits, MW (MWh for storage nodes).  Existing capacity is a constant on the right-hand side.
+    # In the online periods the solve cannot invest, and what stands there already may be out of its reach (still in construction, or to
+    # be retired periods too early): the row holds the new capacity only and is met when nothing is built, and there is no minimum.
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     for name, sense, cap, var, divest, axis, param_name in (
@@ -439,7 +465,11 @@ def _eq_cumulative_capacity(b: _Build) -> None:
         unitsize = _unitsize(d, axis)
         if cap is None or var is None or unitsize is None:
             continue
+        new_only = _on_var_axis(online, axis, var) if sense == "<=" else online.clear()
         all_rows = _on_var_axis(idx, axis, var)
+        if new_only.height > 0:
+            new_only = new_only.select(pl.col(c).cast(dtype) for c, dtype in all_rows.schema.items())
+            all_rows = pl.concat([all_rows, new_only])
         if all_rows.height == 0:
             continue
         cap_frame = cap.frame.rename({"e": axis})
@@ -492,7 +522,10 @@ def _eq_cumulative_capacity(b: _Build) -> None:
                 lhs["extended"] = Where(ext * unitsize, ext_rows)
         rhs: dict = {"cap": drop_no_limit_rows(Param((axis, "d"), cap_frame), "upper")}
         if existing is not None:
-            rhs["minus_existing"] = -Param((axis, "d"), existing.frame.rename({"e": axis}))
+            counted = existing.frame.rename({"e": axis})
+            if new_only.height > 0:
+                counted = _at_most_the_maximum(counted, new_only, cap_frame, axis)
+            rhs["minus_existing"] = -Param((axis, "d"), counted)
         b.m.add_cstr(
             name,
             over      = rows,
@@ -500,6 +533,15 @@ def _eq_cumulative_capacity(b: _Build) -> None:
             lhs_terms = lhs,
             rhs_terms = rhs,
         )
+
+
+def _at_most_the_maximum(existing: pl.DataFrame, rows: pl.DataFrame, cap: pl.DataFrame, axis: str) -> pl.DataFrame:
+    """``existing`` (``[axis, d, value]``) with min(existing, cap) in the ``rows`` (``[axis, d]``), so that cap − existing is not below 0 there."""
+    keys = [axis, "d"]
+    rows, most = align_join_dtypes(rows.select(keys), cap.select(*keys, most="value"), keys)
+    existing, most = align_join_dtypes(existing, rows.join(most, on=keys, how="inner"), keys)
+    return (existing.join(most, on=keys, how="left", maintain_order="left")
+            .with_columns(value=pl.min_horizontal("value", "most")).drop("most"))
 
 
 def _eq_group_entity_period(b: _Build) -> None:

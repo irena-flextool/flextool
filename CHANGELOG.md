@@ -50,14 +50,16 @@
   - The import of FlexTool 3.x workbooks puts the period arrays in the order of time, as it does with the maps since 4.8.4.  Import a workbook again if 4.8.4 to 4.10.0 warned that the periods of its solves do not ascend.
   - Models whose maps and arrays have the same order give the same results as before.
 - **`invest_method` *cumulative_limits* with a `construction_lead_time`: an investment was held to the maximum of the wrong period** (since 4.1.0).  Affected are units, connections and storages.  An investment could not be larger
-  than the `cumulative_max_capacity` of the period in which it is decided, and where the solve cannot invest in the period in which it comes online, the limits of that period did not count.  Example: a maximum of 0 in p2020
+  than the `cumulative_max_capacity` of the period in which it is decided, and where the solve cannot invest in the period in which it comes online, the maximum of that period did not count.  Example: a maximum of 0 in p2020
   and 100 MW in p2025, and a lead time of 5 years.  Nothing could be decided in p2020, so there was no capacity in p2025.
-  - *What you saw*: too little investment and higher costs, without a message; or no solution, with a `cumulative_min_capacity` in the later period; or more capacity than the maximum of a period in which the solve cannot invest.
-  - *What changes*: `cumulative_max_capacity` and `cumulative_min_capacity` hold for all the capacity that stands in the period in which an investment comes online, existing capacity included.
-  - *What you do*: a period map of these parameters needs a value for the periods in which investments of the solve come online too.  Without one the run stops with an error that names them.  `inf` is no maximum, 0 no minimum.
+  - *What you saw*: too little investment and higher costs, without a message; or more capacity than the maximum of a period in which the solve cannot invest.
+  - *What changes*: an investment is held to the maximum of the period in which it comes online.  Where the solve cannot invest in that period, the maximum limits the new capacity (built minus retired) to what it leaves beside
+    existing capacity.  Existing capacity above the maximum can stay there, and there is no minimum.  In the periods in which the solve can invest, both limits hold for all the capacity, as before.
+  - *What you do*: a period map of `cumulative_max_capacity` needs a value for the periods in which investments of the solve come online too.  Without one the run stops with an error that names them.  `inf` is no maximum.
   - Models without a lead time give the same results as before, and so do the limits of groups.
 - **A constant `delay` on one unit beside a map of delays on another stopped the run** (since 4.0.0) with `could not convert string to float: 'None'`.  Each unit's `delay` is now read by itself.  Before, a map with one delay of weight 1
   in place of the constant was the way around it; it gives the same results.
+- **A negative constant `delay` of a unit stops the run with an input error** that names the unit.  Before, it stopped with an internal message about missing delay durations.
 - **A solve that holds time that an earlier solve has realized: an error with a limit per period, else a warning.**  Affected are sequences in the `solves` of a model in which a later solve holds a period that an earlier one has
   realized, and does not realize it itself.  With a finite `co2_max_annual` or `price_ladder_annual`, or a *period_total* user constraint, in that period, the run now stops before the first solve.  The limit counted the time twice:
   with a cap of 4380 t and nothing emitted in p1, the next solve could plan 8760 t there, and base its storage use and investments on it.

@@ -347,31 +347,13 @@ def _apply_lead_time_sets(flex_data: object,
     """``flex_data.edd_invest_commission`` / ``edd_invest_in_construction`` / ``e_construction_lead_time`` (``[e, L]``,
     the longest lead time of the entity's decisions) of a solve where some investment decision has a construction
     lead time (offered or not); all ``None`` otherwise, so the model keeps the formulation without lead times.
-    ``ed_invest_cumulative`` gets the periods in which investments come online (:func:`_add_online_cumulative`).
 
     Then checks the period maps of the investment limits against the periods in which the solve's
     investments start to operate (:func:`._direct.require_invest_period_coverage`)."""
     _set_lead_time_sets(flex_data, source, active_solve, ed_inv, commission_lf, period_in_use, workdir,
                         lineage=lineage)
-    _add_online_cumulative(flex_data)
     from flextool.engine.preprocess.params._direct import require_invest_period_coverage
     require_invest_period_coverage(source, flex_data, active_solve)
-
-
-def _add_online_cumulative(flex_data: object) -> None:
-    """Add to ``ed_invest_cumulative`` (the rows of the cumulative capacity limits; from the emit, the investment periods of the
-    solve) the periods in which the investments with a construction lead time start to operate::
-
-        ed_invest_cumulative ∪ { (e, d_c) : (e, d, d_c) ∈ ed_invest_commission, e ∈ ed_invest_cumulative.e }
-
-    The solve may be unable to invest in such a period, but what stands there is what it decides."""
-    rows, commission = getattr(flex_data, "ed_invest_cumulative", None), getattr(flex_data, "ed_invest_commission", None)
-    if rows is None or rows.height == 0 or commission is None:
-        return
-    rows, online = align_join_dtypes(rows, commission.select("e", d="d_c"), ["e", "d"])
-    online = online.join(rows, on="e", how="semi").unique(maintain_order=True).join(rows, on=["e", "d"], how="anti")
-    if online.height > 0:
-        flex_data.ed_invest_cumulative = pl.concat([rows, online])
 
 
 def _set_lead_time_sets(flex_data: object,

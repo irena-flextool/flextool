@@ -759,7 +759,7 @@ class FlexData:
 
     # ─── Cumulative / group-invest / min-invest (read by _cumulative_invest) ─
     # Sets
-    ed_invest_cumulative: pl.DataFrame | None = None               # (e, d) — cumulative-cap rows: invest periods, and those in which lead-time investments come online
+    ed_invest_cumulative: pl.DataFrame | None = None               # (e, d) — cumulative-cap rows
     group_entity: pl.DataFrame | None = None                       # (g, e)
     g_invest_total: pl.DataFrame | None = None                     # (g,)
     g_divest_total: pl.DataFrame | None = None                     # (g,)
