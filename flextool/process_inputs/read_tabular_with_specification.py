@@ -175,6 +175,12 @@ def _step_back(steps: List[Any]) -> Optional[Tuple[str, str]]:
     return next(((str(a), str(b)) for a, b in pairwise(steps) if natural_key(str(b)) < natural_key(str(a))), None)
 
 
+def _out_of_time_order(periods: List[Any]) -> Optional[List[int]]:
+    """The places of the *periods* of a sheet in the order of time, when that is not the order of the sheet."""
+    names = list(map(str, periods))
+    return None if ascends(names, decimals_only=True) else time_order(names)
+
+
 class TabularReader:
     """Reads CSV, Excel (.xlsx), or ODS (.ods) files using specification mappings.
 
@@ -558,6 +564,9 @@ class TabularReader:
 
             elif value_type == 'array':
                 values = [cell for _index, cell in cells]
+                if index_name == 'period' and (order := _out_of_time_order(values)):
+                    # As the maps of the same rows, below: the period arrays of a solve set the order of its periods.
+                    values = [values[at] for at in order]
                 self._write_parameter_value(db_map, col_name, lambda: Array(values, index_name=index_name), 'an array',
                                             table_name, mapping_name, errors, overrides)
 
@@ -590,9 +599,7 @@ class TabularReader:
                 if index_name == 'period':
                     # The model takes the order of the periods of a solve as
                     # their order in time.
-                    sheet_order = list(map(str, indexes))
-                    if not ascends(sheet_order, decimals_only=True):
-                        order = time_order(sheet_order)
+                    if order := _out_of_time_order(indexes):
                         indexes, values = [indexes[at] for at in order], [values[at] for at in order]
                         if table_name == 'solve_period':
                             solves = reordered.setdefault(tuple(dict.fromkeys(indexes)), [])

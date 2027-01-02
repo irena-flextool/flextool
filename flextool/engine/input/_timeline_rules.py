@@ -13,25 +13,28 @@ engine's reader (``_per_solve_sets.time_structure_from_source``) or the run's in
   entity, the one solve the solve parameters name.
 * **Rule 5a** -- a solve with no realized or invest periods uses its model's ``periods_available``.
 * **Rule 5b** -- a solve of the model (Rule 4's list, first model only) without ``period_timeset``, when exactly
-  one timeset has a block: that timeset for each of the solve's periods, invest periods first, then realized
-  periods (duplicates dropped; the CSV path keeps them, and every consumer reads the mapping as a set or
-  first-occurrence list).
+  one timeset has a block: that timeset for each of the solve's periods, the invest and the realized ones, in the
+  order of time (:func:`periods_without_map`).
 
 Contained (nested) solves and synthetic roll / nested sub-solve names are not covered by Rule 5b, so they get
 ``None`` unless they author a ``period_timeset``; their callers keep their own fallback.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from flextool.engine.input._period_order import PERIOD_ARRAYS, solve_order
 from flextool.input_data import ArrayValue, InputData, MapValue
 
 __all__ = [
     "SYNTHETIC_TIMESET",
     "TimeStructure",
     "rule5_model_solves",
+    "periods_without_map",
     "solve_period_timesets",
+    "solves_that_run",
     "time_structure",
 ]
 
@@ -56,9 +59,11 @@ class TimeStructure:
     timesets_with_duration: frozenset[str]
     #: Number of timelines with an authored ``timestep_duration``.
     n_timelines: int
-    #: ``solve.invest_periods`` / ``solve.realized_periods`` per solve (1-D arrays only).
+    #: ``solve.invest_periods`` / ``solve.realized_periods`` and the other two period arrays per solve (1-D arrays only).
     invest_periods: dict[str, list[str]] = field(default_factory=dict)
     realized_periods: dict[str, list[str]] = field(default_factory=dict)
+    realized_invest_periods: dict[str, list[str]] = field(default_factory=dict)
+    plans_to_lower_solve_periods: dict[str, list[str]] = field(default_factory=dict)
     #: ``model.periods_available`` per model.
     periods_available: dict[str, list[str]] = field(default_factory=dict)
     #: Solves named by some ``solve.contains_solves``.
@@ -99,9 +104,45 @@ def time_structure(data: InputData) -> TimeStructure:
         n_timelines=len(given("timeline", "timestep_duration")),
         invest_periods=arrays("solve", "invest_periods"),
         realized_periods=arrays("solve", "realized_periods"),
+        realized_invest_periods=arrays("solve", "realized_invest_periods"),
+        plans_to_lower_solve_periods=arrays("solve", "plans_to_lower_solve_periods"),
         periods_available=arrays("model", "periods_available"),
         contained_solves=frozenset(s for solves in arrays("solve", "contains_solves").values() for s in solves),
     )
+
+
+def solves_that_run(data: InputData, structure: TimeStructure) -> list[str]:
+    """The solves of the run as the database has them: ``model.solves`` (else Rule 4's choice, else every solve), the solves
+    that they contain at any depth, and the stages of a market design, in the order in which they are found."""
+    from flextool.engine.input._market_config import MARKET_DESIGN
+
+    def names(value: Any) -> list[str]:
+        """The solves of a text, an array or a map (its keys)."""
+        if isinstance(value, MapValue):
+            return [str(key) for key in value.indexes]
+        return [str(entry) for entry in (value.values if isinstance(value, ArrayValue) else [value]) if entry is not None]
+
+    def listed(parameter: str) -> dict[str, list[str]]:
+        return {stored.entity[0]: names(stored.value) for stored in data.values("solve", parameter)}
+
+    contained, stages, modes = listed("contains_solves"), listed("market_stages"), listed("solve_mode")
+    todo = ([s for _model, solves in structure.model_solves for s in solves]
+            or rule5_model_solves(structure)[1] or list(structure.solves))
+    seen: list[str] = []
+    while todo:
+        solve = todo.pop(0)
+        if solve not in seen:
+            seen.append(solve)
+            todo += contained.get(solve, [])
+            if modes.get(solve) == [MARKET_DESIGN]:
+                todo += stages.get(solve, [])
+    return seen
+
+
+def periods_without_map(solve: str, arrays: Mapping[str, Sequence[str]], available: Sequence[str]) -> list[str]:
+    """Rule 5b: the periods of a solve without ``period_timeset``, its invest and its realized ones, in the order of time
+    (:func:`~flextool.engine.input._period_order.solve_order` of its *arrays* and the model's *available* periods)."""
+    return solve_order(f"solve '{solve}'", [*arrays["invest_periods"], *arrays["realized_periods"]], arrays, available)
 
 
 def rule5_model_solves(ts: TimeStructure) -> tuple[str | None, list[str]]:
@@ -139,9 +180,9 @@ def solve_period_timesets(solve: str, ts: TimeStructure) -> list[tuple[str, str]
         with_block = candidates if ts.n_timelines == 1 else []
     if len(with_block) != 1:
         return None
-    periods = list(dict.fromkeys(ts.invest_periods.get(solve, []) + ts.realized_periods.get(solve, [])))
-    if not periods:
-        periods = list(dict.fromkeys(ts.periods_available.get(model, [])))
+    available = ts.periods_available.get(model, [])
+    periods = (periods_without_map(solve, {name: getattr(ts, name).get(solve, []) for name in PERIOD_ARRAYS}, available)
+               or list(dict.fromkeys(available)))
     if not periods:
         return None
     return [(d, with_block[0]) for d in periods]

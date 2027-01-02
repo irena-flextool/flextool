@@ -234,7 +234,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          "years_represented counted as a whole year in the discounting of the periods after it; a "
          "years_represented map that listed the periods out of the solve's period order (or an unused "
          "period before a used one) discounted the investments in the period order and the operations in "
-         "the map order, also in a single solve, and now both in the map order. Where only the "
+         "the map order, also in a single solve, and now both in one order. Where only the "
          "investments were discounted from the run start (hand-written solves with the whole "
          "years_represented map), the balance between investment and operating costs was wrong and "
          "decisions change; otherwise the objectives, investment duals and CO2 cap prices of later solves"

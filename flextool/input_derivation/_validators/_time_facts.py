@@ -122,13 +122,8 @@ def solve_facts(data: InputData, structure: TimeStructure) -> SolveFacts:
     A solve invests when it has ``invest_periods`` and does not roll: a rolling solve builds no investment and no
     capacity margin (``_recursive_solve._warn_if_rolling_carries_invest``)."""
     from flextool.engine.input._market_config import MARKET_DESIGN
-    from flextool.engine.input._timeline_rules import rule5_model_solves
+    from flextool.engine.input._timeline_rules import solves_that_run
     from flextool.engine.preprocess._reduce_detail import system_parts
-
-    def listed(parameter: str) -> dict[str, list[str]]:
-        """``{solve: names}`` of a parameter given as one text, an array or a map (its outer keys)."""
-        return {entity[0]: _keys(value) if isinstance(value, MapValue) else _leaves(value)
-                for entity, _, value in rows(data.values("solve", parameter))}
 
     def methods(parameter: str) -> dict[str, str]:
         """``{solve: method}``, the default where the solve has none."""
@@ -137,18 +132,7 @@ def solve_facts(data: InputData, structure: TimeStructure) -> SolveFacts:
         return out | {entity[0]: str(value) for entity, _, value in rows(data.values("solve", parameter))}
 
     modes = methods("solve_mode")
-    contained, stages = listed("contains_solves"), listed("market_stages")
-    todo = ([s for _model, solves in structure.model_solves for s in solves]
-            or rule5_model_solves(structure)[1] or list(structure.solves))
-    seen: list[str] = []
-    while todo:
-        solve = todo.pop(0)
-        if solve not in seen:
-            seen.append(solve)
-            todo += contained.get(solve, [])
-            if modes.get(solve) == MARKET_DESIGN:
-                todo += stages.get(solve, [])
-    solved = [s for s in seen if modes.get(s) != MARKET_DESIGN]
+    solved = [s for s in solves_that_run(data, structure) if modes.get(s) != MARKET_DESIGN]
     reduced = methods("reduce_system_detail_method")
     parts = [system_parts(reduced[s]) if s in reduced else frozenset() for s in solved]
     investing = {s for s in solved if modes.get(s) != "rolling_window"}

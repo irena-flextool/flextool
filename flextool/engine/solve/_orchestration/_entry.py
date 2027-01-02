@@ -15,6 +15,7 @@ from flextool.process_outputs.roll_store import RollStore
 from flextool.run_options import RunOptions
 from flextool.input_data import load_when_free
 from flextool.input_data._request import LONGEST_WAIT
+from flextool.engine.input._period_order import with_ordered_periods
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
     PathConfig,
@@ -582,6 +583,9 @@ def _run_chain_from_db(
         _memrec.checkpoint("write_workdir_inputs_end", logger,
                            user_label="Input data prepared (after malloc_trim)")
 
+        # The period arrays set the order of the periods: the configurations and the database reader see the maps of the
+        # solves in that order.  (The input checks above read the values as the user gave them, and no order.)
+        input_data = with_ordered_periods(input_data, warn=True)
         # The FlexToolRunner makes the run's SolveConfig and TimelineConfig from the input and carries the
         # ``RunnerState`` that ``native_run_model`` drives (timeline, solve config, handoff dict).  The cascade's
         # outer state below holds the same two objects: one configuration for the run, so a solve FlexTool adds

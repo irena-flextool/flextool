@@ -2,6 +2,7 @@ import logging
 from pathlib import Path
 
 from flextool import run_record
+from flextool.engine.input._period_order import with_ordered_periods
 from flextool.engine.input._solve_config import SolveConfig
 from flextool.engine.input._timeline import TimelineConfig
 from flextool.engine.input._solve_state import PathConfig, RunnerState
@@ -72,7 +73,7 @@ class FlexToolRunner:
         )
         # A direct caller's load; the run gives the input it has read (``input_data``).
         if input_data is None:
-            input_data = load_input(input_db_url, scenario_name, logger=logger)
+            input_data = with_ordered_periods(load_input(input_db_url, scenario_name, logger=logger), warn=True)
         # The run record lists the scenario's alternatives in rank order.
         run_record.active().note_input(alternatives=list(input_data.alternatives))
         # Solve-level fields — delegated to SolveConfig

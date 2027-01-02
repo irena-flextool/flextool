@@ -168,6 +168,8 @@ def time_structure_from_source(source: "InputSource") -> TimeStructure:
         n_timelines=tl_dur.get_column("name").n_unique() if tl_dur is not None else 0,
         invest_periods=_array_values(source, "solve", "invest_periods"),
         realized_periods=_array_values(source, "solve", "realized_periods"),
+        realized_invest_periods=_array_values(source, "solve", "realized_invest_periods"),
+        plans_to_lower_solve_periods=_array_values(source, "solve", "plans_to_lower_solve_periods"),
         periods_available=_array_values(source, "model", "periods_available"),
         contained_solves=frozenset(
             s for values in _array_values(source, "solve", "contains_solves").values() for s in values),

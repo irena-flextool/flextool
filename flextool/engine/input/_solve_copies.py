@@ -8,6 +8,7 @@ from typing import Any
 
 from flextool.engine.input._derived_solves import NO_ENTRY, SPLIT_PERIOD_PARAMS
 from flextool.engine.input._input_steps import DerivedSolve
+from flextool.engine.input._period_order import PERIOD_ARRAYS, first_swap, row_order
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import ArrayValue, MapValue
 
@@ -25,10 +26,11 @@ class _SolveCopies:
 
         * each 2-D parameter: the solve's inner list, as ``(outer, period)`` tuples (no entry when the map has no
           such outer key);
-        * the solve's periods: the inner lists of all its 2-D parameters;
+        * the solve's periods: the inner lists of all its 2-D parameters, in the order of time (``_period_order.row_order``);
         * ``timesets_used_by_solves``: the database solve's entries of those periods;
         * each 1-D period list of ``s``: its periods that the solve has (no entry when none);
-        * ``years_represented``: the whole map, as before (``_run_model`` keeps a solve's own periods);
+        * ``years_represented``: the whole map (``_run_model`` keeps a solve's own periods), or the solve's own periods in
+          its order where the map has another;
         * ``stochastic_branches``: the rows of the periods it realizes (:meth:`_split_fan_rows`), as the solve written
           by hand has them.  A row that no split solve keeps raises :class:`FlexToolConfigError`: it would be
           silently ignored;
@@ -70,7 +72,10 @@ class _SolveCopies:
             timeline_order = list(dict.fromkeys(str(entry[0]) for entry in parent_timesets))
             for outer in outers:
                 new = parent + "_" + outer
-                periods = list(dict.fromkeys(p for entries in by_par.values() for p in entries.get(outer, [])))
+                row = {par: entries.get(outer, []) for par, entries in by_par.items()}
+                arrays = {par: [p for _key, p in getattr(self, par).get(parent, [])] for par in PERIOD_ARRAYS if par not in by_par}
+                periods = row_order(f"solve '{parent}' (2-D map row '{outer}')", timeline_order, row, arrays,
+                                    next(iter(self.periods_available.values()), []))
                 own = set(periods)
                 overrides: dict[str, Any] = {}
                 for par, field_name in SPLIT_PERIOD_PARAMS.items():
@@ -86,6 +91,10 @@ class _SolveCopies:
                         if entry[0] == p and entry not in timesets:
                             timesets.append(entry)
                 overrides["timesets_used_by_solves"] = timesets
+                years = self.solve_period_years_represented.get(parent)
+                if years and first_swap(periods, [str(y[0]) for y in years]):
+                    overrides["solve_period_years_represented"] = sorted(
+                        (y for y in years if str(y[0]) in own), key=lambda y: periods.index(str(y[0])))
                 if fan_rows:
                     kept = self._split_fan_rows(fan_rows, overrides, periods, timeline_order,
                                                 stand_for_plans="plans_to_lower_solve_periods" in by_par)

@@ -10,7 +10,7 @@ the registry merges them.
 * W-054x what the solver's outcome means (notes after a solve that ended optimal, but not cleanly); from W-0543
   the scaling guard (the solver's accuracy on the LP it gets)
 * W-055x warm start and how the solves are run (in this process or a separate one)
-* W-0560 solves (continued from W-050x)
+* W-056x solves (continued from W-050x)
 * W-057x the results of a Benders solve: its final solve (the whole model with the Benders investments fixed)
 * W-058x W-0580..W-0583 storage notes (continued from W-053x); from W-0584 (and W-059x) the overflow of the full
   sub-ranges (W-050x solves, W-051x inputs, W-052x lifetimes: the topic of each code says which)
@@ -858,6 +858,37 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "**How to fix:** give the containing solve the missing periods, and a timeset that covers the time of the "
             "contained solve (`period_timeset`; its time steps may be longer, `new_stepduration`). If the time is left out "
             "on purpose, take it out of the contained solve (`realized_periods`, `period_timeset`)."
+        ),
+    ),
+    WarningSpec(
+        code="W-0561",
+        message="solve '{solve}' runs its periods as {used}; its {parameter} has {given}",
+        title="A map has the periods in another order than the run",
+        topic=_SOLVES,
+        entityless=True,
+        body=(
+            "The order of the periods of a solve is the order of time: storages, investments, lifetimes and discounting follow "
+            "it. The period arrays of the solve set it (`invest_periods`, `realized_periods`, `realized_invest_periods` and "
+            "`plans_to_lower_solve_periods`, then `periods_available` of the model). The named map has the periods in another "
+            "order, which the run does not use. A period that none of the arrays orders keeps its place after the period that it "
+            "follows in `period_timeset`. The debug log gives both orders in full.\n\n"
+            "**How to fix:** if the run has the order of time, put the periods of the map in the same order. If not, correct the "
+            "arrays. An input from a FlexTool 3.x workbook: import it again."
+        ),
+    ),
+    WarningSpec(
+        code="W-0562",
+        message="solves '{first}' and '{second}' order the periods {one} and {two} differently",
+        title="Two solves have the periods in different orders",
+        topic=_SOLVES,
+        entityless=True,
+        body=(
+            "The order of the periods of a solve is the order of time, and the two named solves of the run contradict each other. "
+            "Each solve runs in its own order. The years of the run, which the discounting and the lifetimes use, are counted in "
+            "the order in which the solves of the run first have the periods. The warning names the first such pair only; the debug "
+            "log gives the whole order of both solves.\n\n"
+            "**How to fix:** list the periods in the order of time in the period arrays (`realized_periods`, `invest_periods`, "
+            "`realized_invest_periods`, `plans_to_lower_solve_periods`) of every solve, and in `period_timeset`."
         ),
     ),
     WarningSpec(

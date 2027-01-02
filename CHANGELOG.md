@@ -34,6 +34,15 @@
   rolls had to store 20, 40, 60 and 80 MWh.
   - *What changes*: the dispatch of a shared period runs below the later storage solve only, whatever the `storage_nested_method`.  Such models have a solution, and take less time.  The earlier storage solve still plans all its periods.
   - The results of models that had a solution are as before: the replaced run was never in them.  The raw output of `output_horizon` no longer has its rolls.
+- **The period arrays of a solve set the order of its periods, which is the order of time.**  These are `invest_periods`, `realized_periods`, `realized_invest_periods` and `plans_to_lower_solve_periods`, then `periods_available` of
+  the model.  Until now the order of the map `period_timeset` counted: a map with p2025 above p2020 gave wrong results without a word, as storages, lifetimes and discounting ran from p2025 to p2020.
+  - Where `period_timeset` or `years_represented` has another order, the arrays win, and the new warning W-0561 names the solve and both orders.  A period that is in no array stays after the period that it follows in the map.
+  - Arrays of one solve that contradict each other stop the run with an error.  Warning W-0562 names two solves that order the same periods differently.
+  - Two arrays that share the periods of a solve between them (`invest_periods` p2030, `realized_periods` p2020, p2030) gave p2030 before p2020 in a solve without `period_timeset`, and in the solves of a 2-D map.  Now p2020 is first.
+    The years of a solve without `years_represented` are counted in the order of its periods too.
+  - A solve without `period_timeset` that has a period in both `invest_periods` and `realized_periods` now runs.  Before, it stopped with an error about overlapping `timeset_duration` blocks.
+  - The import of FlexTool 3.x workbooks puts the period arrays in the order of time, as it does with the maps since 4.8.4.  Import a workbook again if 4.8.4 to 4.10.0 warned that the periods of its solves do not ascend.
+  - Models whose maps and arrays have the same order give the same results as before.
 
 ## Unreleased (4.10.0)
 
