@@ -25,6 +25,11 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
     4. *Investment solves*: lines in whole units stay as the first solve decided.  Investments of any size are decided again beside them, and with the units online as they are.  The solves after it get these capacities.
        `invest_marginal` has values, but not for a unit, connection or storage whose own operation has integers, nor for a whole line that is not built and for which the value would be positive
        (why: see Improvements).
+- **Several solves that realize parts of the same period: limits and weights of that period are now right.**  Affected are sequences in which one solve realizes the first part of a period and others the rest: with
+  `co2_max_nested_method` *cap_from_upper_level*, with a solve that plans the rest of the period under a limit per period, or with a rolling solve that has forecasts.  The dispatch had too little CO2 left, or the forecasts
+  weighed too much.  Run these scenarios again.
+- **The period arrays of a solve set the order of its periods.**  Where `period_timeset` or `years_represented` has another order than `realized_periods`, `invest_periods`, `realized_invest_periods` and
+  `plans_to_lower_solve_periods`, the arrays now win, and a warning names the solve.  Import a FlexTool 3.x workbook again if its import warned about the order of the periods.
 
 ### Improvements
 - **Solves with integers have prices** (HiGHS): node, reserve and CO2 prices and the other marginal values are no longer empty after a solve with integer start-ups, connections in whole units, *exclusive_mip* connections or other
@@ -116,10 +121,10 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
     Existing capacity above it can stay or be replaced in full, and there is no minimum.
   - *What you do*: give a period map of `cumulative_max_capacity` a value for the periods in which investments come online too (`inf` is no maximum).  Without one the run stops with an error that names them.
 - **The periods of a solve could run in the wrong order**, which is the order of time for storages, lifetimes and discounting.  Until now that of the map `period_timeset` counted: with p2025 above p2020 the results were wrong
-  without a message.  Now the period arrays of the solve set it (`invest_periods`, `realized_periods`, `realized_invest_periods`, `plans_to_lower_solve_periods`).
+  without a message.  Now the period arrays of the solve set it (see Behaviour changes).
   - *Databases from a FlexTool 3.x workbook*: the import of 4.8.4 and 4.9.0 put the maps in the order of time, but not the arrays, so results that were right can now be wrong.  If warning W-0561 appears, import the workbook again;
     the import now puts both in order.
-  - W-0561 names a solve whose `period_timeset` or `years_represented` has another order than the run.  If that of the run is wrong, correct the arrays.  W-0562 names two solves that order the same periods differently.
+  - If W-0561 appears and the order of the run is wrong, correct the arrays.  W-0562 names two solves that order the same periods differently.
   - The run stops with an error if arrays of one solve contradict each other, or if they contradict the map and nothing places one of its periods: list that one in `periods_available` of the model.
   - Without `period_timeset`, and with a 2-D map, `invest_periods` p2030 and `realized_periods` p2020, p2030 gave p2030 before p2020.  Now p2020 is first, also where the years are counted for a solve without `years_represented`.
   - Periods given as numbers in the arrays, `period_timeset` or `years_represented` stop the run with an error; write them as texts.  Until now, numbers in `realized_periods` gave empty results, and with numbers in
