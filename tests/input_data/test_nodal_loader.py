@@ -202,6 +202,8 @@ UNREADABLE = {
                               "texts", "map", "a part of it stands at a place for which there is no key"),
     "another kind of a part": (f"update value_long set value_kind = 'colour' where i1_pos = 1 and {_of('texts')}",
                                "texts", "map", "a part of it is of a kind that nodal-db does not have"),
+    "another kind of keys": (f"update axis set kind = 'colour' where id in {_axis('texts', 'value_long')}",
+                             "texts", "map", "the keys of one of its levels are of a kind that nodal-db does not have"),
     "a missing part": (f"update value_long set v_str = null where i1_pos = 1 and {_of('texts')}",
                        "texts", "map", "its content, or a part of it, is missing"),
 }
@@ -221,9 +223,8 @@ def test_an_unreadable_value_stops_a_run_and_not_a_load_of_everything(file, case
     assert isinstance(kept, UnreadValue) and kept.problem == str(error.value)
 
 
-@pytest.mark.parametrize("reason, says", [  # (those of an axis that the file does not let another program make)
-    ("missing_axis", "the keys of one of its levels are not in the file"),
-    ("unknown_axis_kind", "the keys of one of its levels are of a kind that nodal-db does not have"),
+@pytest.mark.parametrize("reason, says", [
+    ("missing_axis", "the keys of one of its levels are not in the file"),  # (a foreign key of the file refuses the change)
     ("a word of a later version", "its keys and its content do not fit together")])
 def test_a_reason_that_no_change_of_a_file_gives(reason, says):
     with pytest.raises(ValueError, match=f"^{says}$"):
@@ -395,6 +396,7 @@ def test_the_file_is_free_after_a_load_and_after_an_error(file):
 
 
 def test_several_loads_at_a_time(file):
+    """What a user sees.  The turns of FlexTool are not needed for it: nodal-db has a lock for each path."""
     found = []
     threads = [threading.Thread(target=lambda: found.append(load_input(file, "up").scenario)) for _ in range(4)]
     for thread in threads:
@@ -440,6 +442,8 @@ STILL_READING = r"^FlexTool is still reading {} for something else \(waited {} s
 
 
 def test_a_second_read_in_this_program_waits_its_turn_and_says_who_has_the_file(file):
+    """The message and the time to it.  nodal-db's lock of a path gives both as well; that FlexTool's turns do is in
+    :func:`test_reads_by_two_names_of_a_file_wait_for_each_other`."""
     with read_by_flextool(file):
         with pytest.raises(InputInUseError, match=STILL_READING.format("case.duckdb", "0.1")):
             load_input(file, "up", lock_timeout=0.1)
@@ -449,9 +453,12 @@ def test_a_second_read_in_this_program_waits_its_turn_and_says_who_has_the_file(
 
 
 def test_a_second_read_goes_on_when_the_first_has_ended(file):
+    """By another name of the file, which the turns of FlexTool know and nodal-db's lock of a path does not."""
     found = []
+    other = file.with_name("hard.duckdb")
+    os.link(file, other)
     with read_by_flextool(file):
-        second = threading.Thread(target=lambda: found.append(load_input(file, "up", lock_timeout=30.0).scenario))
+        second = threading.Thread(target=lambda: found.append(load_input(other, "up", lock_timeout=30.0).scenario))
         second.start()
         second.join(1.0)
         assert second.is_alive() and not found
@@ -460,6 +467,7 @@ def test_a_second_read_goes_on_when_the_first_has_ended(file):
 
 
 def test_the_wait_for_a_read_of_this_program_can_be_stopped_and_names_no_other_program(file, monkeypatch, caplog):
+    """What :func:`load_when_free` says and does, whichever lock the read waits for."""
     monkeypatch.setattr(_when_free, "SAY_AFTER", 0.2)
     asked_to_stop = iter([None, "the window closes"])
     with read_by_flextool(file), pytest.raises(_when_free.WaitStopped) as stopped:
@@ -479,7 +487,7 @@ def test_a_read_within_a_read_does_not_wait_for_itself(file):
 
 
 def test_a_program_ends_while_a_read_waits_for_another(file):
-    """As the window does, which leaves its reading threads behind when it closes."""
+    """As the window does, which leaves its reading threads behind when it closes, whichever lock they wait for."""
     code = ("import sys, threading, time\nfrom pathlib import Path\nfrom flextool.input_data import load_input, nodal\nreads = threading.Event()\n"
             "def read():\n    with nodal._open(Path(sys.argv[1]), 0):\n        reads.set()\n        time.sleep(600)\n"
             "threading.Thread(target=read, daemon=True).start()\nreads.wait()\n"
