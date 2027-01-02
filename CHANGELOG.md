@@ -196,6 +196,7 @@ Data version 91, as in 4.9.0: databases of 4.9.0 need no upgrade.
   and the longest period that is possible.  The same holds for a period length or a number of periods below 1, and for a scenario without a timeline.
 - **AI assistant and a damaged value**: a value that cannot be read, or a map in which a key stands twice, is now shown as such, with the reason why a run refuses it.  Until now an unreadable one gave "a fault in the
   assistant tools", also for the other values of the entity.
+- **AI assistant on macOS**: a new chat could stop with *Invalid argument* when another FlexTool window, or a chat in a terminal, removed the empty chat folder of the project at that moment.  It now starts.  No saved chat was lost.
 - **Excel export of a damaged value**: a value that cannot be read stopped the export with a Python error that did not say where it was.  The message now names the entity, the parameter and the alternative.
 - **The workbook export takes only a database that this FlexTool can run**: `flextool-export-to-tabular`, and the conversion to Excel in the window, now refuse a database at an older data version and one whose
   parameter defaults were changed.  A workbook does not carry changed defaults, so the imported model gave other results without a message.  The message names the file and says what to do: upgrade the database

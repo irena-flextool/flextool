@@ -509,6 +509,21 @@ def _start_retry_thread() -> None:
 atexit.register(retry_pending_releases)
 
 
+def _create_new(path: Path, deadline: float) -> int:
+    """Create the file *path*, which must not exist, and its folder; the open descriptor.
+
+    macOS answers EINVAL, not ENOENT, while the folder is being removed (a purge removes the empty folder of a project), and
+    can do so several times for one removal: tried again until *deadline* (on ``_clock``); then the EINVAL is a real one."""
+    while True:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        except OSError as exc:
+            if exc.errno != errno.EINVAL or _clock() >= deadline:
+                raise
+        _sleep(_POLL)
+
+
 class PidLock:
     """A lock file that names the process holding it.
 
@@ -552,12 +567,11 @@ class PidLock:
         """Take the lock: ``True`` when this process now holds it.  On Windows a lock file that is being deleted
         (or read) this moment counts as taken; the caller's poll tries again."""
         deadline = self._deadline if self._deadline is not None else _clock() + SHARING_TOTAL
-        for attempt in range(2):
+        for _attempt in range(2):
             self.token = secrets.token_hex(8)
             content = self._content().encode("utf-8")
             try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+                fd = _create_new(self.path, deadline)
             except FileExistsError:
                 owner, raw = read_owner(self.path)
                 if raw is not None and self.is_stale(owner, raw):
@@ -572,12 +586,7 @@ class PidLock:
                 if not _WINDOWS:
                     raise
                 return False
-            except OSError as exc:
-                # macOS answers EINVAL, not ENOENT, when the folder is removed while the file is created in it (a
-                # purge removing an empty project folder: CI of PR #362).  Once more, as for ENOENT; a second
-                # EINVAL is a real one.
-                if exc.errno == errno.EINVAL and attempt == 0:
-                    continue
+            except OSError:
                 self.token = None
                 raise
             try:
