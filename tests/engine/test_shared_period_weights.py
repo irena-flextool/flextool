@@ -274,18 +274,19 @@ def test_the_calibrator_sizes_an_adder_for_the_year(tmp_path_factory, investor):
 STEEP = {f"t{i}": 1.0 if i < 7 else 5.0 for i in range(1, 9)}
 
 
-def _storage_plan(tmp_path_factory, *, weights: dict = STEEP, **upper) -> list:
+def _storage_plan(tmp_path_factory, **upper) -> list:
     """A (t1-t8), U (t5-t8, with the parameters *upper*) and the two rolls of 2 h of L, which U contains.  1 MW of demand in t5 and in
     t7, which the clean unit serves at 30 and at 20 CUR/MWh and nothing else; a storage holds 1 MWh and cannot be charged."""
     at = {"t5": 30.0, "t7": 20.0}
     steps = [f"t{i}" for i in range(1, 9)]
     solves = {"A": _solve("steep"), "L": _solve("late", **_rolls(2.0)),
-              "U": _solve("late", contains_solves=api.Array(["L"]), realized_periods=api.Array([]), **upper)}
+              "U": {**_solve("late", contains_solves=api.Array(["L"]), realized_periods=api.Array([])), **upper}}
     storage = {"storage_method": "round_trip_combined_limit", "unit_size_energy": 1.0, "unit_size_flow": 1.0, "efficiency": 1.0,
                "number_of_existing_storages": 1.0, "storage_binding_method": "bind_forward_only",
                "storage_start_end_method": "fix_start", "storage_state_start": 1.0, "storage_nested_method": "fix_quantity"}
     return list(_run(
-        tmp_path_factory, first=1.0, solves=solves, top=["A", "U"], timesets={"steep": ("t1", 8, weights), "late": ("t5", 4, None)},
+        tmp_path_factory, first=1.0, solves=solves, top=["A", "U"], timesets={
+            "steep": ("t1", 8, STEEP), "late": ("t5", 4, None), "as_below": ("t5", 4, {t: STEEP[t] for t in steps[4:]})},
         entities=[("storage", "S"), ("storage__node", ("S", "e"))], values=[
             ("node", "e", "inflow", _map({t: -1.0 if t in at else 0.0 for t in steps}, "time")),
             ("unit", "coal", "availability", 0.0),
@@ -295,22 +296,19 @@ def _storage_plan(tmp_path_factory, *, weights: dict = STEEP, **upper) -> list:
 
 
 @pytest.mark.solver
-def test_a_storage_plan_for_a_part_of_a_period(tmp_path_factory):
-    """There is no limit here.  The MWh of the storage saves 30 * 0.5 = 15 in t5 or 20 * 2.5 = 50 in t7, so U keeps it for t7, and pays 15
-    in its period of 2 * 0.5 + 2 * 2.5 = 6 h: 15 * 8760 / 6 = 21,900 CUR.  The rolls end t6 with the 1 MWh of the plan: 15 * 1095 = 16,425,
-    then 0.  (When U weighed its steps alike it used the storage in t5: 20 * 8760 / 4 = 43,800, and the rolls paid 50 * 1095 = 54,750.)"""
-    _a, *nested = _storage_plan(tmp_path_factory, plans_to_lower_solve_periods=api.Array(["p1"]))
-    assert _values(nested[0], "p_timestep_weight") == {"t5": 0.5, "t6": 0.5, "t7": 2.5, "t8": 2.5}
-    assert [s.obj for s in nested] == pytest.approx([21_900.0, 16_425.0, 0.0], abs=1e-3)
+@pytest.mark.parametrize("timeset, hands, costs", [
+    ("late", True, [43_800.0, 0.0, 54_750.0]), ("late", False, [43_800.0, 0.0, 54_750.0]), ("as_below", True, [21_900.0, 16_425.0, 0.0])],
+    ids=["plan", "no_plan", "weights_of_the_rolls"])
+def test_a_storage_plan_for_a_part_of_a_period(tmp_path_factory, timeset, hands, costs):
+    """There is no limit here.  U weighs t5 and t7 alike, so the MWh of the storage saves most in t5, at 30 CUR, and U pays 20 in t7:
+    20 * 8760 / 4 = 43,800 CUR, whether it hands its plan down or not.  The rolls do the same: 0, then 20 * 2.5 * 1095 = 54,750.
 
-
-@pytest.mark.solver
-def test_a_solve_that_hands_no_plan_weighs_its_own_steps(tmp_path_factory):
-    """The same U without ``plans_to_lower_solve_periods``: 43,800 CUR, as it weighs t5 and t7 alike.  The rolls see one step of demand
-    each and use the storage in the first: 20 * 2.5 * 1095 = 54,750 in t7."""
-    _a, *nested = _storage_plan(tmp_path_factory)
-    assert set(_values(nested[0], "p_timestep_weight").values()) == {1.0}
-    assert [s.obj for s in nested] == pytest.approx([43_800.0, 0.0, 54_750.0], abs=1e-3)
+    With the weights of the rolls it saves 30 * 0.5 = 15 in t5 or 20 * 2.5 = 50 in t7.  U keeps it for t7 and pays 15 in its period of 6 h:
+    15 * 8760 / 6 = 21,900.  The rolls end t6 with the 1 MWh of the plan: 15 * 1095 = 16,425, then 0."""
+    _a, *nested = _storage_plan(tmp_path_factory, period_timeset=_map({"p1": timeset}, "period"),
+                                **({"plans_to_lower_solve_periods": api.Array(["p1"])} if hands else {}))
+    assert list(_values(nested[0], "p_timestep_weight").values()) == ([1.5] * 4 if timeset == "late" else [0.5, 0.5, 2.5, 2.5])
+    assert [s.obj for s in nested] == pytest.approx(costs, abs=1e-3)
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +320,7 @@ def _weights(timesets: dict, rp: tuple = ()) -> StepWeights:
     class Timeline:
         timeset_weights = {s: w for s, (_steps, w) in timesets.items() if w}
         new_step_durations: dict = {}
-        timeset_durations = {s: [(steps[0], len(steps))] for s, (steps, _w) in timesets.items()}
+        timeset_durations = {s: [(t, 1) for t in steps] for s, (steps, _w) in timesets.items()}
         timelines = {"tl": [(f"t{i}", "1.0") for i in range(1, 9)]}
         timesets__timeline = dict.fromkeys(timesets, "tl")
         rp_weights = {s: {"t1": {"t1": 1.0}} for s in rp}
@@ -398,9 +396,9 @@ def _all_hours(weights: StepWeights, solve: str, steps: list) -> list:
     ((1.0, 3.0), None, [1.5] * 4), ((1.0, 3.0), (7.0,) * 4, [1.5] * 4), ((1.0, 3.0), (1.0, 1.0, 1.0, 5.0), [0.75, 0.75, 0.75, 3.75]),
     ((1.0, 1.0), (1.0, 1.0, 1.0, 5.0), [0.5, 0.5, 0.5, 2.5]), ((1.0, 1.0), None, [1.0] * 4)],
     ids=["no_weights", "equal_weights", "own_weights", "own_above_equal", "all_equal"])
-def test_the_weights_of_a_solve_that_hands_a_plan(raw, own, hours):
-    """U, t5-t8, hands a plan for p, which A (t1-t8: 0.5, 1.5) and B (t5-t8) share.  Without unequal weights U counts 1.5 h a step; its own
-    weights keep their shape (mean 2), and add up to the same 6 h.  A and B do not change."""
+def test_the_weights_of_a_solve_that_only_plans(raw, own, hours):
+    """U, t5-t8, plans p, which A (t1-t8: 0.5, 1.5) and B (t5-t8) share.  Its own weights keep their shape and add up to the 6 h of A's weights.
+    A and B do not change.  Where all weights are equal nothing is written for U."""
     of = {"A": (T, {t: raw[i > 3] for i, t in enumerate(T)}), "B": (T[4:], None), "U": (T[4:], dict(zip(T[4:], own)) if own else None)}
     alone, weights = _weights(of), _weights(of)
     alone.share({"p": ["A", "B"]}, _span)
@@ -408,12 +406,23 @@ def test_the_weights_of_a_solve_that_hands_a_plan(raw, own, hours):
     assert _all_hours(weights, "U", T[4:]) == pytest.approx(hours)
     assert weights.period_hours("U") == ({"p": pytest.approx(6.0)} if raw == (1.0, 3.0) else {})
     w, h = weights.roll_frames("U", {"p": [_step(t) for t in T[4:]]}, [])
-    assert [float(v) for v in w["weight"]] == pytest.approx(hours if own or raw != (1.0, 1.0) else []) and len(h) in (0, 4)
+    assert [float(v) for v in w["weight"]] == pytest.approx(hours if own or raw != (1.0, 1.0) else []) and len(h) == (4 if own or len(w) else 0)
     for solve in ("A", "B"):
         assert _all_hours(weights, solve, of[solve][0]) == _all_hours(alone, solve, of[solve][0])
         assert weights.period_hours(solve) == alone.period_hours(solve)
         steps = {"p": [_step(t) for t in of[solve][0]]}
         assert [f.rows() for f in weights.roll_frames(solve, steps, [])] == [f.rows() for f in alone.roll_frames(solve, steps, [])]
+
+
+@pytest.mark.parametrize("raw, below, hours", [
+    ((1.0, 1.0), T[4:], [1.0, 3.0]), ((1.0, 3.0), T[4:], [1.5, 4.5]), ((1.0, 1.0), T[4:6], [0.75, 2.25]), ((1.0, 1.0), [], [0.5, 1.5])],
+    ids=["equal", "unequal", "a_part_below", "nothing_below"])
+def test_a_sample_counts_the_time_that_the_solves_below_realize(raw, below, hours):
+    """U holds t5 and t7 (weights 1 and 3).  It stands for them and for *below*: t5-t8 are 4 h, or 6 h where A weighs them 1.5; t5-t7 are 3 h."""
+    of = {"A": (T, {t: raw[i > 3] for i, t in enumerate(T)}), "B": (T[4:], None), "U": ([T[4], T[6]], {"t5": 1.0, "t7": 3.0})}
+    weights = _weights(of)
+    weights.share({"p": ["A", "B"]}, _span, {"p": {"U": {"B": [_step(t) for t in below]}}})
+    assert _all_hours(weights, "U", [T[4], T[6]]) == pytest.approx(hours)
 
 
 @pytest.mark.parametrize("rp", ["U", "A"])

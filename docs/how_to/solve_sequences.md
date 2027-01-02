@@ -124,18 +124,19 @@ one set of weights for the period:
   count as time steps that the later solve adds.
 - Time steps that a later solve adds to the period stand for their own hours, divided between them by the weights of that solve.
 - Steps of different length (`new_stepduration`) are compared by time: a longer step has the mean weight of the time it covers.
-- A planning solve with `timeset_weights` of its own keeps them; one without takes the weights of the solves that realize the period. A
-  planning solve realizes nothing of the period and hands its plan for it down: a storage or investment solve with the period in
-  `plans_to_lower_solve_periods`, or a stage of a market design that fixes decisions for the later stages (`fixes`).
-    - Equal `timeset_weights` are the same as none.
-    - Its limits for the period, such as `co2_max_annual`, are what the earlier solves left, also with weights of its own.
-    - A planning solve without weights of its own that lacks some of the time of the solves below it counts all its time steps alike.
-- **An investment solve on a sample above a dispatch that is split into several solves**: give the timeset of the investment solve
-  `timeset_weights` that say how much of the year each time step stands for. The solves below it cannot know that, and without the
-  weights every time step of the sample counts alike. For example, two time steps that stand for 2 and 6 hours get the weights 2 and 6. They hold
-  whether one solve or several realize the period.
-- Any other solve that only plans the period (an investment solve that hands down no plan) keeps its own weights.
-  So does a solve with `representative_period_weights`, or above solves with them, also when it hands its plan down.
+- A planning solve, which realizes nothing of the period, always keeps its own weights, and without weights it counts its time steps alike. This
+  holds whether one solve or several realize the period, and whether or not the planning solve hands its plan down.
+    - It stands for the time that it holds and the time that the solves below it (those that it contains, at any depth) realize. Its
+      limits for the period, such as `co2_max_annual`, are what the earlier solves left for that time.
+    - When it holds only a sample of the time steps, give its timeset `timeset_weights` that say how much of the year each step stands for: two
+      time steps that stand for 2 and 6 hours get the weights 2 and 6.
+    - FlexTool cannot know that a sample stands for time that no solve below it realizes. After an earlier part of the period, its limits are then
+      not exact: let the planning solve contain the solves that realize the time it stands for, or hold all of that time.
+    - With `co2_max_nested_method` *cap_from_upper_level*, a planning solve whose weights differ from those of the solves below it can leave the
+      rolls too little CO2 inside the period, although the limit holds. Give both the same weights.
+- The exception is a stage of a market design that fixes decisions for the later stages (`fixes`): it takes the weights of the solves that
+  realize the period, also when it has weights of its own, because its decisions are fixed hour by hour.
+- A planning solve with `representative_period_weights`, or above solves with them, counts only its own time steps.
 - If one of the solves has `representative_period_weights` and another has unequal `timeset_weights` for the same time steps,
   the run stops with an error, because these time steps have no common weight.
 

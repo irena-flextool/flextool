@@ -8,15 +8,15 @@
     step of its ladder, were due already.
   - *What changes*: the rolls can now emit what the planning solve planned.  In the table `group__co2_plan__period__t` the `limit` counts from the start of the period, as `realised` does.
   - Plans that start at the beginning of the period, and `co2_max_cumulative`, give the same results as before.
-- **A planning solve above solves that share a period takes their `timeset_weights` when it has none of its own.**  Affected are models in which several solves realize parts of one period, one of them has unequal
-  `timeset_weights` there, and another solve hands down a plan for the period: a storage or investment solve that lists it in `plans_to_lower_solve_periods`, or a stage of a market design before the last one.  The solves that
-  realize the period have one set of weights for it (since 4.8.3), but the planning solve counted every time step alike.
-  - *What changes*: a planning solve with `timeset_weights` of its own keeps them; one without takes the weights of the solves that realize the period.  Its costs, and so its storage plan and investments, can change, also
-    without a CO2 limit.
-  - Its limits for the period are now what the earlier solves left, with and without weights of its own.  Before, its CO2 plan (*cap_from_upper_level*) was in other tonnes than the limits of the rolls, and the period could end
-    below `co2_max_annual` or above it.  A day-ahead stage could fix more generation than the limit left for the real-time stage, which then had unmet demand.
-  - *What you do*: if the investment solve has a sample of the time steps, give its timeset `timeset_weights` that say how much of the year each step stands for.
-  - Periods that one solve realizes, periods in which no solve that realizes them has unequal `timeset_weights`, and representative periods are as before.
+- **A solve that only plans a later part of a period had wrong limits for it** (since 4.8.0).  Affected are models in which several solves realize parts of one period and another solve, for example a storage solve, holds a part of it
+  and realizes nothing.  Its limits for the period (`co2_max_annual`, `price_ladder_annual`, user constraints with *period_total*) were not what the earlier solves had left when its time steps were a sample, or when
+  the solves that realize the period have unequal `timeset_weights`.  Example: 3.5 t were left for 4 hours, and a planning solve with two of these hours as its sample planned as if 3 t were left.
+  - *What changes*: the limits are now what is left for the time that the planning solve holds or that the solves below it realize.  Its plan can change, and with it the dispatch that follows the plan.  With
+    *cap_from_upper_level* and unequal weights, the period could end below `co2_max_annual` or above it; now the limit holds.
+  - A planning solve keeps its own `timeset_weights`.  Its costs, investments and storage plan are as before where no such limit binds.
+  - A stage of a market design that fixes decisions for later stages takes the weights of the solves that realize the period, also when it has weights of its own.  It could fix more generation than the limit left for the
+    real-time stage, which then had unmet demand.
+  - A planning solve that holds the whole period, and periods that one solve realizes, are as before.
 - **`co2_max_nested_method` *cap_from_upper_level*: a CO2 plan for only some of the hours stops the run with an error** (since 4.8.0).  Affected are models in which the solve that hands down the plan and the solve that it contains
   start and end at the same time in a period, but one of them leaves out hours in between, for example an investment solve with two weeks of a month above a dispatch of the whole month.  Such models ran until now, with wrong
   results: a plan for half of the hours gave the dispatch half of `co2_max_annual`, and demand was not met.

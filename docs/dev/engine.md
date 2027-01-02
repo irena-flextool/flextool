@@ -1221,10 +1221,9 @@ realization solve: the solve it realizes, which runs right before it).
 
 **A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one set of
 `timeset_weights` (a step has the weight of the first of the solves that holds it, `_step_weights.StepWeights.share`; a
-planning solve, which hands its plan for the period down by `plans_to_lower_solve_periods` or as a market stage with `fixes`, keeps
-unequal `timeset_weights` of its own, and without them takes the weights of the solves that realize the period if it holds all the time of
-those below it; either way its counted hours add up to what the weights of these solves give its steps, so its limits are
-what is left of the period's, and the factor cancels in its costs) and one length:
+solve that only plans the period keeps its own, times one factor that makes its counted hours those of the time that it holds or that
+the solves below it realize, so its limits are what is left of the period's and the factor cancels in its costs; a market stage with
+`fixes` takes the weights of its steps) and one length:
 the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
 `solve_data/split_period_hours`).  In every sub-solve whose complete solve realizes a part of such a period,
 `complete_period_share_of_year` and `p_period_share` are those hours / 8760 and `p_window_fraction` the sub-solve's

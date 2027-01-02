@@ -74,9 +74,9 @@ SOLVE_DATA_P_ENTITY_INVESTED = "solve_data/p_entity_invested"
 SOLVE_DATA_ROLL_PERIOD_WHOLE = "solve_data/roll_period_whole"
 # (period, value) the periods that the solves of the run split (two or more complete solves realize parts of them)
 # and that this sub-solve's complete solve realizes a part of, with the hours the run realizes of each: the period's
-# length (_realized_overlap.split_period_hours; read by emit/_period_calc and _derived/_time).  Where the solve has the
-# weights of earlier solves (_step_weights.StepWeights.share), also a stochastic solve that only plans the period, with the
-# solve's own weighted hours.  The forecasts of a period in the frame are in it too, with its length.  Header-only for a
+# length (_realized_overlap.split_period_hours; read by emit/_period_calc and _derived/_time).  Also those that it only
+# plans, where it counts other hours than its own (_step_weights.StepWeights.share), with these hours.  The forecasts of a
+# period in the frame are in it too, with its length.  Header-only for a
 # sub-solve without such a period (written for every sub-solve, the level Provider is shared).
 SOLVE_DATA_SPLIT_PERIOD_HOURS = "solve_data/split_period_hours"
 # (solve, period) the periods that each complete solve of the run holds, in the order of the solve, look-ahead included

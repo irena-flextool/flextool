@@ -75,7 +75,7 @@ from flextool.engine.input._timeline import (
 
 from flextool.engine.solve._run_model._storage_frames import _RollingStorage, _frame_nodes, _restore_methods
 from flextool.engine.solve._run_model._step_clock import StepClock
-from flextool.engine.solve._run_model._step_weights import StepWeights, plans_for_shared_periods
+from flextool.engine.solve._run_model._step_weights import StepWeights
 from flextool.engine.solve._run_model._nested_co2 import (
     check_co2_plan_sources,
     co2_plan_quota,
@@ -441,15 +441,24 @@ def native_run_model(state, solver) -> int:
     for _cs, _periods in realized_period_hours(realized_time_lists, complete_solve, _realized_period_names).items():
         for _p in _periods:
             _realizers.setdefault(_p, []).append(_cs)
-    # A stochastic solve weighs a shared period as the realization solve that realizes it.  A planning solve (one that hands its plan
-    # for the period down, a market stage that fixes decisions) with unequal timeset_weights of its own keeps them; one without
-    # takes the weights of the solves that realize the period.
+    # A stochastic solve weighs a shared period as the realization solve that realizes it.  The other solves that hold it only plan it:
+    # each keeps its own weights, and its hours add up to those of the time that it holds or that the solves below it realize.
     _planner = _realization.planning_solves(all_solves, complete_solve, realization_parent)
-    _hands_down = plans_for_shared_periods([_p for _p, _by in _realizers.items() if len(_by) > 1], state.solve, all_solves,
-                                           complete_solve, parent_roll, _sub_solve_windows)
-    _step_weights.share({_p: list(dict.fromkeys(_s for _cs in _by for _s in (_planner.get(_cs, _cs), _cs)
-                                                if _p in dict(state.solve.timesets_used_by_solves.get(_s, []))))
-                         for _p, _by in _realizers.items() if len(_by) > 1}, spans_of_time_index(_time_index), _hands_down)
+    _sharers = {_p: list(dict.fromkeys(_s for _cs in _by for _s in (_planner.get(_cs, _cs), _cs)
+                                       if _p in dict(state.solve.timesets_used_by_solves.get(_s, []))))
+                for _p, _by in _realizers.items() if len(_by) > 1}
+    _planners: dict[str, dict[str, dict[str, list]]] = {
+        _p: {_s: {} for _s in dict.fromkeys(complete_solve[_r] for _r in all_solves)
+             if _s not in _by and _p in dict(state.solve.timesets_used_by_solves.get(_s, []))} for _p, _by in _sharers.items()}
+    for _s in all_solves:
+        _upper = parent_roll.get(_s)
+        while _upper is not None:
+            for _p, _steps in realized_time_lists.get(_s, {}).items():
+                if complete_solve[_upper] in _planners.get(_p, ()) and _p in _realized_period_names[_s]:
+                    _planners[_p][complete_solve[_upper]].setdefault(complete_solve[_s], []).extend(_steps)
+            _upper = parent_roll.get(_upper)
+    _step_weights.share(_sharers, spans_of_time_index(_time_index), _planners, fixing={
+        _r.stage for _r in state.solve.market_rolls.values() if not _r.realization and market_stage(state.solve, _r.stage).fixes})
     _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names, _step_weights.hours)
     # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what a limit over
     # the periods of the run counts of a period, and how far the run has got in it), where there is such a limit.
@@ -1006,7 +1015,7 @@ def native_run_model(state, solver) -> int:
                                pl.DataFrame({"value": [bool(storage_solve_at_solve_end[i])]
                                              if state.solve.solve_modes.get(cs) == "rolling_window" else []},
                                             schema={"value": pl.Boolean}))
-        # A stochastic solve that only plans such a period keeps its own hours of it, as they count.  A forecast has the length of
+        # A solve that only plans such a period has its own hours of it, as they count.  A forecast has the length of
         # the period it branches from: in a realization roll the jump stands under the period and the look-ahead under the forecasts.
         _split = {**_step_weights.period_hours(cs), **_split_hours.get(cs, {})}
         _split.update({_branch: _split[_p] for _p, _branch in period__branch_lists.get(solve, []) if _p in _split})
