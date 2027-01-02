@@ -102,7 +102,7 @@ def _summary(ctx: AssistantContext, source: project.Source) -> dict:
     try:
         db, notes = project.open_source(ctx, source)
     except ToolError as exc:
-        status = {"old_spine_format": "old_spine_format", "busy": "unreadable", "unreadable": "unreadable",
+        status = {"old_spine_format": "old_spine_format", "busy": "unreadable", "being_read": "unreadable", "unreadable": "unreadable",
                   "not_flextool": "unreadable", "needs_migration": "needs_migration",
                   "newer_database": "newer"}.get(exc.key)
         out["version_status"] = status

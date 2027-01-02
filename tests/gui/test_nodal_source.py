@@ -30,15 +30,17 @@ from flextool.gui.dialogs.calibrate_dialog import _not_written_to
 from flextool.gui.dialogs.plot_settings_picker._discovery import _PickerDiscovery
 from flextool.gui.dialogs.source_properties_dialog import source_properties
 from flextool.gui.input_sources import InputSourceManager
+from flextool.gui.main_window._source_tree import editing_tip
 from flextool.gui.settings_io import save_project_settings
+from flextool.input_data import nodal
 from flextool.source_kinds import EXPERIMENTAL, NODAL, NOT_FOR_NODAL, SQLITE, kind_of_file
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
 from tests.gui.window_kit import boxes, column, enabled, make_project, point_at, right_click
-from tests.input_data._nodal import ENDLESS, PROPERTY, WRITER, change, needs_duckdb, stopped_writer
+from tests.input_data._nodal import PROPERTY, WRITER, change, needs_nodal_db, read_by_flextool, stopped_writer
 from tests.input_data.nodal_files.case import rows
 
-needs_duckdb()
+needs_nodal_db()
 
 SCENARIOS = ["up", "down", "low_only", "empty", "forecasts", "plan"]
 NODAL_KEY, SPINE_KEY = "input_sources/case.duckdb", "input_sources/spine.sqlite"
@@ -128,8 +130,8 @@ def test_files_that_cannot_be_read(project, file):
     assert (source.status, source.reason) == ("error", "case.duckdb is not a nodal-db file, or it is damaged.")
 
 
-def test_without_duckdb_the_row_says_how_to_install_it(project, monkeypatch):
-    monkeypatch.setitem(sys.modules, "duckdb", None)
+def test_without_nodal_db_the_row_says_how_to_install_it(project, monkeypatch):
+    monkeypatch.setitem(sys.modules, "nodal_db", None)
     source = _read(project)
     assert source.status == "error" and 'pip install "flextool[nodal]"' in source.reason
 
@@ -142,6 +144,52 @@ def test_an_open_file_is_read_when_it_is_free(project, file):
         assert not manager.read_again(source)
     assert manager.read_again(source)
     assert (source.status, source.scenarios) == ("ok", SCENARIOS)
+
+
+def test_a_file_that_flextool_reads_elsewhere_is_not_said_to_be_open_in_another_program(project, file, tmp_path, monkeypatch):
+    """The AI assistant reads it, say, for longer than each of the others waits."""
+    from flextool.assistant.errors import ToolError
+    from flextool.assistant.inputs import _db
+
+    monkeypatch.setattr(_db, "SQLITE_TIMEOUT_S", 0.2)
+    save_project_settings(project, ProjectSettings())
+    manager = _manager(project)
+    with read_by_flextool(file):
+        (source,) = manager.refresh()
+        assert (source.status, source.scenarios, manager.locked) == ("editing", [], set())
+        assert editing_tip(source) == ("FlexTool is still reading case.duckdb for something else. Its scenarios are listed when that "
+                                       "is done; their ticks are kept.")
+        begun = time.monotonic()
+        assert not manager.read_again(source) and time.monotonic() - begun < 0.5  # (the window does not wait at each look)
+        with pytest.raises(input_facts.DatabaseBusy, match=r"^FlexTool is still reading case\.duckdb for something else\. Try again"):
+            input_facts.scenarios(file)
+        with pytest.raises(project_package.PackageError, match=r"^FlexTool is still reading case\.duckdb for something else\. Export"):
+            project_package.export_project(project, tmp_path / "p.zip")
+        with pytest.raises(ToolError, match=r'^FlexTool is still reading the input database "case\.duckdb" for something else\.'):
+            _db.load_uncached(file)
+    assert manager.read_again(source) and (source.status, source.scenarios, source.reason) == ("ok", SCENARIOS, "")
+
+
+def test_a_link_to_a_file_elsewhere(project, file, tmp_path):
+    """Its row, its package and the AI assistant, also of the changes beside the file behind the link."""
+    from flextool.assistant.inputs._db import load_uncached
+
+    save_project_settings(project, ProjectSettings())
+    elsewhere = tmp_path / "data" / "m.duckdb"
+    elsewhere.parent.mkdir()
+    file.rename(elsewhere)
+    try:
+        file.symlink_to(elsewhere)
+    except OSError:
+        pytest.skip("this system lets the user make no symbolic links")
+    assert (_read(project).status, _read(project).scenarios) == ("ok", SCENARIOS)
+    assert list(load_uncached(file).data.whole.scenarios) == SCENARIOS
+    assert project_package.export_project(project, tmp_path / "p.zip").db_versions == {NODAL_KEY: FLEXTOOL_DB_VERSION}
+    stopped_writer(elsewhere)
+    assert _read(project).scenarios == [*SCENARIOS[:-1], "plan_b"]
+    with pytest.raises(project_package.PackageError) as refused:
+        project_package.export_project(project, tmp_path / "q.zip")
+    assert f"m.duckdb.wal, beside {elsewhere}, to which case.duckdb is a link, has changes" in str(refused.value)
 
 
 def test_an_external_file(tmp_path, stored):
@@ -228,9 +276,9 @@ def test_a_file_that_is_gone(project, file, tmp_path):
     assert (source.status, source.reason) == ("error", "case.duckdb is not there any more.")
 
 
-def test_a_file_whose_sql_does_not_end(project, file, monkeypatch):
+def test_a_file_that_takes_too_long_to_read(project, file, monkeypatch):
     monkeypatch.setattr(input_facts, "READ_LIMIT_S", 0.5)
-    change(file, *ENDLESS)
+    monkeypatch.setattr(nodal, "_check_version", lambda *_: time.sleep(0.8))
     source = _read(project)
     assert source.status == "error" and "was not read within 0.5 seconds" in source.reason
     begun = time.monotonic()
@@ -299,6 +347,15 @@ def test_an_open_file_in_the_window(project, file, open_window):
     window._check_lock_files()
     assert window.input_sources_tree.set(NODAL_KEY, "status") == "✓"
     assert sorted(column(window.available_tree, "scenario_name")) == sorted(SCENARIOS)
+
+
+@pytest.mark.gui
+def test_a_run_is_not_refused_because_flextool_reads_the_file(project, file, open_window):
+    window = open_window("P")
+    scenarios = window.input_source_mgr.get_all_scenarios()
+    os.utime(file)  # (so that what the window knows of it is read again)
+    with read_by_flextool(file):
+        assert window._sqlite_sources_not_current(scenarios) == {}
 
 
 @pytest.mark.gui

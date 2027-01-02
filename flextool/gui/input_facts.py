@@ -7,7 +7,7 @@ numbers of the network graph, never the loaded input.
 
 A read that fails is not kept, but for one that took too long, and its error goes to the caller: ``FlexToolConfigError`` for a database that a run would
 refuse too (:func:`other_version` says whether it is at another version), :class:`DatabaseBusy` for one that another
-program has locked, else what the database library raises for a file that is no Spine database.
+program has locked or that FlexTool itself is reading elsewhere, else what the database library raises for a file that is no Spine database.
 
 The probes of the data version and of the frozen marker of a Spine database are not here: they read with sqlite3, before
 an upgrade too.
@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
 from flextool.scenario_solves import SolveInfo, read_scenario_solves
-from flextool._errors import InputTooSlowError, InputVersionError
+from flextool._errors import InputInUseError, InputTooSlowError, InputVersionError
 from flextool.input_data import InputData, UnreadValue, load_input
 from flextool.source_kinds import file_state
 
@@ -40,7 +40,7 @@ LOCK_TIMEOUT_S = 1.0
 #: Seconds the sqlite3 probes of a refresh wait for such a file.  A locked source is read again by itself a moment later
 #: (``InputSourceManager.read_again``), so this only has to outlast the commit of a small change.
 PROBE_WAIT_S = 0.25
-#: Seconds that the read of a nodal-db file may take, whose own SQL need not end (a file in good order takes far less than one),
+#: Seconds that the read of a nodal-db file may take (a file in good order takes far less than one),
 #: and seconds for which one that took longer is not tried again, as each try would hold the window up.
 READ_LIMIT_S = 15.0
 TOO_SLOW_KEPT_S = 120.0
@@ -51,10 +51,13 @@ LONGITUDE = ("longitude", "lon")
 
 
 class DatabaseBusy(Exception):
-    """The database file is locked by another program."""
+    """The database file is locked by another program; *by_flextool*: it is a nodal-db file that another thread of this program is
+    reading (the AI assistant, say), which ends by itself."""
 
-    def __init__(self, path: Path) -> None:
-        super().__init__(f"{path.name} is being written by another program. Try again in a moment.")
+    def __init__(self, path: Path, *, by_flextool: bool = False) -> None:
+        super().__init__(f"FlexTool is still reading {path.name} for something else. Try again in a moment." if by_flextool
+                         else f"{path.name} is being written by another program. Try again in a moment.")
+        self.by_flextool = by_flextool
 
 
 class Network(NamedTuple):
@@ -135,7 +138,7 @@ def kept_fact(path: Path, name: Hashable, read: Callable[[Path], T]) -> T:
                 from flextool.update_flextool.frozen import is_locked
 
                 if is_locked(exc):
-                    raise DatabaseBusy(path) from exc
+                    raise DatabaseBusy(path, by_flextool=isinstance(exc, InputInUseError) and exc.by_flextool) from exc
                 raise
         return kept.facts[name]
 
@@ -212,6 +215,13 @@ def locked(path: Path, wait: float) -> bool:
         return in_use(path, wait)
     with lock_wait(wait):
         return locked_ro(path)
+
+
+def being_read(path: Path) -> bool:
+    """Whether another thread of this program is reading the nodal-db file *path* now: a read of it would wait."""
+    from flextool.input_data.nodal import being_read
+
+    return being_read(path)
 
 
 def other_version(path: Path) -> tuple[str, int] | None:

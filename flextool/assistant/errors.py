@@ -52,6 +52,7 @@ MESSAGES: dict[str, str] = {
                       "convert) it first."),
     "converting": "This spreadsheet is being converted now; ask again in a moment.",
     "busy": "The input database is busy (another program is saving to it). Try again in a moment.",
+    "being_read": "FlexTool is still reading the input database {name} for something else. Try again in a moment.",
     "old_spine_format": ("This database uses an older Spine database format. Open it once in the FlexTool "
                          "window, which updates it, then ask again."),
     "not_flextool": "{name} is not a FlexTool input database.",

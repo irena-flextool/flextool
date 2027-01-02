@@ -614,12 +614,14 @@ class InputSourceManager:
     @_short_lock_wait
     def read_again(self, source: InputSourceInfo) -> bool:
         """Read a source that was ``editing`` at the latest refresh, if its file is free now: whether its status is
-        known now.  Does not wait for a file that is still locked, and upgrades nothing (a database that needs it
+        known now.  Does not wait for a file that is still locked or that FlexTool itself is reading elsewhere, and upgrades nothing (a database that needs it
         becomes ``old``)."""
         from flextool.gui import input_facts
 
         filepath = self.resolve_path(source)
         if not source.kind.workbook and input_facts.locked(filepath, 0):
+            return False
+        if source.kind.only_read and input_facts.being_read(filepath):
             return False
         self.locked.discard(filepath.resolve())
         self._read_source(source)
@@ -1042,8 +1044,11 @@ class InputSourceManager:
             source.status = "ok" if source.scenarios else "empty"
         except input_facts.DatabaseBusy as exc:
             logger.info("%s", exc)
-            self.locked.add(filepath.resolve())
             source.status = "editing"
+            if exc.by_flextool:
+                source.reason = f"FlexTool is still reading {source.name} for something else."
+            else:
+                self.locked.add(filepath.resolve())
         except InputVersionError as exc:
             source.status = {"older": "old", "newer": "newer"}.get(exc.state, "error")
             source.data_version = source.other_version = exc.found

@@ -2,7 +2,7 @@
 
 **Opening** (:func:`load_uncached`).  :func:`flextool.input_data.load_input` opens the file read-only, reads every
 alternative and closes it.  An exclusive lock held by a program that saves the database makes the open wait at most
-:data:`SQLITE_TIMEOUT_S`, then the tools say the database is busy.  A database at another data version is refused with
+:data:`SQLITE_TIMEOUT_S`, then the tools say the database is busy, or that FlexTool itself is still reading it (a nodal-db file).  A database at another data version is refused with
 the advice to upgrade it, or FlexTool, first.  One whose defaults are not FlexTool's is read, although a run refuses it:
 :attr:`InputDB.changed_defaults` says what differs.  The texts of the behaviour-change markers are made only when a tool
 asks for them (:attr:`InputDB.behaviour_notices`): loading a database never imports :mod:`flextool.engine`.
@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from flextool._errors import InputVersionError
+from flextool._errors import InputInUseError, InputVersionError
 from flextool.assistant.errors import ToolError
 from flextool.assistant.inputs._values import shown
 from flextool.input_data._data import Definition, InputData, ValueTable
@@ -390,7 +390,9 @@ def load_uncached(path: Path) -> InputDB:
     except Exception as exc:  # noqa: BLE001 — SQLAlchemy errors of a damaged or locked file
         from flextool.update_flextool.frozen import is_locked
 
-        if is_locked(exc):
+        if isinstance(exc, InputInUseError) and exc.by_flextool:
+            refusal = ToolError("being_read", name=name)
+        elif is_locked(exc):
             refusal = ToolError("busy")
         elif "not a database" in str(exc):
             refusal = ToolError("not_flextool", name=name)

@@ -277,8 +277,9 @@ class ExecutionMixin:
                     stale[path] = _LOCKED
                 else:
                     input_facts.scenarios(path)
-            except input_facts.DatabaseBusy:
-                stale[path] = _LOCKED
+            except input_facts.DatabaseBusy as exc:
+                if not exc.by_flextool:  # (the run, a program of its own, reads beside FlexTool and checks the file itself)
+                    stale[path] = _LOCKED
             except FileNotFoundError:
                 stale[path] = f"{path.name} is not there any more."
             except Exception as exc:  # noqa: BLE001 - whatever is wrong with the file, its scenarios do not run

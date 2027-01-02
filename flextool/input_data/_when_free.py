@@ -23,8 +23,8 @@ _T = TypeVar("_T")
 
 #: After how many seconds of a longer wait for another program the log says what is waited for.
 SAY_AFTER = 30.0
-#: The line of the log, with the name of the database and the seconds of the whole wait.
-WAITING = "Waiting for %s: another program is using it (at most %g s)."
+#: The line of the log, with the name of the database, who is using it and the seconds of the whole wait.
+WAITING = "Waiting for %s: %s (at most %g s)."
 #: How many seconds SQLite waits in one turn: Ctrl+C and a stop wait at most this long.
 TURN = 1.0
 #: The longest turn, for a read that was locked out after it had begun (:meth:`Waiting.turns`).
@@ -49,6 +49,11 @@ class Wait:
 def in_use(name: str, wait: float) -> str:
     """The message for the database *name* that was still locked after *wait* seconds."""
     return str(InputInUseError(name, wait))
+
+
+def _by_flextool(exc: Exception) -> bool:
+    """Whether it is this program itself that is reading the database (a nodal-db file, in another thread)."""
+    return isinstance(exc, InputInUseError) and exc.by_flextool
 
 
 class Waiting:
@@ -86,10 +91,12 @@ class Waiting:
                 if not is_locked(exc) or now - self._begun >= self.seconds:
                     raise
                 if reason := self._wait.stop():
-                    raise WaitStopped(f"the wait for {self._name}, which another program is using, was stopped ({reason})") from exc
+                    user = "FlexTool is still reading for something else" if _by_flextool(exc) else "another program is using"
+                    raise WaitStopped(f"the wait for {self._name}, which {user}, was stopped ({reason})") from exc
+                used = "FlexTool is still reading it for something else" if _by_flextool(exc) else "another program is using it"
             if not self._said and now - self._begun >= SAY_AFTER:
                 self._said = True
-                _logger.warning(WAITING, self._name, self.seconds)
+                _logger.warning(WAITING, self._name, used, self.seconds)
             if now - begun > 2 * longest:
                 longest = min(2 * longest, LONGEST_TURN)
             if now - begun < _PAUSE:
@@ -111,4 +118,5 @@ def when_free(source: str | os.PathLike[str], wait: float | Wait, attempt: Calla
     except Exception as exc:
         if isinstance(exc, WaitStopped) or not is_locked(exc):
             raise
-        raise InputInUseError(path.name if path else shown_url(str(source)), waiting.seconds) from exc
+        raise InputInUseError(path.name if path else shown_url(str(source)), waiting.seconds,
+                              by_flextool=_by_flextool(exc)) from exc

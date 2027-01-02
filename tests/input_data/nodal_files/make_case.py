@@ -1,10 +1,10 @@
 """Make ``case.duckdb.xz`` again: ``case.py`` as a nodal-db file.
 
-WHEN: with every new FlexTool data version, with every new schema version of nodal-db (``nodal.SCHEMA_VERSION``), and when
+WHEN: with every new FlexTool data version, when the package nodal-db reads another version of its format, and when
 ``case.py`` or ``models.py`` changes.  ``test_the_stored_file_is_up_to_date`` fails until then.  The template of the converter has to
 be at the same FlexTool data version first.
 
-The file is stored because CI cannot make it (``nodal_db``, which writes such files, has no wheel for it).  The converter is not
+The file is stored because CI cannot make it: the converter is not
 public yet, so this needs a checkout of it, and nodal-db's own Python environment::
 
     PYTHONPATH=<flextool> <nodal-db>/.venv/bin/python tests/input_data/nodal_files/make_case.py <converter>

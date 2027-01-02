@@ -14,12 +14,12 @@ from contextlib import closing
 import pytest
 
 from flextool._errors import FlexToolConfigError, InputTooSlowError
-from flextool.input_data import UnreadValue, load_input
+from flextool.input_data import UnreadValue, load_input, nodal
 from tests.db_utils import new_db
-from tests.input_data._nodal import ENDLESS, change, needs_duckdb, stopped_writer
+from tests.input_data._nodal import WRITER, change, needs_nodal_db, stopped_writer
 from tests.input_data.nodal_files.case import rows
 
-duckdb = needs_duckdb()
+needs_nodal_db()
 
 
 def _of(cls: str, parameter: str) -> str:
@@ -86,6 +86,31 @@ def test_a_file_in_which_something_is_missing_is_refused(file, missing):
     for scenario in ("plan", None):
         said = _refused(file, scenario)
         assert said.startswith(f"{file} is not in order: ") and says in said and "convert the Spine database again" in said
+
+
+_ACTIVE = "update entity_alternative set {} where entity_id = " + _ID.format("entity", "s1")
+
+
+@pytest.mark.parametrize("change_to, says", [
+    ("entity_id = 987654", "the activity of an entity in the alternative 'low' belongs to no entity of the file (#987654)"),
+    ("alternative_id = 987654", "the activity of the entity 's1' of the class 'sleeper' belongs to no alternative of the file (#987654)")],
+    ids=["the entity", "the alternative"])
+def test_what_is_missing_for_an_activity_is_named(file, change_to, says):
+    change(file, _ACTIVE.format(change_to) + " and alternative_id = " + _ID.format("alternative", "low"))
+    assert _refused(file, None) == (f"{file} is not in order: {says}. Another program left the file like this. Repair it there, or "
+                                    "convert the Spine database again.")
+    load_input(file, "plan")  # (a run reads what is active, and not these rows)
+
+
+@pytest.mark.parametrize("scenario", ["plan", None])
+def test_a_class_with_a_set_of_classes_as_a_dimension_is_refused(file, scenario):
+    """FlexTool's template has none; nodal-db lets a class have one."""
+    change(file, "insert into class_set (id, name, valid_from_commit) values (987654, 'things', 1)",
+           f"update entity_class_dimension set dimension_class_id = null, dimension_class_set_id = 987654 where position = 2 "
+           f"and entity_class_id = {_ID.format('entity_class', 'unit__outputNode')}")
+    assert _refused(file, scenario) == (
+        f"FlexTool cannot read {file}: dimension 2 of the class 'unit__outputNode' is a set of classes ('things'), which FlexTool does not "
+        "have. Give the class a dimension that is one class, or convert the Spine database again.")
 
 
 # -- NaN
@@ -155,23 +180,24 @@ def test_a_question_mark_in_the_name_is_named(file):
     assert _refused(there) == f"DuckDB cannot open {there}, as its path has a question mark. Rename the file or its folder."
 
 
-# -- SQL that does not end
+# -- a read that takes too long
 
 
-def test_a_read_that_does_not_end_stops_at_its_time_limit(file):
-    change(file, *ENDLESS)
-    begun = time.monotonic()
+def test_a_read_that_does_not_end_stops_at_its_time_limit(file, monkeypatch):
+    monkeypatch.setattr(nodal._Load, "_check_defaults", lambda *_: time.sleep(0.8))
     with pytest.raises(InputTooSlowError, match=r"was not read within 0\.5 seconds, so the reading was stopped"):
-        load_input(file, alternatives="all", parameters="names", time_limit=0.5)
-    assert time.monotonic() - begun < 10
+        load_input(file, "plan", time_limit=0.5)
     change(file, "create table free_again(a integer)")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a signal to a child process is another thing on Windows")
-def test_ctrl_c_ends_a_read_that_does_not_end(file):
-    change(file, *ENDLESS)
+def test_ctrl_c_ends_a_read_that_waits_for_its_file(file):
+    """(That it also ends a query is for nodal-db's own tests.)"""
     code = ("import sys\nfrom flextool.input_data import load_input\nprint('reading', flush=True)\ntry:\n    load_input(sys.argv[1], 'plan')\n"
             "except KeyboardInterrupt:\n    print('stopped', flush=True)\n")
+    writer = subprocess.Popen([sys.executable, "-c", WRITER, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                              encoding="utf-8")
+    assert writer.stdout.readline() == "open\n"
     process = subprocess.Popen([sys.executable, "-c", code, str(file)], stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:
         assert process.stdout.readline() == "reading\n"
@@ -181,3 +207,4 @@ def test_ctrl_c_ends_a_read_that_does_not_end(file):
     finally:
         process.kill()
         process.wait()
+        writer.communicate("\n")

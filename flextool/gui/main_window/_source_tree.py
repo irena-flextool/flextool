@@ -85,8 +85,8 @@ def nodal_tip(source: InputSourceInfo) -> str:
 def editing_tip(source: InputSourceInfo) -> str:
     """The tooltip of a source open for editing (its row and its scenarios' rows)."""
     if source.status == "editing":
-        return (f"{source.name} is open in another program, or being written by it. Its scenarios are listed when "
-                "that is done; their ticks are kept.")
+        why = source.reason or f"{source.name} is open in another program, or being written by it."
+        return f"{why} Its scenarios are listed when that is done; their ticks are kept."
     if source.kind.editor == "database editor":
         return f"{source.name} is open in the database editor."
     return f"{source.name} is open in another program."

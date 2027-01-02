@@ -2,7 +2,7 @@
 
 * :func:`load_input` reads a Spine database (:mod:`flextool.input_data.spine`, with ``_time_series_maps`` the
   only module here that uses spinedb-api) or a nodal-db file (:mod:`flextool.input_data.nodal`, the only module that
-  uses duckdb): the content of the file says which, and nothing else in FlexTool asks;
+  uses nodal-db): the content of the file says which, and nothing else in FlexTool asks;
 * :class:`InputData` and its parts are the object (:mod:`flextool.input_data._data`);
 * :class:`InputBuilder` makes one, for a loader of another format or a test (:mod:`flextool.input_data._builder`);
 * :class:`InputChange` makes a changed one that shares the values (:mod:`flextool.input_data._change`).
@@ -68,8 +68,8 @@ __all__ = [
 
 def load_input(source, scenario: str | None = None, *, time_limit: float | None = None, **options: Any) -> InputData:
     """:func:`flextool.input_data.spine.load_input`, for a nodal-db file :func:`flextool.input_data.nodal.load_input`, which
-    takes the same options (spinedb-api or duckdb is imported by the call). *time_limit* holds for a nodal-db file
-    only, whose own SQL need not end."""
+    takes the same options (spinedb-api or nodal-db is imported by the call). *time_limit* holds for a nodal-db file
+    only."""
     from flextool.source_kinds import is_nodal_file
     from flextool.sqlite_url import sqlite_file_path
 
