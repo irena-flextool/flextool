@@ -104,7 +104,9 @@ sites = [
   "flextool/input_data/nodal.py::_Load._check_defaults",
   "flextool/input_data/nodal.py::_Load._add",
   "flextool/input_data/nodal.py::_Load._check_listed",
+  "flextool/input_data/nodal.py::_Load._own",
   "flextool/input_data/nodal.py::_broken",
+  "flextool/input_data/nodal.py::_scalar",
 ]
 
 [[group]]
@@ -112,12 +114,8 @@ reason = "a fault of a nodal-db file that is not in one value: nodal-db finds it
 sites = ["flextool/input_data/nodal.py::_Load._read_some"]
 
 [[group]]
-reason = "a nodal-db file with a default, a key or a duration in a form that no file of the tests has: no test reaches them either"
-sites = [
-  "flextool/input_data/nodal.py::_Load._own",
-  "flextool/input_data/nodal.py::_duration",
-  "flextool/input_data/nodal.py::_nested",
-]
+reason = "a nodal-db file with a key or a duration in a form that no file of the tests has: no test reaches them either"
+sites = ["flextool/input_data/nodal.py::_duration", "flextool/input_data/nodal.py::_nested"]
 
 [[group]]
 reason = "only tools (representative periods, calibration, imports of workbooks) wait for a locked database so, no run (tests/input_data/test_load_when_free.py has it)"

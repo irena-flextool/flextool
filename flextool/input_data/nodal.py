@@ -261,8 +261,7 @@ def _not_readable(nodal_db: Any, path: Path, exc: Exception) -> str:
         return (f"{path} was written by another version of DuckDB than the installed Python package nodal-db reads. Update the "
                 f'package:  pip install --upgrade "flextool[nodal]"\nDuckDB says: {_first_line(exc.cause)}')
     if isinstance(exc, nodal_db.NoPermission):
-        refused = path if Path(exc.path) == path.resolve() else exc.path
-        return f"FlexTool may not read {refused}: check the permissions of the file, and whether another program has it open."
+        return _no_permission(path if Path(exc.path) == path.resolve() else exc.path)
     if isinstance(exc, nodal_db.UnreplayableWal):
         wal = Path(exc.wal).name
         return (f"{path} could not be read because of the file {wal} {beside(path)}. That file has changes to another version of "
@@ -271,10 +270,25 @@ def _not_readable(nodal_db: Any, path: Path, exc: Exception) -> str:
     if isinstance(exc, nodal_db.Damaged):
         return (f"{path} could not be read: the file is damaged or not complete. Use a copy of it, or convert the Spine database "
                 f"again.\nDuckDB says: {_first_line(exc.cause)}")
-    if "?" in str(path.resolve()):
-        shown = f"{path.resolve()}, to which {path} leads" if "?" not in str(path.absolute()) else path
+    file = path.resolve()
+    shown = f"{file}, to which {path} leads" if path.is_symlink() else path
+    try:
+        os.stat(file)  # (nodal-db calls a file that it cannot see one that is to be created)
+    except PermissionError:
+        return _no_permission(shown)
+    except FileNotFoundError:
+        return f"{shown}{',' if path.is_symlink() else ''} is not there any more."
+    except OSError:
+        pass
+    if "?" in str(file):
+        shown = f"{file}, to which {path} leads" if "?" not in str(path.absolute()) else path
         return f"DuckDB cannot open {shown}, as its path has a question mark. Rename the file or its folder."
     return f"{path} could not be read. nodal-db says: {exc}"
+
+
+def _no_permission(refused: object) -> str:
+    return (f"FlexTool may not read {refused}: check the permissions of the file and its folder, and whether another program has it "
+            "open.")
 
 
 def _first_line(text: str) -> str:
@@ -632,6 +646,9 @@ class _Load:
             return
         members = self._members[value_list]
         if not any(value == member and isinstance(value, bool) == isinstance(member, bool) for member in members):
+            for member in members:
+                if isinstance(member, UnreadValue) and member.problem is not None:  # (it may be this value)
+                    raise ValueError(member.problem)
             shown = f"'{value}'" if isinstance(value, str) else value if isinstance(value, (bool, int, float)) else "a map or an array"
             raise ValueError(f"{shown} is not in the value list '{value_list}' ({', '.join(map(str, members))})")
 
@@ -704,19 +721,34 @@ _REASONS = {
 
 def _broken(problem: dict[str, Any]) -> tuple[Any, str | None]:
     if problem["reason"] == "unknown_kind" and problem["form"] == "scalar":
-        raise ValueError(f"its content is of the kind '{problem['value_kind']}', which nodal-db does not have")
+        raise _unknown_kind(problem["value_kind"])
     raise ValueError(_REASONS.get(problem["reason"], "its keys and its content do not fit together"))
+
+
+def _unknown_kind(kind: str) -> ValueError:
+    return ValueError(f"its content is of the kind '{kind}', which nodal-db does not have")
+
+
+#: Which columns of a payload have the content of each kind.
+_CONTENT = {"float": slice(0, 1), "int": slice(1, 2), "bool": slice(2, 3), "string": slice(3, 4), "date_time": slice(4, 5),
+            "duration": slice(5, 7)}
 
 
 def _scalar(payload: Sequence) -> tuple[Any, str | None]:
     """The value and type of one stored number, text or boolean; a date or duration, which no parameter takes, in the
-    form in which a Spine database has it. ``ValueError`` for a duration that has no such form."""
+    form in which a Spine database has it. ``ValueError`` for a duration that has no such form, and for a default or a member of
+    a value list whose kind is unknown or whose content is missing: nodal-db tells that of values only."""
     kind, *columns = payload
     if kind is None or kind == "cleared":
         return None, None
+    if kind not in _CONTENT:
+        raise _unknown_kind(kind)
+    content = columns[_CONTENT[kind]]
+    if None in content:
+        raise ValueError(_REASONS["no_content"])
     if kind == "duration":
-        return _kept(_duration(columns[5] or 0, columns[6] or 0)), kind
-    value = columns[("float", "int", "bool", "string", "date_time").index(kind)]
+        return _kept(_duration(*content)), kind
+    (value,) = content
     return (_kept(value.isoformat()), kind) if kind == "date_time" else (value, scalar_type(value))
 
 

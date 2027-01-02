@@ -19,7 +19,7 @@ from tests.db_utils import new_db
 from tests.input_data._nodal import WRITER, change, needs_nodal_db, stopped_writer
 from tests.input_data.nodal_files.case import rows
 
-needs_nodal_db()
+nodal_db = needs_nodal_db()
 
 
 def _of(cls: str, parameter: str) -> str:
@@ -53,6 +53,48 @@ def test_a_value_outside_its_list_in_another_scenario_does_not_stop_this_one(fil
                  "(select id from alternative_current where name = 'plan')")
     load_input(file, "forecasts")
     assert "'nonsense' is not in the value list" in _refused(file)
+
+
+# -- defaults and members of value lists
+
+_DEFAULT = f"update definition_value_scalar set {{}} where {_of('unit', 'efficiency')}"
+_MEMBER = "update list_value set {} where v_str = 'balance'"
+_THE_DEFAULT = "The default value of parameter 'efficiency' of class 'unit' could not be read: "
+_THE_MEMBER = "A member of the value list 'node_type' could not be read: "
+_KIND, _CONTENT = "its content is of the kind 'colour', which nodal-db does not have", "its content, or a part of it, is missing"
+
+
+@pytest.mark.parametrize("statement, says", [
+    (_DEFAULT.format("value_kind = 'colour'"), _THE_DEFAULT + _KIND),
+    (_DEFAULT.format("v_float = null"), _THE_DEFAULT + _CONTENT),
+    (_DEFAULT.format("value_kind = 'duration', v_dur_months = 3"), _THE_DEFAULT + _CONTENT),  # (nodal-db asks for both parts of a value too)
+    (_MEMBER.format("value_kind = 'colour'"), _THE_MEMBER + _KIND),
+    (_MEMBER.format("v_str = null"), _THE_MEMBER + _CONTENT)])
+def test_a_default_or_a_member_that_cannot_be_read_is_what_the_run_names(file, statement, says):
+    change(file, statement)
+    assert _refused(file) == says
+
+
+@pytest.mark.parametrize("to, why", [("value_kind = 'colour'", _KIND), ("v_float = null", _CONTENT)])
+def test_a_load_of_everything_keeps_why_a_default_cannot_be_read(file, to, why):
+    change(file, _DEFAULT.format(to))
+    default = load_input(file, alternatives="all").definitions["unit", "efficiency"].default
+    assert isinstance(default, UnreadValue) and default.problem == _THE_DEFAULT + why
+
+
+@pytest.mark.parametrize("to, why", [("value_kind = 'colour'", _KIND), ("v_str = null", _CONTENT)])
+def test_a_load_of_everything_does_not_blame_the_value_for_the_member(file, to, why):
+    change(file, _MEMBER.format(to))
+    data = load_input(file, alternatives="all")
+    kept = [v.value.problem for v in data.values("node", "node_type").stored() if isinstance(v.value, UnreadValue)]
+    assert kept and all(problem.endswith(f"\nReason: {_THE_MEMBER}{why}") for problem in kept)
+    assert "commodity" in [v.value for v in data.values("node", "node_type").stored()]  # (a member that can be read)
+
+
+def test_a_default_without_content_is_no_default(file):
+    """``cleared`` is how nodal-db stores that there is none: not a fault."""
+    change(file, _DEFAULT.format("value_kind = 'cleared', v_float = null"))
+    assert load_input(file, alternatives="all").definitions["unit", "efficiency"].default is None
 
 
 # -- what is missing, or stands twice
@@ -199,6 +241,40 @@ def test_a_file_that_may_not_be_read_is_not_called_damaged(file):
     finally:
         file.chmod(0o644)
     assert said.startswith(f"FlexTool may not read {file}: check the permissions") and "damaged" not in said
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file permissions")
+def test_a_link_into_a_folder_that_may_not_be_read(file):
+    shut = file.parent / "shut"
+    shut.mkdir()
+    there = file.rename(shut / "m.duckdb")
+    file.symlink_to(there)
+    shut.chmod(0)
+    try:
+        said = _refused(file)
+    finally:
+        shut.chmod(0o755)
+    assert said == (f"FlexTool may not read {there}, to which {file} leads: check the permissions of the file and its folder, and "
+                    "whether another program has it open.")
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["", "the file behind a link"])
+def test_a_file_that_goes_away_just_before_it_is_opened(file, monkeypatch, linked):
+    there = file
+    if linked:
+        there = file.rename(file.with_name("m.duckdb"))
+        try:
+            file.symlink_to(there)
+        except OSError:
+            pytest.skip("this system lets the user make no symbolic links")
+    opened = nodal_db.open
+
+    def open_too_late(path):
+        there.unlink()
+        return opened(path)
+
+    monkeypatch.setattr(nodal_db, "open", open_too_late)
+    assert _refused(file) == (f"{there}, to which {file} leads, is not there any more." if linked else f"{file} is not there any more.")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no such file names on Windows")
